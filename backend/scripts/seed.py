@@ -108,15 +108,26 @@ def folder_register(db, admin, data_type):
 
 
 def run_worker():
+    """대기열이 빌 때까지 처리. 별도로 실행 중인 worker 가 가져간 문서(PROCESSING)도 끝날 때까지 기다린다(승인 단계와의 경합 방지)."""
+    import time
+
+    from sqlalchemy import func
+
+    from app.models import Document
+
     while True:
         db = SessionLocal()
         try:
             doc_id = worker.claim(db)
+            busy = db.scalar(select(func.count()).select_from(Document).where(Document.status.in_(["QUEUED", "PROCESSING"])))
         finally:
             db.close()
-        if not doc_id:
+        if doc_id:
+            worker.process(doc_id)
+        elif busy:
+            time.sleep(0.5)
+        else:
             return
-        worker.process(doc_id)
 
 
 def approve_verified(db, admin, record_types):

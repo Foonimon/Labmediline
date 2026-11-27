@@ -1,74 +1,72 @@
 # 구현 현황 (2026-11-27 기준, 브랜치 `wip/mvp-stage1-4`)
 
-> 판정 기준: **PASS** = 실제 실행으로 확인 · **부분** = 일부 경로만 확인 · **미검증** = 코드만 있고 실행 확인 없음 · **미구현** = 코드 없음.
-> 이 문서는 사실만 적는다. "완료"라고 적힌 것도 운영 품질을 보장하지 않는다(합성 데이터 기준).
+> 판정: **PASS** = 실제 실행으로 확인 · **부분** = 일부 경로만 확인 · **BLOCKED** = 환경 제약으로 실행 불가 · **미구현** = 코드 없음.
+> 모든 결과는 합성 데이터·로컬 환경 기준이며 운영 품질을 보장하지 않는다. 상세 근거: `docs/qa/QA_REPORT.md`.
 
-## 1. 한눈에 보기
-
-| 영역 | 상태 | 근거 |
+## 1. 단계별 판정
+| 단계·영역 | 판정 | 근거 |
 |---|---|---|
-| PostgreSQL 16 (Docker) + Alembic migration | PASS | 0001(초기 스키마) + 0002(CBR) · 테이블 53개 · 0001 upgrade/downgrade 왕복 확인 |
-| 스캔 수입·OCR(1단계) | PASS(합성) | Tesseract 5.3.4 kor+eng, PDF 텍스트 레이어 우선, SHA-256 중복 차단(사본 1건 DUPLICATE), 손상 PDF → FAILED |
-| OCR 필드 정확도 | 측정됨 | 정답셋 12건: 필드 113/132 = **85.6%**, QC 셀 101/120 = **84.2%** (`docs/qa/ocr_eval_upscale1.0.json`). 확대 1.5배는 81.8%로 더 낮아 미채택 |
-| 서비스리포트 서식 추출·후보·규칙 검증·승인(2~3단계) | PASS(합성) | seed 파이프라인에서 승인/차단 동작, 차단 사유가 validation_cases 에 보존 |
-| 데이터 통합 관리(A1·A2) 백엔드 | PASS(합성) | xlsx/xls/PDF표/PDF라벨 파싱, 열 매핑 자동 제안, 행 단위 후보, master 우선 연결, 동명 자동 병합 금지(DUP-02 → 관리자 결정), 장비 이전 이력 시점 반영 |
-| 로그인·세션·개인 에이전트 실행(4단계) API | PASS(스모크) | 로그인 → 세션 → `POST /api/v1/agent/runs` → 식별·필수 SQL 조회 → DEMO 응답 → 업무 기록 Staging 갱신 확인 |
-| 웹 검색(A3) | 부분 | MockSearchProvider·민감정보 정제·출처 등급·인젝션 차단 동작 확인(블로그 출처 BLOCKED). 모순 탐지·관리자 화면 미확인 |
-| 업무 기록 구조화(A4) 백엔드 | 부분 | Staging 테이블·JSON Schema·규칙 추출기·직원 수정 API·제출→후보 생성 코드 존재. 추출 갱신만 실행 확인, 제출→승인→세션 전달 E2E 미검증 |
-| CBR·사례 분석(A5) | **스키마만** | `failure_cases/case_visits/case_actions/symptom_codes/action_guidelines/cbr_settings/orchestrator_requests/tool_calls/case_revisions` 테이블 + `service_reports` 출처 열(0002). **사례 빌더·통계 엔진·랭킹·도구·UI 미구현** |
-| 검색 완전성·품질 개선(A6) | **미구현** | 분류 사전 버전·문서 유효성·회귀 데이터셋·하네스 변경 비교 미구현 (A5 스키마 일부가 기반) |
-| Next.js 웹 프론트엔드 | **미구현** | `frontend/` 폴더 없음. `docker-compose.yml` 의 `web` 서비스는 현재 빌드 불가 |
-| UI 설계 시안 | 완료(시안) | `docs/ui-prototype/index.html` — 정적 HTML, 합성 예시, 실제 기능 아님 |
-| 자동 테스트(pytest)·E2E(Playwright)·백업복원 | **미구현** | 스모크/seed/OCR 평가만 수동 실행 |
-| README·DECISIONS·ERD·API 문서 | 일부 | 이 handoff 폴더가 현재 정본. OpenAPI 는 서버 `/docs` 로 자동 생성(60 paths) |
-| backend Dockerfile | 미검증 | 작성만 함, 이미지 빌드 미실행 |
+| 1단계 수입·OCR (해시 중복 차단·원본 보존·lease/체크포인트 재개·실패/재시도·대사) | PASS | E13~E16, pytest(재개·손상 PDF·중복·사용승인), OCR 85.6% |
+| 2단계 PostgreSQL 정본 (후보→검증→승인→SQL 조회, 필터·총건수·페이지·원본 열람·타임라인) | PASS | E06·E09, pytest |
+| 3단계 원본 비교 검수·규칙 검증·관리자 평가 (bbox 뷰어·정정 새 버전·차단·관리자 점수 분리·재검증) | PASS | E15·E17, `test_numeric_mismatch_blocks_approval` |
+| 4단계 로그인·개인 에이전트·세션·Staging·웹 UI | PASS | E01~E12, pytest(격리·복원·Staging→승인→세션 전달) |
+| A1·A2 데이터 통합·기준 데이터 우선 | PASS | seed 파이프라인, 통합 화면, pytest(미연결 보존·동명 병합 금지) |
+| A3 웹 검색 (Mock·정제·출처 등급·인젝션·설정) | PASS(Mock) | pytest 2건, 실제 검색은 5단계 |
+| A4 업무 기록 구조화 (Staging·JSON Schema·미확인·수정·제출·전달) | PASS | E07·E08, pytest |
+| A5 CBR (사례 구축·SQL 통계·규칙 순위·총괄 규칙 엔진·도구 로그·재시도·채팅/관리자 UI) | PASS(규칙 엔진) | E04, pytest 13건, 기대값 일치 |
+| A6 품질 (SQL/RAG 분리·분류 사전 버전·객관 검증·문서 유효성·회귀 데이터셋) | 부분 | 구조·API·UI·테스트 구현. **회귀 데이터셋 자동 재실행·하네스 변경 전후 비교 실행기 미구현** |
+| 백업·복원 | PASS | `scripts.backup_restore roundtrip` |
+| Docker Compose 전체 스택 | **BLOCKED** | 이 환경의 docker build 네트워크가 DNS 불가 — 사용자 PC(Docker Desktop)에서 확인 필요 |
+| 5단계 Claude API·실제 웹 검색 / 6단계 총괄 Claude / 7단계 음성 | 미구현(설계·인터페이스만) | 승인 범위 밖 |
 
-## 2. 실행 방법 (로컬, 검증된 경로)
-
+## 2. 실행 방법 (검증된 로컬 경로)
 ```bash
-cp .env.example .env   # POSTGRES_PASSWORD, SECRET_KEY 채우기 (openssl rand -hex 32)
+cp .env.example .env            # POSTGRES_PASSWORD, SECRET_KEY(openssl rand -hex 32) 입력
 docker compose up -d db
 cd backend && uv venv -p 3.12 .venv && uv pip install -p .venv -r requirements.txt
-# 시스템 패키지(호스트에서 실행 시): tesseract-ocr tesseract-ocr-kor poppler-utils fonts-nanum
+# 호스트 패키지: tesseract-ocr tesseract-ocr-kor poppler-utils fonts-nanum
 .venv/bin/alembic upgrade head
-.venv/bin/python -m scripts.seed --reset      # 합성 데이터 전체 파이프라인 (약 1분, 로컬 DB 초기화)
-.venv/bin/uvicorn app.main:app --port 8000     # API: http://127.0.0.1:8000/docs
-.venv/bin/python -m app.ingest.worker          # 업로드 처리 worker (별도 터미널)
-.venv/bin/python -m scripts.eval_ocr           # OCR 정확도 평가
+.venv/bin/python -m scripts.seed --reset           # ⚠ 로컬 DB 초기화 + 합성 데이터 전체 파이프라인(약 1분)
+.venv/bin/uvicorn app.main:app --port 8000         # 터미널 1 (API, /docs)
+.venv/bin/python -m app.ingest.worker              # 터미널 2 (업로드 처리 worker)
+cd ../frontend && npm ci && npm run dev            # 터미널 3 → http://127.0.0.1:3000
 ```
-데모 계정(합성): `admin@demo.local` / `staff.a@demo.local` / `staff.b@demo.local`(거래처 범위 제한) · 비밀번호 `Demo!2026`
-변경 요청은 쿠키 + 헤더 `X-Requested-With: labmediline` 필요(CSRF 방어).
+테스트: `cd backend && .venv/bin/python -m pytest tests -q` · E2E: `node e2e/run_e2e.cjs` (seed 직후 권장) · OCR 평가: `python -m scripts.eval_ocr` · 백업·복원: `python -m scripts.backup_restore roundtrip` · 문서 재생성: `python -m scripts.gen_docs`
+데모 계정(합성): `admin@demo.local` / `staff.a@demo.local` / `staff.b@demo.local`(가람·다온만 접근) · 비밀번호 `Demo!2026`
 
-## 3. 현재 seed 결과 (합성, 2026-11-27 실행)
-거래처 6 · 장비 10 · 승인 서비스리포트 4 · QC 56 · Cal 6 · 상담 5 · 매뉴얼 1 · 원본 문서 20 · 후보 106 · 검증 사례 201 · 이력 연결률 89.0% · 미연결 9 · 검증 실패 22.
-의도적으로 남긴 검수 사례: 가람내과의원(서울 서초) 동명 DUP-02, 한빛의원 지역 누락, 미등록 모델 XQ-900, 미등록 거래처 한결의원, 이전 거래처 불일치 이벤트, 단위 오류·설치일 이전·기존 QC 모순, 동명 병원 상담, 저품질/노이즈 스캔, 손상 PDF.
-※ 스캔 서비스리포트 다수가 OCR 오인식(mg/L→"mo/L", T4→"14", 시리얼 오인식)으로 검수 대기 — 정상 동작이며 관리자 정정 시연 대상.
+## 3. 시연 순서 (약 10분)
+1. 직원A 로그인 → 업무 현황(실제 집계)
+2. AI 채팅 → “7180 장비 누수 문제가 반복되는데 타병원은 보통 어떻게 처리했어?” → 사례 분석 탭(통계·순위·금지 조치·한계·원본 행 링크)
+3. 새 대화 → “A병원 DPH20-1001 QC가 또 이상하대. 시약 교체했고 정상이라고 연락 받았어.” → 근거·출처(SQL) / 업무 기록(Staging, 미확인) → 발생 일시 입력 → 제출(규칙 검증)
+4. 직원B 로그인 → 직원A 세션 접근 불가·거래처 범위 확인
+5. 관리자 → 데이터 통합(단계·파일별 통계·열 매핑) → 스캔 업로드(사용 승인 체크) → 원본 비교 검수(bbox·필드·검증 결과) → 승인 → 동일 파일 재업로드(중복 차단)
+6. 품질 평가(후보·실행·분석 사례, 규칙/AI 미실행/관리자 점수) → 장애 분석 → 설정(분류 사전·기술자료 유효성·제안값)
 
-## 4. 코드 지도 (backend/app)
+## 4. 코드 지도
 | 경로 | 역할 |
 |---|---|
-| `models.py` | 전체 스키마(정본·수입·후보·검증·세션·통합·웹검색·Staging·CBR) |
-| `ingest/ocr.py` `extract.py` `tabular.py` `worker.py` `storage.py` | OCR·서식 추출·Excel/PDF 표·lease worker·저장소 인터페이스(Local/Supabase 스텁) |
-| `candidates.py` | 후보 생성·재식별·검증·정정(새 버전)·승인 게이트·차단 보존 |
-| `integration.py` `datatypes.py` | 데이터 통합(매핑·엄격 식별·유형별 규칙·유형별 승인·통계) |
-| `identify.py` | 거래처/장비 식별, 장비 이전 시점 반영 |
-| `validation/rules.py` `scoring.py` | 규칙 엔진(rules-0.1.0), 점수(score-0.1.0-proposal) |
-| `harness/` | planner·tools·verifier·runtime·websearch·work_records·drafts |
-| `providers/` | Gateway·Fixture(DEMO)·Manual·Anthropic(차단 스텁) |
-| `memory_delivery.py` | 승인 지식 → 권한 있는 세션 inbox 전달(MVP 동기) |
-| `api/*.py` `main.py` | REST API 60개 경로 |
-| `scripts/` | 합성 fixture 생성(gen_synthetic, gen_integration), seed, eval_ocr |
+| `backend/app/models.py` · `alembic/versions/0001~0003` | 스키마 55 테이블 (ERD: `docs/ERD.md`) |
+| `backend/app/ingest/` | OCR·서식 추출·Excel/PDF 표·worker·저장소 인터페이스 |
+| `backend/app/candidates.py` · `integration.py` · `datatypes.py` · `identify.py` | 후보·검증·정정·승인, 데이터 통합, 식별(시점 기준 장비 위치) |
+| `backend/app/validation/` | 규칙(rules-0.1.0)·점수(score-0.1.0-proposal) |
+| `backend/app/cbr.py` · `harness/orchestrator.py` | CBR 엔진·총괄(규칙·SQL) 제한 도구 10종 |
+| `backend/app/harness/` | planner·tools·runtime·verifier·websearch·work_records |
+| `backend/app/providers/` | Gateway·Fixture(DEMO)·Manual·Anthropic(차단) |
+| `backend/app/api/` · `main.py` | REST 69 경로 (`docs/API.md`) |
+| `frontend/app/*` · `components/*` | Next.js 화면 15개 |
+| `backend/tests/` · `e2e/` · `backend/scripts/` | pytest·브라우저 E2E·시드·fixture 생성·평가·백업·문서 생성 |
 
-## 5. 알려진 문제·미확인 사항 (다음 작업자가 먼저 볼 것)
-1. **CBR(A5) 로직 전체 미구현** — 스키마만 있음. 사례 빌더(승인 SR → failure_cases/visits/actions), 반복 방문 병합, 해결/재발 판정, SQL 통계, 규칙 랭킹, SOP 지침 추출, 오케스트레이터 요청·재시도, 도구 10종, 채팅/관리자 UI, LX-7180 누수 합성 데이터가 필요.
-2. **프론트엔드 전무** — 시안(`docs/ui-prototype`)을 기준으로 Next.js 구현 필요.
-3. 채팅 스모크에서 DPH20-1001 의 90일 QC 가 3건만 조회됨 — Excel QC 행 승인 여부/기간 필터 확인 필요(버그 가능성).
-4. `record_findings` 의 파일 내 중복 검사(DUP-03)는 후보 수 제곱 비용 — 대량 파일 전 SQL 집계로 교체 필요.
-5. 에이전트 실행은 FastAPI BackgroundTasks(프로세스 내) — 재시작 시 FAILED(SYS-INTERRUPTED) 처리만 됨. durable queue 는 후속(ADR-005).
-6. `NEEDS_MORE`(보완 요청) 후 같은 버전을 재검증하면 VERIFIED 로 돌아올 수 있음 — 보완 요청 상태 고정 여부 결정 필요.
-7. 매핑 재적용·관리자 결정 UI 가 없어 현재는 API/seed 로만 수행 가능.
-8. 업무 기록 제출 시 '확인 제출' 메시지를 대화에 남기는 방식(원본 보존용) — UX 확인 필요.
-9. migration 0001 은 개발 중 여러 번 재생성됨(배포 이력 없음). 이후 변경은 반드시 0003 부터 증분 migration 으로.
+## 5. 알려진 문제·제약 (다음 작업자가 먼저 볼 것)
+1. Docker Compose 전체 실행 미검증(BLOCKED). `frontend/Dockerfile`·`backend/Dockerfile` 작성됨 — 사용자 PC 에서 `docker compose up --build` 확인 필요.
+2. 에이전트 실행은 FastAPI BackgroundTasks(프로세스 내). 재시작 시 FAILED(SYS-INTERRUPTED) 처리만 됨 → durable queue 는 후속.
+3. 총괄 분석은 요청 실행 안에서 동기 처리(MVP). 6단계에서 비동기 worker + SSE 알림으로 분리.
+4. 파일 내 중복 검사(DUP-03)·`excluded_counts` 는 후보 수에 비례해 느려짐 — 대량 자료 전 SQL 집계로 교체.
+5. 매뉴얼 지침 추출은 문장 키워드 규칙(권장·금지·반드시·확인 후) — 실제 매뉴얼 형식에서 재검증 필요.
+6. A6: 회귀 데이터셋은 등록·보관만. 하네스·사전·정책 변경 전후 자동 재실행·비교·롤백 실행기는 미구현(구조만).
+7. `NEEDS_MORE`(보완 요청) 후 같은 버전 재검증 시 VERIFIED 로 돌아올 수 있음 — 상태 고정 여부 결정 필요.
+8. E2E 는 seed 직후 기준(재실행 시 업로드 파일이 중복 차단되면 기존 문서로 진행하도록 처리됨).
+9. 이 환경의 Playwright 는 한글 경로 `setInputFiles` 가 누락되어 버퍼로 전달함(앱 문제 아님).
+10. OCR: 합성 스캔 기준 필드 85.6% — 단위·항목명 오인식은 자동 보정하지 않고 관리자 검수 대상.
 
 ## 6. 승인 경계 (변경 금지)
-유료 Claude API·실제 웹 검색 호출 금지(ALLOW_PAID_API=false, Mock 유지) · 실제 회사 자료 처리 금지(사용 승인 확인 전) · 외부 배포 금지 · `data_import/` 원본 Git 업로드 금지 · 구독 계정을 백엔드로 중계 금지 · 기능별 중앙 에이전트 추가 금지.
+유료 Claude API·실제 웹 검색 금지(`ALLOW_PAID_API=false`, Mock 유지) · 실제 회사 자료 처리 금지(사용 승인 전) · 외부 배포 금지 · `data_import/` 원본 Git 금지 · 구독 계정 백엔드 중계 금지 · 기능별 중앙 에이전트 추가 금지 · 거래처 Master 는 고객사 등록 자료만.

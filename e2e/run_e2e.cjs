@@ -135,13 +135,14 @@ async function newChat(page) {
     await page.waitForSelector("text=/B-\\d+/", { timeout: 20000 });
     await shot(page, "10_integration_uploaded");
     const up = await page.textContent("main");
-    rec("E13", "웹 업로드 등록·대사", up.includes("대사 일치"), "");
+    const already = up.includes("DUPLICATE");  // 이전 실행에서 이미 등록된 경우(시드 재실행 전) → 기존 문서로 계속
+    rec("E13", "웹 업로드 등록·대사", up.includes("대사 일치"), already ? "이미 등록된 파일 — 중복 차단 후 기존 문서로 진행" : "신규 등록");
     // worker 처리 대기
     let docId = null;
     for (let i = 0; i < 60; i++) {
       const o = await (await page.request.get(`${BASE}/api/integration/overview`)).json();
       const f = o.files.find((x) => x.filename.includes("SR-2026-012"));
-      if (f && ["NEEDS_REVIEW", "FAILED"].includes(f.status)) { docId = f.document_id; break; }
+      if (f && ["NEEDS_REVIEW", "FAILED", "APPROVED"].includes(f.status)) { docId = f.document_id; break; }
       await page.waitForTimeout(1000);
     }
     rec("E14", "worker 실제 OCR 처리", !!docId, docId || "시간 초과");
@@ -157,7 +158,7 @@ async function newChat(page) {
       await page.waitForSelector("text=/정본 .*SR-/", { timeout: 15000 });
       approved = true;
     }
-    rec("E15", "원본 비교 검수 → 승인(검증 통과 시)", approved || status.includes("보완"), approved ? "승인 완료" : `상태: ${status.replace(/\s+/g, " ")}`);
+    rec("E15", "원본 비교 검수 → 승인(검증 통과 시)", approved || status.includes("보완") || status.includes("승인"), approved ? "승인 완료" : `상태: ${status.replace(/\s+/g, " ")}`);
     // 중복 업로드
     await page.goto(`${BASE}/integration`);
     await page.selectOption("#dt", "SERVICE_REPORT");
@@ -172,6 +173,7 @@ async function newChat(page) {
     await page.goto(`${BASE}/quality`);
     await page.waitForSelector(".kpi");
     await shot(page, "13_quality");
+    await page.waitForSelector("tbody tr.click", { timeout: 20000 }).catch(() => {});
     const firstCase = await page.$("tbody tr.click");
     if (firstCase) { await firstCase.click(); await page.waitForURL(/\/quality\/.+/); await page.waitForSelector("h2"); await shot(page, "14_quality_case"); }
     rec("E17", "품질 평가 사례 목록·상세", !!firstCase, "");

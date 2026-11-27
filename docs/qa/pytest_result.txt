@@ -1,0 +1,33 @@
+PASSED tests/test_qa.py::test_unauthenticated_and_csrf
+PASSED tests/test_qa.py::test_session_isolation_and_restore
+PASSED tests/test_qa.py::test_customer_scope_denied
+PASSED tests/test_qa.py::test_duplicate_run_request_idempotent
+PASSED tests/test_qa.py::test_auto_retrieval_and_empty_vs_ambiguous
+PASSED tests/test_qa.py::test_unapproved_not_in_public_search
+PASSED tests/test_qa.py::test_corrupt_pdf_failed_not_fabricated
+PASSED tests/test_qa.py::test_duplicate_upload_blocked
+PASSED tests/test_qa.py::test_upload_requires_attestation
+PASSED tests/test_qa.py::test_worker_resume_after_interruption
+PASSED tests/test_qa.py::test_numeric_mismatch_blocks_approval
+PASSED tests/test_qa.py::test_master_first_unlinked_preserved
+PASSED tests/test_qa.py::test_same_name_customer_not_auto_merged
+PASSED tests/test_qa.py::test_symptom_expansion_variants[7180 \ub204\uc218]
+PASSED tests/test_qa.py::test_symptom_expansion_variants[7180 \ub204\uc561\uc774 \uacc4\uc18d]
+PASSED tests/test_qa.py::test_symptom_expansion_variants[LX-7180 leak \ubc1c\uc0dd]
+PASSED tests/test_qa.py::test_symptom_expansion_variants[7180 \uc561\uccb4 \uc720\ucd9c]
+PASSED tests/test_qa.py::test_cbr_statistics_exact
+PASSED tests/test_qa.py::test_similar_model_excluded
+PASSED tests/test_qa.py::test_combined_action_not_attributed
+PASSED tests/test_qa.py::test_prohibited_action_blocked_and_old_manual_flagged
+PASSED tests/test_qa.py::test_missing_outcome_is_unknown_and_no_followup_unknown
+PASSED tests/test_qa.py::test_rag_topk_vs_sql_total
+PASSED tests/test_qa.py::test_cbr_no_evidence_questions
+PASSED tests/test_qa.py::test_cbr_scope_respects_permissions
+PASSED tests/test_qa.py::test_orchestrator_failure_recorded_and_retry
+PASSED tests/test_qa.py::test_case_revision_preserves_original
+PASSED tests/test_qa.py::test_web_query_sanitized_and_injection_blocked
+PASSED tests/test_qa.py::test_internal_only_setting_skips_web
+PASSED tests/test_qa.py::test_work_record_staging_to_memory_delivery
+PASSED tests/test_qa.py::test_regression_registration
+PASSED tests/test_qa.py::test_dictionary_versioning
+32 passed, 1 warning in 8.78s

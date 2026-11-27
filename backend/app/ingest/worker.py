@@ -178,6 +178,11 @@ def run(once: bool = False):
         db = SessionLocal()
         try:
             doc_id = claim(db)
+        except Exception as e:  # DB 일시 장애·재시작 시 worker 가 종료되지 않도록 대기 후 재시도
+            print(f"[worker] DB 오류 — {type(e).__name__}: {str(e)[:120]} · 5초 후 재시도", flush=True)
+            db.close()
+            time.sleep(5)
+            continue
         finally:
             db.close()
         if doc_id is None:
