@@ -21,6 +21,7 @@
 | **맥락 자동 관리(A9)**: 사용량(MOCK 추정)·자동 압축·체크포인트·인계 검증·관련 맥락 복원 | PASS(모의 모델) | pytest, E22(브라우저 장시간 대화). 실제 토큰·AI 요약은 5단계 |
 | **하네스 버전·회귀·롤백(A6·A9)** | PASS | pytest(잘못된 변경 차단·활성화·롤백) |
 | **운영 모니터링 화면(A9)** | PASS | E21 |
+| 모바일 업무 기록(좌측 상단 펼침·메뉴 우측 상단, Owner 결정) | PASS | E23 |
 | 백업·복원 | PASS | `scripts.backup_restore roundtrip` (62 테이블, alembic 0005) |
 | 임시 공개 검수(터널) | 부분 | 공개 모드·비밀번호 교체·실패 제한·프로덕션 빌드 PASS. 터널·Docker 기동은 사용자 PC 필요 → `07_임시공개_검수절차.md` |
 | Docker Compose 전체 스택 | **BLOCKED** | 이 환경의 docker build 네트워크가 DNS 불가 — 사용자 PC(Docker Desktop)에서 확인 필요 |

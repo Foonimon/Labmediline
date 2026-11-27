@@ -208,6 +208,21 @@ async function newChat(page) {
     const overflow = await page.evaluate(() => document.documentElement.scrollWidth > window.innerWidth + 1);
     await shot(page, "16_mobile_dashboard");
     rec("E19", "폰 폭(400px) 가로 스크롤 없음", !overflow, `scrollWidth>${overflow}`);
+    // 모바일 업무 기록: 좌측 상단 버튼 → 왼쪽에서 펼침, 메뉴는 우측 상단(Owner 결정 2026-11-27)
+    await page.goto(`${BASE}/chat?new=1`);
+    await page.waitForSelector(".hello", { timeout: 20000 });
+    const btnBox = await page.locator("[aria-label='업무 기록 펼치기']").boundingBox();
+    const menuBox = await page.locator("[aria-label='메뉴 열기']").boundingBox();
+    await page.click("[aria-label='업무 기록 펼치기']");
+    await page.waitForTimeout(500);
+    const panel = await page.locator("section[aria-label='업무 기록과 근거']").boundingBox();
+    const wrTab = await page.getAttribute("role=tab[name='업무 기록 (Staging)']", "aria-selected");
+    await shot(page, "20_mobile_work_record_left");
+    await page.click("[aria-label='패널 닫기']");
+    await page.waitForTimeout(400);
+    const closed = await page.locator("section[aria-label='업무 기록과 근거']").boundingBox();
+    rec("E23", "모바일: 좌측 상단 버튼으로 업무 기록 펼침(왼쪽)·메뉴 우측 상단", btnBox.x < 60 && menuBox.x > 300 && panel.x >= -1 && panel.x < 5 && wrTab === "true" && closed.x + closed.width <= 1,
+      `btn.x=${Math.round(btnBox.x)} menu.x=${Math.round(menuBox.x)} panel.x=${Math.round(panel.x)} closed.right=${Math.round(closed.x + closed.width)} tab=${wrTab}`);
   } catch (e) {
     rec("E99", "E2E 실행 오류", false, String(e).slice(0, 300));
     await shot(page, "99_error").catch(() => {});

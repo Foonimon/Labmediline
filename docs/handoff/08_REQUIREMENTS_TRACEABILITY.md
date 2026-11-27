@@ -37,7 +37,7 @@
 | R-CHAT-01 | 자연어 대화·의도 분석·거래처/장비 식별·선제 내부 검색(명령 불필요) | 확정 | v2.2, A3-3 | `harness/planner.py`·`tools.py` | IMPLEMENTED(규칙) | VERIFIED(E06, pytest 자동 조회·EMPTY/AMBIGUOUS) | 없음 | AI 의도 분석은 5단계 |
 | R-CHAT-02 | 웹 검색: 자동/내부 전용/웹 사용 설정, 출처 등급, 인젝션 방어, 민감정보 제거, 이력·비용 기록 | 확정 | A3 | `harness/websearch.py`, `web_search_requests`·`web_sources` | IMPLEMENTED(Mock) | VERIFIED(pytest 2) | 없음 | **웹 원문 열람(Web Fetch)은 MVP 에서 Mock 미구현 — 5단계 설계만** (PENDING, A3-2) |
 | R-CHAT-03 | 내부·외부 자료 구분, 근거·출처 표시, 모순 표시 | 확정 | A3-6·7 | Evidence/Web 패널 | IMPLEMENTED | VERIFIED(E06) | 없음 | 내부↔외부 모순 자동 검출은 규칙 수준 — 실제 외부 자료 없이 검증 불가(NOT TESTED) |
-| R-CHAT-04 | 세션별 업무 기록 구조화 패널(JSON Schema·미확인·직원 수정·Raw 보존·Staging) | 확정 | A4 | `harness/work_records.py`, `session_work_records(_revisions)`, WorkRecord 패널 | IMPLEMENTED | VERIFIED(E07·E08, pytest) | 없음 | **A4-2 "좌측 대화·우측 기록" — 모바일 UI(ADR-030)에서 1200px 미만은 하단 시트로 변경 → CONFLICT(경미), Owner 확인 필요** |
+| R-CHAT-04 | 세션별 업무 기록 구조화 패널(JSON Schema·미확인·직원 수정·Raw 보존·Staging) | 확정 | A4 | `harness/work_records.py`, `session_work_records(_revisions)`, WorkRecord 패널 | IMPLEMENTED | VERIFIED(E07·E08, pytest) | 없음 | A4-2: ≥1200px 좌측 대화·우측 기록. 모바일은 Owner 결정(2026-11-27 "3번 우측상단")대로 좌측 상단 버튼으로 업무 기록 펼침 — **충돌 해소**(E23) |
 | R-CHAT-05 | 관련 과거 메모리 자동 활용, 승인 메모리의 관련 세션 전달 | 확정 | v2.2, A4-13, A9 3.4 | `context.select_memories`·`restore_related`, `memory_delivery.py`, `session_inbox` | IMPLEMENTED | VERIFIED(pytest 관련성 필터·전달) | 없음 | 2026-11-27 관련성 필터 적용(이전: 전부 주입) |
 | R-REC-01 | 대화→기록표→직원 확인→Staging→검증→승인→정본→공용 메모리, 실패 보존 | 확정 | v2.2, A4, A9 2.4 | `candidates.py`, `validation/`, `memory_versions`·`outbox` | IMPLEMENTED | VERIFIED(pytest staging→delivery, 미승인 노출 0) | 없음 | outbox 는 승인 트랜잭션 내 **동기** 처리(ADR-014) → R-CTX-06 |
 | R-CBR-01 | CBR: 동의어 검색·동일 모델·해결/재발·SQL 통계·우선순위·제조사 지침·출처·세션 전달 | 확정 | A5 | `cbr.py`, `orchestrator.py`, `/api/cbr/*`, Cbr 패널 | IMPLEMENTED(규칙) | VERIFIED(E04, pytest 13) | 없음 | 운영 파라미터 PROPOSED(ADR-016/022/023/025) |
@@ -75,7 +75,7 @@
 | QA_REPORT.md | `docs/qa/QA_REPORT.md` | |
 
 ## 4-1. 2026-11-27 갱신(PHASE 3~8 구현 후)
-신규 요구(A9) R-CTX-01~07·R-MON-01·R-HAR-01·R-QUAL-02·R-SPEC-01·R-DEV-01 구현. 남은 PENDING: R-QUAL-03(5단계), R-CHAT-02 Web Fetch(5단계), R-QUAL-04 유형 필터, R-ARCH-01 실제 모델 확인(5단계). CONFLICT: R-CHAT-04 A4-2 레이아웃(Owner 확인).
+신규 요구(A9) R-CTX-01~07·R-MON-01·R-HAR-01·R-QUAL-02·R-SPEC-01·R-DEV-01 구현. 남은 PENDING: R-QUAL-03(5단계), R-CHAT-02 Web Fetch(5단계), R-QUAL-04 유형 필터, R-ARCH-01 실제 모델 확인(5단계). CONFLICT: 없음(R-CHAT-04 는 Owner 결정으로 해소).
 
 ## 4. PHASE 1 결론
 - **Owner 원문 유실: 정본 문서 기준 10건 누락(인수인계 이후 지시) → 원문 그대로 복원 완료.** A0~A7 은 내용 손실·왜곡 없음(A5 는 서식만 압축, 문구 보존).

@@ -127,6 +127,12 @@ export default function ChatPage() {
   const st = data?.session?.settings || {};
 
   const openTab = (k: string) => { setTab(k); setSheet(true); };
+  useEffect(() => {  // 모바일 좌측 상단 '업무 기록 펼치기' 버튼(Owner 결정 2026-11-27)
+    const h = () => setSheet((v) => { if (!v) setTab("wr"); return !v; });
+    window.addEventListener("lml:toggle-panel", h);
+    return () => window.removeEventListener("lml:toggle-panel", h);
+  }, []);
+  useEffect(() => { if (wrVer > 0 && !sheet) window.dispatchEvent(new Event("lml:wr-updated")); }, [wrVer]); // eslint-disable-line react-hooks/exhaustive-deps
   const SUGG = [
     "7180 장비 누수 문제가 반복되는데 타병원은 보통 어떻게 처리했어?",
     "A병원 DPH20-1001 QC가 또 이상하대. 시약 교체했고 정상이라고 연락 받았어.",

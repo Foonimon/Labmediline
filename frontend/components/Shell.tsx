@@ -47,6 +47,12 @@ export function Shell({ children }: { children: ReactNode }) {
     }).catch(() => {});
   }, [path, router, me]);
   useEffect(() => { closeDrawer(); }, [path]);
+  const [wrDot, setWrDot] = useState(false);
+  useEffect(() => {
+    const on = () => setWrDot(true);
+    window.addEventListener("lml:wr-updated", on);
+    return () => window.removeEventListener("lml:wr-updated", on);
+  }, []);
   if (path.startsWith("/login")) return <ToastProvider>{children}</ToastProvider>;
   if (!me) return <Loading what="로그인 확인 중" />;
   const logout = async () => {
@@ -62,9 +68,14 @@ export function Shell({ children }: { children: ReactNode }) {
       <ToastProvider>
         <div className="app">
           <header className="topbar">
-            <button className="icon-btn" aria-label="메뉴 열기" onClick={toggle}><Ico d="M4 7h16M4 12h16M4 17h10" size={20} /></button>
+            {path.startsWith("/chat") ? (
+              <button className="icon-btn wr-btn" aria-label="업무 기록 펼치기" onClick={() => { setWrDot(false); window.dispatchEvent(new Event("lml:toggle-panel")); }}>
+                <Ico d="M4 4h16v16H4zM9 4v16M12 9h5M12 13h5" size={20} />{wrDot && <i className="upd-dot" aria-label="업무 기록 갱신됨" />}
+              </button>
+            ) : <span className="icon-btn" aria-hidden="true" />}
             <span className="tb-title">{cur?.label || "Labmediline"}</span>
             <button className="icon-btn" aria-label="새 대화 시작" onClick={() => (path.startsWith("/chat") ? window.dispatchEvent(new Event("lml:new-chat")) : router.push("/chat?new=1"))}><Ico d="M12 5v14M5 12h14" size={20} /></button>
+            <button className="icon-btn" aria-label="메뉴 열기" onClick={toggle}><Ico d="M4 7h16M4 12h16M10 17h10" size={20} /></button>
           </header>
           <div className="scrim" onClick={closeDrawer} aria-hidden="true" />
           <nav className="side" aria-label="주 메뉴">

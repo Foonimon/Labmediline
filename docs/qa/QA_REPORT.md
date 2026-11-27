@@ -6,7 +6,7 @@
 ## 1. 요약
 | 구분 | 결과 | 근거 파일 |
 |---|---|---|
-| 브라우저 E2E (실제 Chromium) | **22/22 PASS** (E21 모니터링·E22 장시간 대화 추가) | `docs/qa/e2e_result.json`, `docs/screenshots/*.png`, `e2e/run_e2e.cjs` |
+| 브라우저 E2E (실제 Chromium) | **23/23 PASS** (E21 모니터링·E22 장시간 대화·E23 모바일 업무 기록 추가) | `docs/qa/e2e_result.json`, `docs/screenshots/*.png`, `e2e/run_e2e.cjs` |
 | API·도메인 자동 테스트 (pytest) | **43/43 PASS** (연속 2회 실행, 멱등) | `docs/qa/pytest_result.txt`, `backend/tests/test_qa.py` |
 | OCR 필드 정확도 (정답셋 12건) | 필드 **113/132 = 85.6%**, QC 셀 **101/120 = 84.2%** | `docs/qa/ocr_eval.json` |
 | 백업·복원 | **PASS** — 55개 테이블 4,140행 일치, 원본 26개 해시 일치, 문서↔원본 누락 0 (최종 실행) | `backend/scripts/backup_restore.py roundtrip` |
