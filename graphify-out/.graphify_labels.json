@@ -1,1 +1,27 @@
-{"0": "Frontend App Pages", "1": "Orchestrator Engine", "2": "Docker Compose Services", "3": "Authentication API", "4": "Chat Session API", "5": "Migrations and Web Search", "6": "Record Candidate Approval", "7": "Data Models and Memory Delivery", "8": "CBR Case Classification", "9": "Data Integration Mapping", "10": "Common Paging and Records API", "11": "Work Record Extraction", "12": "Document Import API", "13": "Integration API Endpoints", "14": "Local File Storage", "15": "Model Provider Interface", "16": "Agent Query Tools", "17": "Customer Device Identification", "18": "QA Test Suite", "19": "Frontend Package Dependencies", "20": "Settings and Seed Data", "21": "OCR Processing", "22": "Candidates API", "23": "Tabular Data Type Mapping", "24": "CBR Knowledge API", "25": "Synthetic Integration Data Generator", "26": "TypeScript Config", "27": "Synthetic Scan Fixtures", "28": "End-to-End Browser Tests", "29": "Rule-Based Planner", "30": "Config and Doc Generation", "31": "Quality Review API", "32": "Import OCR Worker", "33": "Failure Case Analysis", "34": "Chat Drafts and Verifier", "35": "Service Report Field Extraction", "36": "CBR Aggregation Tests", "37": "Backup and Restore", "38": "Test Fixtures Setup", "39": "Validation Rules Engine", "40": "Manual Guideline Extraction", "41": "Next.js Config", "42": "Next.js Type Declarations", "43": "Validation Package Init", "44": "Tests Package Init"}
+{
+  "0": "Frontend App Pages",
+  "2": "Docker Compose Services",
+  "3": "Authentication API",
+  "6": "Record Candidate Approval",
+  "7": "Data Models and Memory Delivery",
+  "10": "Common Paging and Records API",
+  "12": "Document Import API",
+  "13": "Integration API Endpoints",
+  "14": "Local File Storage",
+  "15": "Model Provider Interface",
+  "16": "Agent Query Tools",
+  "17": "Customer Device Identification",
+  "19": "Frontend Package Dependencies",
+  "21": "OCR Processing",
+  "22": "Candidates API",
+  "26": "TypeScript Config",
+  "28": "End-to-End Browser Tests",
+  "30": "Config and Doc Generation",
+  "31": "Quality Review API",
+  "32": "Import OCR Worker",
+  "37": "Backup and Restore",
+  "41": "Next.js Config",
+  "42": "Next.js Type Declarations",
+  "43": "Validation Package Init",
+  "44": "Tests Package Init"
+}
