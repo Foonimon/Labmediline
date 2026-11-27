@@ -9,6 +9,12 @@ from decimal import Decimal
 
 from ..ingest.extract import KNOWN_ANALYTES, norm_key, parse_date, parse_decimal
 
+
+def _hflag(name: str) -> bool:
+    from ..harness.versions import flag  # 하네스 버전 스위치(회귀 재실행·활성 버전)
+
+    return flag(name)
+
 RULE_VERSION = "rules-0.1.0"
 
 ALLOWED_UNITS = {
@@ -162,7 +168,7 @@ def run_rules(ctx: dict) -> list[Finding]:
             line_ok = bool(r.get("source_text")) and st_page is not None and norm_key(r["source_text"]) in norm_key(st_page)
             if r.get("origin") == "MANUAL" and r.get("manual_verified"):
                 f.append(Finding("SRC-02", "MINOR", f"QC 행 {r['row_no']} 관리자 원본 확인 수기 정정 수치", target=tgt, actual=v, page_no=r.get("page_no")))
-            elif not line_ok or v not in line_nums:
+            elif (not line_ok or v not in line_nums) and _hflag("rules.numeric_check"):
                 orig = ", ".join(sorted(line_nums)) or None
                 f.append(Finding("NUM-01", "CRITICAL", f"QC 행 {r['row_no']} 수치가 원본과 불일치", target=tgt, expected=orig, actual=v, page_no=r.get("page_no")))
             unit = r.get("unit")

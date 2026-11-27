@@ -452,7 +452,9 @@ def rank_actions(agg: dict, guides: dict, old_conflicts: list[str], params: dict
             basis.append("과거 승인 사례 없음 — 지침 근거만")
         if any(f"[{ACTION_LABEL.get(t, t)}]" in n for n in old_conflicts):
             flags.append("구버전 지침 충돌 — 담당자 확인")
-        excluded = bool(g and g["stance"] == "PROHIBITED")
+        from .harness.versions import flag
+
+        excluded = bool(g and g["stance"] == "PROHIBITED") and flag("cbr.exclude_prohibited")
         if a:
             res_rate = (a["isolated_resolved"] / a["isolated_confirmed"]) if a["isolated_confirmed"] else ((a["combined_resolved"] / a["combined_confirmed"]) * 0.5 if a["combined_confirmed"] else 0.0)
             norec = (1 - a["recurred"] / a["recurrence_eligible"]) if a["recurrence_eligible"] else 0.0

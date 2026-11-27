@@ -134,6 +134,14 @@ def reidentify(db: Session, cand: RecordCandidate) -> None:
 
 
 def validate(db: Session, cand: RecordCandidate, actor_id=None) -> ValidationCase:
+    from .harness import versions
+
+    if versions._override.get() is None:  # 활성 하네스 버전 설정으로 검증(회귀 재실행 중에는 그 버전 설정 유지)
+        tok = versions._override.set(versions.active_config(db, cand.org_id))
+        try:
+            return validate(db, cand, actor_id)
+        finally:
+            versions._override.reset(tok)
     reidentify(db, cand)
     db.flush()
     if cand.record_type != "SERVICE_REPORT":

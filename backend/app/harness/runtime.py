@@ -152,6 +152,9 @@ def execute_run(run_id) -> None:
         umsg = db.get(Message, run.user_message_id)
         text = umsg.content
         choice = (run.plan or {}).get("choice")
+        from . import versions
+
+        versions._override.set(versions.active_config(db, run.org_id))  # 이 실행은 활성 하네스 버전 설정으로 동작
         resumed = run.status != "QUEUED"
         if resumed:  # 프로세스 중단 후 재개: 권한·소유·하네스 버전 재확인(인계 검증)
             checks = {"user_active": bool(user and user.active), "session_owner": sess.user_id == run.user_id and not sess.archived,

@@ -108,3 +108,80 @@ def requeue(job_id: str, user: User = Depends(require_admin), db: Session = Depe
     audit(db, org_id=user.org_id, actor_id=user.user_id, action="job.admin_requeue", target_type="job", target_id=j.job_id)
     db.commit()
     return _job(j)
+
+
+# ------------------------------------------------------------------ 하네스 버전 (관리자 승인·회귀·롤백)
+from pydantic import BaseModel, Field  # noqa: E402
+
+from ..harness import versions  # noqa: E402
+from ..models import RegressionRun  # noqa: E402
+
+hrouter = APIRouter(prefix="/api/harness", tags=["harness"])
+
+
+class HarnessIn(BaseModel):
+    version: str = Field(pattern=r"^[A-Za-z0-9._:-]{3,40}$")
+    config: dict
+    note: str | None = None
+
+
+def _hv(h: HarnessVersion) -> dict:
+    return {"version": h.version, "status": h.status, "config": h.config, "parent_version": h.parent_version, "note": h.note,
+            "regression_run_id": str(h.regression_run_id) if h.regression_run_id else None, "created_at": h.created_at, "activated_at": h.activated_at}
+
+
+@hrouter.get("/versions")
+def harness_versions(user: User = Depends(require_admin), db: Session = Depends(get_db)):
+    versions.ensure_baseline(db, user.org_id)
+    db.commit()
+    return {"items": [_hv(h) for h in db.scalars(select(HarnessVersion).where(HarnessVersion.org_id == user.org_id).order_by(HarnessVersion.created_at))],
+            "switches": versions.DEFAULT_CONFIG}
+
+
+@hrouter.post("/versions")
+def create_version(body: HarnessIn, user: User = Depends(require_admin), db: Session = Depends(get_db)):
+    base = versions.ensure_baseline(db, user.org_id)
+    if db.get(HarnessVersion, body.version):
+        raise err(409, "EXISTS", "이미 있는 버전입니다")
+    unknown = set(body.config) - set(versions.DEFAULT_CONFIG)
+    if unknown:
+        raise err(422, "UNKNOWN_SWITCH", f"알 수 없는 설정: {', '.join(sorted(unknown))}")
+    h = HarnessVersion(version=body.version, org_id=user.org_id, config={**versions.DEFAULT_CONFIG, **(base.config or {}), **body.config},
+                       status="DRAFT", parent_version=base.version, created_by=user.user_id, note=body.note)
+    db.add(h)
+    audit(db, org_id=user.org_id, actor_id=user.user_id, action="harness.create", target_type="harness_version", target_id=body.version, detail=body.model_dump())
+    db.commit()
+    return _hv(h)
+
+
+@hrouter.post("/versions/{version}/regression")
+def regression(version: str, user: User = Depends(require_admin), db: Session = Depends(get_db)):
+    h = db.get(HarnessVersion, version)
+    if not h or h.org_id != user.org_id:
+        raise err(404, "NOT_FOUND", "하네스 버전 없음")
+    rr = versions.run_regression(db, org_id=user.org_id, version=version, run_by=user.user_id)
+    db.commit()
+    return {"regression_run_id": str(rr.regression_run_id), "status": rr.status, "total": rr.total, "passed": rr.passed, "failed": rr.failed,
+            "baseline_version": rr.baseline_version, "results": rr.results}
+
+
+@hrouter.post("/versions/{version}/activate")
+def activate(version: str, user: User = Depends(require_admin), db: Session = Depends(get_db)):
+    try:
+        h = versions.activate(db, org_id=user.org_id, version=version, actor=user.user_id)
+    except versions.HarnessError as e:
+        db.rollback()
+        raise err(409, e.code, e.message)
+    db.commit()
+    return _hv(h)
+
+
+@hrouter.post("/versions/{version}/rollback")
+def rollback(version: str, user: User = Depends(require_admin), db: Session = Depends(get_db)):
+    try:
+        h = versions.rollback(db, org_id=user.org_id, to_version=version, actor=user.user_id)
+    except versions.HarnessError as e:
+        db.rollback()
+        raise err(409, e.code, e.message)
+    db.commit()
+    return _hv(h)

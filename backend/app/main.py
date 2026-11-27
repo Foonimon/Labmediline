@@ -35,6 +35,7 @@ app = FastAPI(title="통합 AI 업무지원 시스템 API (MVP 1~4단계)", vers
               description="모든 모델 응답은 Fixture(DEMO)/Manual 입니다. 실제 Claude API·웹 검색은 5단계 후속이며 비활성.")
 for r in (auth, imports, integration, candidates, quality, records, sessions, cbr, monitor):
     app.include_router(r.router)
+app.include_router(monitor.hrouter)
 
 
 @app.get("/api/health")

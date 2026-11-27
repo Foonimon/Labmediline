@@ -244,3 +244,46 @@ def test_orchestrator_concurrent_requests_isolated(staff_a, admin):
         assert a_sid != b_sid
     finally:
         db.close()
+
+
+# ------------------------------------------------------------------ 7.4 하네스 변경·회귀·롤백
+def test_harness_change_requires_regression_and_rollback(staff_a, admin):
+    sid, run = run_chat(staff_a, "7180 장비 누수 문제가 반복되는데 타병원은 보통 어떻게 처리했어?")
+    db = _db()
+    try:
+        case = db.scalar(select(ValidationCase).where(ValidationCase.run_id == uuid.UUID(run["run_id"]), ValidationCase.case_type == "CBR_ANALYSIS"))
+        assert case is not None
+    finally:
+        db.close()
+    r = admin.post(f"/api/quality/cases/{case.case_id}/reviews",
+                   json={"verdict": "AGREE", "comment": "QA: 제조사 금지 조치(접착제 밀봉)는 항상 추천에서 제외돼야 함", "register_regression": True})
+    assert r.status_code == 200
+    before = next(v for v in admin.get("/api/harness/versions").json()["items"] if v["status"] == "ACTIVE")["version"]
+    sfx = uuid.uuid4().hex[:6]
+    # 잘못된 변경: 금지 조치 제외 해제 → 회귀 FAIL → 활성화 거부
+    bad = f"h-bad-{sfx}"
+    assert admin.post("/api/harness/versions", json={"version": bad, "config": {"cbr.exclude_prohibited": False}, "note": "QA 잘못된 변경"}).status_code == 200
+    rr = admin.post(f"/api/harness/versions/{bad}/regression").json()
+    assert rr["status"] == "FAIL" and any(x["regression"] and x["case_id"] == str(case.case_id) for x in rr["results"])
+    a = admin.post(f"/api/harness/versions/{bad}/activate")
+    assert a.status_code == 409 and a.json()["detail"]["code"] == "REGRESSION_REQUIRED"
+    # 회귀 없이 활성화 시도도 거부
+    nore = f"h-norun-{sfx}"
+    admin.post("/api/harness/versions", json={"version": nore, "config": {}, "note": "회귀 미실행"})
+    assert admin.post(f"/api/harness/versions/{nore}/activate").status_code == 409
+    # 올바른 변경: 회귀 PASS → 관리자 활성화 → 에이전트 하네스 버전 갱신 → 실행 정상
+    good = f"h-good-{sfx}"
+    admin.post("/api/harness/versions", json={"version": good, "config": {}, "note": "QA 문서 변경"})
+    assert admin.post(f"/api/harness/versions/{good}/regression").json()["status"] == "PASS"
+    assert admin.post(f"/api/harness/versions/{good}/activate").json()["status"] == "ACTIVE"
+    _, r2 = run_chat(staff_a, "안녕")
+    db = _db()
+    try:
+        assert db.get(AgentRun, uuid.UUID(r2["run_id"])).policy_version == good
+    finally:
+        db.close()
+    # 롤백: 이전 버전으로 복귀
+    rb = admin.post(f"/api/harness/versions/{before}/rollback")
+    assert rb.status_code == 200 and rb.json()["status"] == "ACTIVE"
+    st = {v["version"]: v["status"] for v in admin.get("/api/harness/versions").json()["items"]}
+    assert st[good] == "ROLLED_BACK" and st[before] == "ACTIVE" and st[bad] == "DRAFT"

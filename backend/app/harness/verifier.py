@@ -27,7 +27,9 @@ def verify(text: str, evidence: dict, extra_allowed: set | None = None) -> dict:
             continue
         bad_codes = {c for c in CODE_RE.findall(sent) if c not in codes}
         bad_nums = {n for n in NUM_RE.findall(re.sub(CODE_RE, "", sent)) if n not in nums and n.lstrip("-") not in nums}
-        if bad_codes or bad_nums:
+        from .versions import flag
+
+        if (bad_codes or bad_nums) and flag("verifier.block_unknown_numbers"):
             unknown_codes |= bad_codes
             unknown_nums |= bad_nums
             blocked.append(sent.strip())
