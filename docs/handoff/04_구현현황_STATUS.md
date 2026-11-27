@@ -16,6 +16,7 @@
 | A5 CBR (사례 구축·SQL 통계·규칙 순위·총괄 규칙 엔진·도구 로그·재시도·채팅/관리자 UI) | PASS(규칙 엔진) | E04, pytest 13건, 기대값 일치 |
 | A6 품질 (SQL/RAG 분리·분류 사전 버전·객관 검증·문서 유효성·회귀 데이터셋) | 부분 | 구조·API·UI·테스트 구현. **회귀 데이터셋 자동 재실행·하네스 변경 전후 비교 실행기 미구현** |
 | 백업·복원 | PASS | `scripts.backup_restore roundtrip` |
+| 임시 공개 검수(터널) | 부분 | 공개 모드·비밀번호 교체·실패 제한·프로덕션 빌드 PASS. 터널·Docker 기동은 사용자 PC 필요 → `07_임시공개_검수절차.md` |
 | Docker Compose 전체 스택 | **BLOCKED** | 이 환경의 docker build 네트워크가 DNS 불가 — 사용자 PC(Docker Desktop)에서 확인 필요 |
 | 5단계 Claude API·실제 웹 검색 / 6단계 총괄 Claude / 7단계 음성 | 미구현(설계·인터페이스만) | 승인 범위 밖 |
 

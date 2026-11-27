@@ -361,3 +361,26 @@ def test_dictionary_versioning(admin):
     db, u, _ = _staff_ctx()
     assert cbr.classify_symptom(db, u.org_id, f"7180 {word}") == ["LEAK"]
     assert admin.post("/api/cbr/symptoms/QC_OUT/synonyms", json={"synonym": word, "reason": "충돌"}).status_code == 409
+
+
+def test_login_lockout_and_public_config():
+    """임시 공개 검수 대비: 반복 실패 제한(이메일·접속지 기준)과 로그인 화면 설정 API."""
+    from fastapi.testclient import TestClient
+    from app.api import auth
+    from app.main import app
+
+    c = TestClient(app)
+    assert c.get("/api/auth/config").json() == {"show_demo_accounts": True}  # 기본(로컬) 모드
+    hdr = {"X-Forwarded-For": "203.0.113.7"}
+    try:
+        for _ in range(5):
+            assert c.post("/api/auth/login", json={"email": "nobody@demo.local", "password": "x"}, headers=hdr).status_code == 401
+        r = c.post("/api/auth/login", json={"email": "nobody@demo.local", "password": "x"}, headers=hdr)
+        assert r.status_code == 429
+        # 같은 접속지에서는 올바른 계정이라도 제한 시간 동안 차단
+        assert c.post("/api/auth/login", json={"email": "staff.a@demo.local", "password": "Demo!2026"}, headers=hdr).status_code == 429
+        # 다른 접속지의 정상 로그인은 영향 없음
+        assert c.post("/api/auth/login", json={"email": "staff.a@demo.local", "password": "Demo!2026"},
+                      headers={"X-Forwarded-For": "198.51.100.9"}).status_code == 200
+    finally:
+        auth._fails.clear()

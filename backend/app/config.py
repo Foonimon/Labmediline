@@ -24,6 +24,10 @@ class Settings(BaseSettings):
     secret_key: str = ""
     token_ttl_minutes: int = 60 * 12
     cookie_secure: bool = False  # 로컬 http 개발용. 운영(HTTPS)에서는 true
+    # 임시 공개 검수(터널) 모드: 로그인 화면 데모 계정 안내 숨김. 비밀번호는 scripts.demo_passwords 로 무작위화
+    public_demo: bool = False
+    login_max_failures: int = 5      # 같은 이메일 또는 같은 접속지에서 연속 실패 허용 횟수
+    login_lock_minutes: int = 10
 
     # OCR
     ocr_langs: str = "kor+eng"

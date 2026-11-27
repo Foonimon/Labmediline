@@ -25,7 +25,10 @@ cd backend && .venv/bin/alembic upgrade head && .venv/bin/python -m scripts.seed
 .venv/bin/uvicorn app.main:app --port 8000 &  .venv/bin/python -m app.ingest.worker &
 cd ../frontend && npm run dev   # http://127.0.0.1:3000  · 계정 admin@demo.local / staff.a@demo.local / staff.b@demo.local · Demo!2026
 ```
-검증: `cd backend && .venv/bin/python -m pytest tests -q`(32) · `node e2e/run_e2e.cjs`(seed 직후) · `cd frontend && npx tsc --noEmit`
+검증: `cd backend && .venv/bin/python -m pytest tests -q`(33) · `node e2e/run_e2e.cjs`(seed 직후) · `cd frontend && npx tsc --noEmit`
+
+## 임시 공개 검수 (Owner 승인됨)
+사용자 PC 에서 `deploy/review/start_review.ps1` → `docs/handoff/07_임시공개_검수절차.md`. 상시 배포는 여전히 금지.
 
 ## 작업 브랜치
 `wip/mvp-stage1-4` — 작업 단위마다 커밋·푸시(컨테이너 회수 대비).

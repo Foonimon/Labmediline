@@ -1,5 +1,5 @@
 "use client";
-import { useState, type FormEvent } from "react";
+import { useEffect, useState, type FormEvent } from "react";
 import { api } from "@/lib/api";
 import { errMsg } from "@/components/ui";
 
@@ -8,6 +8,8 @@ export default function LoginPage() {
   const [pw, setPw] = useState("");
   const [err, setErr] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  const [showDemo, setShowDemo] = useState(false);
+  useEffect(() => { api.get<{ show_demo_accounts: boolean }>("/api/auth/config").then((c) => setShowDemo(c.show_demo_accounts)).catch(() => setShowDemo(false)); }, []);
   const submit = async (e: FormEvent) => {
     e.preventDefault();
     setBusy(true);
@@ -34,7 +36,7 @@ export default function LoginPage() {
       {err && <div className="state err" role="alert">{err}</div>}
       <button className="btn pri" type="submit" disabled={busy}>{busy ? "확인 중…" : "로그인"}</button>
       </div>
-      <div className="note" style={{ textAlign: "center" }}>로컬 데모(합성 데이터): admin@demo.local · staff.a@demo.local · staff.b@demo.local (직원B 는 거래처 범위 제한)</div>
+      {showDemo && <div className="note" style={{ textAlign: "center" }}>로컬 데모(합성 데이터): admin@demo.local · staff.a@demo.local · staff.b@demo.local (직원B 는 거래처 범위 제한)</div>}
     </form>
     </div>
   );

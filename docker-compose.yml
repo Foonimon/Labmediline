@@ -1,5 +1,6 @@
 # 통합 AI 업무지원 시스템 MVP (1~4단계) - 로컬 전용 구성
-# 모든 포트는 127.0.0.1 에만 바인딩된다 (외부 공개 금지).
+# 모든 포트는 127.0.0.1 에만 바인딩된다. 외부 공개는 Owner 승인된 임시 검수 터널(profile: tunnel)로만 한다.
+# 임시 검수: docs/handoff/07_임시공개_검수절차.md
 name: labmediline
 
 services:
@@ -51,13 +52,25 @@ services:
     restart: unless-stopped
 
   web:
-    build: ./frontend
+    build:
+      context: ./frontend
+      args:
+        API_INTERNAL_URL: http://api:8000
     environment:
       API_INTERNAL_URL: http://api:8000
     ports:
       - "127.0.0.1:3000:3000"
     depends_on:
       - api
+
+  # 임시 공개 검수 전용 (기본 기동 시 실행되지 않음): docker compose --profile tunnel up -d tunnel
+  # Cloudflare Quick Tunnel — 계정·비용 없음, 임의 주소(https://*.trycloudflare.com), 컨테이너 종료 시 주소 폐기
+  tunnel:
+    image: cloudflare/cloudflared:2024.12.2
+    profiles: ["tunnel"]
+    command: tunnel --no-autoupdate --url http://web:3000
+    depends_on:
+      - web
 
 volumes:
   pgdata:

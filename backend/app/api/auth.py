@@ -1,3 +1,7 @@
+import threading
+import time
+from collections import defaultdict, deque
+
 from fastapi import APIRouter, Depends, Request, Response
 from pydantic import BaseModel
 from sqlalchemy import select
@@ -26,16 +30,53 @@ def me_dict(db: Session, u: User) -> dict:
             "policy_version": agent.policy_version if agent else None}
 
 
+# 로그인 실패 제한 (프로세스 메모리 — 임시 공개 검수용 최소 방어. 다중 프로세스 운영 시 DB/Redis 로 교체)
+_fails: dict[str, deque] = defaultdict(deque)
+_fails_lock = threading.Lock()
+
+
+def _client_ip(request: Request) -> str:
+    # cloudflared → Next.js rewrite → FastAPI 경로에서는 CF-Connecting-IP / X-Forwarded-For 가 원 접속지
+    h = request.headers
+    return (h.get("cf-connecting-ip") or (h.get("x-forwarded-for") or "").split(",")[0].strip()
+            or (request.client.host if request.client else "unknown"))
+
+
+def _recent(key: str, window: float) -> deque:
+    q = _fails[key]
+    now = time.monotonic()
+    while q and now - q[0] > window:
+        q.popleft()
+    return q
+
+
+@router.get("/config")
+def auth_config():
+    """로그인 화면 표시 설정(비밀값 없음)."""
+    return {"show_demo_accounts": not get_settings().public_demo}
+
+
 @router.post("/login")
-def login(body: LoginIn, response: Response, db: Session = Depends(get_db)):
-    u = db.scalar(select(User).where(User.email == body.email.strip().lower()))
+def login(body: LoginIn, request: Request, response: Response, db: Session = Depends(get_db)):
+    s = get_settings()
+    email = body.email.strip().lower()
+    keys = [f"e:{email}", f"ip:{_client_ip(request)}"]
+    window = s.login_lock_minutes * 60
+    with _fails_lock:
+        if any(len(_recent(k, window)) >= s.login_max_failures for k in keys):
+            raise err(429, "TOO_MANY_ATTEMPTS", f"로그인 실패가 반복되어 {s.login_lock_minutes}분간 제한됩니다")
+    u = db.scalar(select(User).where(User.email == email))
     if not u or not u.active or not verify_password(body.password, u.password_hash):
+        with _fails_lock:
+            for k in keys:
+                _fails[k].append(time.monotonic())
         audit(db, org_id=u.org_id if u else None, actor_id=u.user_id if u else None, action="auth.login", status="DENIED",
               detail={"email": body.email[:100]})
         db.commit()
         raise err(401, "INVALID_CREDENTIALS", "이메일 또는 비밀번호가 올바르지 않습니다")
+    with _fails_lock:
+        _fails.pop(keys[0], None)
     token = issue_token(u)
-    s = get_settings()
     response.set_cookie(COOKIE, token, httponly=True, samesite="lax", secure=s.cookie_secure, max_age=s.token_ttl_minutes * 60, path="/")
     audit(db, org_id=u.org_id, actor_id=u.user_id, action="auth.login")
     db.commit()
