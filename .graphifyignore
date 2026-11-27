@@ -1,0 +1,16 @@
+node_modules/
+.next/
+backend/.venv/
+storage/
+backups/
+data_import/
+fixtures/
+docs/screenshots/
+docs/ui-prototype/
+graphify-out/
+*.png
+*.jpg
+*.pdf
+*.xlsx
+*.xls
+package-lock.json

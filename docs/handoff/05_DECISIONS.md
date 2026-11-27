@@ -6,7 +6,7 @@
 | ADR-002 | OCR: Tesseract 5 kor+eng, `--psm 6`, 기울기 보정, txt+tsv 1회 실행, OMP_THREAD_LIMIT=1 | 합성 정답셋 비교: 확대 1.0배 85.6% > 1.5배 81.8% | 채택 |
 | ADR-003 | OCR 단위 오인식(mo/L 등)은 자동 보정하지 않고 검수 대상 | "임의 생성 금지" 원칙. 사후 보정 사전은 Owner 승인 시 검토 | 제안 |
 | ADR-004 | 관리자 '원본 확인' 수기 정정값은 NUM-01 대신 SRC-02(MINOR) 로 기록 | OCR 오인식 정정 경로 필요. 관리자 점수로 차단 우회와는 별개 — Owner 확인 필요 | 제안 |
-| ADR-005 | 에이전트 실행: 202 + BackgroundTasks(프로세스 내) + run_events 재생 SSE | 기획서 v1.1 §26 의 durable queue 대신 MVP 단순화. 재시작 시 FAILED 처리 | MVP 한정 |
+| ADR-005 | 에이전트 실행: 202 + BackgroundTasks(프로세스 내) + run_events 재생 SSE | durable queue 대신 MVP 단순화. 재시작 시 FAILED 처리 | MVP 한정 |
 | ADR-006 | 수입 worker: documents 테이블을 큐로 사용(FOR UPDATE SKIP LOCKED + lease + 페이지 체크포인트) | 별도 큐 인프라 없이 재시작 복구 | 채택 |
 | ADR-007 | 정정 = 새 후보 버전(원 버전 SUPERSEDED 보존) + corrections 이력 | 원본·이력 보존 요구 | 채택 |
 | ADR-008 | 승인 직전 재검증(_gate) + 차단 시 별도 트랜잭션으로 사유 보존(record_block) | 경합·우회 방지 | 채택 |
