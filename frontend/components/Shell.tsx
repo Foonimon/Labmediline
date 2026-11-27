@@ -2,6 +2,7 @@
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import { createContext, useContext, useEffect, useState, type ReactNode } from "react";
+import { createPortal } from "react-dom";
 import { api } from "@/lib/api";
 import { Loading, ToastProvider } from "./ui";
 
@@ -9,17 +10,29 @@ export type Me = { user_id: string; email: string; name: string; role: "ADMIN" |
 const MeCtx = createContext<Me | null>(null);
 export const useMe = () => useContext(MeCtx) as Me;
 
-const NAV: { href: string; label: string; admin?: boolean; group?: string }[] = [
-  { href: "/", label: "업무 현황" },
-  { href: "/chat", label: "AI 업무 채팅" },
-  { href: "/records", label: "거래처·장비 이력", group: "업무 이력" },
-  { href: "/reports", label: "서비스리포트·QC" },
-  { href: "/analytics", label: "장애 분석" },
-  { href: "/integration", label: "데이터 통합 관리", admin: true, group: "데이터·품질 (관리자)" },
-  { href: "/review", label: "원본 비교 검수", admin: true },
-  { href: "/quality", label: "품질 평가", admin: true },
-  { href: "/settings", label: "설정" },
+/** 사이드바 하단 "최근 대화" 슬롯 — 채팅 화면이 세션 목록을 여기에 렌더링한다(모바일 드로어에도 동일 표시). */
+export function SideSlot({ children }: { children: ReactNode }) {
+  const [el, setEl] = useState<HTMLElement | null>(null);
+  useEffect(() => setEl(document.getElementById("side-slot")), []);
+  return el ? createPortal(children, el) : null;
+}
+/** 드로어 닫기 — 모바일에서 세션 선택 후 호출 */
+export const closeDrawer = () => document.documentElement.removeAttribute("data-drawer");
+
+const NAV: { href: string; label: string; icon: string; admin?: boolean; group?: string }[] = [
+  { href: "/chat", label: "AI 업무 채팅", icon: "M4 5h16v11H8l-4 4z" },
+  { href: "/", label: "업무 현황", icon: "M4 13h6V4H4zm10 7h6V4h-6zM4 20h6v-4H4z" },
+  { href: "/records", label: "거래처·장비 이력", icon: "M5 4h14v16H5zM8 8h8M8 12h8M8 16h5", group: "업무 이력" },
+  { href: "/reports", label: "서비스리포트·QC", icon: "M7 3h7l5 5v13H7zM14 3v5h5" },
+  { href: "/analytics", label: "장애 분석", icon: "M4 20V10m6 10V4m6 16v-7m4 7H3" },
+  { href: "/integration", label: "데이터 통합 관리", icon: "M12 3v12m0 0-4-4m4 4 4-4M4 17v3h16v-3", admin: true, group: "데이터·품질 (관리자)" },
+  { href: "/review", label: "원본 비교 검수", icon: "M3 12s3-7 9-7 9 7 9 7-3 7-9 7-9-7-9-7zm9 3a3 3 0 1 0 0-6 3 3 0 0 0 0 6z", admin: true },
+  { href: "/quality", label: "품질 평가", icon: "M5 12l4 4 10-10", admin: true },
+  { href: "/settings", label: "설정", icon: "M12 15a3 3 0 1 0 0-6 3 3 0 0 0 0 6zM4 12h2m12 0h2M12 4v2m0 12v2" },
 ];
+export const Ico = ({ d, size = 18 }: { d: string; size?: number }) => (
+  <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d={d} /></svg>
+);
 
 export function Shell({ children }: { children: ReactNode }) {
   const [me, setMe] = useState<Me | null>(null);
@@ -32,6 +45,7 @@ export function Shell({ children }: { children: ReactNode }) {
       else router.replace("/login?next=" + encodeURIComponent(location.pathname + location.search));
     }).catch(() => {});
   }, [path, router, me]);
+  useEffect(() => { closeDrawer(); }, [path]);
   if (path.startsWith("/login")) return <ToastProvider>{children}</ToastProvider>;
   if (!me) return <Loading what="로그인 확인 중" />;
   const logout = async () => {
@@ -40,26 +54,34 @@ export function Shell({ children }: { children: ReactNode }) {
     location.href = "/login";
   };
   const isOn = (h: string) => (h === "/" ? path === "/" : path.startsWith(h));
+  const cur = NAV.find((n) => isOn(n.href));
+  const toggle = () => document.documentElement.toggleAttribute("data-drawer");
   return (
     <MeCtx.Provider value={me}>
       <ToastProvider>
         <div className="app">
+          <header className="topbar">
+            <button className="icon-btn" aria-label="메뉴 열기" onClick={toggle}><Ico d="M4 7h16M4 12h16M4 17h10" size={20} /></button>
+            <span className="tb-title">{cur?.label || "Labmediline"}</span>
+            <button className="icon-btn" aria-label="새 대화 시작" onClick={() => (path.startsWith("/chat") ? window.dispatchEvent(new Event("lml:new-chat")) : router.push("/chat?new=1"))}><Ico d="M12 5v14M5 12h14" size={20} /></button>
+          </header>
+          <div className="scrim" onClick={closeDrawer} aria-hidden="true" />
           <nav className="side" aria-label="주 메뉴">
-            <div className="brand">Labmediline<small>통합 AI 업무지원 · MVP 1~4단계</small></div>
+            <div className="brand"><span className="mark" aria-hidden="true" />Labmediline<small>통합 AI 업무지원 · MVP</small></div>
             {NAV.filter((n) => !n.admin || me.role === "ADMIN").map((n) => (
               <div key={n.href} style={{ display: "contents" }}>
                 {n.group && <div className="grp">{n.group}</div>}
-                <Link href={n.href} className={isOn(n.href) ? "on" : ""}>{n.label}</Link>
+                <Link href={n.href} className={isOn(n.href) ? "on" : ""}><Ico d={n.icon} />{n.label}</Link>
               </div>
             ))}
+            <div id="side-slot" className="side-slot" />
             <div className="who">
-              <span><b>{me.name}</b> · {me.department} · {me.role === "ADMIN" ? "관리자" : "직원"}</span>
-              <span className="muted">{me.org_name}</span>
-              <span className="muted mono">{me.policy_version}</span>
-              <button className="btn sm" onClick={logout}>로그아웃</button>
+              <span className="avatar" aria-hidden="true">{me.name.slice(0, 1)}</span>
+              <span className="who-t"><b>{me.name}</b><small>{me.department} · {me.role === "ADMIN" ? "관리자" : "직원"} · {me.org_name}</small></span>
+              <button className="btn sm ghost" onClick={logout}>로그아웃</button>
             </div>
           </nav>
-          <main id="main">{children}</main>
+          <main id="main" className={path.startsWith("/chat") ? "main chatmain" : "main"}>{children}</main>
         </div>
       </ToastProvider>
     </MeCtx.Provider>

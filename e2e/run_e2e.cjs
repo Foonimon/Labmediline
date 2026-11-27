@@ -116,8 +116,10 @@ async function newChat(page) {
     await login(page, "staff.b@demo.local");
     await page.goto(sessUrl);
     await page.waitForTimeout(2500);
-    const bText = await page.textContent("main");
-    rec("E11", "타 직원 세션 접근 차단", !bText.includes("시약 교체했고"), "직원A 세션 URL 직접 접근 → 내용 노출 없음");
+    // 추천 문구(.hello)는 고정 예시이므로 제외하고, 실제 대화·근거 패널 내용만 검사
+    const bText = await page.evaluate(() => [...document.querySelectorAll(".msg, section[aria-label='업무 기록과 근거']")].map((e) => e.textContent).join(" "));
+    const blocked = await page.$(".state.err");
+    rec("E11", "타 직원 세션 접근 차단", !bText.includes("시약 교체했고") && !!blocked, `직원A 세션 URL 직접 접근 → 내용 노출 없음 · 오류 표시 ${!!blocked}`);
     const r = await page.request.get(`${BASE}/api/customers`);
     const cs = (await r.json()).items.map((c) => c.canonical_name);
     rec("E12", "직원B 거래처 범위 제한", cs.length === 2, cs.join(", "));

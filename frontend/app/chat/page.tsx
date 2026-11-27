@@ -4,6 +4,7 @@ import { api, kst, newRequestId } from "@/lib/api";
 import { EvidencePanel, WebPanel } from "@/components/Evidence";
 import { CbrPanel } from "@/components/Cbr";
 import { WorkRecordPanel } from "@/components/WorkRecord";
+import { closeDrawer, SideSlot, useMe } from "@/components/Shell";
 import { DemoBadge, errMsg, MockBadge, Pill, RuleBadge, St, useToast } from "@/components/ui";
 
 type Msg = { message_id: string; seq: number; role: string; content: string; content_blocks: any; status: string; created_at: string; run_id?: string };
@@ -22,6 +23,11 @@ export default function ChatPage() {
   const [wrVer, setWrVer] = useState(0);
   const [manualText, setManualText] = useState("");
   const [selMsg, setSelMsg] = useState<string | null>(null);
+  const [sheet, setSheet] = useState(false);
+  const [loadErr, setLoadErr] = useState<string | null>(null);
+  const taRef = useRef<HTMLTextAreaElement>(null);
+  const me = useMe();
+  const newOnce = useRef(false);
   const endRef = useRef<HTMLDivElement>(null);
 
   const loadSessions = useCallback(async () => {
@@ -40,7 +46,9 @@ export default function ChatPage() {
     (async () => {
       try {
         const items = await loadSessions();
-        const q = new URLSearchParams(location.search).get("s");
+        const sp = new URLSearchParams(location.search);
+        if (sp.get("new")) { if (newOnce.current) return; newOnce.current = true; const s = await api.post("/api/sessions", {}); await loadSessions(); setSid(s.session_id); return; }
+        const q = sp.get("s");
         const first = q || items[0]?.session_id;
         if (first) setSid(first);
       } catch (e) { toast(errMsg(e), true); }
@@ -49,15 +57,20 @@ export default function ChatPage() {
   useEffect(() => {
     if (!sid) return;
     history.replaceState(null, "", `/chat?s=${sid}`);
-    setData(null); setRun(null); setEvents([]); setSelMsg(null); // 이전 세션 내용이 남아 보이지 않도록 즉시 비움
-    loadMessages(sid).catch((e) => toast(errMsg(e), true));
+    setLoadErr(null); setData(null); setRun(null); setEvents([]); setSelMsg(null); // 이전 세션 내용이 남아 보이지 않도록 즉시 비움
+    loadMessages(sid).catch((e) => { setLoadErr(errMsg(e)); toast(errMsg(e), true); });
   }, [sid, loadMessages, toast]);
 
-  const newSession = async () => {
+  const newSession = useCallback(async () => {
     const s = await api.post("/api/sessions", {});
     await loadSessions();
     setSid(s.session_id);
-  };
+  }, [loadSessions]);
+  useEffect(() => {
+    const h = () => { newSession().catch((e) => toast(errMsg(e), true)); };
+    window.addEventListener("lml:new-chat", h);
+    return () => window.removeEventListener("lml:new-chat", h);
+  }, [newSession, toast]);
 
   const follow = (runId: string) => {
     setEvents([]);
@@ -82,6 +95,7 @@ export default function ChatPage() {
     try {
       const r = await api.post("/api/v1/agent/runs", { session_id: sid, text: msg, request_id: newRequestId(), choice, provider });
       setText("");
+      if (taRef.current) taRef.current.style.height = "auto";
       setData((d) => d && { ...d, items: [...d.items, { message_id: "pending", seq: 1e9, role: "user", content: msg, content_blocks: null, status: "COMPLETE", created_at: new Date().toISOString() }] });
       setRun(r);
       follow(r.run_id);
@@ -112,79 +126,114 @@ export default function ChatPage() {
   const busy = run && !["COMPLETED", "FAILED", "NEEDS_INPUT", "CANCELLED", "WAITING_MANUAL"].includes(run.status) && events.every((e) => e.type !== "done");
   const st = data?.session?.settings || {};
 
+  const openTab = (k: string) => { setTab(k); setSheet(true); };
+  const SUGG = [
+    "7180 장비 누수 문제가 반복되는데 타병원은 보통 어떻게 처리했어?",
+    "A병원 DPH20-1001 QC가 또 이상하대. 시약 교체했고 정상이라고 연락 받았어.",
+    "가람내과의원 최근 서비스 이력 알려줘",
+    "기억해: 다온병원은 오전 방문 선호",
+  ];
+
   return (
     <>
-      <div className="head">
-        <div><h1>AI 업무 채팅</h1><p>{data?.session ? `${data.session.code} · ${data.session.title}` : "세션을 선택하세요"} · 모델 Gateway: {provider === "fixture" ? "Fixture(DEMO)" : "수동 교환"} — Claude API 미연결(5단계)</p></div>
-        <div className="row">
-          <label className="note" htmlFor="mode">검색</label>
-          <select id="mode" className="input" value={st.search_mode || "AUTO"} onChange={(e) => patchSettings({ search_mode: e.target.value })} disabled={!sid}>
-            <option value="AUTO">자동(내부+웹)</option><option value="INTERNAL_ONLY">내부 DB 전용</option>
-          </select>
-          <label className="row note" htmlFor="webon"><input id="webon" type="checkbox" checked={st.web_enabled ?? true} disabled={!sid || st.search_mode === "INTERNAL_ONLY"} onChange={(e) => patchSettings({ web_enabled: e.target.checked })} /> 웹 검색 사용</label>
-          <label className="note" htmlFor="prov">응답</label>
-          <select id="prov" className="input" value={provider} onChange={(e) => setProvider(e.target.value)}>
-            <option value="fixture">DEMO 모의 응답</option><option value="manual">수동 Claude 교환</option>
-          </select>
-          <Pill>음성 · 7단계 예정</Pill>
-        </div>
-      </div>
-      <div className="chat">
-        <aside className="sessions" aria-label="세션 목록">
-          <button className="btn" style={{ justifyContent: "center" }} onClick={newSession}>＋ 새 대화</button>
+      <SideSlot>
+        <div className="sessions" aria-label="세션 목록">
+          <button className="newbtn" onClick={() => { newSession(); closeDrawer(); }}>＋ 새 대화</button>
+          <div className="lbl">최근 대화</div>
           {sessions.map((s) => (
-            <button key={s.session_id} className={s.session_id === sid ? "on" : ""} onClick={() => setSid(s.session_id)}>
-              {s.title}<small>{s.code} · {kst(s.updated_at)}</small>
+            <button key={s.session_id} className={s.session_id === sid ? "on" : ""} onClick={() => { setSid(s.session_id); closeDrawer(); }}>
+              <span>{s.title}</span><small>{s.code} · {kst(s.updated_at)}</small>
             </button>
           ))}
-          {sessions.length === 0 && <div className="note">세션이 없습니다. 새 대화를 시작하세요.</div>}
-        </aside>
-        <section className="panel" aria-label="대화">
-          {!sid ? <div className="state">새 대화를 시작하세요.</div> : (
-            <>
-              <div className="msgs">
-                {(data?.items || []).length === 0 && <div className="state">예: “A병원 DPH20 QC가 또 이상하대.” — 검색 명령 없이 자연스럽게 말하면 병원·장비를 식별해 승인 이력을 조회합니다.</div>}
-                {(data?.items || []).map((m) => <Bubble key={m.message_id + m.seq} m={m} selected={focus?.message_id === m.message_id} onSelect={() => setSelMsg(m.message_id)} onChoice={(c, label) => send(label, c)} />)}
-                {busy && (
-                  <div className="msg a" aria-live="polite">
-                    <div className="meta"><RuleBadge /> 실행 진행 상태</div>
-                    <div className="progress">
-                      {events.filter((e) => e.type !== "status" || ["RETRIEVING", "MODEL", "VERIFYING"].includes(e.data.status)).map((e, i) => (
-                        <div key={i}><i className={`dot ${e.data.status === "ERROR" || e.data.status === "DENIED" ? "b" : e.data.status === "EMPTY" ? "g" : ""}`} />
-                          {EV_LABEL[e.type]}: {e.type === "retrieval" ? `${e.data.tool} → ${e.data.status}${e.data.total_count != null ? ` (${e.data.total_count}건)` : ""}` : e.type === "plan" ? `${e.data.customer ? e.data.customer.name : "거래처 없음"} · ${e.data.status}` : e.type === "web" ? `${e.data.is_mock ? "MOCK " : ""}${e.data.status} (${e.data.count}건)` : e.type === "cbr" ? `${e.data.status}` : e.data.status || `v${e.data.version}`}
-                        </div>
-                      ))}
-                      {events.length === 0 && <div><i className="dot g" />대기 중…</div>}
-                    </div>
+          {sessions.length === 0 && <div className="note" style={{ padding: "4px 10px" }}>세션이 없습니다.</div>}
+        </div>
+      </SideSlot>
+      <div className="chat">
+        <section className="convo" aria-label="대화">
+          <div className="convo-head">
+            <h1 className="t">{data?.session ? data.session.title : "AI 업무 채팅"}</h1>
+            {data?.session && <span className="tag">{data.session.code}</span>}
+            <Pill kind={provider === "fixture" ? "p-demo" : "p-warn"} title="Claude API 미연결(5단계)">{provider === "fixture" ? "DEMO" : "수동 교환"}</Pill>
+          </div>
+          {!sid ? <div className="msgs"><div className="state">새 대화를 시작하세요.</div></div> : (
+            <div className="msgs">
+              {loadErr && <div className="state err" role="alert">이 대화를 열 수 없습니다 — {loadErr}</div>}
+              {!data && !loadErr && <div className="state">대화를 불러오는 중…</div>}
+              {data && data.items.length === 0 && (
+                <div className="hello">
+                  <h2><span className="mark" aria-hidden="true" />{me.name}님, 무엇을 도와드릴까요?</h2>
+                  <p className="note" style={{ margin: 0 }}>검색 명령 없이 자연스럽게 말하면 병원·장비를 식별해 승인 이력을 조회합니다. 대화 내용은 업무 기록(Staging)으로 정리됩니다.</p>
+                  <div className="sugg">{SUGG.map((t) => <button key={t} onClick={() => { setText(t); taRef.current?.focus(); }}>{t}</button>)}</div>
+                </div>
+              )}
+              {(data?.items || []).map((m) => <Bubble key={m.message_id + m.seq} m={m} selected={focus?.message_id === m.message_id}
+                onSelect={() => setSelMsg(m.message_id)} onOpen={(k) => { setSelMsg(m.message_id); openTab(k); }} onChoice={(c, label) => send(label, c)} />)}
+              {busy && (
+                <div className="msg a" aria-live="polite">
+                  <div className="meta"><RuleBadge /> 실행 진행 상태</div>
+                  <div className="progress">
+                    {events.filter((e) => e.type !== "status" || ["RETRIEVING", "MODEL", "VERIFYING"].includes(e.data.status)).map((e, i) => (
+                      <div key={i}><i className={`dot ${e.data.status === "ERROR" || e.data.status === "DENIED" ? "b" : e.data.status === "EMPTY" ? "g" : ""}`} />
+                        {EV_LABEL[e.type]}: {e.type === "retrieval" ? `${e.data.tool} → ${e.data.status}${e.data.total_count != null ? ` (${e.data.total_count}건)` : ""}` : e.type === "plan" ? `${e.data.customer ? e.data.customer.name : "거래처 없음"} · ${e.data.status}` : e.type === "web" ? `${e.data.is_mock ? "MOCK " : ""}${e.data.status} (${e.data.count}건)` : e.type === "cbr" ? `${e.data.status}` : e.data.status || `v${e.data.version}`}
+                      </div>
+                    ))}
+                    <div><span className="thinking" aria-hidden="true"><i /><i /><i /></span>{events.length === 0 ? "대기 중…" : "처리 중…"}</div>
                   </div>
-                )}
-                <div ref={endRef} />
-              </div>
+                </div>
+              )}
+              <div ref={endRef} />
+            </div>
+          )}
+          {sid && (
+            <div className="composer-wrap">
               {run?.status === "WAITING_MANUAL" && (
-                <div className="col src" style={{ borderColor: "var(--warn)" }}>
+                <div className="manual">
                   <b>수동 Claude 교환 — 서버는 모델을 호출하지 않았습니다</b>
                   <div className="note">아래 요청을 복사해 <b>본인의 공식 Claude 세션</b>에서 직접 질의하고 응답을 붙여넣으세요. 합성·승인된 정보만 사용하세요. 붙여넣은 응답은 근거 대조 검증 후 표시됩니다.</div>
                   <pre className="code">{run.manual_prompt}</pre>
-                  <div className="row"><button className="btn" onClick={() => navigator.clipboard.writeText(run.manual_prompt || "").then(() => toast("복사됨")).catch(() => toast("복사 실패 — 직접 선택해 복사하세요", true))}>수동 Claude 요청 복사</button></div>
+                  <div className="row"><button className="btn sm" onClick={() => navigator.clipboard.writeText(run.manual_prompt || "").then(() => toast("복사됨")).catch(() => toast("복사 실패 — 직접 선택해 복사하세요", true))}>수동 Claude 요청 복사</button></div>
                   <label className="note" htmlFor="manual">결과 가져오기</label>
                   <textarea id="manual" className="input" rows={4} value={manualText} onChange={(e) => setManualText(e.target.value)} />
-                  <div className="row"><button className="btn pri" disabled={!manualText.trim()} onClick={submitManual}>결과 가져오기</button></div>
+                  <div className="row"><button className="btn pri sm" disabled={!manualText.trim()} onClick={submitManual}>결과 가져오기</button></div>
                 </div>
               )}
-              <form className="row" onSubmit={(e) => { e.preventDefault(); send(text); }}>
-                <label htmlFor="q" className="note" style={{ flexBasis: "100%" }}>메시지 (검색 명령 없이 자연스럽게 입력 · “기억해: …” 는 개인 메모)</label>
-                <textarea id="q" className="input" style={{ flex: "1 1 260px" }} rows={3} value={text} onChange={(e) => setText(e.target.value)}
-                  onKeyDown={(e) => { if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) { e.preventDefault(); send(text); } }} disabled={!!busy} />
-                <button className="btn pri" type="submit" disabled={!!busy || !text.trim()}>{busy ? "처리 중…" : "보내기"}</button>
+              <div className="sheetbar" role="group" aria-label="패널 열기">
+                {TABS.map(([k, l]) => <button key={k} className="chip" onClick={() => openTab(k)}>{l}</button>)}
+              </div>
+              <form className="composer" onSubmit={(e) => { e.preventDefault(); send(text); }}>
+                <label htmlFor="q" className="sr-only">메시지 (검색 명령 없이 자연스럽게 입력 · “기억해: …” 는 개인 메모)</label>
+                <textarea id="q" ref={taRef} rows={1} placeholder="메시지 입력 · “기억해: …” 는 개인 메모" value={text}
+                  onChange={(e) => { setText(e.target.value); const t = e.target; t.style.height = "auto"; t.style.height = t.scrollHeight + "px"; }}
+                  onKeyDown={(e) => { if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing && !matchMedia("(pointer:coarse)").matches) { e.preventDefault(); send(text); } }} disabled={!!busy} />
+                <div className="bar">
+                  <select aria-label="검색 범위" value={st.search_mode || "AUTO"} onChange={(e) => patchSettings({ search_mode: e.target.value })}>
+                    <option value="AUTO">자동(내부+웹)</option><option value="INTERNAL_ONLY">내부 DB 전용</option>
+                  </select>
+                  <label className="tg" htmlFor="webon"><input id="webon" type="checkbox" checked={st.web_enabled ?? true} disabled={st.search_mode === "INTERNAL_ONLY"} onChange={(e) => patchSettings({ web_enabled: e.target.checked })} />웹(MOCK)</label>
+                  <select aria-label="응답 방식" value={provider} onChange={(e) => setProvider(e.target.value)}>
+                    <option value="fixture">DEMO 모의 응답</option><option value="manual">수동 Claude 교환</option>
+                  </select>
+                  <button className="send" type="submit" aria-label={busy ? "처리 중" : "보내기"} disabled={!!busy || !text.trim()}>
+                    <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M12 19V5M5 12l7-7 7 7" /></svg>
+                  </button>
+                </div>
               </form>
-            </>
+              <div className="foot-note">DEMO 응답은 실제 AI가 아닙니다<span className="opt"> · 수치·기록 ID는 SQL 근거와 대조 검증됩니다 · 음성 입력은 7단계 예정</span></div>
+            </div>
           )}
         </section>
-        <section className="panel" aria-label="업무 기록과 근거">
-          <div className="tabs" role="tablist">
-            {[["wr", "업무 기록 (Staging)"], ["ev", "근거·출처"], ["cbr", "사례 분석"], ["web", "외부 자료"]].map(([k, l]) => (
-              <button key={k} role="tab" aria-selected={tab === k} className={tab === k ? "on" : ""} onClick={() => setTab(k)}>{l}</button>
-            ))}
+        {sheet && <div className="sheet-scrim" onClick={() => setSheet(false)} aria-hidden="true" />}
+        <section className={`sidepanel${sheet ? " open" : ""}`} aria-label="업무 기록과 근거">
+          <div className="grabber" aria-hidden="true" />
+          <div className="sp-head">
+            <div className="tabs" role="tablist">
+              {TABS.map(([k, l]) => (
+                <button key={k} role="tab" aria-selected={tab === k} className={tab === k ? "on" : ""} onClick={() => setTab(k)}>{l}</button>
+              ))}
+            </div>
+            <button className="icon-btn sheet-close" aria-label="패널 닫기" onClick={() => setSheet(false)}>
+              <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" aria-hidden="true"><path d="M6 6l12 12M18 6 6 18" /></svg>
+            </button>
           </div>
           {!sid ? <div className="state">세션을 선택하세요.</div> : tab === "wr" ? <WorkRecordPanel sessionId={sid} version={wrVer} /> : tab === "ev" ? <EvidencePanel ev={ev} /> : tab === "cbr" ? <CbrPanel cbr={ev?.cbr} /> : <WebPanel web={ev?.web} />}
           {focus && tab !== "wr" && <div className="note">표시 중: {kst(focus.created_at)} 응답의 근거 (다른 응답을 누르면 해당 근거로 전환)</div>}
@@ -194,13 +243,15 @@ export default function ChatPage() {
   );
 }
 
-function Bubble({ m, selected, onSelect, onChoice }: { m: Msg; selected: boolean; onSelect: () => void; onChoice: (c: any, label: string) => void }) {
+const TABS: [string, string][] = [["wr", "업무 기록 (Staging)"], ["ev", "근거·출처"], ["cbr", "사례 분석"], ["web", "외부 자료"]];
+
+function Bubble({ m, selected, onSelect, onOpen, onChoice }: { m: Msg; selected: boolean; onSelect: () => void; onOpen: (k: string) => void; onChoice: (c: any, label: string) => void }) {
   const b = m.content_blocks || {};
   if (m.role === "user" && b.kind === "work_record_confirmation") return <div className="msg c"><div className="meta"><Pill kind="p-info">업무 기록 확인 제출</Pill> 원본 보존용 직원 확인 메시지</div>{m.content}</div>;
   if (m.role === "user") return <div className="msg u">{m.content}</div>;
   const v = b.verification;
   return (
-    <div className={`msg a`} onClick={onSelect} style={selected ? { borderColor: "var(--ink)" } : undefined}>
+    <div className={`msg a${selected ? " sel" : ""}`} onClick={onSelect}>
       <div className="meta">
         {b.provider === "fixture" ? <DemoBadge /> : b.provider === "manual" ? <Pill kind="p-warn">수동 Claude 응답 (본인 세션)</Pill> : <RuleBadge />}
         {b.search_mode?.selected && <Pill kind="p-ink">검색: {b.search_mode.selected}</Pill>}
@@ -214,6 +265,13 @@ function Bubble({ m, selected, onSelect, onChoice }: { m: Msg; selected: boolean
       {b.options && (
         <div className="row" style={{ marginTop: 6 }}>
           {b.options.map((o: any) => <button key={o.customer_id} className="btn sm" onClick={(e) => { e.stopPropagation(); onChoice({ customer_id: o.customer_id }, `${o.label} 입니다`); }}>{o.label}</button>)}
+        </div>
+      )}
+      {b.evidence && (
+        <div className="acts">
+          <button className="chip" onClick={(e) => { e.stopPropagation(); onOpen("ev"); }}>근거·출처 보기</button>
+          {b.evidence.cbr && <button className="chip" onClick={(e) => { e.stopPropagation(); onOpen("cbr"); }}>사례 분석</button>}
+          {b.evidence.web && <button className="chip" onClick={(e) => { e.stopPropagation(); onOpen("web"); }}>외부 자료</button>}
         </div>
       )}
       {b.evidence?.context?.device_options && (

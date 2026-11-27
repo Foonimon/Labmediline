@@ -23,14 +23,19 @@ export default function LoginPage() {
     }
   };
   return (
+    <div className="login-wrap">
     <form className="login" onSubmit={submit} aria-label="로그인">
-      <h1>Labmediline 로그인</h1>
-      <p className="note">직원별 계정 → 개인 업무 에이전트 1개 → 채팅 세션 N개. 다른 직원의 세션은 열람할 수 없습니다.</p>
+      <span className="mark" aria-hidden="true" />
+      <h1>Labmediline</h1>
+      <p className="note" style={{ textAlign: "center", margin: 0 }}>직원별 개인 업무 에이전트 · 다른 직원의 세션은 열람할 수 없습니다.</p>
+      <div className="card">
       <label htmlFor="email">이메일<input id="email" className="input" autoComplete="username" value={email} onChange={(e) => setEmail(e.target.value)} required /></label>
       <label htmlFor="password">비밀번호<input id="password" className="input" type="password" autoComplete="current-password" value={pw} onChange={(e) => setPw(e.target.value)} required /></label>
       {err && <div className="state err" role="alert">{err}</div>}
       <button className="btn pri" type="submit" disabled={busy}>{busy ? "확인 중…" : "로그인"}</button>
-      <div className="note">로컬 데모(합성 데이터): admin@demo.local · staff.a@demo.local · staff.b@demo.local (직원B 는 거래처 범위 제한)</div>
+      </div>
+      <div className="note" style={{ textAlign: "center" }}>로컬 데모(합성 데이터): admin@demo.local · staff.a@demo.local · staff.b@demo.local (직원B 는 거래처 범위 제한)</div>
     </form>
+    </div>
   );
 }
