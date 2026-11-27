@@ -193,8 +193,18 @@ def _case_findings(result: dict) -> list[Finding]:
     return f
 
 
+def _step(req: OrchestratorRequest, done: str, nxt: str | None, cp: dict | None = None) -> None:
+    """총괄 업무 단위 상태 기록 — 재개 시 대화 이력이 아니라 이 상태·근거로 복원한다(A9 3.5)."""
+    req.steps_done = list(req.steps_done or []) + ([done] if done not in (req.steps_done or []) else [])
+    req.next_step = nxt
+    if cp is not None:
+        req.checkpoint = {**(req.checkpoint or {}), **cp}
+    req.last_checkpoint_at = datetime.now(timezone.utc)
+
+
 def execute(db: Session, req: OrchestratorRequest) -> dict:
     req.status, req.attempts = "RUNNING", req.attempts + 1
+    _step(req, "STARTED", "ANALYZE")
     db.flush()
     try:
         result = analyze(db, req)
@@ -207,6 +217,12 @@ def execute(db: Session, req: OrchestratorRequest) -> dict:
         result = {"status": "FAILED", "error": f"총괄 분석 오류: {e}"[:300], "request_id": str(req.request_id), "trace": traceback.format_exc()[-300:]}
         req.result = result
     req.finished_at = datetime.now(timezone.utc)
+    st = result.get("stats") or {}
+    _step(req, "ANALYZED" if req.status == "COMPLETED" else "FAILED", "DELIVER" if req.status == "COMPLETED" else None,
+          {"status": result.get("status"), "unique_cases": st.get("unique_cases"), "settings_version": req.settings_version,
+           "requester": str(req.user_id), "target_session": str(req.session_id)})
+    req.recoverable = True  # 결정적 SQL·규칙 엔진 — 같은 입력으로 재실행 가능
+    _orch_checkpoint(db, req, result)
     # 분석 평가 사례 (객관 검증 결과 저장 — AI 평가는 NOT_RUN)
     findings = _case_findings(result)
     if findings:
@@ -226,11 +242,26 @@ def execute(db: Session, req: OrchestratorRequest) -> dict:
     return result
 
 
+def _orch_checkpoint(db: Session, req: OrchestratorRequest, result: dict) -> None:
+    """총괄 업무 체크포인트(업무별 독립 실행 컨텍스트). 다른 직원·세션의 업무와 섞이지 않도록 request 단위로만 기록."""
+    from ..models import ContextCheckpoint
+
+    st = result.get("stats") or {}
+    state = {"request_id": str(req.request_id), "requester": str(req.user_id), "target_session": str(req.session_id), "input": req.input,
+             "status": result.get("status"), "steps_done": req.steps_done, "next_step": req.next_step,
+             "numbers": [{"name": k, "value": v} for k, v in st.items() if isinstance(v, (int, float))],
+             "sources": [str(x) for x in (result.get("sources") or [])][:50], "engine": req.engine, "settings_version": req.settings_version}
+    db.add(ContextCheckpoint(org_id=req.org_id, scope="ORCH_TASK", orchestrator_request_id=req.request_id, run_id=req.run_id, reason="THRESHOLD",
+                             state=state, summary=f"[총괄 업무 {str(req.request_id)[:8]}] {result.get('status')} · 사례 {st.get('unique_cases')} · 다음 단계 {req.next_step}",
+                             summarizer="rules-0.1.0", harness_version=req.harness_version or req.engine, status="VALID", is_mock_tokens=True))
+
+
 def request_analysis(db: Session, *, user: User, session_id, run_id, text: str) -> OrchestratorRequest:
     """request_orchestrator_analysis: 권한·대상 세션은 인증 주체에서 확정 (입력으로 받지 않음)."""
     req = OrchestratorRequest(org_id=user.org_id, user_id=user.user_id, session_id=session_id, run_id=run_id, kind="CBR_ANALYSIS",
                               input={"text": text[:2000], "requested_by": str(user.user_id), "session_id": str(session_id)}, status="QUEUED", engine=cbr.ENGINE,
-                              settings_version=cbr.settings(db, user.org_id).version)
+                              settings_version=cbr.settings(db, user.org_id).version, harness_version=f"orchestrator:{cbr.ENGINE}",
+                              steps_done=["REQUESTED"], next_step="ANALYZE")
     db.add(req)
     db.flush()
     ToolRunner(db, user.org_id, req, run_id, caller="AGENT")._log("request_orchestrator_analysis", {"session_id": str(session_id)}, "OK", None, time.time(), None)
@@ -240,3 +271,5 @@ def request_analysis(db: Session, *, user: User, session_id, run_id, text: str) 
 def publish_session_context(db: Session, req: OrchestratorRequest) -> None:
     """분석 결과는 요청 세션의 실행 결과(content_blocks)로 전달된다. 실행 로그만 남긴다(대상 세션 = 요청 세션 고정)."""
     ToolRunner(db, req.org_id, req, req.run_id)._log("publish_session_context", {"session_id": str(req.session_id)}, "OK", None, time.time(), None)
+    req.delivery_status = "DELIVERED"
+    _step(req, "DELIVERED", None)

@@ -133,7 +133,15 @@ def build_state(db: Session, sess: ChatSession, msgs: list[Message], prior: dict
 def summarize(state: dict, from_seq: int, to_seq: int) -> str:
     c = "; ".join(f"{k}={v['value']}" for k, v in state["confirmed"].items()) or "없음"
     i = "; ".join(f"{k}={v['value']}(추정)" for k, v in state["inferred"].items()) or "없음"
-    n = ", ".join(f"{x['value']}{x['unit'] or ''}" for x in state["numbers"][-20:]) or "없음"
+    # 직원이 말한 수치(단위 포함 우선)를 모두 앞에 두고, 시스템 응답의 집계 수치는 개수만 표시 — 원본 수치가 요약에서 밀려나지 않게
+    seen, user_nums = set(), []
+    for x in sorted(state["numbers"], key=lambda x: (x["role"] != "user", x["unit"] is None, x["seq"])):
+        key = (x["value"], x["unit"])
+        if x["role"] == "user" and key not in seen:
+            seen.add(key)
+            user_nums.append(f"{x['value']}{x['unit'] or ''}(#{x['seq']})")
+    sys_n = sum(1 for x in state["numbers"] if x["role"] != "user")
+    n = (", ".join(user_nums[:40]) or "없음") + (f" · 시스템 응답 수치 {sys_n}개는 원문 참조" if sys_n else "")
     e = state["entities"]
     return (f"[맥락 체크포인트 · 원문 #{from_seq}~#{to_seq} 보존·참조] 목표: {state['goal'] or '-'} / 최근 요청: {state['latest_request'] or '-'} / "
             f"대상: {e.get('customer_name') or '-'} {e.get('device_label') or ''} / 확정: {c} / 추정: {i} / 미확인: {', '.join(state['unresolved']) or '없음'} / "

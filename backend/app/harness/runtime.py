@@ -89,6 +89,8 @@ def session_settings(sess: ChatSession) -> dict:
 def start_run(db: Session, user: User, sess: ChatSession, text: str, request_id: str, choice: dict | None, provider: str | None) -> tuple[AgentRun, bool]:
     existing = db.scalar(select(AgentRun).where(AgentRun.user_id == user.user_id, AgentRun.session_id == sess.session_id, AgentRun.request_id == request_id))
     if existing:
+        audit(db, org_id=user.org_id, actor_id=user.user_id, action="agent.run_duplicate_blocked", target_type="run", target_id=existing.run_id)
+        db.commit()
         return existing, False  # 멱등: 재전송/재접속 시 기존 실행 반환
     db.execute(select(ChatSession).where(ChatSession.session_id == sess.session_id).with_for_update())  # 세션 순서 경합 제어
     active = db.scalar(select(AgentRun).where(AgentRun.session_id == sess.session_id, AgentRun.status.in_(ACTIVE)))
