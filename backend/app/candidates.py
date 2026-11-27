@@ -1,0 +1,438 @@
+"""기록 후보 수명주기: 생성 → 검증 → (정정=새 버전 → 재검증) → 승인 트랜잭션.
+
+정본(service_reports/qc_results/cal_events)은 approve() 의 단일 트랜잭션에서만 생성된다.
+"""
+import uuid
+from datetime import date
+from decimal import Decimal
+
+from sqlalchemy import select
+from sqlalchemy.orm import Session
+
+from .audit import audit, new_trace
+from .identify import resolve_customer, resolve_device
+from .ingest.extract import EXTRACTOR_VERSION, SCHEMA_VERSION, parse_date, parse_decimal, split_hospital
+from .models import (
+    CalEvent,
+    CandidateQcRow,
+    Correction,
+    Customer,
+    Device,
+    Document,
+    ExtractedField,
+    FailureItem,
+    MemoryVersion,
+    Message,
+    Outbox,
+    Page,
+    QcResult,
+    RecordCandidate,
+    Score,
+    ServiceReport,
+    ValidationCase,
+)
+from .validation.rules import RULE_VERSION, run_rules
+from .validation.scoring import SCORING_VERSION, score
+
+TEXT_FIELDS = ["visit_date", "hospital", "model", "serial", "technician", "symptom", "suspected_cause", "confirmed_cause", "action", "outcome", "follow_up"]
+ROW_COLS = ["measured_at", "analyte", "level", "lot", "value", "unit", "result"]
+
+
+class CandidateError(Exception):
+    def __init__(self, code: str, message: str, status: int = 409):
+        super().__init__(message)
+        self.code, self.message, self.status = code, message, status
+
+
+# ------------------------------------------------------------------ helpers
+def fields_of(db: Session, cid) -> list[ExtractedField]:
+    return list(db.scalars(select(ExtractedField).where(ExtractedField.candidate_id == cid)))
+
+
+def rows_of(db: Session, cid) -> list[CandidateQcRow]:
+    return list(db.scalars(select(CandidateQcRow).where(CandidateQcRow.candidate_id == cid).order_by(CandidateQcRow.kind, CandidateQcRow.row_no)))
+
+
+def identify(db: Session, org_id, fields: dict) -> tuple[dict, uuid.UUID | None, uuid.UUID | None]:
+    name, region = split_hospital((fields.get("hospital") or {}).get("normalized"))
+    cust = resolve_customer(db, org_id, name, region)
+    customer_id = uuid.UUID(cust["customer_id"]) if cust["status"] == "OK" else None
+    if cust["status"] == "EMPTY" and name:
+        from .integration import _pending_master
+
+        cust["pending_master"] = _pending_master(db, org_id, "CUSTOMER", "name", name)
+    model = (fields.get("model") or {}).get("normalized")
+    serial = (fields.get("serial") or {}).get("normalized")
+    dev = resolve_device(db, org_id, customer_id, model, serial)
+    device_id = uuid.UUID(dev["device_id"]) if dev["status"] == "OK" else None
+    if dev["status"] != "OK" and serial:
+        from .integration import _pending_master
+
+        dev["pending_master"] = _pending_master(db, org_id, "EQUIPMENT", "serial_no", serial)
+    return {"customer": cust, "device": dev}, customer_id, device_id
+
+
+def _sources(db: Session, cand: RecordCandidate) -> dict:
+    if cand.source_type in ("EXCEL", "PDF_TABLE"):
+        from .integration import sources_for
+
+        return sources_for(db, cand)
+    if cand.source_type == "DOCUMENT":
+        return {p.page_no: p.ocr_text or "" for p in db.scalars(select(Page).where(Page.document_id == cand.document_id))}
+    ids = [uuid.UUID(m) for m in cand.source_message_ids or []]
+    return {str(m.message_id): m.content for m in db.scalars(select(Message).where(Message.message_id.in_(ids)))} if ids else {}
+
+
+def _duplicates(db: Session, cand: RecordCandidate, visit: str | None) -> list[int]:
+    if not (cand.customer_id and visit):
+        return []
+    d = parse_date(visit)
+    q = select(ServiceReport.report_no).where(ServiceReport.customer_id == cand.customer_id, ServiceReport.occurred_at == d,
+                                              ServiceReport.candidate_id != cand.candidate_id)
+    q = q.where(ServiceReport.device_id == cand.device_id) if cand.device_id else q.where(ServiceReport.device_id.is_(None))
+    return list(db.scalars(q))
+
+
+# ------------------------------------------------------------------ validation
+CONFIRM_KEYS = ("customer_confirmed", "device_confirmed", "decision", "target_customer_id")
+
+
+def reidentify(db: Session, cand: RecordCandidate) -> None:
+    """재검증 시 확정되지 않은 식별을 승인된 기준 데이터로 다시 수행 (master 승인 후 이력 연결)."""
+    if cand.source_type == "CHAT":
+        return
+    old = dict(cand.identification or {})
+    if cand.record_type == "SERVICE_REPORT" and cand.source_type == "DOCUMENT":
+        flds = {f.field_name: {"normalized": f.normalized_value} for f in fields_of(db, cand.candidate_id)}
+        new, cid, did = identify(db, cand.org_id, flds)
+    else:
+        from .integration import identify_record, norm_values
+
+        r = identify_record(db, cand, norm_values(db, cand))
+        new, cid, did = r["ident"], r["customer_id"], r["device_id"]
+    if old.get("customer_confirmed"):
+        new["customer"], cid = old.get("customer"), cand.customer_id
+    if old.get("device_confirmed"):
+        new["device"], did = old.get("device"), cand.device_id
+    for k in CONFIRM_KEYS:
+        if k in old:
+            new[k] = old[k]
+    if did and cid and cand.record_type == "SERVICE_REPORT":
+        d = db.get(Device, did)
+        dev = dict(new.get("device") or {})
+        dev.pop("conflict", None)
+        if d.customer_id != cid:
+            dev["conflict"] = "SERIAL_BELONGS_TO_OTHER_CUSTOMER"
+        new["device"] = dev
+    cand.identification, cand.customer_id, cand.device_id = new, cid, did
+
+
+def validate(db: Session, cand: RecordCandidate, actor_id=None) -> ValidationCase:
+    reidentify(db, cand)
+    db.flush()
+    if cand.record_type != "SERVICE_REPORT":
+        from .integration import record_findings
+
+        return _persist_case(db, cand, record_findings(db, cand, _sources(db, cand)), actor_id)
+    flds = {f.field_name: {"raw": f.raw_value, "normalized": f.normalized_value, "page_no": f.page_no, "source_text": f.source_text,
+                           "source_ref": f.source_ref, "origin": f.origin, "manual_verified": f.manual_verified} for f in fields_of(db, cand.candidate_id)}
+    rows = []
+    for r in rows_of(db, cand.candidate_id):
+        rows.append({"row_no": r.row_no, "kind": r.kind, "analyte": r.analyte, "level": r.level, "lot": r.lot, "value_raw": r.value_raw,
+                     "value": r.value, "unit": r.unit, "result": r.result, "measured_at": r.measured_at.isoformat() if r.measured_at else None,
+                     "page_no": r.page_no, "source_text": r.source_text, "origin": r.origin, "manual_verified": r.manual_verified})
+    ctx = {"source_type": cand.source_type, "fields": flds, "rows": rows, "sources": _sources(db, cand),
+           "identification": cand.identification or {}, "customer_id": cand.customer_id, "device_id": cand.device_id,
+           "duplicates": _duplicates(db, cand, (flds.get("visit_date") or {}).get("normalized"))}
+    return _persist_case(db, cand, run_rules(ctx), actor_id)
+
+
+def _persist_case(db: Session, cand: RecordCandidate, findings, actor_id) -> ValidationCase:
+    sc = score(findings)
+    prev = db.scalar(select(ValidationCase).where(ValidationCase.candidate_id.in_(
+        select(RecordCandidate.candidate_id).where(RecordCandidate.lineage_id == cand.lineage_id))).order_by(ValidationCase.created_at.desc()).limit(1))
+    outcome = "FAIL" if sc["critical"] else ("NEEDS_INPUT" if sc["blocking"] else "PASS")
+    case = ValidationCase(org_id=cand.org_id, candidate_id=cand.candidate_id, case_type="CANDIDATE", candidate_version=cand.version, document_id=cand.document_id,
+                          session_id=cand.session_id, rule_version=RULE_VERSION, scoring_version=SCORING_VERSION, trace_id=new_trace(),
+                          outcome=outcome, blocking=sc["blocking"], triggered_by=actor_id, previous_case_id=prev.case_id if prev else None)
+    db.add(case)
+    db.flush()
+    for fd in findings:
+        db.add(FailureItem(case_id=case.case_id, code=fd.code, category=fd.category, severity=fd.severity, target=fd.target, expected=fd.expected,
+                           actual=fd.actual, page_no=fd.page_no, message_id=fd.message_id, message=fd.message))
+    db.add(Score(case_id=case.case_id, scorer="RULE", status="SCORED", total=sc["total"], breakdown={"categories": sc["breakdown"], "grade": sc["grade"]},
+                 criteria_version=SCORING_VERSION))
+    # 실제 AI 평가는 MVP 에서 실행하지 않는다 (6단계). 가짜 점수 생성 금지 → NOT_RUN 기록
+    db.add(Score(case_id=case.case_id, scorer="AI", status="NOT_RUN", total=None, breakdown=None, criteria_version=SCORING_VERSION))
+    cand.status = {"PASS": "VERIFIED", "NEEDS_INPUT": "NEEDS_INPUT", "FAIL": "FAILED"}[outcome]
+    audit(db, org_id=cand.org_id, actor_id=actor_id, action="candidate.validate", target_type="candidate", target_id=cand.candidate_id,
+          trace_id=case.trace_id, detail={"outcome": outcome, "score": str(sc["total"]), "codes": [x.code for x in findings]})
+    return case
+
+
+# ------------------------------------------------------------------ create
+def create_from_extraction(db: Session, doc: Document, ex) -> RecordCandidate:
+    ident, customer_id, device_id = identify(db, doc.org_id, ex.fields)
+    lineage = uuid.uuid4()
+    cand = RecordCandidate(org_id=doc.org_id, lineage_id=lineage, version=1, source_type="DOCUMENT", document_id=doc.document_id,
+                           customer_id=customer_id, device_id=device_id, identification=ident, status="VALIDATING",
+                           schema_version=SCHEMA_VERSION, extractor_version=EXTRACTOR_VERSION)
+    db.add(cand)
+    db.flush()
+    for name in TEXT_FIELDS:
+        fd = ex.fields[name]
+        db.add(ExtractedField(candidate_id=cand.candidate_id, field_name=name, raw_value=fd["raw"], normalized_value=fd["normalized"],
+                              page_no=fd["page_no"], bbox=fd["bbox"], source_text=fd["source_text"],
+                              confidence=Decimal(str(fd["confidence"])) if fd.get("confidence") is not None else None))
+    for r in ex.rows:
+        db.add(CandidateQcRow(candidate_id=cand.candidate_id, row_no=r["row_no"] if r["kind"] == "QC" else 1000 + r["row_no"], kind=r["kind"],
+                              analyte=r["analyte"], level=r.get("level"), lot=r.get("lot"), value_raw=r.get("value_raw"),
+                              value=Decimal(r["value"]) if r.get("value") else None, unit=r.get("unit"), result=r.get("result"),
+                              measured_at=date.fromisoformat(r["measured_at"]) if r.get("measured_at") else None,
+                              page_no=r["page_no"], bbox=r["bbox"], source_text=r["source_text"]))
+    db.flush()
+    validate(db, cand)
+    return cand
+
+
+def create_from_chat(db: Session, *, org_id, session_id, user_id, fields: dict, message_ids: list[str], customer_id, device_id, ident: dict) -> RecordCandidate:
+    cand = RecordCandidate(org_id=org_id, lineage_id=uuid.uuid4(), version=1, source_type="CHAT", session_id=session_id,
+                           source_message_ids=message_ids, customer_id=customer_id, device_id=device_id, identification=ident,
+                           status="VALIDATING", schema_version=SCHEMA_VERSION, extractor_version="chat-draft-rules-1.0", created_by=user_id)
+    db.add(cand)
+    db.flush()
+    for name in TEXT_FIELDS:
+        fd = fields.get(name) or {}
+        db.add(ExtractedField(candidate_id=cand.candidate_id, field_name=name, raw_value=fd.get("raw"), normalized_value=fd.get("normalized"),
+                              source_text=fd.get("source_text"), source_ref=fd.get("source_ref")))
+    db.flush()
+    validate(db, cand, actor_id=user_id)
+    return cand
+
+
+# ------------------------------------------------------------------ revise
+def revise(db: Session, cand: RecordCandidate, *, user, field_edits: dict, row_edits: list, reason: str | None,
+           customer_id: str | None = None, device_id: str | None = None, decision: dict | None = None) -> RecordCandidate:
+    """정정은 원 버전을 수정하지 않고 새 후보 버전을 만든다."""
+    if cand.status in ("APPROVED", "REJECTED", "SUPERSEDED"):
+        raise CandidateError("NOT_EDITABLE", f"{cand.status} 상태 후보는 수정할 수 없습니다")
+    is_admin = user.role == "ADMIN"
+    new = RecordCandidate(org_id=cand.org_id, lineage_id=cand.lineage_id, version=cand.version + 1, parent_candidate_id=cand.candidate_id,
+                          source_type=cand.source_type, document_id=cand.document_id, session_id=cand.session_id,
+                          source_message_ids=cand.source_message_ids, customer_id=cand.customer_id, device_id=cand.device_id,
+                          record_type=cand.record_type, sheet_name=cand.sheet_name, row_no=cand.row_no, mapping_id=cand.mapping_id,
+                          identification=dict(cand.identification or {}), status="VALIDATING", schema_version=cand.schema_version,
+                          extractor_version=cand.extractor_version, created_by=user.user_id, change_reason=reason)
+    db.add(new)
+    db.flush()
+
+    def corr(target, old, newv):
+        db.add(Correction(from_candidate_id=cand.candidate_id, to_candidate_id=new.candidate_id, target=target, old_value=old, new_value=newv,
+                          reason=reason, corrected_by=user.user_id))
+
+    from .integration import normalize as _norm
+
+    existing_fields = fields_of(db, cand.candidate_id)
+    for name in set(field_edits) - {f.field_name for f in existing_fields}:
+        existing_fields.append(ExtractedField(field_name=name, origin="EXTRACTED", manual_verified=False))
+    for f in existing_fields:
+        e = field_edits.get(f.field_name)
+        nf = ExtractedField(candidate_id=new.candidate_id, field_name=f.field_name, raw_value=f.raw_value, normalized_value=f.normalized_value,
+                            page_no=f.page_no, bbox=f.bbox, source_text=f.source_text, source_ref=f.source_ref, confidence=f.confidence,
+                            origin=f.origin, manual_verified=f.manual_verified, sheet_name=f.sheet_name, row_no=f.row_no)
+        if e is not None and (e.get("value") or None) != f.normalized_value:
+            v = (e.get("value") or "").strip() or None
+            if v and cand.record_type == "SERVICE_REPORT" and f.field_name == "visit_date":
+                d = parse_date(v)
+                v = d.isoformat() if d else v
+            elif v and cand.record_type != "SERVICE_REPORT":
+                v = _norm(db, cand.org_id, cand.record_type, f.field_name, v) or v
+            corr(f"field:{f.field_name}", f.normalized_value, v)
+            nf.raw_value, nf.normalized_value, nf.origin = v, v, "MANUAL"
+            nf.manual_verified = bool(e.get("verified_against_original")) and is_admin
+            nf.confidence = None
+        db.add(nf)
+    edits_by_row = {int(r["row_no"]): r for r in row_edits or []}
+    for r in rows_of(db, cand.candidate_id):
+        nr = CandidateQcRow(candidate_id=new.candidate_id, row_no=r.row_no, kind=r.kind, analyte=r.analyte, level=r.level, lot=r.lot,
+                            value_raw=r.value_raw, value=r.value, unit=r.unit, result=r.result, measured_at=r.measured_at, page_no=r.page_no,
+                            bbox=r.bbox, source_text=r.source_text, origin=r.origin, manual_verified=r.manual_verified)
+        e = edits_by_row.get(r.row_no)
+        if e:
+            changed = False
+            for col in ROW_COLS:
+                if col not in e:
+                    continue
+                old = getattr(r, col)
+                oldv = old.isoformat() if isinstance(old, date) else (str(old) if old is not None else None)
+                newv = (str(e[col]).strip() if e[col] is not None else None) or None
+                if col == "value" and newv is not None:
+                    dv = parse_decimal(newv)
+                    if dv is None:
+                        raise CandidateError("INVALID_NUMBER", f"수치 형식 오류: {newv}", 422)
+                    if oldv is not None and Decimal(oldv) == dv:
+                        continue
+                    nr.value, nr.value_raw = dv, newv
+                elif col == "measured_at":
+                    d = parse_date(newv) if newv else None
+                    if newv and d is None:
+                        raise CandidateError("INVALID_DATE", f"날짜 형식 오류: {newv}", 422)
+                    if oldv == (d.isoformat() if d else None):
+                        continue
+                    nr.measured_at = d
+                else:
+                    if oldv == newv:
+                        continue
+                    setattr(nr, col, newv)
+                corr(f"{r.kind.lower()}:{r.row_no}:{col}", oldv, newv)
+                changed = True
+            if changed:
+                nr.origin = "MANUAL"
+                nr.manual_verified = bool(e.get("verified_against_original")) and is_admin
+        db.add(nr)
+    ident = new.identification
+    if customer_id is not None and str(cand.customer_id or "") != customer_id:
+        c = db.get(Customer, uuid.UUID(customer_id)) if customer_id else None
+        if customer_id and (not c or c.org_id != cand.org_id):
+            raise CandidateError("INVALID_CUSTOMER", "거래처를 찾을 수 없습니다", 422)
+        corr("customer", str(cand.customer_id) if cand.customer_id else None, customer_id or None)
+        new.customer_id = c.customer_id if c else None
+        ident["customer"] = {"status": "OK", "customer_id": customer_id, "method": "MANUAL", "candidates": [{"customer_id": customer_id, "name": c.canonical_name, "region": c.region}]} if c else {"status": "EMPTY"}
+        ident["customer_confirmed"] = True
+    if device_id is not None and str(cand.device_id or "") != device_id:
+        d = db.get(Device, uuid.UUID(device_id)) if device_id else None
+        if device_id and (not d or d.org_id != cand.org_id):
+            raise CandidateError("INVALID_DEVICE", "장비를 찾을 수 없습니다", 422)
+        corr("device", str(cand.device_id) if cand.device_id else None, device_id or None)
+        new.device_id = d.device_id if d else None
+        dev = {"status": "OK", "device_id": device_id, "method": "MANUAL", "candidates": [{"device_id": device_id, "model": d.model, "serial_no": d.serial_no, "customer_id": str(d.customer_id)}]} if d else {"status": "EMPTY"}
+        ident["device"] = dev
+        ident["device_confirmed"] = True
+    # 장비-거래처 정합성 재확인 (수동 선택에도 동일 적용)
+    if new.device_id:
+        d = db.get(Device, new.device_id)
+        dev = dict(ident.get("device") or {})
+        dev.pop("conflict", None)
+        if new.customer_id and d.customer_id != new.customer_id:
+            dev["conflict"] = "SERIAL_BELONGS_TO_OTHER_CUSTOMER"
+        ident["device"] = dev
+    if decision:
+        if decision.get("action") not in ("CREATE_NEW", "LINK_EXISTING"):
+            raise CandidateError("INVALID_DECISION", "결정은 CREATE_NEW 또는 LINK_EXISTING", 422)
+        if decision["action"] == "LINK_EXISTING":
+            c = db.get(Customer, uuid.UUID(decision.get("target_customer_id") or str(uuid.UUID(int=0))))
+            if not c or c.org_id != cand.org_id:
+                raise CandidateError("INVALID_CUSTOMER", "연결할 기존 거래처가 없습니다", 422)
+            ident["target_customer_id"] = str(c.customer_id)
+        corr("decision", ident.get("decision"), decision["action"])
+        ident["decision"] = decision["action"]
+    new.identification = ident
+    cand.status = "SUPERSEDED"
+    db.flush()
+    audit(db, org_id=cand.org_id, actor_id=user.user_id, action="candidate.revise", target_type="candidate", target_id=new.candidate_id,
+          detail={"from": str(cand.candidate_id), "version": new.version, "reason": reason})
+    validate(db, new, actor_id=user.user_id)
+    return new
+
+
+# ------------------------------------------------------------------ approve / reject
+def latest_case(db: Session, cand: RecordCandidate) -> ValidationCase | None:
+    return db.scalar(select(ValidationCase).where(ValidationCase.candidate_id == cand.candidate_id).order_by(ValidationCase.created_at.desc()).limit(1))
+
+
+def approve(db: Session, candidate_id, *, user, expected_version: int | None = None) -> dict:
+    cand = db.scalar(select(RecordCandidate).where(RecordCandidate.candidate_id == candidate_id).with_for_update())
+    if cand is None or cand.org_id != user.org_id:
+        raise CandidateError("NOT_FOUND", "후보 없음", 404)
+    if cand.record_type != "SERVICE_REPORT":
+        return _approve_generic(db, cand, user, expected_version)
+    rep = _approve_report(db, cand, user, expected_version)
+    return {"record_type": "SERVICE_REPORT", "report_id": str(rep.report_id), "code": f"SR-{rep.report_no:04d}"}
+
+
+def _gate(db: Session, cand: RecordCandidate, user, expected_version) -> None:
+    if expected_version is not None and expected_version != cand.version:
+        raise CandidateError("VERSION_CONFLICT", "후보 버전이 변경되었습니다. 새로고침 후 다시 시도하세요")
+    if cand.status != "VERIFIED":
+        raise CandidateError("NOT_VERIFIED", f"검증 통과(VERIFIED) 후보만 승인 가능 (현재 {cand.status})")
+    case = latest_case(db, cand)
+    if case is None or case.blocking or case.outcome != "PASS" or case.candidate_version != cand.version:
+        raise CandidateError("VALIDATION_BLOCKED", "최신 검증 결과가 승인 조건을 충족하지 않습니다")
+    recheck = validate(db, cand, actor_id=user.user_id)
+    if recheck.blocking:
+        raise CandidateError("VALIDATION_BLOCKED", "승인 직전 재검증에서 차단 오류가 발견되었습니다")
+
+
+def _approve_generic(db: Session, cand: RecordCandidate, user, expected_version) -> dict:
+    from .integration import approve_record, refresh_document_status
+
+    if cand.status == "APPROVED":
+        return {"record_type": cand.record_type, "already": True}
+    _gate(db, cand, user, expected_version)
+    res = approve_record(db, cand, user)
+    cand.status = "APPROVED"
+    audit(db, org_id=cand.org_id, actor_id=user.user_id, action="candidate.approve", target_type=cand.record_type.lower(), target_id=cand.candidate_id,
+          detail={"version": cand.version, **{k: v for k, v in res.items() if isinstance(v, str)}})
+    db.flush()
+    if cand.document_id:
+        refresh_document_status(db, cand.document_id)
+    return res
+
+
+def _approve_report(db: Session, cand: RecordCandidate, user, expected_version) -> ServiceReport:
+    existing = db.scalar(select(ServiceReport).where(ServiceReport.candidate_id == cand.candidate_id))
+    if existing:
+        return existing  # 멱등: 이미 승인된 후보
+    _gate(db, cand, user, expected_version)  # 승인 직전 재검증 포함 (경합·우회 방지)
+    flds = {f.field_name: f.normalized_value for f in fields_of(db, cand.candidate_id)}
+    occurred = parse_date(flds.get("visit_date"))
+    if not (cand.customer_id and occurred):
+        raise CandidateError("VALIDATION_BLOCKED", "거래처와 방문일이 확정되어야 합니다")
+    report = ServiceReport(org_id=cand.org_id, customer_id=cand.customer_id, device_id=cand.device_id, occurred_at=occurred,
+                           symptom=flds.get("symptom"), suspected_cause=flds.get("suspected_cause"), confirmed_cause=flds.get("confirmed_cause"),
+                           action=flds.get("action"), outcome=flds.get("outcome"),
+                           outcome_verification="DOCUMENTED" if cand.source_type == "DOCUMENT" else "STAFF_REPORTED",
+                           technician=flds.get("technician"), follow_up=flds.get("follow_up"), revision=cand.version,
+                           source_type=cand.source_type, source_document_id=cand.document_id, source_session_id=cand.session_id,
+                           candidate_id=cand.candidate_id, approved_by=user.user_id)
+    db.add(report)
+    db.flush()
+    for r in rows_of(db, cand.candidate_id):
+        if not cand.device_id:
+            break  # 장비 미확정이면 QC/Cal 정본 등록 불가 (검증에서 이미 차단)
+        if r.kind == "QC":
+            db.add(QcResult(org_id=cand.org_id, device_id=cand.device_id, report_id=report.report_id, candidate_id=cand.candidate_id, measured_at=r.measured_at, analyte=r.analyte,
+                            level=r.level, lot=r.lot, value=r.value, value_raw=r.value_raw, unit=r.unit, source_document_id=cand.document_id,
+                            page_no=r.page_no, source_row=r.row_no))
+        else:
+            db.add(CalEvent(org_id=cand.org_id, device_id=cand.device_id, report_id=report.report_id, candidate_id=cand.candidate_id, performed_at=r.measured_at, analyte=r.analyte,
+                            lot=r.lot, result=r.result, source_document_id=cand.document_id, page_no=r.page_no, source_row=r.row_no))
+    cand.status = "APPROVED"
+    db.flush()
+    if cand.document_id:
+        from .integration import refresh_document_status
+
+        refresh_document_status(db, cand.document_id)
+    cust = db.get(Customer, cand.customer_id)
+    summary = f"{cust.canonical_name} {occurred.isoformat()} 증상:{flds.get('symptom') or '-'} 조치:{flds.get('action') or '-'} 결과:{flds.get('outcome') or '-'}"
+    db.add(MemoryVersion(org_id=cand.org_id, subject_type="SERVICE_REPORT", subject_id=report.report_id, version=1, summary=summary, approved_by=user.user_id))
+    db.add(Outbox(org_id=cand.org_id, event_type="service_report.approved", dedupe_key=f"service_report.approved:{report.report_id}",
+                  payload={"report_id": str(report.report_id), "customer_id": str(cand.customer_id),
+                           "device_id": str(cand.device_id) if cand.device_id else None, "summary": summary}))
+    audit(db, org_id=cand.org_id, actor_id=user.user_id, action="candidate.approve", target_type="service_report", target_id=report.report_id,
+          detail={"candidate_id": str(cand.candidate_id), "version": cand.version})
+    db.flush()
+    return report
+
+
+def reject(db: Session, cand: RecordCandidate, *, user, reason: str) -> None:
+    if cand.status in ("APPROVED", "SUPERSEDED"):
+        raise CandidateError("NOT_EDITABLE", f"{cand.status} 후보는 반려할 수 없습니다")
+    cand.status = "REJECTED"
+    cand.change_reason = reason
+    db.flush()
+    if cand.document_id:
+        from .integration import refresh_document_status
+
+        refresh_document_status(db, cand.document_id)
+    audit(db, org_id=cand.org_id, actor_id=user.user_id, action="candidate.reject", target_type="candidate", target_id=cand.candidate_id, detail={"reason": reason})

@@ -1,0 +1,22 @@
+# 비밀값 — 절대 커밋 금지
+.env
+*.env.local
+
+# 원본 자료(회사 자료 포함 가능) — GitHub 업로드 금지 (폴더 구조와 안내만 유지)
+data_import/**
+!data_import/
+!data_import/*/
+!data_import/*/.gitkeep
+!data_import/README.md
+
+# 비공개 원본 저장소·백업
+storage/
+backups/
+
+# Python / Node
+backend/.venv/
+__pycache__/
+*.pyc
+.pytest_cache/
+frontend/node_modules/
+frontend/.next/

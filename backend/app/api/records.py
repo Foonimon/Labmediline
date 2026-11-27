@@ -1,0 +1,248 @@
+"""2단계: 승인 정본 SQL 조회. 승인되지 않은 후보는 이 API 에 절대 노출되지 않는다.
+모든 조회는 조직 + 직원 거래처 범위 필터 후 파라미터 SQL 로 수행한다.
+"""
+import csv
+import io
+from datetime import date
+
+from fastapi import APIRouter, Depends, Query
+from fastapi.responses import StreamingResponse
+from sqlalchemy import func, or_, select
+from sqlalchemy.orm import Session
+
+from ..audit import audit
+from ..db import get_db
+from ..models import (
+    CalEvent,
+    Customer,
+    CustomerAlias,
+    Device,
+    Document,
+    Outbox,
+    QcResult,
+    RecordCandidate,
+    ServiceReport,
+    User,
+    ValidationCase,
+)
+from ..security import allowed_customer_ids, current_user
+from .common import Paging, err, parse_uuid, row
+from .imports import reconcile
+
+router = APIRouter(tags=["records"])
+
+
+def _report_dict(db: Session, r: ServiceReport) -> dict:
+    c = db.get(Customer, r.customer_id)
+    d = db.get(Device, r.device_id) if r.device_id else None
+    out = row(r, "report_id", "report_no", "customer_id", "device_id", "occurred_at", "symptom", "suspected_cause", "confirmed_cause", "action",
+              "outcome", "outcome_verification", "technician", "follow_up", "revision", "source_type", "source_document_id", "source_session_id",
+              "candidate_id", "approved_at")
+    out |= {"code": f"SR-{r.report_no:04d}", "customer_name": c.canonical_name, "customer_region": c.region,
+            "device_model": d.model if d else None, "serial_no": d.serial_no if d else None}
+    return out
+
+
+def _check_customer(db, user, customer_id) -> Customer:
+    c = db.get(Customer, customer_id)
+    if not c or c.org_id != user.org_id:
+        raise err(404, "NOT_FOUND", "거래처 없음")
+    if c.customer_id not in allowed_customer_ids(db, user):
+        audit(db, org_id=user.org_id, actor_id=user.user_id, action="records.customer", target_type="customer", target_id=c.customer_id, status="DENIED")
+        db.commit()
+        raise err(403, "DENIED", "접근 권한이 없는 거래처입니다")
+    return c
+
+
+@router.get("/api/dashboard/summary")
+def dashboard(user: User = Depends(current_user), db: Session = Depends(get_db)):
+    allowed = allowed_customer_ids(db, user)
+    rec = reconcile(db, user.org_id)
+    approved = db.scalar(select(func.count()).select_from(ServiceReport).where(ServiceReport.org_id == user.org_id, ServiceReport.customer_id.in_(allowed)))
+    pending = db.scalar(select(func.count()).select_from(RecordCandidate).where(RecordCandidate.org_id == user.org_id, RecordCandidate.status.in_(["VERIFIED", "NEEDS_INPUT", "FAILED", "VALIDATING"])))
+    recent = db.scalars(select(ServiceReport).where(ServiceReport.org_id == user.org_id, ServiceReport.customer_id.in_(allowed))
+                        .order_by(ServiceReport.approved_at.desc()).limit(8)).all()
+    review_queue = []
+    if user.role == "ADMIN":
+        for c in db.scalars(select(RecordCandidate).where(RecordCandidate.org_id == user.org_id, RecordCandidate.status.in_(["VERIFIED", "NEEDS_INPUT", "FAILED"]))
+                            .order_by(RecordCandidate.created_at.desc()).limit(8)):
+            cust = db.get(Customer, c.customer_id) if c.customer_id else None
+            doc = db.get(Document, c.document_id) if c.document_id else None
+            review_queue.append({"candidate_id": str(c.candidate_id), "status": c.status, "source_type": c.source_type,
+                                 "customer_name": cust.canonical_name if cust else None, "filename": doc.filename if doc else None})
+    notices = []
+    for o in db.scalars(select(Outbox).where(Outbox.org_id == user.org_id).order_by(Outbox.created_at.desc()).limit(6)):
+        if o.payload.get("customer_id") and parse_uuid(o.payload["customer_id"]) in allowed:
+            notices.append({"event_type": o.event_type, "summary": o.payload.get("summary"), "created_at": o.created_at.isoformat(), "report_id": o.payload.get("report_id")})
+    return {"cards": {"registered": rec["registered"], "approved": approved, "pending_review": pending,
+                      "failed": rec["status_counts"]["FAILED"] + db.scalar(select(func.count()).select_from(RecordCandidate).where(
+                          RecordCandidate.org_id == user.org_id, RecordCandidate.status.in_(["NEEDS_INPUT", "FAILED"])))},
+            "reconciliation": rec if user.role == "ADMIN" else None,
+            "recent_reports": [_report_dict(db, r) for r in recent], "review_queue": review_queue, "notices": notices,
+            "validation_cases": db.scalar(select(func.count()).select_from(ValidationCase).where(ValidationCase.org_id == user.org_id)) if user.role == "ADMIN" else None}
+
+
+@router.get("/api/customers")
+def customers(q: str | None = None, user: User = Depends(current_user), db: Session = Depends(get_db)):
+    allowed = allowed_customer_ids(db, user)
+    base = select(Customer).where(Customer.org_id == user.org_id, Customer.customer_id.in_(allowed))
+    if q:
+        sub = select(CustomerAlias.customer_id).where(CustomerAlias.alias.ilike(f"%{q}%"))
+        base = base.where(or_(Customer.canonical_name.ilike(f"%{q}%"), Customer.region.ilike(f"%{q}%"), Customer.customer_id.in_(sub)))
+    items = []
+    for c in db.scalars(base.order_by(Customer.canonical_name, Customer.region)):
+        aliases = list(db.scalars(select(CustomerAlias.alias).where(CustomerAlias.customer_id == c.customer_id)))
+        n_dev = db.scalar(select(func.count()).select_from(Device).where(Device.customer_id == c.customer_id))
+        n_rep = db.scalar(select(func.count()).select_from(ServiceReport).where(ServiceReport.customer_id == c.customer_id))
+        last = db.scalar(select(func.max(ServiceReport.occurred_at)).where(ServiceReport.customer_id == c.customer_id))
+        items.append(row(c, "customer_id", "canonical_name", "region") | {"aliases": aliases, "device_count": n_dev, "report_count": n_rep,
+                                                                         "last_visit": last.isoformat() if last else None})
+    return {"items": items, "total_count": len(items), "status": "OK" if items else "EMPTY"}
+
+
+@router.get("/api/customers/{customer_id}")
+def customer_detail(customer_id: str, user: User = Depends(current_user), db: Session = Depends(get_db)):
+    c = _check_customer(db, user, parse_uuid(customer_id))
+    devices = db.scalars(select(Device).where(Device.customer_id == c.customer_id).order_by(Device.model, Device.serial_no)).all()
+    reports = db.scalars(select(ServiceReport).where(ServiceReport.customer_id == c.customer_id).order_by(ServiceReport.occurred_at.desc())).all()
+    aliases = list(db.scalars(select(CustomerAlias.alias).where(CustomerAlias.customer_id == c.customer_id)))
+    devs = []
+    for d in devices:
+        devs.append(row(d, "device_id", "model", "serial_no", "installed_at", "status") | {
+            "qc_count": db.scalar(select(func.count()).select_from(QcResult).where(QcResult.device_id == d.device_id)),
+            "cal_count": db.scalar(select(func.count()).select_from(CalEvent).where(CalEvent.device_id == d.device_id))})
+    return {"customer": row(c, "customer_id", "canonical_name", "region") | {"aliases": aliases}, "devices": devs,
+            "timeline": [_report_dict(db, r) for r in reports]}
+
+
+@router.get("/api/devices")
+def devices(customer_id: str | None = None, user: User = Depends(current_user), db: Session = Depends(get_db)):
+    allowed = allowed_customer_ids(db, user)
+    base = select(Device, Customer).join(Customer, Customer.customer_id == Device.customer_id).where(Device.org_id == user.org_id, Device.customer_id.in_(allowed))
+    if customer_id:
+        base = base.where(Device.customer_id == parse_uuid(customer_id))
+    items = [row(d, "device_id", "model", "serial_no", "customer_id") | {"customer_name": c.canonical_name, "customer_region": c.region}
+             for d, c in db.execute(base.order_by(Customer.canonical_name, Device.model, Device.serial_no))]
+    return {"items": items, "total_count": len(items)}
+
+
+def _report_query(user, allowed, customer_id, device_id, date_from, date_to, q):
+    base = select(ServiceReport).where(ServiceReport.org_id == user.org_id, ServiceReport.customer_id.in_(allowed))
+    if customer_id:
+        base = base.where(ServiceReport.customer_id == parse_uuid(customer_id))
+    if device_id:
+        base = base.where(ServiceReport.device_id == parse_uuid(device_id))
+    if date_from:
+        base = base.where(ServiceReport.occurred_at >= date_from)
+    if date_to:
+        base = base.where(ServiceReport.occurred_at <= date_to)
+    if q:
+        like = f"%{q}%"
+        base = base.where(or_(ServiceReport.symptom.ilike(like), ServiceReport.action.ilike(like), ServiceReport.outcome.ilike(like),
+                              ServiceReport.suspected_cause.ilike(like), ServiceReport.confirmed_cause.ilike(like)))
+    return base
+
+
+@router.get("/api/reports")
+def reports(customer_id: str | None = None, device_id: str | None = None, date_from: date | None = None, date_to: date | None = None,
+            q: str | None = None, paging: Paging = Depends(), user: User = Depends(current_user), db: Session = Depends(get_db)):
+    allowed = allowed_customer_ids(db, user)
+    if customer_id and parse_uuid(customer_id) not in allowed:
+        _check_customer(db, user, parse_uuid(customer_id))
+    base = _report_query(user, allowed, customer_id, device_id, date_from, date_to, q)
+    total = db.scalar(select(func.count()).select_from(base.subquery()))
+    rows_ = db.scalars(base.order_by(ServiceReport.occurred_at.desc(), ServiceReport.report_no.desc()).offset(paging.offset).limit(paging.page_size)).all()
+    return paging.wrap([_report_dict(db, r) for r in rows_], total)
+
+
+@router.get("/api/reports/{report_id}")
+def report_detail(report_id: str, user: User = Depends(current_user), db: Session = Depends(get_db)):
+    r = db.get(ServiceReport, parse_uuid(report_id))
+    if not r or r.org_id != user.org_id:
+        raise err(404, "NOT_FOUND", "리포트 없음")
+    _check_customer(db, user, r.customer_id)
+    qc = db.scalars(select(QcResult).where(QcResult.report_id == r.report_id).order_by(QcResult.source_row)).all()
+    cal = db.scalars(select(CalEvent).where(CalEvent.report_id == r.report_id).order_by(CalEvent.source_row)).all()
+    out = _report_dict(db, r)
+    out["qc"] = [row(x, "qc_id", "measured_at", "analyte", "level", "lot", "value", "value_raw", "unit", "reference_low", "reference_high", "page_no", "source_row") for x in qc]
+    out["cal"] = [row(x, "cal_id", "performed_at", "analyte", "lot", "result", "page_no", "source_row") for x in cal]
+    if r.source_document_id:
+        d = db.get(Document, r.source_document_id)
+        out["source"] = {"type": "DOCUMENT", "document_id": str(d.document_id), "filename": d.filename, "page_count": d.page_count, "sha256": d.sha256}
+    else:
+        out["source"] = {"type": "CHAT", "session_id": str(r.source_session_id) if r.source_session_id else None}
+    audit(db, org_id=user.org_id, actor_id=user.user_id, action="records.report_view", target_type="service_report", target_id=r.report_id)
+    db.commit()
+    return out
+
+
+def _qc_query(user, allowed, device_id, customer_id, analyte, date_from, date_to):
+    base = (select(QcResult, Device, Customer, ServiceReport.report_no).join(Device, Device.device_id == QcResult.device_id)
+            .join(Customer, Customer.customer_id == Device.customer_id).join(ServiceReport, ServiceReport.report_id == QcResult.report_id)
+            .where(QcResult.org_id == user.org_id, Device.customer_id.in_(allowed)))
+    if device_id:
+        base = base.where(QcResult.device_id == parse_uuid(device_id))
+    if customer_id:
+        base = base.where(Device.customer_id == parse_uuid(customer_id))
+    if analyte:
+        base = base.where(QcResult.analyte == analyte)
+    if date_from:
+        base = base.where(QcResult.measured_at >= date_from)
+    if date_to:
+        base = base.where(QcResult.measured_at <= date_to)
+    return base.order_by(QcResult.measured_at.desc(), Device.serial_no, QcResult.analyte, QcResult.level, QcResult.qc_id)
+
+
+def _qc_row(q, d, c, rn) -> dict:
+    return row(q, "qc_id", "measured_at", "analyte", "level", "lot", "value", "value_raw", "unit", "reference_low", "reference_high",
+               "source_document_id", "page_no", "source_row", "report_id") | {"device_model": d.model, "serial_no": d.serial_no, "device_id": str(d.device_id),
+                                                                             "customer_name": c.canonical_name, "customer_region": c.region, "report_code": f"SR-{rn:04d}"}
+
+
+@router.get("/api/qc")
+def qc(device_id: str | None = None, customer_id: str | None = None, analyte: str | None = None, date_from: date | None = None, date_to: date | None = None,
+       paging: Paging = Depends(), user: User = Depends(current_user), db: Session = Depends(get_db)):
+    allowed = allowed_customer_ids(db, user)
+    base = _qc_query(user, allowed, device_id, customer_id, analyte, date_from, date_to)
+    total = db.scalar(select(func.count()).select_from(base.order_by(None).subquery()))
+    rows_ = db.execute(base.offset(paging.offset).limit(paging.page_size)).all()
+    analytes = sorted(set(db.scalars(select(QcResult.analyte).where(QcResult.org_id == user.org_id).distinct())))
+    return paging.wrap([_qc_row(*r) for r in rows_], total) | {"analytes": analytes}
+
+
+@router.get("/api/qc/export.csv")
+def qc_csv(device_id: str | None = None, customer_id: str | None = None, analyte: str | None = None, date_from: date | None = None,
+           date_to: date | None = None, user: User = Depends(current_user), db: Session = Depends(get_db)):
+    allowed = allowed_customer_ids(db, user)
+    rows_ = db.execute(_qc_query(user, allowed, device_id, customer_id, analyte, date_from, date_to)).all()
+    buf = io.StringIO()
+    w = csv.writer(buf)
+    w.writerow(["qc_id", "measured_at", "customer", "region", "model", "serial_no", "analyte", "level", "lot", "value", "unit", "report", "page_no"])
+    for q, d, c, rn in rows_:
+        w.writerow([q.qc_id, q.measured_at, c.canonical_name, c.region, d.model, d.serial_no, q.analyte, q.level, q.lot, q.value_raw, q.unit, f"SR-{rn:04d}", q.page_no])
+    audit(db, org_id=user.org_id, actor_id=user.user_id, action="records.qc_export", detail={"rows": len(rows_)})
+    db.commit()
+    return StreamingResponse(iter(["﻿" + buf.getvalue()]), media_type="text/csv; charset=utf-8",
+                             headers={"Content-Disposition": "attachment; filename=qc_export.csv"})
+
+
+@router.get("/api/cal")
+def cal(device_id: str | None = None, customer_id: str | None = None, date_from: date | None = None, date_to: date | None = None,
+        paging: Paging = Depends(), user: User = Depends(current_user), db: Session = Depends(get_db)):
+    allowed = allowed_customer_ids(db, user)
+    base = (select(CalEvent, Device, Customer, ServiceReport.report_no).join(Device, Device.device_id == CalEvent.device_id)
+            .join(Customer, Customer.customer_id == Device.customer_id).join(ServiceReport, ServiceReport.report_id == CalEvent.report_id)
+            .where(CalEvent.org_id == user.org_id, Device.customer_id.in_(allowed)))
+    if device_id:
+        base = base.where(CalEvent.device_id == parse_uuid(device_id))
+    if customer_id:
+        base = base.where(Device.customer_id == parse_uuid(customer_id))
+    if date_from:
+        base = base.where(CalEvent.performed_at >= date_from)
+    if date_to:
+        base = base.where(CalEvent.performed_at <= date_to)
+    total = db.scalar(select(func.count()).select_from(base.subquery()))
+    rows_ = db.execute(base.order_by(CalEvent.performed_at.desc(), CalEvent.cal_id).offset(paging.offset).limit(paging.page_size)).all()
+    items = [row(x, "cal_id", "performed_at", "analyte", "lot", "result", "source_document_id", "page_no", "report_id")
+             | {"device_model": d.model, "serial_no": d.serial_no, "customer_name": c.canonical_name, "report_code": f"SR-{rn:04d}"} for x, d, c, rn in rows_]
+    return paging.wrap(items, total)

@@ -1,0 +1,194 @@
+"""수입 worker: QUEUED 문서를 lease 기반으로 점유해 페이지별 OCR → 필드 추출 → 후보 생성.
+
+- FOR UPDATE SKIP LOCKED 로 다중 worker 안전.
+- 페이지 단위 체크포인트: 재시작 시 DONE 페이지는 건너뛴다.
+- lease 만료된 PROCESSING 문서는 다른 worker 가 회수(재시작 복구).
+- 실행: python -m app.ingest.worker [--once]
+"""
+import os
+import signal
+import socket
+import sys
+import time
+import traceback
+import uuid
+from datetime import datetime, timezone
+
+from sqlalchemy import select, text
+
+from .. import candidates, integration
+from ..audit import audit
+from ..config import get_settings
+from ..db import SessionLocal
+from ..models import Document, JobLog, Page
+from . import ocr, storage
+from .extract import extract
+
+WORKER_ID = f"{socket.gethostname()}:{os.getpid()}"
+_stop = False
+
+
+def _log(db, doc: Document, event: str, detail: str | None = None):
+    db.add(JobLog(document_id=doc.document_id, attempt=doc.attempts, worker=WORKER_ID, event=event, detail=detail))
+
+
+def claim(db) -> uuid.UUID | None:
+    s = get_settings()
+    row = db.execute(text(
+        """
+        UPDATE documents SET status='PROCESSING', locked_by=:w, attempts=attempts+1,
+               lease_until=now() + make_interval(secs => :lease), updated_at=now()
+        WHERE document_id = (
+            SELECT document_id FROM documents
+            WHERE status='QUEUED' OR (status='PROCESSING' AND lease_until < now())
+            ORDER BY doc_no
+            FOR UPDATE SKIP LOCKED LIMIT 1)
+        RETURNING document_id
+        """), {"w": WORKER_ID, "lease": s.worker_lease_seconds}).first()
+    db.commit()
+    return row[0] if row else None
+
+
+def _renew(db, doc: Document):
+    s = get_settings()
+    db.execute(text("UPDATE documents SET lease_until = now() + make_interval(secs => :l) WHERE document_id=:d AND locked_by=:w"),
+               {"l": s.worker_lease_seconds, "d": doc.document_id, "w": WORKER_ID})
+
+
+def _fail(db, doc: Document, msg: str, retryable: bool):
+    s = get_settings()
+    doc.last_error = msg[:2000]
+    doc.locked_by, doc.lease_until = None, None
+    if retryable and doc.attempts < s.worker_max_attempts:
+        doc.status = "QUEUED"
+        _log(db, doc, "RETRY_SCHEDULED", msg[:500])
+    else:
+        doc.status = "FAILED"
+        _log(db, doc, "FAILED", msg[:500])
+        audit(db, org_id=doc.org_id, actor_id=None, action="import.failed", target_type="document", target_id=doc.document_id, status="FAILED",
+              detail={"error": msg[:300], "attempts": doc.attempts})
+    db.commit()
+
+
+def process(document_id: uuid.UUID) -> None:
+    s = get_settings()
+    db = SessionLocal()
+    try:
+        doc = db.get(Document, document_id)
+        if doc.attempts > s.worker_max_attempts:
+            _fail(db, doc, f"최대 재시도 초과({s.worker_max_attempts})", retryable=False)
+            return
+        _log(db, doc, "STARTED", f"checkpoint_page={doc.checkpoint_page}")
+        db.commit()
+        path = storage.original_path(doc.storage_key)
+        if doc.mime in storage.EXCEL_MIMES:
+            try:
+                stats = integration.process_excel(db, doc, path)
+            except Exception as e:  # 손상/암호화 등 읽기 불가 Excel → 재시도 무의미
+                db.rollback()
+                doc = db.get(Document, document_id)
+                _fail(db, doc, f"INVALID_FILE: Excel 읽기 실패 ({e})", retryable=False)
+                return
+            doc.status = "NEEDS_REVIEW"
+            doc.locked_by, doc.lease_until, doc.last_error = None, None, None
+            _log(db, doc, "EXTRACTED", f"excel sheets={stats['sheets']} rows={stats['rows']} candidates={stats['candidates']} incomplete={stats['incomplete_mappings']}")
+            audit(db, org_id=doc.org_id, actor_id=None, action="import.processed", target_type="document", target_id=doc.document_id, detail=stats)
+            db.commit()
+            return
+        try:
+            n = ocr.page_count(path, doc.mime)
+        except Exception as e:  # 손상 파일: 재시도해도 동일 → 즉시 실패
+            _fail(db, doc, f"INVALID_FILE: {e}", retryable=False)
+            return
+        doc.page_count = n
+        existing = {p.page_no: p for p in db.scalars(select(Page).where(Page.document_id == doc.document_id))}
+        for i in range(1, n + 1):
+            if i not in existing:
+                p = Page(document_id=doc.document_id, page_no=i, status="PENDING")
+                db.add(p)
+                existing[i] = p
+        db.commit()
+        workdir = storage.derived_dir(str(doc.document_id))
+        failed = []
+        for i in range(1, n + 1):
+            p = existing[i]
+            if p.status == "DONE":
+                continue  # 체크포인트: 처리 완료 페이지는 재처리하지 않음
+            if _stop:
+                raise KeyboardInterrupt
+            try:
+                r = ocr.process_page(path, doc.mime, i, workdir)
+                if not r.text.strip():
+                    raise ocr.OcrError("NO_TEXT: 인식된 텍스트 없음")
+                p.status, p.text_source, p.ocr_text, p.words = "DONE", r.text_source, r.text, r.words
+                p.width, p.height, p.rotation = r.width, r.height, int(round(r.rotation * 10))
+                p.ocr_engine, p.engine_version = r.engine, r.engine_version
+                p.confidence = round(r.confidence, 2) if r.confidence is not None else None
+                p.error, p.processed_at = None, datetime.now(timezone.utc)
+                doc.checkpoint_page = i
+                _log(db, doc, "PAGE_DONE", f"page={i} source={r.text_source} conf={p.confidence}")
+            except Exception as e:
+                p.status, p.error = "FAILED", str(e)[:1000]
+                failed.append(i)
+                _log(db, doc, "PAGE_FAILED", f"page={i} {e}")
+            _renew(db, doc)
+            db.commit()
+            if os.environ.get("WORKER_TEST_SLEEP_PER_PAGE"):
+                time.sleep(float(os.environ["WORKER_TEST_SLEEP_PER_PAGE"]))
+        if failed:
+            _fail(db, doc, f"OCR 실패 페이지: {failed}", retryable=True)
+            return
+        pages = list(db.scalars(select(Page).where(Page.document_id == doc.document_id).order_by(Page.page_no)))
+        if doc.data_type == "SERVICE_REPORT":
+            ex = extract([(p.page_no, p.ocr_text, p.words) for p in pages])
+            candidates.create_from_extraction(db, doc, ex)
+            detail = {"pages": n, "fields": sum(1 for f in ex.fields.values() if f["raw"]), "rows": len(ex.rows)}
+        elif doc.data_type in ("MANUAL", "CONSULTATION"):
+            detail = integration.process_pdf_document(db, doc, pages)
+            for c in db.scalars(select(candidates.RecordCandidate).where(candidates.RecordCandidate.document_id == doc.document_id)):
+                candidates.validate(db, c)
+        else:
+            detail = integration.process_pdf_tables(db, doc, pages)
+        doc.status = "NEEDS_REVIEW"
+        doc.locked_by, doc.lease_until, doc.last_error = None, None, None
+        _log(db, doc, "EXTRACTED", str(detail))
+        audit(db, org_id=doc.org_id, actor_id=None, action="import.processed", target_type="document", target_id=doc.document_id, detail=detail)
+        db.commit()
+    except KeyboardInterrupt:
+        db.rollback()
+        raise
+    except Exception as e:
+        db.rollback()
+        doc = db.get(Document, document_id)
+        _fail(db, doc, f"SYS: {e}\n{traceback.format_exc()[-800:]}", retryable=True)
+    finally:
+        db.close()
+
+
+def run(once: bool = False):
+    s = get_settings()
+
+    def _sig(*_):
+        global _stop
+        _stop = True
+
+    signal.signal(signal.SIGTERM, _sig)
+    print(f"[worker {WORKER_ID}] started, langs={s.ocr_langs}, {ocr.tesseract_version()}", flush=True)
+    while not _stop:
+        db = SessionLocal()
+        try:
+            doc_id = claim(db)
+        finally:
+            db.close()
+        if doc_id is None:
+            if once:
+                return
+            time.sleep(s.worker_poll_seconds)
+            continue
+        t0 = time.time()
+        process(doc_id)
+        print(f"[worker] processed {doc_id} in {time.time() - t0:.1f}s", flush=True)
+
+
+if __name__ == "__main__":
+    run(once="--once" in sys.argv)

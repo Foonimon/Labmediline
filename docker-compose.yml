@@ -1,0 +1,64 @@
+# 통합 AI 업무지원 시스템 MVP (1~4단계) - 로컬 전용 구성
+# 모든 포트는 127.0.0.1 에만 바인딩된다 (외부 공개 금지).
+name: labmediline
+
+services:
+  db:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_DB: ${POSTGRES_DB:-labmediline}
+      POSTGRES_USER: ${POSTGRES_USER:-labmediline}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?POSTGRES_PASSWORD 를 .env 에 설정하세요}
+      TZ: UTC
+    ports:
+      - "127.0.0.1:${POSTGRES_PORT:-5432}:5432"
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER} -d $${POSTGRES_DB}"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+
+  api:
+    build: ./backend
+    env_file: .env
+    environment:
+      DATABASE_URL: postgresql+psycopg://${POSTGRES_USER:-labmediline}:${POSTGRES_PASSWORD}@db:5432/${POSTGRES_DB:-labmediline}
+      STORAGE_DIR: /data/storage
+    command: >
+      sh -c "alembic upgrade head && uvicorn app.main:app --host 0.0.0.0 --port 8000"
+    ports:
+      - "127.0.0.1:8000:8000"
+    volumes:
+      - originals:/data/storage
+    depends_on:
+      db:
+        condition: service_healthy
+
+  worker:
+    build: ./backend
+    env_file: .env
+    environment:
+      DATABASE_URL: postgresql+psycopg://${POSTGRES_USER:-labmediline}:${POSTGRES_PASSWORD}@db:5432/${POSTGRES_DB:-labmediline}
+      STORAGE_DIR: /data/storage
+    command: python -m app.ingest.worker
+    volumes:
+      - originals:/data/storage
+    depends_on:
+      api:
+        condition: service_started
+    restart: unless-stopped
+
+  web:
+    build: ./frontend
+    environment:
+      API_INTERNAL_URL: http://api:8000
+    ports:
+      - "127.0.0.1:3000:3000"
+    depends_on:
+      - api
+
+volumes:
+  pgdata:
+  originals:

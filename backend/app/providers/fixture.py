@@ -1,0 +1,45 @@
+"""FixtureProvider: 명시적 DEMO 모의 응답. 실제 AI 가 아니며 evidence 의 기록 코드·건수만 인용한다.
+업무 수치(QC 값 등)는 문장에 쓰지 않고 UI 가 SQL 결과를 직접 렌더링한다."""
+from .base import ModelRequest, ModelResponse
+
+DEMO_TAG = "[DEMO 모의 응답 · 실제 AI 아님]"
+
+
+class FixtureProvider:
+    name = "fixture"
+
+    def generate(self, req: ModelRequest) -> ModelResponse:
+        ev = req.evidence or {}
+        lines = [DEMO_TAG]
+        ctx = ev.get("context") or {}
+        if ctx.get("customer_name"):
+            dev = ctx.get("device_label")
+            lines.append(f"식별: {ctx['customer_name']}" + (f" / {dev}" if dev else "") + " (서버 규칙 식별 결과)")
+        hist = ev.get("service_history") or {}
+        if hist.get("status") == "OK":
+            recs = hist.get("records", [])
+            lines.append(f"승인된 서비스 이력 {hist.get('total_count', len(recs))}건 중 최근 기록을 근거 패널에 표시했습니다.")
+            for r in recs[:3]:
+                lines.append(f"· {r['code']} {r['occurred_at']} — 증상: {r.get('symptom') or '미기재'} / 조치: {r.get('action') or '미기재'} / 결과: {r.get('outcome') or '미기재'}")
+            if any((r.get("symptom") or "").find("재발") >= 0 or (r.get("symptom") or "") == (recs[0].get("symptom") or "") for r in recs[1:]):
+                lines.append("이전에도 유사한 증상 기록이 있습니다. 근거 카드의 원본을 확인하세요.")
+        elif hist.get("status") == "EMPTY":
+            lines.append("해당 범위의 승인된 서비스 이력이 없습니다(자료 없음).")
+        elif hist.get("status") in ("ERROR", "DENIED"):
+            lines.append(f"이력 조회 상태: {hist.get('status')} — 기록 기반 사실을 말할 수 없습니다.")
+        for q in ev.get("qc_history") or []:
+            if q.get("status") == "OK":
+                lines.append(f"QC 원본 {q.get('total_count')}건({q.get('scope', {}).get('label', '')})은 근거 패널 표에서 확인하세요. 수치는 DB 원본을 그대로 표시합니다.")
+            elif q.get("status") == "EMPTY":
+                lines.append(f"QC 기록 없음({q.get('scope', {}).get('label', '')}).")
+        sim = ev.get("similar_cases") or {}
+        if sim.get("status") == "OK":
+            lines.append(f"권한 범위 내 타 거래처 유사 사례 {len(sim.get('records', []))}건을 별도로 표시했습니다.")
+        if ev.get("draft"):
+            lines.append("대화에서 업무 기록 초안을 만들었습니다. 원인은 확정되지 않았다면 '미확인'으로, 결과는 '직원 보고'로 구분됩니다. 확인 후 검토 요청을 보내세요.")
+        if req.memories:
+            lines.append(f"개인 메모 {len(req.memories)}건을 참고했습니다.")
+        if len(lines) == 1:
+            lines.append("업무 관련 병원·장비 언급이 없어 자동 조회를 생략했습니다. 병원명과 장비를 말씀해 주시면 승인 이력을 조회합니다.")
+        lines.append("※ 기술 조치는 승인 매뉴얼과 담당자 확인이 필요합니다.")
+        return ModelResponse(status="COMPLETED", text="\n".join(lines), provider=self.name, model_id="fixture-demo", is_demo=True)

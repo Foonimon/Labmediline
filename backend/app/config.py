@@ -1,0 +1,67 @@
+"""서버 전용 설정. 비밀값은 환경변수/.env 에서만 읽고 브라우저로 내보내지 않는다."""
+from functools import lru_cache
+from pathlib import Path
+
+from pydantic_settings import BaseSettings, SettingsConfigDict
+
+BACKEND_DIR = Path(__file__).resolve().parent.parent
+REPO_DIR = BACKEND_DIR.parent
+
+
+class Settings(BaseSettings):
+    model_config = SettingsConfigDict(env_file=(REPO_DIR / ".env", BACKEND_DIR / ".env"), extra="ignore")
+
+    database_url: str = ""
+    postgres_user: str = "labmediline"
+    postgres_password: str = ""
+    postgres_db: str = "labmediline"
+    postgres_port: int = 5432
+    postgres_host: str = "127.0.0.1"
+
+    storage_dir: Path = REPO_DIR / "storage"
+    storage_backend: str = "local"  # local | supabase(배포 승인 후)
+    data_import_dir: Path = REPO_DIR / "data_import"
+    secret_key: str = ""
+    token_ttl_minutes: int = 60 * 12
+    cookie_secure: bool = False  # 로컬 http 개발용. 운영(HTTPS)에서는 true
+
+    # OCR
+    ocr_langs: str = "kor+eng"
+    ocr_dpi: int = 300
+    text_layer_min_chars: int = 40
+    worker_max_attempts: int = 3
+    worker_lease_seconds: int = 120
+    worker_poll_seconds: float = 1.0
+
+    # 모델 어댑터: fixture(DEMO) | manual | anthropic(후속 5단계, 기본 차단)
+    model_provider: str = "fixture"
+    anthropic_api_key: str = ""
+    anthropic_model: str = "claude-opus-5-5"
+    allow_paid_api: bool = False
+
+    # 하네스 정책 (제안값, policy_version 으로 버전 관리)
+    policy_version: str = "harness-policy-0.1.0"
+    retrieval_days: int = 90
+    retrieval_max_rows: int = 50
+
+    # 외부 웹 검색: mock(MVP, 명시적 모의) | anthropic(5단계, Web Search/Fetch Tool — 기본 차단)
+    web_search_provider: str = "mock"
+    web_search_max_per_run: int = 2
+    web_search_policy_version: str = "web-policy-0.1.0"
+
+    def db_url(self) -> str:
+        if self.database_url:
+            return self.database_url
+        return (
+            f"postgresql+psycopg://{self.postgres_user}:{self.postgres_password}"
+            f"@{self.postgres_host}:{self.postgres_port}/{self.postgres_db}"
+        )
+
+
+@lru_cache
+def get_settings() -> Settings:
+    s = Settings()
+    if not s.secret_key:
+        raise RuntimeError("SECRET_KEY 가 설정되지 않았습니다. .env.example 을 참고해 .env 를 만드세요.")
+    s.storage_dir = Path(s.storage_dir)
+    return s

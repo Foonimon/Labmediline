@@ -1,0 +1,113 @@
+"""3단계: 검증 사례 목록·상세, 관리자 평가(판정/점수/의견) 독립 저장."""
+from fastapi import APIRouter, Depends
+from pydantic import BaseModel, Field
+from sqlalchemy import func, select
+from sqlalchemy.orm import Session
+
+from ..audit import audit
+from ..db import get_db
+from ..models import AdminReview, Document, FailureItem, Message, Page, RecordCandidate, Score, User, ValidationCase
+from ..security import require_admin
+from ..validation.scoring import SCORING_VERSION
+from .candidates import case_dict
+from .common import Paging, err, parse_uuid, row
+
+router = APIRouter(prefix="/api/quality", tags=["quality"])
+
+
+@router.get("/summary")
+def summary(user: User = Depends(require_admin), db: Session = Depends(get_db)):
+    org = ValidationCase.org_id == user.org_id
+    total = db.scalar(select(func.count()).select_from(ValidationCase).where(org))
+    by_outcome = {k: n for k, n in db.execute(select(ValidationCase.outcome, func.count()).where(org).group_by(ValidationCase.outcome))}
+    reviewed = db.scalar(select(func.count(func.distinct(AdminReview.case_id))).join(ValidationCase, ValidationCase.case_id == AdminReview.case_id).where(org))
+    revalidated = db.scalar(select(func.count()).select_from(ValidationCase).where(org, ValidationCase.previous_case_id.is_not(None)))
+    codes = {k: n for k, n in db.execute(select(FailureItem.code, func.count()).join(ValidationCase, ValidationCase.case_id == FailureItem.case_id)
+                                         .where(org).group_by(FailureItem.code).order_by(FailureItem.code))}
+    pending_review = db.scalar(select(func.count()).select_from(RecordCandidate).where(
+        RecordCandidate.org_id == user.org_id, RecordCandidate.status.in_(["VERIFIED", "NEEDS_INPUT", "FAILED"])))
+    return {"total_cases": total, "by_outcome": by_outcome, "failed": by_outcome.get("FAIL", 0) + by_outcome.get("NEEDS_INPUT", 0),
+            "admin_reviewed": reviewed, "revalidated": revalidated, "codes": codes, "candidates_pending": pending_review,
+            "ai_evaluation": "NOT_RUN (6단계 총괄 자동화 후속)"}
+
+
+@router.get("/cases")
+def list_cases(outcome: str | None = None, code: str | None = None, latest_only: bool = True, paging: Paging = Depends(),
+               user: User = Depends(require_admin), db: Session = Depends(get_db)):
+    base = select(ValidationCase).where(ValidationCase.org_id == user.org_id)
+    if outcome:
+        base = base.where(ValidationCase.outcome.in_(outcome.split(",")))
+    if code:
+        base = base.where(ValidationCase.case_id.in_(select(FailureItem.case_id).where(FailureItem.code == code)))
+    if latest_only:
+        base = base.where(~ValidationCase.case_id.in_(select(ValidationCase.previous_case_id).where(ValidationCase.previous_case_id.is_not(None))))
+    total = db.scalar(select(func.count()).select_from(base.subquery()))
+    items = []
+    for c in db.scalars(base.order_by(ValidationCase.case_no.desc()).offset(paging.offset).limit(paging.page_size)):
+        codes = sorted({i.code for i in db.scalars(select(FailureItem).where(FailureItem.case_id == c.case_id))})
+        rule = db.scalar(select(Score).where(Score.case_id == c.case_id, Score.scorer == "RULE"))
+        admin = db.scalar(select(AdminReview).where(AdminReview.case_id == c.case_id).order_by(AdminReview.created_at.desc()).limit(1))
+        cand = db.get(RecordCandidate, c.candidate_id)
+        x = row(c, "case_id", "case_no", "outcome", "blocking", "candidate_id", "candidate_version", "document_id", "session_id", "created_at")
+        x |= {"code": f"VF-{c.case_no:03d}", "codes": codes, "rule_score": str(rule.total) if rule and rule.total is not None else None,
+              "admin_verdict": admin.verdict if admin else None, "candidate_status": cand.status, "source_type": cand.source_type}
+        if c.document_id:
+            x["doc_filename"] = db.get(Document, c.document_id).filename
+        items.append(x)
+    return paging.wrap(items, total)
+
+
+@router.get("/cases/{case_id}")
+def case_detail(case_id: str, user: User = Depends(require_admin), db: Session = Depends(get_db)):
+    c = db.get(ValidationCase, parse_uuid(case_id))
+    if not c or c.org_id != user.org_id:
+        raise err(404, "NOT_FOUND", "사례 없음")
+    out = case_dict(db, c)
+    cand = db.get(RecordCandidate, c.candidate_id)
+    out["candidate"] = row(cand, "candidate_id", "version", "status", "source_type", "lineage_id")
+    # 관련 원본 (권한 검증 후 참조 — 원문을 복제하지 않고 위치만 연결)
+    pages_needed = sorted({i["page_no"] for i in out["items"] if i["page_no"]})
+    if c.document_id:
+        out["document"] = {"document_id": str(c.document_id), "filename": db.get(Document, c.document_id).filename,
+                           "pages": [row(p, "page_no", "ocr_text", "confidence") for p in db.scalars(
+                               select(Page).where(Page.document_id == c.document_id, Page.page_no.in_(pages_needed or [1])))]}
+    if cand.source_message_ids:
+        import uuid as _u
+        msgs = db.scalars(select(Message).where(Message.message_id.in_([_u.UUID(m) for m in cand.source_message_ids])).order_by(Message.seq)).all()
+        out["messages"] = [row(m, "message_id", "seq", "role", "content", "created_at") for m in msgs]
+    history = []
+    prev = c.previous_case_id
+    while prev:
+        pc = db.get(ValidationCase, prev)
+        history.append({"case_id": str(pc.case_id), "code": f"VF-{pc.case_no:03d}", "outcome": pc.outcome, "candidate_version": pc.candidate_version, "created_at": pc.created_at.isoformat()})
+        prev = pc.previous_case_id
+    out["history"] = history
+    later = db.scalar(select(ValidationCase).where(ValidationCase.previous_case_id == c.case_id))
+    out["next_case_id"] = str(later.case_id) if later else None
+    return out
+
+
+class ReviewIn(BaseModel):
+    verdict: str = Field(pattern="^(AGREE|FALSE_POSITIVE|NEEDS_MORE)$")
+    score: int | None = Field(default=None, ge=0, le=100)
+    comment: str | None = None
+
+
+@router.post("/cases/{case_id}/reviews")
+def add_review(case_id: str, body: ReviewIn, user: User = Depends(require_admin), db: Session = Depends(get_db)):
+    c = db.get(ValidationCase, parse_uuid(case_id))
+    if not c or c.org_id != user.org_id:
+        raise err(404, "NOT_FOUND", "사례 없음")
+    r = AdminReview(case_id=c.case_id, reviewer_id=user.user_id, verdict=body.verdict, score=body.score, comment=body.comment)
+    db.add(r)
+    # 관리자 점수는 규칙 점수와 독립 저장. 차단(blocking) 판정과 승인 가능 여부에는 영향을 주지 않는다.
+    if body.score is not None:
+        db.add(Score(case_id=c.case_id, scorer="ADMIN", status="SCORED", total=body.score, breakdown={"verdict": body.verdict},
+                     criteria_version=SCORING_VERSION, created_by=user.user_id))
+    cand = db.get(RecordCandidate, c.candidate_id)
+    if body.verdict == "NEEDS_MORE" and cand.status in ("VERIFIED", "NEEDS_INPUT", "FAILED"):
+        cand.status = "NEEDS_INPUT"  # 보완 요청: 승인 불가 상태로 전환
+    audit(db, org_id=user.org_id, actor_id=user.user_id, action="quality.review", target_type="validation_case", target_id=c.case_id,
+          detail=body.model_dump())
+    db.commit()
+    return case_dict(db, c)

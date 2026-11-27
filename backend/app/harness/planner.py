@@ -1,0 +1,145 @@
+"""규칙 기반 planner (planner-0.1.0): 대화문 + 세션 맥락 → 병원/장비 식별 → 필수 조회 계획.
+
+중요한 검색을 모델 자유 판단에 맡기지 않는다. 병원·장비·업무 신호가 있으면 필수 조회를 선실행한다.
+"""
+import re
+import uuid
+
+from sqlalchemy.orm import Session
+
+from ..identify import devices_for, find_customer_mentions
+from ..ingest.extract import KNOWN_MODELS, norm_key
+
+PLANNER_VERSION = "planner-0.1.0"
+
+QC_WORDS = ["qc", "큐씨", "정도관리", "정도 관리", "control"]
+CAL_WORDS = ["cal", "캘리", "보정", "교정", "calibration"]
+ISSUE_WORDS = ["이상", "오류", "에러", "고장", "벗어", "초과", "불량", "문제", "증상", "재발", "안돼", "안 돼", "지연", "실패", "높", "낮", "튀"]
+HISTORY_WORDS = ["이력", "기록", "전에", "이전", "지난", "히스토리", "언제"]
+REGION_WORDS = ["서울", "강남", "수원", "경기", "인천", "연수", "부산", "해운대", "대전", "유성"]
+LEXICON = ["QC", "HbA1c", "CRP", "TSH", "T4", "상한", "초과", "부팅", "카트리지", "인식", "터치", "프린터", "전송", "온도", "시약", "광학부", "lot", "재발"]
+
+
+def _has(text: str, words) -> bool:
+    t = text.lower()
+    return any(w.lower() in t for w in words)
+
+
+def detect_models(text: str) -> list[str]:
+    t = norm_key(text)
+    return [m for m in KNOWN_MODELS if norm_key(m) in t]
+
+
+def keywords(text: str) -> list[str]:
+    t = text.lower()
+    return [w for w in LEXICON if w.lower() in t]
+
+
+def plan(db: Session, org_id, allowed: set, text: str, session_ctx: dict | None, choice: dict | None = None) -> dict:
+    ctx = dict(session_ctx or {})
+    p = {"version": PLANNER_VERSION, "signals": {"qc": _has(text, QC_WORDS), "cal": _has(text, CAL_WORDS), "issue": _has(text, ISSUE_WORDS),
+                                                  "history": _has(text, HISTORY_WORDS)},
+         "customer": None, "devices": [], "status": "OK", "question": None, "options": [], "retrievals": [], "context_reused": False,
+         "keywords": keywords(text)}
+    # --- 거래처 식별
+    if choice and choice.get("customer_id"):
+        cid = uuid.UUID(choice["customer_id"])
+        if cid not in allowed:
+            p["status"] = "DENIED"
+            return p
+        ctx = {"customer_id": str(cid)}
+    mentions = find_customer_mentions(db, org_id, text) if not (choice and choice.get("customer_id")) else []
+    if mentions:
+        cands = []
+        for m in mentions:
+            for c in m["customers"]:
+                if c not in cands:
+                    cands.append(c)
+        # 지역 단서로 동명 병원 좁히기
+        regions = [r for r in REGION_WORDS if r in text]
+        if len(cands) > 1 and regions:
+            narrowed = [c for c in cands if any(r in c.region for r in regions)]
+            if narrowed:
+                cands = narrowed
+        visible = [c for c in cands if c.customer_id in allowed]
+        if cands and not visible:
+            p["status"] = "DENIED"
+            p["denied_names"] = sorted({c.canonical_name for c in cands})
+            return p
+        if len(visible) > 1:
+            p["status"] = "AMBIGUOUS"
+            p["question"] = "같은 이름의 거래처가 여러 곳입니다. 어느 병원인가요?"
+            p["options"] = [{"customer_id": str(c.customer_id), "label": f"{c.canonical_name} ({c.region})"} for c in visible]
+            return p
+        cust = visible[0]
+        if ctx.get("customer_id") != str(cust.customer_id):
+            ctx = {"customer_id": str(cust.customer_id)}  # 변경 신호 → 재식별 (장비 맥락 초기화)
+    elif ctx.get("customer_id"):
+        p["context_reused"] = True  # 앞선 턴의 확정 병원 ID 재사용
+    if not ctx.get("customer_id"):
+        p["status"] = "NO_CONTEXT"
+        return p
+    cid = uuid.UUID(ctx["customer_id"])
+    if cid not in allowed:
+        p["status"] = "DENIED"
+        return p
+    from ..models import Customer
+
+    cust = db.get(Customer, cid)
+    p["customer"] = {"customer_id": str(cust.customer_id), "name": cust.canonical_name, "region": cust.region}
+    # --- 장비 식별
+    devs = devices_for(db, cid)
+    if choice and choice.get("device_id"):
+        sel = [d for d in devs if str(d.device_id) == choice["device_id"]]
+        if sel:
+            ctx["device_id"] = choice["device_id"]
+    serial_hits = [d for d in devs if norm_key(d.serial_no) in norm_key(text)]
+    models = detect_models(text)
+    chosen = []
+    if serial_hits:
+        chosen = serial_hits
+        ctx["device_id"] = str(serial_hits[0].device_id) if len(serial_hits) == 1 else None
+    elif models:
+        chosen = [d for d in devs if d.model in models]
+        if len(chosen) == 1:
+            ctx["device_id"] = str(chosen[0].device_id)
+        elif ctx.get("device_id") and any(str(d.device_id) == ctx["device_id"] for d in chosen):
+            chosen = [d for d in chosen if str(d.device_id) == ctx["device_id"]]
+        else:
+            ctx.pop("device_id", None)
+            if len(chosen) > 1:
+                p["device_question"] = f"{cust.canonical_name}에 {models[0]} 장비가 {len(chosen)}대 있습니다. 일련번호를 알려주시면 좁혀서 조회합니다. (아래에 장비별로 분리해 표시)"
+                p["device_options"] = [{"device_id": str(d.device_id), "label": f"{d.model} {d.serial_no}"} for d in chosen]
+    elif ctx.get("device_id"):
+        chosen = [d for d in devs if str(d.device_id) == ctx["device_id"]]
+    p["devices"] = [{"device_id": str(d.device_id), "model": d.model, "serial_no": d.serial_no} for d in chosen]
+    # --- 필수 조회 계획 (병원 확정 시 항상 승인 이력, 장비+QC/Cal/이상 신호 시 QC·Cal 필수)
+    sig = p["signals"]
+    p["retrievals"].append({"tool": "search_service_history", "args": {"customer_id": str(cid), **({"device_id": p["devices"][0]["device_id"]} if len(p["devices"]) == 1 else {}), "limit": 10},
+                            "reason": "병원 식별 → 승인 서비스 이력 필수 조회"})
+    if chosen and (sig["qc"] or sig["issue"] or sig["history"] or models or serial_hits):
+        for d in chosen:
+            p["retrievals"].append({"tool": "get_qc_history", "args": {"device_id": str(d.device_id)}, "reason": f"{d.model} {d.serial_no} QC 필수 조회"})
+    if chosen and (sig["cal"] or sig["qc"] or sig["issue"]):
+        for d in chosen:
+            p["retrievals"].append({"tool": "get_cal_history", "args": {"device_id": str(d.device_id)}, "reason": f"{d.model} {d.serial_no} Cal 조회"})
+    if sig["issue"] and p["keywords"]:
+        p["retrievals"].append({"tool": "search_service_history", "args": {"query": " ".join(p["keywords"]), "exclude_customer_id": str(cid), "limit": 3},
+                                "reason": "권한 범위 내 타 거래처 유사 사례 (분리 표시)", "as": "similar_cases"})
+    p["session_context"] = ctx
+    return p
+
+
+DRAFT_TRIGGERS = ["정상이라고", "연락 받았", "연락받았", "조치했", "교체했", "세척했", "점검했", "점검 후", "방문했", "기록해", "저장해", "해결", "다녀왔"]
+
+
+def wants_draft(text: str) -> bool:
+    return _has(text, DRAFT_TRIGGERS)
+
+
+MEMORY_RE = re.compile(r"^\s*(?:기억해\s*(?:줘|둬)?|메모해\s*(?:줘|둬)?)\s*[:：]?\s*(.+)$", re.S)
+
+
+def memory_command(text: str) -> str | None:
+    m = MEMORY_RE.match(text)
+    return m.group(1).strip()[:500] if m else None

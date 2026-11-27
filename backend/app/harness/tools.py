@@ -1,0 +1,193 @@
+"""업무 도구 레지스트리 (서버 실행 전용).
+
+공통 반환: status=OK/EMPTY/AMBIGUOUS/DENIED/ERROR, records, source_ids, scope, total_count, next_cursor, trace_id.
+- 입력은 Pydantic(JSON Schema)으로 검증, org/user 는 서버 인증 주체에서 결정.
+- 파라미터 SQL 만 사용. 임의 SQL·승인·쓰기 도구 없음 (draft_work_record 는 정본 변경 불가).
+- 5단계에서 동일 스키마를 Claude Tool Use 정의로 노출한다.
+"""
+import uuid
+from dataclasses import dataclass
+from datetime import date, datetime, timedelta, timezone
+
+from pydantic import BaseModel, Field, ValidationError
+from sqlalchemy import func, or_, select
+from sqlalchemy.orm import Session
+
+from ..api.common import jsonable
+from ..config import get_settings
+from ..identify import resolve_customer as _resolve_customer
+from ..models import CalEvent, Customer, Device, QcResult, ServiceReport, User
+
+
+@dataclass
+class ToolContext:
+    db: Session
+    user: User
+    allowed: set
+    trace_id: str
+
+
+def _out(status, ctx, records=None, scope=None, total=None, source_ids=None, next_cursor=None, **extra):
+    return {"status": status, "records": records or [], "source_ids": source_ids or [], "scope": scope or {}, "total_count": total,
+            "next_cursor": next_cursor, "trace_id": ctx.trace_id, **extra}
+
+
+class ResolveCustomerIn(BaseModel):
+    query: str = Field(min_length=1, max_length=100)
+    region: str | None = Field(default=None, max_length=100)
+
+
+class ListDevicesIn(BaseModel):
+    customer_id: uuid.UUID
+    model: str | None = Field(default=None, max_length=50)
+
+
+class QcHistoryIn(BaseModel):
+    device_id: uuid.UUID
+    date_from: date | None = None
+    date_to: date | None = None
+    analyte: str | None = Field(default=None, max_length=50)
+    cursor: int | None = Field(default=None, ge=0)
+    limit: int = Field(default=50, ge=1, le=200)
+
+
+class CalHistoryIn(BaseModel):
+    device_id: uuid.UUID
+    date_from: date | None = None
+    date_to: date | None = None
+
+
+class ServiceHistoryIn(BaseModel):
+    customer_id: uuid.UUID | None = None
+    device_id: uuid.UUID | None = None
+    query: str | None = Field(default=None, max_length=200)
+    exclude_customer_id: uuid.UUID | None = None
+    limit: int = Field(default=10, ge=1, le=50)
+
+
+def _device_checked(ctx: ToolContext, device_id) -> Device | None:
+    d = ctx.db.get(Device, device_id)
+    if not d or d.org_id != ctx.user.org_id:
+        return None
+    return d
+
+
+def resolve_customer(ctx: ToolContext, a: ResolveCustomerIn):
+    r = _resolve_customer(ctx.db, ctx.user.org_id, a.query, a.region, ctx.allowed)
+    return _out(r["status"], ctx, records=r.get("candidates"), scope={"query": a.query, "region": a.region}, total=len(r.get("candidates") or []))
+
+
+def list_devices(ctx: ToolContext, a: ListDevicesIn):
+    if a.customer_id not in ctx.allowed:
+        return _out("DENIED", ctx, scope={"customer_id": str(a.customer_id)})
+    q = select(Device).where(Device.customer_id == a.customer_id, Device.org_id == ctx.user.org_id)
+    if a.model:
+        q = q.where(func.upper(Device.model) == a.model.upper())
+    devs = ctx.db.scalars(q.order_by(Device.model, Device.serial_no)).all()
+    recs = [{"device_id": str(d.device_id), "model": d.model, "serial_no": d.serial_no} for d in devs]
+    return _out("OK" if recs else "EMPTY", ctx, records=recs, total=len(recs), scope={"customer_id": str(a.customer_id), "model": a.model})
+
+
+def get_qc_history(ctx: ToolContext, a: QcHistoryIn):
+    d = _device_checked(ctx, a.device_id)
+    if d is None:
+        return _out("EMPTY", ctx, scope={"device_id": str(a.device_id)})
+    if d.customer_id not in ctx.allowed:
+        return _out("DENIED", ctx, scope={"device_id": str(a.device_id)})
+    s = get_settings()
+    today = datetime.now(timezone.utc).date()
+    dfrom = a.date_from or (today - timedelta(days=s.retrieval_days))
+    dto = a.date_to or today
+    base = select(QcResult, ServiceReport.report_no).join(ServiceReport, ServiceReport.report_id == QcResult.report_id).where(
+        QcResult.device_id == d.device_id, QcResult.measured_at >= dfrom, QcResult.measured_at <= dto)
+    if a.analyte:
+        base = base.where(QcResult.analyte == a.analyte)
+    total = ctx.db.scalar(select(func.count()).select_from(base.subquery()))
+    off = a.cursor or 0
+    rows = ctx.db.execute(base.order_by(QcResult.measured_at.desc(), QcResult.analyte, QcResult.level, QcResult.source_row).offset(off).limit(a.limit)).all()
+    recs = [jsonable({"qc_id": q.qc_id, "measured_at": q.measured_at, "analyte": q.analyte, "level": q.level, "lot": q.lot, "value": q.value,
+                      "value_raw": q.value_raw, "unit": q.unit, "reference_low": q.reference_low, "reference_high": q.reference_high,
+                      "report_code": f"SR-{rn:04d}", "report_id": q.report_id, "source_document_id": q.source_document_id, "page_no": q.page_no}) for q, rn in rows]
+    nxt = off + len(recs) if off + len(recs) < total else None
+    label = f"{d.model} {d.serial_no} · {dfrom.isoformat()}~{dto.isoformat()} · 최대 {a.limit}건"
+    return _out("OK" if recs else "EMPTY", ctx, records=recs, total=total, next_cursor=nxt, source_ids=sorted({r["report_id"] for r in recs}),
+                scope={"device_id": str(d.device_id), "from": dfrom.isoformat(), "to": dto.isoformat(), "limit": a.limit, "label": label})
+
+
+def get_cal_history(ctx: ToolContext, a: CalHistoryIn):
+    d = _device_checked(ctx, a.device_id)
+    if d is None:
+        return _out("EMPTY", ctx)
+    if d.customer_id not in ctx.allowed:
+        return _out("DENIED", ctx)
+    s = get_settings()
+    today = datetime.now(timezone.utc).date()
+    dfrom = a.date_from or (today - timedelta(days=s.retrieval_days))
+    dto = a.date_to or today
+    rows = ctx.db.execute(select(CalEvent, ServiceReport.report_no).join(ServiceReport, ServiceReport.report_id == CalEvent.report_id).where(
+        CalEvent.device_id == d.device_id, CalEvent.performed_at >= dfrom, CalEvent.performed_at <= dto).order_by(CalEvent.performed_at.desc())).all()
+    recs = [jsonable({"cal_id": c.cal_id, "performed_at": c.performed_at, "analyte": c.analyte, "lot": c.lot, "result": c.result,
+                      "report_code": f"SR-{rn:04d}", "report_id": c.report_id, "source_document_id": c.source_document_id, "page_no": c.page_no}) for c, rn in rows]
+    return _out("OK" if recs else "EMPTY", ctx, records=recs, total=len(recs), scope={"device_id": str(d.device_id), "from": dfrom.isoformat(), "to": dto.isoformat(),
+                                                                                  "label": f"{d.model} {d.serial_no} · {dfrom.isoformat()}~{dto.isoformat()}"})
+
+
+def search_service_history(ctx: ToolContext, a: ServiceHistoryIn):
+    base = select(ServiceReport).where(ServiceReport.org_id == ctx.user.org_id, ServiceReport.customer_id.in_(ctx.allowed))
+    if a.customer_id:
+        if a.customer_id not in ctx.allowed:
+            return _out("DENIED", ctx, scope={"customer_id": str(a.customer_id)})
+        base = base.where(ServiceReport.customer_id == a.customer_id)
+    if a.device_id:
+        base = base.where(ServiceReport.device_id == a.device_id)
+    if a.exclude_customer_id:
+        base = base.where(ServiceReport.customer_id != a.exclude_customer_id)
+    if a.query:
+        terms = [t for t in a.query.split() if len(t) >= 2][:6]
+        if terms:
+            base = base.where(or_(*[or_(ServiceReport.symptom.ilike(f"%{t}%"), ServiceReport.action.ilike(f"%{t}%"),
+                                        ServiceReport.suspected_cause.ilike(f"%{t}%")) for t in terms]))
+    total = ctx.db.scalar(select(func.count()).select_from(base.subquery()))
+    reps = ctx.db.scalars(base.order_by(ServiceReport.occurred_at.desc(), ServiceReport.report_no.desc()).limit(a.limit)).all()
+    recs = []
+    for r in reps:
+        c = ctx.db.get(Customer, r.customer_id)
+        d = ctx.db.get(Device, r.device_id) if r.device_id else None
+        recs.append(jsonable({"report_id": r.report_id, "code": f"SR-{r.report_no:04d}", "occurred_at": r.occurred_at, "customer_name": c.canonical_name,
+                              "customer_region": c.region, "device_label": f"{d.model} {d.serial_no}" if d else None, "symptom": r.symptom,
+                              "suspected_cause": r.suspected_cause, "confirmed_cause": r.confirmed_cause, "action": r.action, "outcome": r.outcome,
+                              "outcome_verification": r.outcome_verification, "follow_up": r.follow_up, "source_type": r.source_type,
+                              "source_document_id": r.source_document_id}))
+    return _out("OK" if recs else "EMPTY", ctx, records=recs, total=total, source_ids=[r["report_id"] for r in recs],
+                scope={"customer_id": str(a.customer_id) if a.customer_id else None, "device_id": str(a.device_id) if a.device_id else None,
+                       "query": a.query, "limit": a.limit, "approved_only": True})
+
+
+REGISTRY = {
+    "resolve_customer": (ResolveCustomerIn, resolve_customer, "접근 가능한 병원 후보 ID·별칭·식별 상태"),
+    "list_devices": (ListDevicesIn, list_devices, "권한 내 장비 ID, 모델, 일련번호"),
+    "get_qc_history": (QcHistoryIn, get_qc_history, "QC 원본 행·단위·날짜·건수·다음 페이지 (승인 정본)"),
+    "get_cal_history": (CalHistoryIn, get_cal_history, "Cal 원본 기록 및 출처 (승인 정본)"),
+    "search_service_history": (ServiceHistoryIn, search_service_history, "승인 서비스리포트 사례·조치·확정 여부·기록 ID"),
+}
+
+
+def tool_schemas() -> list[dict]:
+    """Claude Tool Use 형식의 도구 정의 (5단계에서 사용)."""
+    return [{"name": n, "description": desc, "input_schema": m.model_json_schema()} for n, (m, _, desc) in REGISTRY.items()]
+
+
+def execute(ctx: ToolContext, name: str, args: dict) -> dict:
+    """허용 도구만, 입력 검증 후 실행. 모델이 조작한 인자도 동일 권한 검사를 통과해야 한다."""
+    if name not in REGISTRY:
+        return _out("DENIED", ctx, error="unknown_tool")
+    model, fn, _ = REGISTRY[name]
+    try:
+        a = model.model_validate(args)
+    except ValidationError as e:
+        return _out("ERROR", ctx, error="invalid_args", detail=str(e)[:300])
+    try:
+        return fn(ctx, a)
+    except Exception as e:  # 조회 오류는 EMPTY 와 구분
+        ctx.db.rollback()
+        return _out("ERROR", ctx, error="tool_failed", detail=str(e)[:300])

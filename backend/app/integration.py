@@ -1,0 +1,773 @@
+"""데이터 통합 관리 서비스 (integration-0.1.0).
+
+흐름: 원본 파일 → (Excel 시트 행 | PDF 표 행 | PDF 라벨 문서) → source_rows(추출 데이터, 원본과 분리)
+      → import_mappings(열→필드, 관리자 수정 가능) → record_candidates(행 1건 = 후보 1건, 출처 셀 연결)
+      → 검증(규칙·점수) → 관리자 수정·승인 → 정본(master/이력) + memory_versions/outbox
+
+정책:
+- 거래처·장비 기준 데이터는 승인된 master 에서만 연결한다. 이름·모델명 일치만으로 병합하지 않는다.
+- 식별 불가·충돌 데이터는 추론 저장하지 않고 미연결/검증 실패로 보존한다 (삭제 없음).
+"""
+import re
+import uuid
+from datetime import date, datetime, timezone
+from decimal import Decimal
+
+from sqlalchemy import and_, func, select
+from sqlalchemy.orm import Session
+
+from .audit import audit
+from .datatypes import DATA_TYPES, EVENT_TYPES, FIELD_SPECS, HISTORY_TYPES, MASTER_TYPES, field_names, required_fields
+from .ingest import tabular
+from .ingest.extract import DATE_RE, KNOWN_ANALYTES, KNOWN_MODELS, norm_key, parse_date, parse_decimal
+from .models import (
+    CalEvent,
+    Consultation,
+    Customer,
+    CustomerAlias,
+    CustomerNameHistory,
+    Device,
+    DeviceEvent,
+    Document,
+    EquipmentModel,
+    ExtractedField,
+    ImportMapping,
+    KnowledgeChunk,
+    KnowledgeDocument,
+    MemoryVersion,
+    Outbox,
+    Page,
+    QcResult,
+    RecordCandidate,
+    SourceRow,
+)
+from .validation.rules import ALLOWED_UNITS, Finding
+
+INTEGRATION_VERSION = "integration-0.1.0"
+SCHEMA_VERSION = "integration-schema-1.0"
+FINAL = ("APPROVED", "REJECTED", "SUPERSEDED")
+
+
+def col_letter(i: int) -> str:
+    s = ""
+    i += 1
+    while i:
+        i, r = divmod(i - 1, 26)
+        s = chr(65 + r) + s
+    return s
+
+
+# ------------------------------------------------------------------ normalization
+def standardize_model(db: Session, org_id, raw: str | None) -> tuple[str | None, str | None, uuid.UUID | None]:
+    if not raw:
+        return None, None, None
+    k = norm_key(raw)
+    for m in db.scalars(select(EquipmentModel).where(EquipmentModel.org_id == org_id)):
+        if k == norm_key(m.standard_name) or k in [norm_key(x) for x in m.synonyms or []]:
+            return m.standard_name, m.manufacturer, m.model_id
+    return None, None, None
+
+
+def normalize(db: Session, org_id, record_type: str, field: str, raw: str | None):
+    if raw is None or str(raw).strip() == "":
+        return None
+    v = str(raw).strip()
+    if field in ("installed_at", "event_date", "visit_date", "measured_at", "performed_at", "occurred_at", "name_changed_on"):
+        d = parse_date(v)
+        return d.isoformat() if d else None
+    if field in ("serial_no", "serial", "replaced_by_serial"):
+        return v.upper().replace(" ", "")
+    if field == "model":
+        std, _, _ = standardize_model(db, org_id, v)
+        return std or v
+    if field in ("value", "reference_low", "reference_high"):
+        d = parse_decimal(v)
+        return str(d) if d is not None else None
+    if field == "event_type":
+        return EVENT_TYPES.get(v.upper()) or EVENT_TYPES.get(v)
+    if field == "analyte":
+        for a in KNOWN_ANALYTES:
+            if norm_key(a) == norm_key(v):
+                return a
+        return v
+    if field == "customer_code":
+        m = re.search(r"(\d+)", v)
+        return f"CUS-{int(m.group(1)):06d}" if m else None
+    return re.sub(r"\s+", " ", v)
+
+
+# ------------------------------------------------------------------ identification (strict)
+def _customer_by_code(db, org_id, code: str | None) -> Customer | None:
+    if not code:
+        return None
+    m = re.search(r"(\d+)", code)
+    return db.scalar(select(Customer).where(Customer.org_id == org_id, Customer.customer_code == int(m.group(1)))) if m else None
+
+
+def _customers_by_name(db, org_id, name: str | None, region: str | None) -> list[Customer]:
+    """등록 명칭·별칭 '정확 일치'만 사용 (유사도 추론 금지)."""
+    if not name:
+        return []
+    k = norm_key(name)
+    q = select(Customer).join(CustomerAlias, CustomerAlias.customer_id == Customer.customer_id, isouter=True).where(Customer.org_id == org_id)
+    rows = {c.customer_id: c for c in db.scalars(q) if norm_key(c.canonical_name) == k}
+    for a, c in db.execute(select(CustomerAlias, Customer).join(Customer, Customer.customer_id == CustomerAlias.customer_id).where(
+            CustomerAlias.org_id == org_id, CustomerAlias.normalized == k)):
+        rows[c.customer_id] = c
+    cs = list(rows.values())
+    if region and len(cs) > 1:
+        rk = norm_key(region)
+        cs = [c for c in cs if rk and (rk in norm_key(c.region) or norm_key(c.region) in rk)] or cs
+    elif region and len(cs) == 1:
+        rk = norm_key(region)
+        if rk and not (rk in norm_key(cs[0].region) or norm_key(cs[0].region) in rk):
+            return []
+    return cs
+
+
+def _pending_master(db, org_id, record_type: str, key_field: str, value: str | None) -> bool:
+    if not value:
+        return False
+    q = (select(func.count()).select_from(ExtractedField).join(RecordCandidate, RecordCandidate.candidate_id == ExtractedField.candidate_id)
+         .where(RecordCandidate.org_id == org_id, RecordCandidate.record_type == record_type, RecordCandidate.status.not_in(FINAL),
+                ExtractedField.field_name == key_field, func.upper(ExtractedField.normalized_value) == value.upper()))
+    return db.scalar(q) > 0
+
+
+def resolve_customer_ref(db, org_id, code, name, region) -> dict:
+    if code:
+        c = _customer_by_code(db, org_id, code)
+        if c:
+            if name and norm_key(name) not in {norm_key(c.canonical_name)} | {a.normalized for a in db.scalars(select(CustomerAlias).where(CustomerAlias.customer_id == c.customer_id))}:
+                return {"status": "CONFLICT", "customer_id": str(c.customer_id), "reason": "code_name_mismatch",
+                        "candidates": [{"customer_id": str(c.customer_id), "name": c.canonical_name, "region": c.region}]}
+            return {"status": "OK", "customer_id": str(c.customer_id), "method": "CODE", "candidates": [{"customer_id": str(c.customer_id), "name": c.canonical_name, "region": c.region}]}
+        return {"status": "EMPTY", "method": "CODE", "reason": "code_not_found", "pending_master": False}
+    cs = _customers_by_name(db, org_id, name, region)
+    if len(cs) == 1:
+        return {"status": "OK", "customer_id": str(cs[0].customer_id), "method": "EXACT_NAME", "candidates": [{"customer_id": str(cs[0].customer_id), "name": cs[0].canonical_name, "region": cs[0].region}]}
+    if len(cs) > 1:
+        return {"status": "AMBIGUOUS", "method": "EXACT_NAME", "candidates": [{"customer_id": str(c.customer_id), "name": c.canonical_name, "region": c.region} for c in cs]}
+    return {"status": "EMPTY", "method": "EXACT_NAME", "pending_master": _pending_master(db, org_id, "CUSTOMER", "name", name)}
+
+
+def resolve_device_ref(db, org_id, serial) -> dict:
+    if not serial:
+        return {"status": "EMPTY", "reason": "no_serial"}
+    d = db.scalar(select(Device).where(Device.org_id == org_id, Device.serial_no == serial.upper()))
+    if not d:
+        return {"status": "EMPTY", "reason": "serial_not_found", "pending_master": _pending_master(db, org_id, "EQUIPMENT", "serial_no", serial)}
+    return {"status": "OK", "device_id": str(d.device_id), "customer_id": str(d.customer_id), "model": d.model, "serial_no": d.serial_no, "device_status": d.status}
+
+
+def identify_record(db: Session, cand: RecordCandidate, f: dict) -> dict:
+    rt, org = cand.record_type, cand.org_id
+    ident: dict = {"policy": "strict-master-only"}
+    cust_id = dev_id = None
+    if rt == "CUSTOMER":
+        target = _customer_by_code(db, org, f.get("customer_code"))
+        if f.get("customer_code") and not target:
+            ident["customer"] = {"status": "EMPTY", "reason": "code_not_found"}
+        elif target:
+            ident["customer"] = {"status": "OK", "customer_id": str(target.customer_id), "method": "CODE", "action": "UPDATE_EXISTING"}
+            cust_id = target.customer_id
+        else:
+            same = [c for c in _customers_by_name(db, org, f.get("name"), None)]
+            exact = [c for c in same if norm_key(c.region) == norm_key(f.get("region") or "")]
+            ident["customer"] = {"status": "NEW", "action": "CREATE",
+                                 "exact_existing": [{"customer_id": str(c.customer_id), "name": c.canonical_name, "region": c.region} for c in exact],
+                                 "similar_existing": [{"customer_id": str(c.customer_id), "name": c.canonical_name, "region": c.region} for c in same if c not in exact]}
+    elif rt == "EQUIPMENT":
+        cref = resolve_customer_ref(db, org, f.get("customer_code"), f.get("customer_name"), f.get("customer_region"))
+        ident["customer"] = cref
+        cust_id = uuid.UUID(cref["customer_id"]) if cref["status"] == "OK" else None
+        dref = resolve_device_ref(db, org, f.get("serial_no"))
+        ident["existing_device"] = dref if dref["status"] == "OK" else None
+        std, manu, mid = standardize_model(db, org, f.get("model"))
+        ident["model"] = {"standard": std, "manufacturer": manu, "model_id": str(mid) if mid else None, "raw": f.get("model")}
+    elif rt == "EQUIPMENT_EVENT":
+        dref = resolve_device_ref(db, org, f.get("serial_no"))
+        ident["device"] = dref
+        dev_id = uuid.UUID(dref["device_id"]) if dref["status"] == "OK" else None
+        cust_id = uuid.UUID(dref["customer_id"]) if dev_id else None
+        for k in ("from_customer", "to_customer"):
+            if f.get(k):
+                ident[k] = resolve_customer_ref(db, org, f[k] if re.match(r"(?i)cus-?\d", f[k]) else None, None if re.match(r"(?i)cus-?\d", f[k]) else f[k], None)
+        if f.get("replaced_by_serial"):
+            ident["replaced_by"] = resolve_device_ref(db, org, f.get("replaced_by_serial"))
+    elif rt in ("QC", "CAL"):
+        dref = resolve_device_ref(db, org, f.get("serial_no"))
+        ident["device"] = dref
+        if dref["status"] == "OK":
+            dev_id, cust_id = uuid.UUID(dref["device_id"]), uuid.UUID(dref["customer_id"])
+            ident["customer"] = {"status": "OK", "customer_id": dref["customer_id"], "method": "VIA_DEVICE"}
+    elif rt == "CONSULTATION":
+        cref = resolve_customer_ref(db, org, f.get("customer_code"), f.get("customer_name"), f.get("customer_region"))
+        ident["customer"] = cref
+        cust_id = uuid.UUID(cref["customer_id"]) if cref["status"] == "OK" else None
+        if f.get("serial_no"):
+            dref = resolve_device_ref(db, org, f.get("serial_no"))
+            ident["device"] = dref
+            if dref["status"] == "OK":
+                dev_id = uuid.UUID(dref["device_id"])
+                if cust_id and dref["customer_id"] != str(cust_id):
+                    ident["device"]["conflict"] = "SERIAL_BELONGS_TO_OTHER_CUSTOMER"
+    elif rt == "SERVICE_REPORT":  # Excel 서비스리포트
+        cref = resolve_customer_ref(db, org, f.get("customer_code"), f.get("hospital"), f.get("region"))
+        ident["customer"] = cref
+        cust_id = uuid.UUID(cref["customer_id"]) if cref["status"] == "OK" else None
+        dref = resolve_device_ref(db, org, f.get("serial"))
+        dev = {"status": dref["status"], "candidates": [], "method": "SERIAL"}
+        if dref["status"] == "OK":
+            dev_id = uuid.UUID(dref["device_id"])
+            dev["device_id"] = dref["device_id"]
+            if cust_id and dref["customer_id"] != str(cust_id):
+                dev["conflict"] = "SERIAL_BELONGS_TO_OTHER_CUSTOMER"
+            if f.get("model") and dref["model"].upper() != (f.get("model") or "").upper():
+                dev["model_conflict"] = {"written": f.get("model"), "registered": dref["model"]}
+        dev["pending_master"] = dref.get("pending_master", False)
+        ident["device"] = dev
+    return {"ident": ident, "customer_id": cust_id, "device_id": dev_id}
+
+
+# ------------------------------------------------------------------ candidate creation
+def _fields_dict(db, cand) -> dict:
+    return {f.field_name: f for f in db.scalars(select(ExtractedField).where(ExtractedField.candidate_id == cand.candidate_id))}
+
+
+def norm_values(db, cand) -> dict:
+    return {k: f.normalized_value for k, f in _fields_dict(db, cand).items()}
+
+
+def create_row_candidate(db: Session, doc: Document, mapping: ImportMapping, row: SourceRow, record_type: str, source_type: str) -> RecordCandidate:
+    cand = RecordCandidate(org_id=doc.org_id, lineage_id=uuid.uuid4(), version=1, source_type=source_type, record_type=record_type,
+                           document_id=doc.document_id, sheet_name=row.sheet_name, row_no=row.row_no, mapping_id=mapping.mapping_id,
+                           status="VALIDATING", schema_version=SCHEMA_VERSION, extractor_version=INTEGRATION_VERSION)
+    db.add(cand)
+    db.flush()
+    for field, col in (mapping.mapping or {}).items():
+        if field not in field_names(record_type):
+            continue
+        raw = row.cells[col] if col is not None and col < len(row.cells) else None
+        ref = f"{row.sheet_name}!{col_letter(col)}{row.row_no}"
+        db.add(ExtractedField(candidate_id=cand.candidate_id, field_name=field, raw_value=raw, normalized_value=normalize(db, doc.org_id, record_type, field, raw),
+                              source_text=raw, source_ref=ref, sheet_name=row.sheet_name, row_no=row.row_no, page_no=row.page_no))
+    for field in field_names(record_type):  # 매핑되지 않은 필드는 null 로 명시 (미기재 ≠ 추정)
+        if field not in (mapping.mapping or {}):
+            db.add(ExtractedField(candidate_id=cand.candidate_id, field_name=field, sheet_name=row.sheet_name, row_no=row.row_no))
+    db.flush()
+    return cand
+
+
+def create_label_candidate(db: Session, doc: Document, record_type: str, fields: dict, page_texts: dict) -> RecordCandidate:
+    cand = RecordCandidate(org_id=doc.org_id, lineage_id=uuid.uuid4(), version=1, source_type="DOCUMENT", record_type=record_type,
+                           document_id=doc.document_id, status="VALIDATING", schema_version=SCHEMA_VERSION, extractor_version=INTEGRATION_VERSION)
+    db.add(cand)
+    db.flush()
+    for field in field_names(record_type):
+        fd = fields.get(field) or {}
+        raw = fd.get("raw")
+        db.add(ExtractedField(candidate_id=cand.candidate_id, field_name=field, raw_value=raw,
+                              normalized_value=fd.get("normalized", normalize(db, doc.org_id, record_type, field, raw)),
+                              page_no=fd.get("page_no"), source_text=fd.get("source_text"), bbox=fd.get("bbox"),
+                              confidence=Decimal(str(fd["confidence"])) if fd.get("confidence") is not None else None))
+    db.flush()
+    return cand
+
+
+# ------------------------------------------------------------------ document processing
+def _store_rows(db, doc, sheet, rows, page_no=None, header_idx=None):
+    for i, (row_no, cells) in enumerate(rows):
+        db.add(SourceRow(document_id=doc.document_id, sheet_name=sheet, row_no=row_no, page_no=page_no, cells=cells, is_header=(i == header_idx)))
+
+
+def _make_mapping(db, doc, sheet, rows, record_types) -> ImportMapping:
+    hidx, _ = tabular.detect_header(rows, record_types)
+    prev = db.scalar(select(func.max(ImportMapping.version)).where(ImportMapping.document_id == doc.document_id, ImportMapping.sheet_name == sheet)) or 0
+    if hidx is None:
+        m = ImportMapping(document_id=doc.document_id, sheet_name=sheet, version=prev + 1, record_type=None, header_row=None, headers=None,
+                          mapping={}, status="INCOMPLETE", missing_required=["header_not_detected"])
+    else:
+        headers = rows[hidx][1]
+        sug = tabular.suggest_mapping(headers, record_types)
+        m = ImportMapping(document_id=doc.document_id, sheet_name=sheet, version=prev + 1, record_type=sug["record_type"], header_row=rows[hidx][0],
+                          headers=headers, mapping=sug["mapping"], status="SUGGESTED" if not sug["missing_required"] else "INCOMPLETE",
+                          missing_required=sug["missing_required"])
+    db.add(m)
+    db.flush()
+    return m
+
+
+def process_tabular_document(db: Session, doc: Document, sheets: dict[str, list], page_of: dict | None = None) -> dict:
+    record_types = DATA_TYPES[doc.data_type]["record_types"]
+    stats = {"sheets": 0, "rows": 0, "candidates": 0, "incomplete_mappings": 0}
+    for sheet, rows in sheets.items():
+        if not rows:
+            continue
+        stats["sheets"] += 1
+        hidx, _ = tabular.detect_header(rows, record_types)
+        _store_rows(db, doc, sheet, rows, page_no=(page_of or {}).get(sheet), header_idx=hidx)
+        stats["rows"] += len(rows) - (1 if hidx is not None else 0)
+        db.flush()
+        m = _make_mapping(db, doc, sheet, rows, record_types)
+        if m.status == "SUGGESTED":
+            stats["candidates"] += apply_mapping(db, m, user=None)
+        else:
+            stats["incomplete_mappings"] += 1
+    return stats
+
+
+def process_excel(db: Session, doc: Document, path) -> dict:
+    sheets = tabular.read_excel(path, doc.mime)
+    doc.page_count = len(sheets)
+    return process_tabular_document(db, doc, sheets)
+
+
+def process_pdf_tables(db: Session, doc: Document, pages: list[Page]) -> dict:
+    sheets, page_of = {}, {}
+    for p in pages:
+        sheet = f"p{p.page_no}"
+        sheets[sheet] = tabular.pdf_rows_from_page(p.page_no, p.ocr_text, p.words, p.text_source)
+        page_of[sheet] = p.page_no
+    return process_tabular_document(db, doc, sheets, page_of)
+
+
+LABELS_CONSULT = [("occurred_at", "일자"), ("customer_code", "거래처코드"), ("customer_name", "거래처명"), ("customer_region", "지역"),
+                  ("serial_no", "시리얼번호"), ("channel", "유형"), ("staff", "담당자"), ("content", "내용")]
+
+
+def _label_fields(pages: list[Page], labels) -> dict:
+    from .ingest.extract import _label_re, page_lines
+
+    res = [(k, _label_re(lbl)) for k, lbl in labels]
+    out = {}
+    for p in pages:
+        lines = page_lines(p.page_no, p.ocr_text, p.words)
+        for i, ln in enumerate(lines):
+            for k, rx in res:
+                if k in out:
+                    continue
+                m = rx.match(ln.text)
+                if m:
+                    raw = m.group(1).strip() or None
+                    src = ln.text
+                    if k == "content" and raw:  # 내용은 다음 라벨 전까지 이어지는 줄 포함
+                        extra = [x.text for x in lines[i + 1:]]
+                        raw = " ".join([raw] + extra).strip()
+                        src = "\n".join([ln.text] + extra)
+                    out[k] = {"raw": raw, "page_no": p.page_no, "source_text": src, "bbox": ln.bbox, "confidence": ln.conf}
+                    break
+    return out
+
+
+def process_pdf_document(db: Session, doc: Document, pages: list[Page]) -> dict:
+    texts = {p.page_no: p.ocr_text or "" for p in pages}
+    if doc.data_type == "CONSULTATION":
+        flds = _label_fields(pages, LABELS_CONSULT)
+        for k, fd in flds.items():
+            fd["normalized"] = normalize(db, doc.org_id, "CONSULTATION", k, fd["raw"])
+        create_label_candidate(db, doc, "CONSULTATION", flds, texts)
+        return {"candidates": 1}
+    # MANUAL / SOP: 제목·종류·적용 모델·버전 + 페이지 텍스트 (승인 후 검색 조각 생성)
+    first = next((ln.strip() for ln in (texts.get(1) or "").splitlines() if ln.strip()), None)
+    alltext = "\n".join(texts.values())
+    models = [m for m in KNOWN_MODELS if norm_key(m) in norm_key(alltext)]
+    ver = re.search(r"(?:버전|Rev\.?|Ver\.?|개정)\s*[:：]?\s*([\w.\-]+)", alltext, re.I)
+    flds = {"title": {"raw": first, "normalized": first, "page_no": 1 if first else None, "source_text": first},
+            "doc_kind": {"raw": "SOP" if re.search(r"SOP|표준\s*작업", alltext) else "MANUAL", "normalized": "SOP" if re.search(r"SOP|표준\s*작업", alltext) else "MANUAL",
+                         "page_no": None, "source_text": None},
+            "models": {"raw": ", ".join(models) or None, "normalized": ", ".join(models) or None, "page_no": None, "source_text": None},
+            "doc_version": {"raw": ver.group(1) if ver else None, "normalized": ver.group(1) if ver else None, "page_no": 1 if ver else None,
+                            "source_text": ver.group(0) if ver else None}}
+    create_label_candidate(db, doc, "MANUAL", flds, texts)
+    return {"candidates": 1}
+
+
+def apply_mapping(db: Session, mapping: ImportMapping, user) -> int:
+    """매핑 적용: 해당 시트의 미승인 후보는 SUPERSEDED 처리(보존) 후 재생성. 이미 승인된 행은 재생성하지 않는다(중복 방지)."""
+    doc = db.get(Document, mapping.document_id)
+    rt = mapping.record_type
+    if rt not in DATA_TYPES[doc.data_type]["record_types"]:
+        raise ValueError("이 업로드 유형에 허용되지 않는 기록 유형")
+    old = db.scalars(select(RecordCandidate).where(RecordCandidate.document_id == doc.document_id, RecordCandidate.sheet_name == mapping.sheet_name,
+                                                   RecordCandidate.status.not_in(FINAL))).all()
+    for c in old:
+        c.status = "SUPERSEDED"
+        c.change_reason = f"매핑 v{mapping.version} 재적용"
+    approved_rows = set(db.scalars(select(RecordCandidate.row_no).where(RecordCandidate.document_id == doc.document_id,
+                                                                         RecordCandidate.sheet_name == mapping.sheet_name, RecordCandidate.status == "APPROVED")))
+    for m in db.scalars(select(ImportMapping).where(ImportMapping.document_id == doc.document_id, ImportMapping.sheet_name == mapping.sheet_name,
+                                                    ImportMapping.mapping_id != mapping.mapping_id, ImportMapping.status == "APPLIED")):
+        m.status = "SUPERSEDED"
+    rows = db.scalars(select(SourceRow).where(SourceRow.document_id == doc.document_id, SourceRow.sheet_name == mapping.sheet_name,
+                                              SourceRow.row_no > (mapping.header_row or 0), SourceRow.is_header.is_(False)).order_by(SourceRow.row_no)).all()
+    from . import candidates as svc
+
+    n = 0
+    source_type = "EXCEL" if doc.mime in ("application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", "application/vnd.ms-excel") else "PDF_TABLE"
+    for r in rows:
+        if r.row_no in approved_rows:
+            continue
+        mapped_vals = [r.cells[c] for c in mapping.mapping.values() if c is not None and c < len(r.cells) and r.cells[c]]
+        if not mapped_vals:
+            continue
+        cand = create_row_candidate(db, doc, mapping, r, rt, source_type)
+        svc.validate(db, cand)
+        n += 1
+    mapping.status = "APPLIED"
+    mapping.missing_required = [f for f in required_fields(rt) if f not in mapping.mapping]
+    doc.status = "NEEDS_REVIEW"
+    audit(db, org_id=doc.org_id, actor_id=user.user_id if user else None, action="integration.apply_mapping", target_type="document",
+          target_id=doc.document_id, detail={"sheet": mapping.sheet_name, "version": mapping.version, "record_type": rt, "candidates": n})
+    return n
+
+
+# ------------------------------------------------------------------ validation (non-service-report record types)
+def _today():
+    return datetime.now(timezone.utc).date()
+
+
+def record_findings(db: Session, cand: RecordCandidate, sources: dict) -> list[Finding]:
+    F: list[Finding] = []
+    rt = cand.record_type
+    flds = _fields_dict(db, cand)
+    v = {k: f.normalized_value for k, f in flds.items()}
+    ident = cand.identification or {}
+    # EXT: 필수 누락 / 형식 오류
+    for req in required_fields(rt):
+        f = flds.get(req)
+        if not f or not (f.normalized_value or f.raw_value):
+            F.append(Finding("EXT-01", "MAJOR", f"필수 필드 누락: {req}", target=f"field:{req}"))
+        elif f.raw_value and not f.normalized_value:
+            F.append(Finding("EXT-02", "MAJOR", f"형식 해석 불가: {req}", target=f"field:{req}", actual=f.raw_value))
+    for k, f in flds.items():
+        if f.raw_value and not f.normalized_value and k not in required_fields(rt):
+            F.append(Finding("EXT-02", "MAJOR", f"형식 해석 불가: {k}", target=f"field:{k}", actual=f.raw_value))
+    # SRC/HAL: 원본 셀·페이지 대조
+    for k, f in flds.items():
+        val = f.raw_value or f.normalized_value
+        if not val:
+            continue
+        if f.origin == "MANUAL":
+            if f.manual_verified:
+                F.append(Finding("SRC-02", "MINOR", f"관리자 원본 확인 수기 정정값: {k}", target=f"field:{k}", actual=str(val)))
+            else:
+                src = sources.get(f.source_ref) if f.source_ref else sources.get(f.page_no)
+                if not (src and norm_key(str(val)) in norm_key(src)):
+                    F.append(Finding("SRC-01", "MAJOR", f"원본에서 확인되지 않는 수정값(원본 확인 표시 없음): {k}", target=f"field:{k}", actual=str(val)))
+            continue
+        if f.source_ref:
+            src = sources.get(f.source_ref)
+            if src is None or norm_key(src) != norm_key(f.raw_value or ""):
+                F.append(Finding("HAL-01", "CRITICAL", f"원본 셀과 불일치: {k} ({f.source_ref})", target=f"field:{k}", expected=src, actual=f.raw_value))
+        elif f.page_no is not None:
+            src = sources.get(f.page_no)
+            if not src or not f.source_text or norm_key(f.source_text.split("\n")[0]) not in norm_key(src):
+                F.append(Finding("HAL-01", "CRITICAL", f"원문에 없는 값: {k}", target=f"field:{k}", page_no=f.page_no))
+        elif rt == "MANUAL" and k in ("doc_kind", "models"):
+            pass  # 문서 전체에서 파생된 분류값 (원문 위치 없음, 비차단)
+        else:
+            F.append(Finding("SRC-01", "MAJOR", f"출처 위치 없음: {k}", target=f"field:{k}"))
+    for k in ("installed_at", "event_date", "measured_at", "performed_at", "occurred_at"):
+        d = parse_date(v.get(k))
+        if d and d > _today():
+            F.append(Finding("CON-04", "CRITICAL", f"미래 날짜: {k}", target=f"field:{k}", actual=v.get(k)))
+
+    def cust_findings(cref: dict | None, label="거래처"):
+        cref = cref or {}
+        st = cref.get("status")
+        if st == "AMBIGUOUS":
+            F.append(Finding("ENT-01", "MAJOR", f"{label} 식별 모호(동명): " + ", ".join(f"{c['name']}({c['region']})" for c in cref.get("candidates", [])), target="customer"))
+        elif st == "CONFLICT":
+            F.append(Finding("ENT-08", "CRITICAL", f"{label} 코드와 명칭이 서로 다른 거래처를 가리킴", target="customer"))
+        elif st != "OK":
+            if cref.get("pending_master"):
+                F.append(Finding("ENT-07", "MAJOR", f"{label} 기준 데이터 승인 대기 — 승인 후 재검증하면 연결됩니다(미연결 보존)", target="customer"))
+            else:
+                F.append(Finding("ENT-01", "MAJOR", f"{label} 미식별(승인된 기준 데이터에 없음) — 미연결 보존", target="customer"))
+
+    def dev_findings(dref: dict | None):
+        dref = dref or {}
+        if dref.get("status") != "OK":
+            if dref.get("pending_master"):
+                F.append(Finding("ENT-07", "MAJOR", "장비 기준 데이터 승인 대기 — 승인 후 재검증(미연결 보존)", target="device"))
+            else:
+                F.append(Finding("ENT-02", "MAJOR", "장비 미식별(시리얼번호 없음/미등록) — 미연결 보존", target="device", actual=v.get("serial_no")))
+        elif dref.get("conflict"):
+            F.append(Finding("ENT-03", "CRITICAL", "시리얼번호가 다른 거래처의 장비로 등록됨", target="device"))
+
+    others = select(RecordCandidate).where(RecordCandidate.org_id == cand.org_id, RecordCandidate.record_type == rt,
+                                           RecordCandidate.status.not_in(FINAL), RecordCandidate.lineage_id != cand.lineage_id)
+
+    def in_batch_dup(keys: list[str]):
+        vals = [v.get(k) for k in keys]
+        if not all(vals):
+            return
+        for o in db.scalars(others):
+            ov = norm_values(db, o)
+            if all((ov.get(k) or "").upper() == (x or "").upper() for k, x in zip(keys, vals)):
+                F.append(Finding("DUP-03", "MAJOR", f"동일 키의 다른 승인 대기 후보 존재 ({o.sheet_name or ''}!{o.row_no or ''})", target="record"))
+                return
+
+    if rt == "CUSTOMER":
+        c = ident.get("customer") or {}
+        dec = ident.get("decision")
+        if c.get("status") == "EMPTY":
+            F.append(Finding("ENT-01", "MAJOR", "거래처코드가 기준 데이터에 없음", target="customer"))
+        if c.get("exact_existing") and dec != "LINK_EXISTING":
+            F.append(Finding("DUP-01", "MAJOR", "동일 명칭·지역 거래처가 이미 존재 — 기존 거래처 연결(별칭/갱신) 또는 반려 결정 필요", target="customer"))
+        if c.get("similar_existing") and not dec:
+            F.append(Finding("DUP-02", "MAJOR", "동일 명칭(다른 지역/별칭) 거래처 존재 — 자동 병합 금지, 신규 확정 또는 기존 연결 결정 필요", target="customer"))
+        in_batch_dup(["name", "region"])
+    elif rt == "EQUIPMENT":
+        cust_findings(ident.get("customer"), "설치 거래처")
+        m = ident.get("model") or {}
+        if v.get("model") and not m.get("standard"):
+            F.append(Finding("EXT-06", "MAJOR", f"표준 모델 목록에 없는 모델명: {v.get('model')} (자동 표준화 불가)", target="field:model"))
+        ex = ident.get("existing_device")
+        if ex:
+            if cand.customer_id and ex["customer_id"] != str(cand.customer_id):
+                F.append(Finding("CON-06", "CRITICAL", "이미 다른 거래처에 등록된 시리얼 — 이전 이력(EQUIPMENT_EVENT)으로 등록해야 함", target="device"))
+            else:
+                F.append(Finding("DUP-01", "MAJOR", "동일 시리얼 장비가 이미 등록됨", target="device"))
+        in_batch_dup(["serial_no"])
+    elif rt == "EQUIPMENT_EVENT":
+        dev_findings(ident.get("device"))
+        et = v.get("event_type")
+        d = ident.get("device") or {}
+        if et == "TRANSFER":
+            fc, tc = ident.get("from_customer") or {}, ident.get("to_customer") or {}
+            cust_findings(tc, "신규 거래처")
+            if fc.get("status") == "OK" and d.get("status") == "OK" and fc["customer_id"] != d["customer_id"]:
+                F.append(Finding("CON-07", "CRITICAL", "이전 거래처가 장비의 현재 설치 거래처와 다름", target="device"))
+        if et == "REPLACE" and (ident.get("replaced_by") or {}).get("status") != "OK":
+            F.append(Finding("ENT-02", "MAJOR", "교체 장비 시리얼 미등록", target="field:replaced_by_serial"))
+        if d.get("device_status") == "DISPOSED":
+            F.append(Finding("CON-10", "MAJOR", "폐기된 장비에 대한 이력", target="device"))
+    elif rt in ("QC", "CAL"):
+        dev_findings(ident.get("device"))
+        dt_field = "measured_at" if rt == "QC" else "performed_at"
+        dd = parse_date(v.get(dt_field))
+        if v.get("analyte") and v["analyte"] not in KNOWN_ANALYTES:
+            F.append(Finding("EXT-04", "MAJOR", f"알 수 없는 항목명: {v['analyte']}", target="field:analyte"))
+        if cand.device_id and dd:
+            dev = db.get(Device, cand.device_id)
+            if dev.installed_at and dd < dev.installed_at:
+                F.append(Finding("CON-09", "MAJOR", "설치일 이전의 측정 기록", target="field:" + dt_field, expected=f">= {dev.installed_at}", actual=dd.isoformat()))
+            if dev.status == "DISPOSED":
+                F.append(Finding("CON-10", "MAJOR", "폐기된 장비의 기록", target="device"))
+        if rt == "QC":
+            unit, an = v.get("unit"), v.get("analyte")
+            if unit and an in ALLOWED_UNITS and unit not in ALLOWED_UNITS[an]:
+                F.append(Finding("NUM-02", "MAJOR", f"단위 비정상: {unit}", target="field:unit", expected="/".join(sorted(ALLOWED_UNITS[an])), actual=unit))
+            lo, hi = parse_decimal(v.get("reference_low")), parse_decimal(v.get("reference_high"))
+            if lo is not None and hi is not None and lo > hi:
+                F.append(Finding("CON-08", "MAJOR", "기준 하한이 상한보다 큼", target="field:reference_low"))
+            if cand.device_id and dd and an and v.get("value"):
+                same = db.scalars(select(QcResult).where(QcResult.device_id == cand.device_id, QcResult.measured_at == dd, QcResult.analyte == an,
+                                                         QcResult.level.is_not_distinct_from(v.get("level")), QcResult.lot.is_not_distinct_from(v.get("lot")))).all()
+                val = Decimal(v["value"])
+                if any(q.value == val for q in same):
+                    F.append(Finding("DUP-01", "MAJOR", "동일 장비·일자·항목·Level·Lot·값의 승인 QC 존재", target="record"))
+                elif same:
+                    F.append(Finding("CON-05", "MAJOR", "기존 승인 QC 와 동일 조건 다른 값 (모순)", target="field:value",
+                                     expected=", ".join(str(q.value) for q in same), actual=v["value"]))
+            in_batch_dup(["serial_no", "measured_at", "analyte", "level", "lot", "value"])
+        else:
+            if cand.device_id and dd and v.get("analyte"):
+                if db.scalar(select(func.count()).select_from(CalEvent).where(CalEvent.device_id == cand.device_id, CalEvent.performed_at == dd,
+                                                                              CalEvent.analyte == v["analyte"], CalEvent.result == v.get("result"))):
+                    F.append(Finding("DUP-01", "MAJOR", "동일 Cal 기록 존재", target="record"))
+            in_batch_dup(["serial_no", "performed_at", "analyte", "lot"])
+    elif rt == "CONSULTATION":
+        cust_findings(ident.get("customer"))
+        d = ident.get("device")
+        if d and d.get("status") != "OK":
+            F.append(Finding("ENT-02", "MAJOR", "기재된 시리얼 장비 미식별 — 미연결 보존", target="device"))
+        elif d and d.get("conflict"):
+            F.append(Finding("ENT-03", "CRITICAL", "시리얼번호가 다른 거래처의 장비", target="device"))
+        if cand.customer_id and parse_date(v.get("occurred_at")) and v.get("content"):
+            if db.scalar(select(func.count()).select_from(Consultation).where(Consultation.customer_id == cand.customer_id,
+                                                                              Consultation.occurred_at == parse_date(v["occurred_at"]), Consultation.content == v["content"])):
+                F.append(Finding("DUP-01", "MAJOR", "동일 상담 기록 존재", target="record"))
+    elif rt == "MANUAL":
+        if db.scalar(select(func.count()).select_from(KnowledgeDocument).where(KnowledgeDocument.org_id == cand.org_id, KnowledgeDocument.title == v.get("title"),
+                                                                                KnowledgeDocument.doc_version.is_not_distinct_from(v.get("doc_version")))):
+            F.append(Finding("DUP-01", "MAJOR", "동일 제목·버전의 승인 매뉴얼 존재", target="record"))
+    return F
+
+
+def sources_for(db: Session, cand: RecordCandidate) -> dict:
+    if cand.sheet_name is not None and cand.row_no is not None:
+        out = {}
+        for r in db.scalars(select(SourceRow).where(SourceRow.document_id == cand.document_id, SourceRow.sheet_name == cand.sheet_name, SourceRow.row_no == cand.row_no)):
+            for i, c in enumerate(r.cells):
+                out[f"{r.sheet_name}!{col_letter(i)}{r.row_no}"] = c or ""
+        return out
+    return {p.page_no: p.ocr_text or "" for p in db.scalars(select(Page).where(Page.document_id == cand.document_id))}
+
+
+# ------------------------------------------------------------------ approval (canonical writes)
+def _memory(db, cand, user, subject_type, subject_id, summary, payload):
+    db.add(MemoryVersion(org_id=cand.org_id, subject_type=subject_type, subject_id=subject_id, version=1, summary=summary[:2000], approved_by=user.user_id))
+    db.add(Outbox(org_id=cand.org_id, event_type=f"{subject_type.lower()}.approved", dedupe_key=f"{subject_type.lower()}.approved:{subject_id}", payload=payload | {"summary": summary[:500]}))
+
+
+def approve_record(db: Session, cand: RecordCandidate, user) -> dict:
+    rt = cand.record_type
+    v = norm_values(db, cand)
+    ident = cand.identification or {}
+    result: dict = {"record_type": rt}
+    if rt == "CUSTOMER":
+        target = None
+        if (ident.get("customer") or {}).get("status") == "OK":
+            target = db.get(Customer, uuid.UUID(ident["customer"]["customer_id"]))
+        elif ident.get("decision") == "LINK_EXISTING" and ident.get("target_customer_id"):
+            target = db.get(Customer, uuid.UUID(ident["target_customer_id"]))
+        aliases = [a.strip() for a in re.split(r"[;,/]", v.get("aliases") or "") if a.strip()]
+        if v.get("previous_name"):
+            aliases.append(v["previous_name"])
+        if target is None:
+            target = Customer(org_id=cand.org_id, canonical_name=v["name"], region=v["region"], source_candidate_id=cand.candidate_id)
+            db.add(target)
+            db.flush()
+            aliases.append(v["name"])
+            if v.get("previous_name"):
+                db.add(CustomerNameHistory(customer_id=target.customer_id, old_name=v["previous_name"], new_name=v["name"],
+                                           changed_on=parse_date(v.get("name_changed_on")), candidate_id=cand.candidate_id))
+            result["action"] = "CREATED"
+        else:
+            if v.get("name") and v["name"] != target.canonical_name:
+                db.add(CustomerNameHistory(customer_id=target.customer_id, old_name=target.canonical_name, new_name=v["name"],
+                                           changed_on=parse_date(v.get("name_changed_on")), candidate_id=cand.candidate_id))
+                aliases.append(target.canonical_name)
+                target.canonical_name = v["name"]
+            aliases.append(v.get("name") or target.canonical_name)
+            result["action"] = "UPDATED"
+        existing = {a.normalized for a in db.scalars(select(CustomerAlias).where(CustomerAlias.customer_id == target.customer_id))}
+        for a in aliases:
+            k = norm_key(a)
+            if k and k not in existing:
+                db.add(CustomerAlias(org_id=cand.org_id, customer_id=target.customer_id, alias=a, normalized=k))
+                existing.add(k)
+        cand.customer_id = target.customer_id
+        result["customer_code"] = f"CUS-{target.customer_code:06d}" if target.customer_code else None
+        _memory(db, cand, user, "CUSTOMER", target.customer_id, f"거래처 {target.canonical_name}({target.region}) {result['action']}", {"customer_id": str(target.customer_id)})
+    elif rt == "EQUIPMENT":
+        m = ident.get("model") or {}
+        d = Device(org_id=cand.org_id, customer_id=cand.customer_id, model=m.get("standard") or v["model"], manufacturer=m.get("manufacturer") or v.get("manufacturer"),
+                   model_id=uuid.UUID(m["model_id"]) if m.get("model_id") else None, serial_no=v["serial_no"],
+                   installed_at=parse_date(v.get("installed_at")), status="ACTIVE", source_candidate_id=cand.candidate_id)
+        db.add(d)
+        db.flush()
+        if d.installed_at:
+            db.add(DeviceEvent(device_id=d.device_id, event_type="INSTALL", event_date=d.installed_at, to_customer_id=d.customer_id, candidate_id=cand.candidate_id))
+        cand.device_id = d.device_id
+        result["device_id"] = str(d.device_id)
+        _memory(db, cand, user, "DEVICE", d.device_id, f"장비 {d.model} {d.serial_no} 등록", {"device_id": str(d.device_id), "customer_id": str(d.customer_id)})
+    elif rt == "EQUIPMENT_EVENT":
+        dev = db.get(Device, cand.device_id)
+        et = v["event_type"]
+        ev = DeviceEvent(device_id=dev.device_id, event_type=et, event_date=parse_date(v["event_date"]), note=v.get("note"), candidate_id=cand.candidate_id,
+                         from_customer_id=dev.customer_id)
+        if et == "TRANSFER":
+            to = uuid.UUID(ident["to_customer"]["customer_id"])
+            ev.to_customer_id = to
+            dev.customer_id = to
+            dev.status = "ACTIVE"
+        elif et == "REPLACE":
+            ev.replaced_by_device_id = uuid.UUID(ident["replaced_by"]["device_id"])
+            dev.status = "REPLACED"
+        elif et == "DISPOSE":
+            dev.status = "DISPOSED"
+        db.add(ev)
+        _memory(db, cand, user, "DEVICE_EVENT", dev.device_id, f"장비 {dev.serial_no} {et} {v['event_date']}", {"device_id": str(dev.device_id), "customer_id": str(dev.customer_id)})
+    elif rt == "QC":
+        q = QcResult(org_id=cand.org_id, device_id=cand.device_id, measured_at=parse_date(v["measured_at"]), analyte=v["analyte"], level=v.get("level"), lot=v.get("lot"),
+                     value=Decimal(v["value"]), value_raw=_fields_dict(db, cand)["value"].raw_value or v["value"], unit=v.get("unit"),
+                     reference_low=parse_decimal(v.get("reference_low")), reference_high=parse_decimal(v.get("reference_high")),
+                     source_document_id=cand.document_id, page_no=_fields_dict(db, cand)["value"].page_no, source_row=cand.row_no or 0,
+                     source_sheet=cand.sheet_name, candidate_id=cand.candidate_id)
+        db.add(q)
+        db.flush()
+        _memory(db, cand, user, "QC_RESULT", q.qc_id, f"QC {v['analyte']} {v['measured_at']}", {"device_id": str(cand.device_id), "customer_id": str(cand.customer_id)})
+    elif rt == "CAL":
+        c = CalEvent(org_id=cand.org_id, device_id=cand.device_id, performed_at=parse_date(v["performed_at"]), analyte=v["analyte"], lot=v.get("lot"),
+                     result=v["result"], source_document_id=cand.document_id, source_row=cand.row_no or 0, source_sheet=cand.sheet_name, candidate_id=cand.candidate_id)
+        db.add(c)
+        db.flush()
+        _memory(db, cand, user, "CAL_EVENT", c.cal_id, f"Cal {v['analyte']} {v['performed_at']} {v['result']}", {"device_id": str(cand.device_id), "customer_id": str(cand.customer_id)})
+    elif rt == "CONSULTATION":
+        f = _fields_dict(db, cand)
+        c = Consultation(org_id=cand.org_id, customer_id=cand.customer_id, device_id=cand.device_id, occurred_at=parse_date(v["occurred_at"]), channel=v.get("channel"),
+                         content=v["content"], staff=v.get("staff"), candidate_id=cand.candidate_id, source_document_id=cand.document_id,
+                         source_sheet=cand.sheet_name, source_row=cand.row_no, page_no=f["content"].page_no)
+        db.add(c)
+        db.flush()
+        _memory(db, cand, user, "CONSULTATION", c.consult_id, f"상담 {v['occurred_at']} {v['content'][:80]}", {"customer_id": str(cand.customer_id)})
+    elif rt == "MANUAL":
+        k = KnowledgeDocument(org_id=cand.org_id, title=v["title"], doc_kind=v.get("doc_kind"), models=[m.strip() for m in (v.get("models") or "").split(",") if m.strip()],
+                              doc_version=v.get("doc_version"), source_document_id=cand.document_id, candidate_id=cand.candidate_id, approved_by=user.user_id)
+        db.add(k)
+        db.flush()
+        for p in db.scalars(select(Page).where(Page.document_id == cand.document_id).order_by(Page.page_no)):
+            db.add(KnowledgeChunk(knowledge_id=k.knowledge_id, page_no=p.page_no, text=p.ocr_text or ""))
+        _memory(db, cand, user, "KNOWLEDGE", k.knowledge_id, f"매뉴얼/SOP {v['title']}", {})
+    else:
+        raise ValueError(rt)
+    return result
+
+
+def refresh_document_status(db: Session, document_id) -> None:
+    doc = db.get(Document, document_id)
+    pending = db.scalar(select(func.count()).select_from(RecordCandidate).where(RecordCandidate.document_id == document_id, RecordCandidate.status.not_in(FINAL)))
+    approved = db.scalar(select(func.count()).select_from(RecordCandidate).where(RecordCandidate.document_id == document_id, RecordCandidate.status == "APPROVED"))
+    incomplete = db.scalar(select(func.count()).select_from(ImportMapping).where(ImportMapping.document_id == document_id, ImportMapping.status == "INCOMPLETE"))
+    if pending == 0 and incomplete == 0 and doc.status in ("NEEDS_REVIEW",):
+        doc.status = "APPROVED" if approved else "REJECTED"
+
+
+# ------------------------------------------------------------------ statistics
+def file_stats(db: Session, doc: Document) -> dict:
+    total_rows = db.scalar(select(func.count()).select_from(SourceRow).where(SourceRow.document_id == doc.document_id, SourceRow.is_header.is_(False)))
+    cands = db.execute(select(RecordCandidate.status, func.count()).where(RecordCandidate.document_id == doc.document_id, RecordCandidate.status != "SUPERSEDED")
+                       .group_by(RecordCandidate.status)).all()
+    by = {s: n for s, n in cands}
+    n_c = sum(by.values())
+    failed = by.get("FAILED", 0) + by.get("NEEDS_INPUT", 0)
+    unlinked = db.scalar(select(func.count()).select_from(RecordCandidate).where(
+        RecordCandidate.document_id == doc.document_id, RecordCandidate.status.not_in(FINAL), RecordCandidate.record_type.in_(HISTORY_TYPES),
+        RecordCandidate.customer_id.is_(None)))
+    denom = total_rows if total_rows else (1 if n_c else 0)
+    return {"rows": total_rows, "candidates": n_c, "by_status": by,
+            "extraction_rate": round(n_c / denom * 100, 1) if denom else None,
+            "validation_fail_rate": round(failed / n_c * 100, 1) if n_c else None,
+            "pending_approval": by.get("VERIFIED", 0) + failed, "approved": by.get("APPROVED", 0), "unlinked": unlinked}
+
+
+def overview(db: Session, org_id) -> dict:
+    cust = db.scalar(select(func.count()).select_from(Customer).where(Customer.org_id == org_id))
+    dev = db.scalar(select(func.count()).select_from(Device).where(Device.org_id == org_id))
+    from .models import ServiceReport
+
+    reports = db.scalar(select(func.count()).select_from(ServiceReport).where(ServiceReport.org_id == org_id))
+    hist = select(RecordCandidate).where(RecordCandidate.org_id == org_id, RecordCandidate.record_type.in_(HISTORY_TYPES), RecordCandidate.status.not_in(["SUPERSEDED", "REJECTED"]))
+    hist_total = db.scalar(select(func.count()).select_from(hist.subquery()))
+    linked = db.scalar(select(func.count()).select_from(hist.where(
+        RecordCandidate.customer_id.is_not(None),
+        (RecordCandidate.device_id.is_not(None)) | (RecordCandidate.record_type.in_(["CONSULTATION"]))).subquery()))
+    unlinked = hist_total - linked
+    failed = db.scalar(select(func.count()).select_from(RecordCandidate).where(RecordCandidate.org_id == org_id, RecordCandidate.status.in_(["FAILED", "NEEDS_INPUT"])))
+    pending = db.scalar(select(func.count()).select_from(RecordCandidate).where(RecordCandidate.org_id == org_id, RecordCandidate.status == "VERIFIED"))
+    master_pending = db.scalar(select(func.count()).select_from(RecordCandidate).where(RecordCandidate.org_id == org_id, RecordCandidate.record_type.in_(MASTER_TYPES),
+                                                                                        RecordCandidate.status.not_in(FINAL)))
+    steps = []
+    for dt_key, meta in sorted(DATA_TYPES.items(), key=lambda x: x[1]["order"]):
+        docs = db.scalar(select(func.count()).select_from(Document).where(Document.org_id == org_id, Document.data_type == dt_key))
+        rts = meta["record_types"]
+        appr = db.scalar(select(func.count()).select_from(RecordCandidate).where(RecordCandidate.org_id == org_id, RecordCandidate.record_type.in_(rts), RecordCandidate.status == "APPROVED"))
+        pend = db.scalar(select(func.count()).select_from(RecordCandidate).where(RecordCandidate.org_id == org_id, RecordCandidate.record_type.in_(rts), RecordCandidate.status.not_in(FINAL)))
+        steps.append({"data_type": dt_key, "order": meta["order"], "label": meta["label"], "folder": meta["folder"], "files": docs, "approved": appr, "pending": pend})
+    return {"customers": cust, "devices": dev, "service_reports": reports, "history_candidates": hist_total, "linked": linked, "unlinked": unlinked,
+            "link_rate": round(linked / hist_total * 100, 1) if hist_total else None, "validation_failed": failed, "pending_approval": pending,
+            "master_pending": master_pending, "master_ready": cust > 0 and dev > 0 and master_pending == 0, "steps": steps}
