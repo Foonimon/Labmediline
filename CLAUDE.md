@@ -8,8 +8,9 @@
    - `graphify query "<질문>"` · `graphify explain "<심볼>"` · `graphify path "A" "B"` (graph.json BFS, LLM 호출 없음)
    - 코드 변경 후 `GRAPHIFY_BACKEND=none graphify update .` (로컬 AST, **API 비용 0**). `cluster-only`/라벨링은 LLM 을 호출하므로 실행 전 확인.
    - graphify 미설치 시: `uv venv /tmp/gv && uv pip install -p /tmp/gv graphifyy` (선택 사항, 없어도 개발 가능)
-3. 필요할 때만: `docs/handoff/03`(Owner 원문 A1~A7, 최우선) · `05_DECISIONS`(ADR) · `docs/API.md` · `docs/ERD.md` · `docs/qa/QA_REPORT.md`
-4. 정본 기획서는 v2.2(`docs/handoff/01`). 다른 버전 기획서는 참조하지 않는다.
+3. `docs/handoff/08_REQUIREMENTS_TRACEABILITY.md` — 요구사항별 구현·테스트 상태와 PENDING 목록(문서 역할 매핑 §3)
+4. 필요할 때만: `docs/handoff/03`(Owner 원문 A0~A9, 최우선) · `05_DECISIONS`(ADR) · `docs/API.md` · `docs/ERD.md` · `docs/qa/QA_REPORT.md`
+5. 정본 기획서는 v2.2(`docs/handoff/01`, 원본 docx). v2.3 작성 전까지 유효. 다른 버전 기획서는 참조하지 않는다.
 
 ## 절대 경계
 - 유료 Claude API·실제 웹 검색 금지: `MODEL_PROVIDER=fixture`, `ALLOW_PAID_API=false`, `WEB_SEARCH_PROVIDER=mock`. Mock 결과는 DEMO/MOCK 표시.
