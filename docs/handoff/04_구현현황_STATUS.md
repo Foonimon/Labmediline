@@ -16,8 +16,12 @@
 | A3 웹 검색 (Mock·정제·출처 등급·인젝션·설정) | PASS(Mock) | pytest 2건, 실제 검색은 5단계. **웹 원문 열람(Web Fetch)은 Mock 도 없음(5단계 설계만)** |
 | A4 업무 기록 구조화 (Staging·JSON Schema·미확인·수정·제출·전달) | PASS | E07·E08, pytest |
 | A5 CBR (사례 구축·SQL 통계·규칙 순위·총괄 규칙 엔진·도구 로그·재시도·채팅/관리자 UI) | PASS(규칙 엔진) | E04, pytest 13건, 기대값 일치 |
-| A6 품질 (SQL/RAG 분리·분류 사전 버전·객관 검증·문서 유효성·회귀 데이터셋) | 부분 | 구조·API·UI·테스트 구현. **회귀 데이터셋 자동 재실행·하네스 변경 전후 비교 실행기 미구현** |
-| 백업·복원 | PASS | `scripts.backup_restore roundtrip` |
+| A6 품질 (SQL/RAG 분리·분류 사전 버전·객관 검증·문서 유효성·회귀 데이터셋) | PASS(부분) | 회귀 재실행·전후 비교·롤백 구현(2026-11-27). 동일 모델 에이전트 간 공통 오류 검증은 5단계 |
+| **업무 연속성(A9)**: 영속 업무 큐·재시도·격리·재개 인계 검증 | PASS | pytest `test_continuity.py` 11건, **실제 kill -9 → 재기동 복구** `docs/qa/kill_recovery.json` |
+| **맥락 자동 관리(A9)**: 사용량(MOCK 추정)·자동 압축·체크포인트·인계 검증·관련 맥락 복원 | PASS(모의 모델) | pytest, E22(브라우저 장시간 대화). 실제 토큰·AI 요약은 5단계 |
+| **하네스 버전·회귀·롤백(A6·A9)** | PASS | pytest(잘못된 변경 차단·활성화·롤백) |
+| **운영 모니터링 화면(A9)** | PASS | E21 |
+| 백업·복원 | PASS | `scripts.backup_restore roundtrip` (62 테이블, alembic 0005) |
 | 임시 공개 검수(터널) | 부분 | 공개 모드·비밀번호 교체·실패 제한·프로덕션 빌드 PASS. 터널·Docker 기동은 사용자 PC 필요 → `07_임시공개_검수절차.md` |
 | Docker Compose 전체 스택 | **BLOCKED** | 이 환경의 docker build 네트워크가 DNS 불가 — 사용자 PC(Docker Desktop)에서 확인 필요 |
 | 5단계 Claude API·실제 웹 검색 / 6단계 총괄 Claude / 7단계 음성 | 미구현(설계·인터페이스만) | 승인 범위 밖 |
@@ -32,9 +36,10 @@ cd backend && uv venv -p 3.12 .venv && uv pip install -p .venv -r requirements.t
 .venv/bin/python -m scripts.seed --reset           # ⚠ 로컬 DB 초기화 + 합성 데이터 전체 파이프라인(약 1분)
 .venv/bin/uvicorn app.main:app --port 8000         # 터미널 1 (API, /docs)
 .venv/bin/python -m app.ingest.worker              # 터미널 2 (업로드 처리 worker)
+# 에이전트 실행 업무 큐는 API 프로세스 안 job loop 가 처리(JOB_LOOP_IN_API=true 기본). 별도 실행: python -m app.jobs
 cd ../frontend && npm ci && npm run dev            # 터미널 3 → http://127.0.0.1:3000
 ```
-테스트: `cd backend && .venv/bin/python -m pytest tests -q` · E2E: `node e2e/run_e2e.cjs` (seed 직후 권장) · OCR 평가: `python -m scripts.eval_ocr` · 백업·복원: `python -m scripts.backup_restore roundtrip` · 문서 재생성: `python -m scripts.gen_docs`
+테스트: `cd backend && .venv/bin/python -m pytest tests -q`(43) · 강제 종료 복구: `python -m scripts.qa_kill_recovery` · E2E: `node e2e/run_e2e.cjs` (seed 직후 권장) · OCR 평가: `python -m scripts.eval_ocr` · 백업·복원: `python -m scripts.backup_restore roundtrip` · 문서 재생성: `python -m scripts.gen_docs`
 데모 계정(합성): `admin@demo.local` / `staff.a@demo.local` / `staff.b@demo.local`(가람·다온만 접근) · 비밀번호 `Demo!2026`
 
 ## 3. 시연 순서 (약 10분)
@@ -61,11 +66,14 @@ cd ../frontend && npm ci && npm run dev            # 터미널 3 → http://127.
 
 ## 5. 알려진 문제·제약 (다음 작업자가 먼저 볼 것)
 1. Docker Compose 전체 실행 미검증(BLOCKED). `frontend/Dockerfile`·`backend/Dockerfile` 작성됨 — 사용자 PC 에서 `docker compose up --build` 확인 필요.
-2. 에이전트 실행은 FastAPI BackgroundTasks(프로세스 내). 재시작 시 FAILED(SYS-INTERRUPTED) 처리만 됨 → durable queue 는 후속.
-3. 총괄 분석은 요청 실행 안에서 동기 처리(MVP). 6단계에서 비동기 worker + SSE 알림으로 분리.
+2. (해결 2026-11-27) 에이전트 실행은 영속 업무 큐(ADR-032). 재시도 3회·lease 60초·타임아웃 300초는 제안값.
+3. 총괄 분석은 에이전트 업무 안에서 실행(업무 단위 상태·체크포인트는 영속). 6단계에서 독립 비동기 업무로 분리.
 4. 파일 내 중복 검사(DUP-03)·`excluded_counts` 는 후보 수에 비례해 느려짐 — 대량 자료 전 SQL 집계로 교체.
 5. 매뉴얼 지침 추출은 문장 키워드 규칙(권장·금지·반드시·확인 후) — 실제 매뉴얼 형식에서 재검증 필요.
-6. A6: 회귀 데이터셋은 등록·보관만. 하네스·사전·정책 변경 전후 자동 재실행·비교·롤백 실행기는 미구현(구조만).
+6. (해결) 회귀 재실행·롤백 구현. 한계: AGENT_RUN 의 SEC·WEB·RET 코드는 외부 상태 의존이라 기록값으로 비교.
+11. 맥락 관리의 토큰 수는 모의 추정(MOCK). 모의 한도 12,000·압축 기준 75% 는 제안값. 실제 모델 한도·토큰 계수·AI 요약 품질은 5단계 전 미검증.
+12. 개발 서버(uvicorn)는 자동 재시작이 없어 코드 수정 후 재기동해야 E2E 에 반영됨(이번 QA 중 실제로 혼동 발생).
+13. pytest 와 개발 서버 job loop 가 같은 DB 를 쓰면 업무를 서로 가져갈 수 있음 — 관련 테스트는 이를 고려해 작성됨.
 7. `NEEDS_MORE`(보완 요청) 후 같은 버전 재검증 시 VERIFIED 로 돌아올 수 있음 — 상태 고정 여부 결정 필요.
 8. E2E 는 seed 직후 기준(재실행 시 업로드 파일이 중복 차단되면 기존 문서로 진행하도록 처리됨).
 9. 이 환경의 Playwright 는 한글 경로 `setInputFiles` 가 누락되어 버퍼로 전달함(앱 문제 아님).

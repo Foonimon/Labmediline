@@ -27,7 +27,7 @@
 |---|---|---|---|---|---|---|---|---|
 | R-ARCH-01 | 단일 Claude API Key(운영 Opus 5.5), MVP 는 모의 어댑터 | 확정 | A0, v2.2 §공용 AI, A3-2 | `providers/`(Fixture·Manual·Anthropic 차단), `config.anthropic_model=claude-opus-5-5` | IMPLEMENTED(인터페이스) | VERIFIED(DEMO 표시 E05) | 없음 | 실제 모델 ID·기능 확인은 5단계 착수 시(A9 2.1) — PENDING |
 | R-ARCH-02 | 직원별 로그인·에이전트 1개·세션 N개·권한/개인 메모리 격리 | 확정 | v2.2, A5-1 | `users`·`agents`·`chat_sessions`·`agent_memories`·`user_customer_scopes`, `/api/auth/*`, `/api/sessions` | IMPLEMENTED | VERIFIED(E11·E12, pytest 격리·범위) | 없음 | — |
-| R-ARCH-03 | 총괄 오케스트레이터 1개, 개별/총괄 하네스 분리, 공통 Gateway | 확정 | v2.2 §구성, A5-8 | `harness/orchestrator.py`(규칙·SQL, 도구 10), `orchestrator_requests`·`tool_calls`, `providers/gateway` | IMPLEMENTED(MVP: 동기 규칙 엔진) | VERIFIED(pytest 실패 기록·재시도) | 없음 | 비동기·영속 실행 아님 → R-CTX-05 |
+| R-ARCH-03 | 총괄 오케스트레이터 1개, 개별/총괄 하네스 분리, 공통 Gateway | 확정 | v2.2 §구성, A5-8, A9 3.5 | `harness/orchestrator.py`(규칙·SQL, 도구 10), `orchestrator_requests`(+steps_done·next_step·checkpoint·delivery_status), `context_checkpoints(ORCH_TASK)` | IMPLEMENTED(규칙 엔진, 업무 단위 상태 영속) | VERIFIED(pytest 동시 요청 격리·전달) | 없음 | 자연어 총괄은 6단계 |
 | R-ARCH-04 | 기능별 중앙 에이전트 추가 금지 | 확정 | A5-1, A9 2.1 | 구조 유지 | IMPLEMENTED | 코드 확인 | 없음 | — |
 | R-DATA-01 | 데이터 통합 메뉴, Excel/PDF 6유형 일괄 업로드, 매핑·미리보기·수정·승인 | 확정 | A1 | `integration.py`·`datatypes.py`·`ingest/tabular.py`, `/api/integration/*`, 화면 `/integration` | IMPLEMENTED | VERIFIED(E13~E16, seed) | 없음 | — |
 | R-DATA-02 | Master 우선 순서, 고유 ID, 모델 표준화, 이전·교체 이력, 동명 자동 병합 금지 | 확정 | A2 | `customers`·`devices`·`device_events`·`customer_aliases`, `identify.py` | IMPLEMENTED | VERIFIED(pytest master_first·same_name) | 없음 | — |
@@ -38,28 +38,28 @@
 | R-CHAT-02 | 웹 검색: 자동/내부 전용/웹 사용 설정, 출처 등급, 인젝션 방어, 민감정보 제거, 이력·비용 기록 | 확정 | A3 | `harness/websearch.py`, `web_search_requests`·`web_sources` | IMPLEMENTED(Mock) | VERIFIED(pytest 2) | 없음 | **웹 원문 열람(Web Fetch)은 MVP 에서 Mock 미구현 — 5단계 설계만** (PENDING, A3-2) |
 | R-CHAT-03 | 내부·외부 자료 구분, 근거·출처 표시, 모순 표시 | 확정 | A3-6·7 | Evidence/Web 패널 | IMPLEMENTED | VERIFIED(E06) | 없음 | 내부↔외부 모순 자동 검출은 규칙 수준 — 실제 외부 자료 없이 검증 불가(NOT TESTED) |
 | R-CHAT-04 | 세션별 업무 기록 구조화 패널(JSON Schema·미확인·직원 수정·Raw 보존·Staging) | 확정 | A4 | `harness/work_records.py`, `session_work_records(_revisions)`, WorkRecord 패널 | IMPLEMENTED | VERIFIED(E07·E08, pytest) | 없음 | **A4-2 "좌측 대화·우측 기록" — 모바일 UI(ADR-030)에서 1200px 미만은 하단 시트로 변경 → CONFLICT(경미), Owner 확인 필요** |
-| R-CHAT-05 | 관련 과거 메모리 자동 활용, 승인 메모리의 관련 세션 전달 | 확정 | v2.2, A4-13 | `agent_memories`, `memory_delivery.py`, `session_inbox` | IMPLEMENTED(부분) | VERIFIED(전달 pytest) | 없음 | 개인 메모리를 **관련성 필터 없이 전부** 주입 → A9 3.4 "관련성·권한에 따라 필요한 것만" 미충족(PENDING) |
+| R-CHAT-05 | 관련 과거 메모리 자동 활용, 승인 메모리의 관련 세션 전달 | 확정 | v2.2, A4-13, A9 3.4 | `context.select_memories`·`restore_related`, `memory_delivery.py`, `session_inbox` | IMPLEMENTED | VERIFIED(pytest 관련성 필터·전달) | 없음 | 2026-11-27 관련성 필터 적용(이전: 전부 주입) |
 | R-REC-01 | 대화→기록표→직원 확인→Staging→검증→승인→정본→공용 메모리, 실패 보존 | 확정 | v2.2, A4, A9 2.4 | `candidates.py`, `validation/`, `memory_versions`·`outbox` | IMPLEMENTED | VERIFIED(pytest staging→delivery, 미승인 노출 0) | 없음 | outbox 는 승인 트랜잭션 내 **동기** 처리(ADR-014) → R-CTX-06 |
 | R-CBR-01 | CBR: 동의어 검색·동일 모델·해결/재발·SQL 통계·우선순위·제조사 지침·출처·세션 전달 | 확정 | A5 | `cbr.py`, `orchestrator.py`, `/api/cbr/*`, Cbr 패널 | IMPLEMENTED(규칙) | VERIFIED(E04, pytest 13) | 없음 | 운영 파라미터 PROPOSED(ADR-016/022/023/025) |
 | R-QUAL-01 | SQL 전체 집계/RAG 분리, 분류 사전 버전, 객관 검증, 문서 유효성 | 확정 | A6-1~4 | `symptom_codes(_history)`, `knowledge_documents`, `action_guidelines` | IMPLEMENTED | VERIFIED(pytest rag_topk·dictionary·old_manual) | 없음 | 의미 검색(pgvector) 미구현 — RAG 는 키워드 |
-| R-QUAL-02 | 회귀 데이터셋 등록 → **하네스·사전·정책 변경 전후 자동 재실행·비교·롤백** | 확정 | A6-5·6, A9 5.2·7.4 | `regression_cases`(등록만) | **PENDING** | 등록만 VERIFIED | 없음 | 실행기·롤백 미구현 — 다음 구현 대상 |
+| R-QUAL-02 | 회귀 데이터셋 등록 → 하네스 변경 전후 자동 재실행·비교·롤백 | 확정 | A6-5·6, A9 5.2·7.4 | `harness/versions.py`, `harness_versions`·`regression_runs`, `/api/harness/*`, 모니터링 화면 | IMPLEMENTED | VERIFIED(pytest 잘못된 변경 차단·활성화·롤백) | 없음 | 회귀 판정 = 기록된 실패 코드 재검출. AGENT_RUN 의 SEC·WEB·RET 코드는 외부 상태 의존으로 기록값 비교(한계) |
 | R-QUAL-03 | 동일 모델 에이전트 간 공통 오류 검증 | 확정 | A6-6 | 없음 | PENDING | NOT TESTED | 없음 | 실제 모델 없이 의미 있는 검증 불가 → 5단계, 설계만 |
 | R-QUAL-04 | 관리자 대시보드에서 검색 누락·잘못된 출처·환각 사례 검토 | 확정 | A3-12 | 품질 평가 화면(사례 목록) | IMPLEMENTED(부분) | VERIFIED(E17 목록·상세) | 없음 | 검색 누락·환각 유형 분류 필터 없음(PENDING) |
 | R-UI-01 | 관리자 UI 전 화면(업로드·검수·승인·품질·통계·설정) | 확정 | v2.2, A2-6 | `frontend/app/*` 15화면 | IMPLEMENTED | VERIFIED(E01~E20) | 없음 | "업무 진행 상태 관리"(A9 2.6) 전용 화면 없음 → R-MON-01 로 통합 |
 | R-UI-02 | 모바일 우선·Claude 유사 UI | 확정(지시) | A8 #16·#19 | ADR-030 | IMPLEMENTED | VERIFIED(E19, 모바일 스크린샷) | 없음 | 클라이언트 확인 대기 |
 | R-OPS-01 | 임시 공개 검수(터널), 상시 배포 금지 | 확정 | A8 #21 | `deploy/review/*`, compose `tunnel`, ADR-031 | IMPLEMENTED | 부분(PC 실행 NOT TESTED) | 없음 | — |
 | R-OPS-02 | 개발 맥락 보존(graphify·재개 가이드) | 확정 | A8 #17 | `graphify-out/`, `CLAUDE.md` | IMPLEMENTED | 수동 확인 | 없음 | 문서 역할 표준화 → R-DEV-01 |
-| R-CTX-01 | Context Manager(사용량·잔여 토큰 감시, 모델 사양 기반·하드코딩 금지) | 확정(신규) | A9 3.2 | 없음 | **PENDING** | — | — | MVP: 모의 토큰 계수기 + 모델 사양 설정 테이블 |
-| R-CTX-02 | 자동 압축·체크포인트·인계(같은 채팅창 유지), 원문 보존, 확정/추정 분리 | 확정(신규) | A9 3.2~3.4 | 없음 | PENDING | — | — | MVP: 규칙 기반 구조화 상태 + 원문 ID 참조(AI 요약은 5단계) |
-| R-CTX-03 | 새 세션에서 관련 업무 맥락만 복원(권한·관련성) | 확정(신규) | A9 3.4 | 부분(`agent_memories` 전부 주입) | PENDING | — | — | R-CHAT-05 와 함께 수정 |
-| R-CTX-04 | 로그인 세션·웹 채팅 세션·모델 컨텍스트 구분 관리 | 확정(신규) | A9 3.2 | 로그인(JWT)·채팅 세션 구분은 있음, 모델 컨텍스트 개념 없음 | PENDING | — | — | — |
-| R-CTX-05 | 영속 업무 큐(에이전트 실행·총괄 업무), 소유권 잠금, 타임아웃, 제한 재시도, 실패 격리, 재시작 복원 | 확정(신규) | A9 3.5·4.1 | 수입 worker 는 영속 큐(ADR-006). **에이전트 실행은 BackgroundTasks(ADR-005)·총괄은 동기(ADR-026)** | **PENDING** | — | — | ADR-005/026 의 "MVP 한정" 을 이번에 해소. documents 큐 패턴 재사용 |
-| R-CTX-06 | Transactional Outbox 비동기 전달·중복 방지·커밋 전후 장애 구분 | 확정(신규) | A9 4.1 | `outbox` 테이블 있음, 동기 처리 | PENDING | — | — | 전달 worker + 멱등 키 |
-| R-CTX-07 | 인계 검증(미완료·수치·근거·권한·하네스 버전) 실패 시 완료 금지·관리자 검토 | 확정(신규) | A9 4.2 | 없음 | PENDING | — | — | — |
-| R-MON-01 | 관리자 모니터링(에이전트·세션·컨텍스트 사용량·큐·체크포인트·복구·중복 차단·버전·검토 필요) — 모의/실제 구분 | 확정(신규) | A9 5.3 | 없음 | PENDING | — | — | 신규 화면 1개 |
-| R-HAR-01 | 하네스 변경 = 관리자 승인·버전·회귀·롤백 (자동 인계와 구분) | 확정 | A6-5, A9 5.2 | `policy_version` 문자열만 | PENDING | — | — | R-QUAL-02 와 묶어 구현 |
-| R-SPEC-01 | 공식 기획서 v2.3(docx 보존 + md 정본, 원본 관리 방식 명시) | 확정(신규) | A9 6.1 | `06_기획서_개정안_v2.3_변경이력.md`(변경 제안만) | PENDING | — | — | v2.3 본문 작성 필요 |
-| R-DEV-01 | 개발 세션 문서 체계(SPEC·TRACEABILITY·DECISIONS·STATE·HANDOFF·CHANGELOG·OPEN_ISSUES·QA) + Hook 자동화 | 확정(신규) | A9 6.2 | 대부분 기존 문서로 존재(아래 §3) | 부분 | — | — | 기존 문서 재사용 매핑, Hook 은 지원 범위 확인 후 |
+| R-CTX-01 | Context Manager(사용량·잔여 토큰 감시, 모델 사양 기반·하드코딩 금지) | 확정 | A9 3.2 | `harness/context.py measure/prepare`, `model_specs`, `context_usage` | IMPLEMENTED(MOCK 추정) | VERIFIED(pytest·E22) | — | 실계수는 5단계(NOT TESTED) |
+| R-CTX-02 | 자동 압축·체크포인트·인계(같은 채팅창), 원문 보존, 확정/추정 분리 | 확정 | A9 3.2~3.4 | `context.prepare/build_state/verify`, `context_checkpoints`, `context_handoffs` | IMPLEMENTED(규칙 요약) | VERIFIED(pytest 수치·원문 보존, E22 브라우저) | — | QA 중 '압축 후 한도 초과' 결함 발견·수정(CTX-02) |
+| R-CTX-03 | 새 세션에서 관련 업무 맥락만 복원(권한·관련성) | 확정 | A9 3.4 | `context.restore_related` | IMPLEMENTED | VERIFIED(pytest 같은 거래처만·타 직원 차단) | — | — |
+| R-CTX-04 | 로그인 세션·웹 채팅 세션·모델 컨텍스트 구분 관리 | 확정 | A9 3.2 | JWT 쿠키 / `chat_sessions` / 실행별 `context_usage` | IMPLEMENTED | 코드 확인 | — | — |
+| R-CTX-05 | 영속 업무 큐, 소유권 잠금, 타임아웃, 제한 재시도, 실패 격리, 재시작 복원 | 확정 | A9 3.5·4.1 | `app/jobs.py`, `work_jobs`, API 내장 job loop | IMPLEMENTED | VERIFIED(pytest 커밋 전·후 장애, 격리, 중복 전달; **실제 kill -9 시험 PASS** `docs/qa/kill_recovery.json`) | — | ADR-005 대체(ADR-032) |
+| R-CTX-06 | Transactional Outbox·중복 방지·커밋 전후 장애 구분 | 확정 | A9 4.1 | `outbox`(dedupe_key)·`session_inbox` UNIQUE, OUTBOX_SWEEP 업무 | IMPLEMENTED | VERIFIED(전달 pytest) / 스윕 단독 시험 NOT TESTED | — | 같은 DB 전달은 승인 트랜잭션 내 원자 처리(ADR-033) |
+| R-CTX-07 | 인계 검증 실패 시 완료 금지·관리자 검토 | 확정 | A9 4.2 | `context.verify`, 재개 시 `JOB_RETRY` 인계 검증(권한·소유·하네스 버전) | IMPLEMENTED | VERIFIED(pytest 권한 변경 후 재개 차단) | — | — |
+| R-MON-01 | 관리자 모니터링(에이전트·세션·컨텍스트·큐·체크포인트·복구·중복 차단·버전·검토 필요, 모의/실제 구분) | 확정 | A9 5.3 | `/api/monitor/*`, 화면 `/monitor` | IMPLEMENTED | VERIFIED(E21, pytest overview) | — | — |
+| R-HAR-01 | 하네스 변경 = 관리자 승인·버전·회귀·롤백 | 확정 | A6-5, A9 5.2 | R-QUAL-02 와 동일 | IMPLEMENTED | VERIFIED | — | — |
+| R-SPEC-01 | 공식 기획서 v2.3(docx 보존 + md 정본, 관리 방식 명시) | 확정 | A9 6.1 | `docs/spec/PROJECT_SPEC_v2.3.md`(편집 원본) → pandoc docx, v2.2 원본 docx 보존 | IMPLEMENTED(초안) | — | — | Owner 확인 대기 |
+| R-DEV-01 | 개발 세션 문서 체계 + Hook 자동화 | 확정 | A9 6.2 | §3 매핑, `.claude/settings.json` SessionStart·PreCompact Hook | IMPLEMENTED | Hook 스크립트 수동 실행 확인 / 실제 압축 시점 동작 NOT TESTED | — | — |
 | R-ROAD-01 | 7단계 로드맵, 현재 승인 1~4단계, 유료 API·외부 배포·실데이터 금지 유지 | 확정 | v2.2, A9 2.7·8 | — | 준수 | — | 없음 | 7단계 표현: v2.2 "GPT Live 유사 음성" = A9 "GPT Live 수준 목표" — 동일 취지 |
 
 ## 3. 문서 역할 매핑 (A9 6.2 — 중복 생성하지 않고 기존 문서 재사용)
@@ -73,6 +73,9 @@
 | CHANGELOG.md | `docs/CHANGELOG.md`(신규, 짧게) + `06`(기획서 변경) | |
 | OPEN_ISSUES.md | `04` §5 + 이 표의 PENDING/CONFLICT | 별도 파일 만들지 않음 |
 | QA_REPORT.md | `docs/qa/QA_REPORT.md` | |
+
+## 4-1. 2026-11-27 갱신(PHASE 3~8 구현 후)
+신규 요구(A9) R-CTX-01~07·R-MON-01·R-HAR-01·R-QUAL-02·R-SPEC-01·R-DEV-01 구현. 남은 PENDING: R-QUAL-03(5단계), R-CHAT-02 Web Fetch(5단계), R-QUAL-04 유형 필터, R-ARCH-01 실제 모델 확인(5단계). CONFLICT: R-CHAT-04 A4-2 레이아웃(Owner 확인).
 
 ## 4. PHASE 1 결론
 - **Owner 원문 유실: 정본 문서 기준 10건 누락(인수인계 이후 지시) → 원문 그대로 복원 완료.** A0~A7 은 내용 손실·왜곡 없음(A5 는 서식만 압축, 문구 보존).

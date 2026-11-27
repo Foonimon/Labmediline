@@ -7,6 +7,7 @@
 | GET | `/api/admin/audit` | Audit Log |  |
 | GET | `/api/admin/users` | Users |  |
 | GET | `/api/analytics/failures` | Failures | cbr |
+| GET | `/api/auth/config` | Auth Config | auth |
 | POST | `/api/auth/login` | Login | auth |
 | POST | `/api/auth/logout` | Logout | auth |
 | GET | `/api/auth/me` | Me | auth |
@@ -34,6 +35,11 @@
 | GET | `/api/devices` | Devices | records |
 | GET | `/api/documents` | List Documents | imports |
 | GET | `/api/documents/{document_id}` | Document Detail | imports |
+| GET | `/api/harness/versions` | Harness Versions | harness |
+| POST | `/api/harness/versions` | Create Version | harness |
+| POST | `/api/harness/versions/{version}/activate` | Activate | harness |
+| POST | `/api/harness/versions/{version}/regression` | Regression | harness |
+| POST | `/api/harness/versions/{version}/rollback` | Rollback | harness |
 | GET | `/api/health` | Health |  |
 | GET | `/api/imports` | List Batches | imports |
 | POST | `/api/imports` | Upload | imports |
@@ -54,6 +60,10 @@
 | GET | `/api/memories` | Memories | sessions |
 | POST | `/api/memories` | Add Memory | sessions |
 | DELETE | `/api/memories/{memory_id}` | Del Memory | sessions |
+| GET | `/api/monitor/checkpoints` | List Checkpoints | monitor |
+| GET | `/api/monitor/jobs` | List Jobs | monitor |
+| POST | `/api/monitor/jobs/{job_id}/requeue` | Requeue | monitor |
+| GET | `/api/monitor/overview` | Overview | monitor |
 | GET | `/api/qc` | Qc | records |
 | GET | `/api/qc/export.csv` | Qc Csv | records |
 | GET | `/api/quality/cases` | List Cases | quality |

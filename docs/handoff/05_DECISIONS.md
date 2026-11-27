@@ -6,7 +6,7 @@
 | ADR-002 | OCR: Tesseract 5 kor+eng, `--psm 6`, 기울기 보정, txt+tsv 1회 실행, OMP_THREAD_LIMIT=1 | 합성 정답셋 비교: 확대 1.0배 85.6% > 1.5배 81.8% | 채택 |
 | ADR-003 | OCR 단위 오인식(mo/L 등)은 자동 보정하지 않고 검수 대상 | "임의 생성 금지" 원칙. 사후 보정 사전은 Owner 승인 시 검토 | 제안 |
 | ADR-004 | 관리자 '원본 확인' 수기 정정값은 NUM-01 대신 SRC-02(MINOR) 로 기록 | OCR 오인식 정정 경로 필요. 관리자 점수로 차단 우회와는 별개 — Owner 확인 필요 | 제안 |
-| ADR-005 | 에이전트 실행: 202 + BackgroundTasks(프로세스 내) + run_events 재생 SSE | durable queue 대신 MVP 단순화. 재시작 시 FAILED 처리 | MVP 한정 |
+| ADR-005 | 에이전트 실행: 202 + BackgroundTasks(프로세스 내) + run_events 재생 SSE | durable queue 대신 MVP 단순화. 재시작 시 FAILED 처리 | **대체됨(ADR-032)** |
 | ADR-006 | 수입 worker: documents 테이블을 큐로 사용(FOR UPDATE SKIP LOCKED + lease + 페이지 체크포인트) | 별도 큐 인프라 없이 재시작 복구 | 채택 |
 | ADR-007 | 정정 = 새 후보 버전(원 버전 SUPERSEDED 보존) + corrections 이력 | 원본·이력 보존 요구 | 채택 |
 | ADR-008 | 승인 직전 재검증(_gate) + 차단 시 별도 트랜잭션으로 사유 보존(record_block) | 경합·우회 방지 | 채택 |
@@ -33,3 +33,10 @@
 | ADR-029 | 검증 사례 '최신' 판정은 identity(case_no) 순 — 같은 트랜잭션의 timestamptz 동일값 문제 | 실제 버그로 발견 | 채택 |
 | ADR-030 | UI: 모바일 우선·대화 중심 레이아웃(따뜻한 중성색·세리프 제목·테라코타 강조). 모바일=상단바+드로어(최근 대화 포함)+근거 하단 시트, ≥992px 고정 사이드바, ≥1200px 우측 근거 패널 | Owner 요청 "모바일 위주·Claude 와 가깝게". 타사 로고·명칭 미사용, 기존 클래스·E2E 선택자 유지 | 채택(클라이언트 확인 필요) |
 | ADR-031 | 임시 공개 검수 = 사용자 PC 전체 스택 + Cloudflare Quick Tunnel(compose profile `tunnel`). 공개 모드: 계정 안내 숨김·HTTPS 쿠키·데모 비밀번호 무작위화·로그인 실패 제한(메모리, 이메일·접속지) | Owner 승인 "임시 터널 검수 승인". Vercel 은 백엔드·DB·OCR worker 를 올릴 수 없어 별도 유료 호스팅 필요 → 5단계 이후 결정 | 채택(임시) |
+| ADR-032 | 에이전트 실행 = 영속 업무 큐(`work_jobs`): 요청 트랜잭션 내 생성(멱등 키), SKIP LOCKED+lease, 재시도 3회 후 격리(관리자), 결과·완료 표시 단일 트랜잭션, 외부 호출 결과 체크포인트 재사용. API 내장 job loop + 별도 worker 겸용 | A9 PHASE 4. ADR-005(BackgroundTasks)·재시작 시 FAILED 처리 대체. 실제 kill -9 시험 PASS. 재시도·lease·타임아웃 수치는 제안 | 채택(수치 PROPOSED) |
+| ADR-033 | 공용 메모리 전달은 승인 트랜잭션 내 원자 처리 유지((session,event) UNIQUE), PENDING 은 OUTBOX_SWEEP 업무가 재처리 | 전달 대상이 같은 DB → 비동기화가 오히려 정합성 약화. 외부 알림(SSE·메일)이 생기면 outbox 비동기 경로 사용 | 채택 |
+| ADR-034 | 맥락 관리: 한도는 `model_specs` 표, 사용량은 모의 문자 추정(MOCK), 압축은 규칙 기반 구조화 상태+원문 범위 참조(원문 삭제 없음), 모델에는 요약만 전송, 인계 검증 실패 시 압축본 미사용·관리자 검토, 압축 후 초과는 CTX-02. 모의 한도 12,000·압축 기준 75% | A9 PHASE 3. 6,000 은 고정 비용만으로 한도 근접(QA 발견, migration 0005). AI 요약·실계수는 5단계 | 채택(수치 PROPOSED) |
+| ADR-035 | 새 세션 맥락 복원: 같은 직원 에이전트·같은 거래처(권한 범위) 체크포인트 최근 2건만. 개인 메모리는 관련성 필터(최대 5) | A9 3.4 "모든 이전 대화 무조건 주입 금지" | 채택 |
+| ADR-036 | 하네스 버전: DRAFT→회귀(기준 대비, 기록된 실패 코드 재검출)→PASS 시 관리자 활성화→롤백. 활성화 시 직원 에이전트 버전 갱신, 진행 중 실행은 재개 시 버전 불일치로 관리자 검토 | A6-5, A9 5.2. 회귀 재실행은 DB savepoint 안에서 수행 후 롤백 | 채택 |
+| ADR-037 | 문서 체계: 기존 문서 재사용(추적표 §3 매핑), 기획서 v2.3 은 md 단일 편집 원본 + pandoc 생성 docx, v2.2 docx 원본 보존 | A9 6.1·6.2 중복 문서 금지 | 채택 |
+

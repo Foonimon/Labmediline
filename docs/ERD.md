@@ -184,6 +184,58 @@ erDiagram
     UUID approved_by FK
     DateTime approved_at
   }
+  context_checkpoints {
+    UUID checkpoint_id PK
+    BigInteger checkpoint_no
+    UUID org_id FK
+    String scope
+    UUID agent_id FK
+    UUID session_id FK
+    UUID orchestrator_request_id
+    UUID run_id
+    String reason
+    Integer from_seq
+    Integer to_seq
+    JSONB state
+    Text summary
+    String summarizer
+    String model_key
+    Integer tokens_before
+    Integer tokens_after
+    Boolean is_mock_tokens
+    String harness_version
+    JSONB verification
+    String status
+    DateTime created_at
+  }
+  context_handoffs {
+    UUID handoff_id PK
+    UUID org_id FK
+    String kind
+    UUID checkpoint_id FK
+    UUID run_id
+    UUID session_id
+    JSONB checks
+    String status
+    Boolean needs_admin
+    DateTime created_at
+  }
+  context_usage {
+    BigInteger usage_id PK
+    UUID org_id FK
+    UUID run_id
+    UUID agent_id
+    UUID session_id
+    String model_key
+    Integer context_window
+    JSONB breakdown
+    Integer total_tokens
+    Numeric ratio
+    Boolean compacted
+    UUID checkpoint_id
+    Boolean is_mock
+    DateTime created_at
+  }
   corrections {
     UUID correction_id PK
     UUID from_candidate_id FK
@@ -339,6 +391,19 @@ erDiagram
     Text message
     String status
   }
+  harness_versions {
+    String version PK
+    UUID org_id FK
+    JSONB config
+    String status
+    String parent_version
+    UUID regression_run_id
+    UUID created_by FK
+    UUID approved_by FK
+    Text note
+    DateTime created_at
+    DateTime activated_at
+  }
   import_batches {
     UUID batch_id PK
     BigInteger batch_no
@@ -429,6 +494,18 @@ erDiagram
     String status
     DateTime created_at
   }
+  model_specs {
+    String model_key PK
+    String provider
+    Integer context_window
+    Integer max_output_tokens
+    Numeric compaction_ratio
+    String token_counter
+    Boolean is_mock
+    String spec_status
+    Text note
+    DateTime updated_at
+  }
   orchestrator_requests {
     UUID request_id PK
     UUID org_id FK
@@ -445,6 +522,13 @@ erDiagram
     Text error
     DateTime created_at
     DateTime finished_at
+    String harness_version
+    JSONB steps_done
+    String next_step
+    JSONB checkpoint
+    DateTime last_checkpoint_at
+    Boolean recoverable
+    String delivery_status
   }
   orgs {
     UUID org_id PK
@@ -532,6 +616,19 @@ erDiagram
     UUID registered_by FK
     String last_run_status
     DateTime last_run_at
+    DateTime created_at
+  }
+  regression_runs {
+    UUID regression_run_id PK
+    UUID org_id FK
+    String harness_version
+    String baseline_version
+    Integer total
+    Integer passed
+    Integer failed
+    JSONB results
+    String status
+    UUID run_by FK
     DateTime created_at
   }
   run_events {
@@ -724,6 +821,31 @@ erDiagram
     JSONB conflicts
     Boolean is_mock
   }
+  work_jobs {
+    UUID job_id PK
+    BigInteger job_no
+    UUID org_id FK
+    String kind
+    UUID ref_id
+    String idempotency_key
+    UUID user_id FK
+    UUID session_id FK
+    String status
+    Integer attempts
+    Integer max_attempts
+    String locked_by
+    DateTime lease_until
+    Integer timeout_seconds
+    DateTime started_at
+    String harness_version
+    JSONB checkpoint
+    Text last_error
+    Boolean needs_admin
+    JSONB history
+    DateTime created_at
+    DateTime updated_at
+    DateTime finished_at
+  }
   orgs ||--o{ users : "org_id"
   customers ||--o{ user_customer_scopes : "customer_id"
   users ||--o{ user_customer_scopes : "user_id"
@@ -733,12 +855,12 @@ erDiagram
   customers ||--o{ customer_name_history : "customer_id"
   orgs ||--o{ equipment_models : "org_id"
   orgs ||--o{ devices : "org_id"
-  equipment_models ||--o{ devices : "model_id"
   customers ||--o{ devices : "customer_id"
-  customers ||--o{ device_events : "to_customer_id"
-  devices ||--o{ device_events : "device_id"
+  equipment_models ||--o{ devices : "model_id"
   devices ||--o{ device_events : "replaced_by_device_id"
   customers ||--o{ device_events : "from_customer_id"
+  customers ||--o{ device_events : "to_customer_id"
+  devices ||--o{ device_events : "device_id"
   users ||--o{ import_batches : "created_by"
   orgs ||--o{ import_batches : "org_id"
   orgs ||--o{ documents : "org_id"
@@ -750,34 +872,34 @@ erDiagram
   documents ||--o{ import_mappings : "document_id"
   users ||--o{ import_mappings : "created_by"
   documents ||--o{ job_logs : "document_id"
+  orgs ||--o{ record_candidates : "org_id"
+  documents ||--o{ record_candidates : "document_id"
+  chat_sessions ||--o{ record_candidates : "session_id"
   record_candidates ||--o{ record_candidates : "parent_candidate_id"
   customers ||--o{ record_candidates : "customer_id"
   users ||--o{ record_candidates : "created_by"
-  orgs ||--o{ record_candidates : "org_id"
   import_mappings ||--o{ record_candidates : "mapping_id"
   devices ||--o{ record_candidates : "device_id"
-  documents ||--o{ record_candidates : "document_id"
-  chat_sessions ||--o{ record_candidates : "session_id"
   record_candidates ||--o{ extracted_fields : "candidate_id"
   record_candidates ||--o{ candidate_qc_rows : "candidate_id"
   record_candidates ||--o{ corrections : "from_candidate_id"
   users ||--o{ corrections : "corrected_by"
   record_candidates ||--o{ corrections : "to_candidate_id"
+  devices ||--o{ service_reports : "device_id"
+  orgs ||--o{ service_reports : "org_id"
+  record_candidates ||--o{ service_reports : "candidate_id"
   chat_sessions ||--o{ service_reports : "source_session_id"
   users ||--o{ service_reports : "approved_by"
   customers ||--o{ service_reports : "customer_id"
   documents ||--o{ service_reports : "source_document_id"
-  devices ||--o{ service_reports : "device_id"
-  orgs ||--o{ service_reports : "org_id"
-  record_candidates ||--o{ service_reports : "candidate_id"
+  record_candidates ||--o{ qc_results : "candidate_id"
   devices ||--o{ qc_results : "device_id"
   service_reports ||--o{ qc_results : "report_id"
   orgs ||--o{ qc_results : "org_id"
-  record_candidates ||--o{ qc_results : "candidate_id"
   documents ||--o{ qc_results : "source_document_id"
+  orgs ||--o{ cal_events : "org_id"
   documents ||--o{ cal_events : "source_document_id"
   service_reports ||--o{ cal_events : "report_id"
-  orgs ||--o{ cal_events : "org_id"
   record_candidates ||--o{ cal_events : "candidate_id"
   devices ||--o{ cal_events : "device_id"
   record_candidates ||--o{ consultations : "candidate_id"
@@ -786,17 +908,17 @@ erDiagram
   orgs ||--o{ consultations : "org_id"
   users ||--o{ consultations : "approved_by"
   documents ||--o{ consultations : "source_document_id"
-  record_candidates ||--o{ knowledge_documents : "candidate_id"
+  users ||--o{ knowledge_documents : "approved_by"
   orgs ||--o{ knowledge_documents : "org_id"
   documents ||--o{ knowledge_documents : "source_document_id"
-  users ||--o{ knowledge_documents : "approved_by"
+  record_candidates ||--o{ knowledge_documents : "candidate_id"
   knowledge_documents ||--o{ knowledge_chunks : "knowledge_id"
   orgs ||--o{ symptom_codes : "org_id"
   users ||--o{ symptom_code_history : "changed_by"
   orgs ||--o{ symptom_code_history : "org_id"
-  orgs ||--o{ regression_cases : "org_id"
   validation_cases ||--o{ regression_cases : "case_id"
   users ||--o{ regression_cases : "registered_by"
+  orgs ||--o{ regression_cases : "org_id"
   customers ||--o{ failure_cases : "customer_id"
   devices ||--o{ failure_cases : "device_id"
   orgs ||--o{ failure_cases : "org_id"
@@ -804,28 +926,28 @@ erDiagram
   users ||--o{ failure_cases : "approved_by"
   service_reports ||--o{ case_visits : "report_id"
   failure_cases ||--o{ case_visits : "failure_case_id"
-  failure_cases ||--o{ case_actions : "failure_case_id"
   case_visits ||--o{ case_actions : "visit_id"
   service_reports ||--o{ case_actions : "report_id"
+  failure_cases ||--o{ case_actions : "failure_case_id"
   service_reports ||--o{ case_revisions : "anchor_report_id"
   users ||--o{ case_revisions : "revised_by"
   failure_cases ||--o{ case_revisions : "failure_case_id"
   orgs ||--o{ action_guidelines : "org_id"
   knowledge_documents ||--o{ action_guidelines : "knowledge_id"
-  orgs ||--o{ cbr_settings : "org_id"
   users ||--o{ cbr_settings : "created_by"
-  chat_sessions ||--o{ orchestrator_requests : "session_id"
-  orgs ||--o{ orchestrator_requests : "org_id"
+  orgs ||--o{ cbr_settings : "org_id"
   users ||--o{ orchestrator_requests : "user_id"
   agent_runs ||--o{ orchestrator_requests : "run_id"
+  chat_sessions ||--o{ orchestrator_requests : "session_id"
+  orgs ||--o{ orchestrator_requests : "org_id"
   orgs ||--o{ tool_calls : "org_id"
-  users ||--o{ validation_cases : "triggered_by"
-  chat_sessions ||--o{ validation_cases : "session_id"
-  record_candidates ||--o{ validation_cases : "candidate_id"
   validation_cases ||--o{ validation_cases : "previous_case_id"
+  documents ||--o{ validation_cases : "document_id"
+  chat_sessions ||--o{ validation_cases : "session_id"
+  users ||--o{ validation_cases : "triggered_by"
+  record_candidates ||--o{ validation_cases : "candidate_id"
   agent_runs ||--o{ validation_cases : "run_id"
   orgs ||--o{ validation_cases : "org_id"
-  documents ||--o{ validation_cases : "document_id"
   validation_cases ||--o{ failure_items : "case_id"
   users ||--o{ scores : "created_by"
   validation_cases ||--o{ scores : "case_id"
@@ -833,8 +955,8 @@ erDiagram
   validation_cases ||--o{ admin_reviews : "case_id"
   orgs ||--o{ agents : "org_id"
   users ||--o{ agents : "user_id"
-  agents ||--o{ chat_sessions : "agent_id"
   users ||--o{ chat_sessions : "user_id"
+  agents ||--o{ chat_sessions : "agent_id"
   orgs ||--o{ chat_sessions : "org_id"
   chat_sessions ||--o{ messages : "session_id"
   users ||--o{ agent_runs : "user_id"
@@ -849,18 +971,32 @@ erDiagram
   chat_sessions ||--o{ web_search_requests : "session_id"
   web_search_requests ||--o{ web_sources : "search_id"
   agent_runs ||--o{ web_sources : "run_id"
-  users ||--o{ session_work_records : "user_id"
-  orgs ||--o{ session_work_records : "org_id"
   record_candidates ||--o{ session_work_records : "candidate_id"
   chat_sessions ||--o{ session_work_records : "session_id"
-  session_work_records ||--o{ session_work_record_revisions : "work_record_id"
+  orgs ||--o{ session_work_records : "org_id"
+  users ||--o{ session_work_records : "user_id"
   agent_runs ||--o{ session_work_record_revisions : "run_id"
   users ||--o{ session_work_record_revisions : "actor_user_id"
+  session_work_records ||--o{ session_work_record_revisions : "work_record_id"
   users ||--o{ memory_versions : "approved_by"
   orgs ||--o{ memory_versions : "org_id"
   orgs ||--o{ outbox : "org_id"
-  outbox ||--o{ session_inbox : "event_id"
   chat_sessions ||--o{ session_inbox : "session_id"
+  outbox ||--o{ session_inbox : "event_id"
   users ||--o{ audit_logs : "actor_id"
   orgs ||--o{ audit_logs : "org_id"
+  chat_sessions ||--o{ work_jobs : "session_id"
+  users ||--o{ work_jobs : "user_id"
+  orgs ||--o{ work_jobs : "org_id"
+  chat_sessions ||--o{ context_checkpoints : "session_id"
+  orgs ||--o{ context_checkpoints : "org_id"
+  agents ||--o{ context_checkpoints : "agent_id"
+  context_checkpoints ||--o{ context_handoffs : "checkpoint_id"
+  orgs ||--o{ context_handoffs : "org_id"
+  orgs ||--o{ context_usage : "org_id"
+  users ||--o{ harness_versions : "approved_by"
+  users ||--o{ harness_versions : "created_by"
+  orgs ||--o{ harness_versions : "org_id"
+  users ||--o{ regression_runs : "run_by"
+  orgs ||--o{ regression_runs : "org_id"
 ```

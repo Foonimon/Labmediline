@@ -10,7 +10,7 @@
    - graphify 미설치 시: `uv venv /tmp/gv && uv pip install -p /tmp/gv graphifyy` (선택 사항, 없어도 개발 가능)
 3. `docs/handoff/08_REQUIREMENTS_TRACEABILITY.md` — 요구사항별 구현·테스트 상태와 PENDING 목록(문서 역할 매핑 §3)
 4. 필요할 때만: `docs/handoff/03`(Owner 원문 A0~A9, 최우선) · `05_DECISIONS`(ADR) · `docs/API.md` · `docs/ERD.md` · `docs/qa/QA_REPORT.md`
-5. 정본 기획서는 v2.2(`docs/handoff/01`, 원본 docx). v2.3 작성 전까지 유효. 다른 버전 기획서는 참조하지 않는다.
+5. 기획서: **v2.3 개발 정본 `docs/spec/PROJECT_SPEC_v2.3.md`**(유일한 편집 원본, docx 는 pandoc 생성물). v2.2 원본 docx 는 `docs/spec/original/`(수정 금지). v1.1 등 다른 버전은 참조하지 않는다.
 
 ## 절대 경계
 - 유료 Claude API·실제 웹 검색 금지: `MODEL_PROVIDER=fixture`, `ALLOW_PAID_API=false`, `WEB_SEARCH_PROVIDER=mock`. Mock 결과는 DEMO/MOCK 표시.
@@ -26,7 +26,10 @@ cd backend && .venv/bin/alembic upgrade head && .venv/bin/python -m scripts.seed
 .venv/bin/uvicorn app.main:app --port 8000 &  .venv/bin/python -m app.ingest.worker &
 cd ../frontend && npm run dev   # http://127.0.0.1:3000  · 계정 admin@demo.local / staff.a@demo.local / staff.b@demo.local · Demo!2026
 ```
-검증: `cd backend && .venv/bin/python -m pytest tests -q`(33) · `node e2e/run_e2e.cjs`(seed 직후) · `cd frontend && npx tsc --noEmit`
+검증: `cd backend && .venv/bin/python -m pytest tests -q`(43) · `python -m scripts.qa_kill_recovery` · `node e2e/run_e2e.cjs`(seed 직후) · `cd frontend && npx tsc --noEmit`
+
+## 세션 Hook
+`.claude/settings.json`: SessionStart(시작·재개·압축 후)가 재참조 순서·현재 상태를 출력, PreCompact 가 `.claude/state/precompact.md` 에 압축 직전 상태 저장. 코드 수정 후에는 개발 API(uvicorn)를 재기동해야 반영된다.
 
 ## 임시 공개 검수 (Owner 승인됨)
 사용자 PC 에서 `deploy/review/start_review.ps1` → `docs/handoff/07_임시공개_검수절차.md`. 상시 배포는 여전히 금지.

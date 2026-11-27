@@ -6,8 +6,8 @@
 ## 1. 요약
 | 구분 | 결과 | 근거 파일 |
 |---|---|---|
-| 브라우저 E2E (실제 Chromium) | **20/20 PASS** | `docs/qa/e2e_result.json`, `docs/screenshots/*.png`, `e2e/run_e2e.cjs` |
-| API·도메인 자동 테스트 (pytest) | **32/32 PASS** (연속 2회 실행, 멱등) | `docs/qa/pytest_result.txt`, `backend/tests/test_qa.py` |
+| 브라우저 E2E (실제 Chromium) | **22/22 PASS** (E21 모니터링·E22 장시간 대화 추가) | `docs/qa/e2e_result.json`, `docs/screenshots/*.png`, `e2e/run_e2e.cjs` |
+| API·도메인 자동 테스트 (pytest) | **43/43 PASS** (연속 2회 실행, 멱등) | `docs/qa/pytest_result.txt`, `backend/tests/test_qa.py` |
 | OCR 필드 정확도 (정답셋 12건) | 필드 **113/132 = 85.6%**, QC 셀 **101/120 = 84.2%** | `docs/qa/ocr_eval.json` |
 | 백업·복원 | **PASS** — 55개 테이블 4,140행 일치, 원본 26개 해시 일치, 문서↔원본 누락 0 (최종 실행) | `backend/scripts/backup_restore.py roundtrip` |
 | 프론트엔드 타입 검사·프로덕션 빌드 | PASS (15개 화면) | `npx tsc --noEmit`, `next build` |
@@ -100,3 +100,38 @@
 | 세션 전환 시 이전 대화 잠시 표시 | 잘못된 근거 표시 | 즉시 초기화 |
 | worker 가 DB 재시작 시 종료 | 업로드 미처리 | 예외 시 대기·재시도 |
 | seed 와 상시 worker 경합 | 일부 문서 미승인 | 처리 중 문서 완료 대기 |
+
+
+## 8. A9 PHASE 7 — 업무 연속성·맥락·장애 복구 (2026-11-27)
+> 모의 모델 기준. 토큰 수는 문자 기반 추정(MOCK). "서버 강제 종료" 는 실제 프로세스 SIGKILL 로 1회, 나머지 장애는 테스트 내 모의(SimulatedCrash: 업무가 RUNNING·lease 보유로 남는 것이 실제 프로세스 사망과 같음).
+
+| 구분 | 시나리오 | 결과 | 근거 |
+|---|---|---|---|
+| 7.1 | 컨텍스트 한도 강제 도달·자동 압축 | PASS | `test_compaction_same_session_preserves_numbers_and_originals` |
+| 7.1 | 장시간 대화 유지·기존 채팅창에서 계속 | PASS | 같은 테스트 + E22(브라우저) |
+| 7.1 | 원본 수치(12.5 mg/dL·10 mg/dL)·식별 정보 보존, 원문 미삭제, 확정/추정 분리 | PASS | 같은 테스트 |
+| 7.1 | 새 세션에서 관련 업무 기억 복원 / 무관 맥락·타 직원 혼입 방지 | PASS | `test_new_session_restores_related_context_only` |
+| 7.1 | 개인 메모리 관련성 필터 | PASS | `test_personal_memory_relevance_filter` |
+| 7.1 | 실제 모델 토큰 계수·AI 요약 품질 | NOT TESTED | 5단계(유료 API 금지) |
+| 7.2 | 여러 직원 동시 총괄 요청·업무별 컨텍스트 격리·결과 전달 대상 일치 | PASS | `test_orchestrator_concurrent_requests_isolated` |
+| 7.2 | 진행 중 총괄 업무 인계(재개) | PASS(간접) | 총괄은 에이전트 업무 안에서 실행 → 업무 재개 시 완료 결과 재사용(코드) · 단독 시험 NOT TESTED |
+| 7.2 | 공용 메모리 중복 갱신 방지 | PASS | 기존 `test_work_record_staging_to_memory_delivery` + (session,event) UNIQUE |
+| 7.3 | **서버 강제 종료(실제 kill -9) → 재기동 복구** | PASS | `scripts.qa_kill_recovery` → `docs/qa/kill_recovery.json` (죽은 직후 RUNNING·응답 0, 재기동 후 1.7초 내 완료·응답 1) |
+| 7.3 | DB 저장 직전 장애 → 롤백 후 재실행, 응답 1건 | PASS | `test_crash_before_final_commit_recovers_without_duplicates` |
+| 7.3 | DB 저장 직후 장애 → 재실행 안 됨 | PASS | `test_crash_after_final_commit_not_reexecuted` |
+| 7.3 | 업무 큐 중복 전달·중복 생성 | PASS | 위 테스트 + `test_duplicate_enqueue_is_single_job` |
+| 7.3 | API 응답 중단 모의 → 제한 재시도 → 격리·관리자 검토 | PASS | `test_repeated_failure_quarantined_for_admin` |
+| 7.3 | 권한 변경(세션 보관) 이후 재실행 차단 | PASS | `test_permission_change_blocks_resume` |
+| 7.3 | 체크포인트 복구(웹 검색 결과 재사용) | PASS(코드)·단독 시험 NOT TESTED | 현재 Mock 웹 검색은 재사용 여부를 외부 비용으로 구분할 수 없음 |
+| 7.4 | 하네스 변경·회귀·롤백 | PASS | `test_harness_change_requires_regression_and_rollback` |
+| 7.4 | 기존 기능 회귀(로그인·격리·업로드·OCR·Master·검색·Staging·승인·CBR·평가·출처 분리·미승인 차단) | PASS | 기존 pytest 32 + E2E 20 재실행 |
+| 운영 | 모니터링 화면(업무 큐·압축·검토 필요·MOCK 구분) | PASS | E21 |
+| 운영 | Docker Compose 전체 스택·임시 터널 | BLOCKED | 이 환경 빌드 네트워크 제한 — 사용자 PC 필요 |
+
+### QA 중 발견·수정한 결함 (A9)
+| 결함 | 영향 | 조치 |
+|---|---|---|
+| 압축 요약이 최근 수치 20개만 담아 직원이 말한 원본 수치(12.5 mg/dL)가 시스템 응답 수치에 밀려 누락 | 모델에 전달되는 맥락에서 핵심 수치 유실 | 직원 원문 수치(단위 우선)를 모두 앞에 두고 시스템 수치는 개수만 표시 |
+| 압축 후에도 사용률 167%(모의 한도 6,000) — 고정 비용(도구·근거·출력)이 한도에 근접, 체크포인트에 구조화 상태 전체 전송 | 실제 모델이면 호출 실패 | 모델에는 요약만 전송, 요약 길이 제한, 보존 개수 자동 축소, 초과 시 CTX-02, 모의 한도 12,000(migration 0005, PROPOSED) |
+| 모니터링 사용량 표에 웹 검색용 MOCK 라벨 오표시 | 의미 혼동 | "MOCK 토큰 추정" 라벨로 교체 |
+| 테스트와 개발 서버 job loop 가 같은 업무를 경쟁 점유 | 테스트 오판 | 재시도 대기 시간을 길게 두고 테스트에서만 만료 처리 |
