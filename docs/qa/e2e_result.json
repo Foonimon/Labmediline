@@ -1,6 +1,6 @@
 {
   "base": "http://127.0.0.1:3000",
-  "at": "2026-11-27T05:57:00.864Z",
+  "at": "2026-11-27T12:57:27.203Z",
   "results": [
     {
       "id": "E01",
@@ -30,7 +30,7 @@
       "id": "E05",
       "name": "모의 응답 DEMO 표시",
       "result": "PASS",
-      "detail": "DEMO 모의 응답 · 실제 AI 아님검색: INTERNAL통과2026-11-27-14:56[DEMO 모의 응답 · 실제 AI 아님]\n승인된 L"
+      "detail": "DEMO 모의 응답 · 실제 AI 아님검색: INTERNAL통과2026-11-27-21:56[DEMO 모의 응답 · 실제 AI 아님]\n승인된 L"
     },
     {
       "id": "E06",
@@ -49,6 +49,12 @@
       "name": "업무 기록 제출 → Staging 후보·규칙 검증",
       "result": "PASS",
       "detail": "검증 VF-251"
+    },
+    {
+      "id": "E22",
+      "name": "장시간 대화: 같은 채팅창 자동 맥락 압축·원문 보존 표시(MOCK 토큰)",
+      "result": "PASS",
+      "detail": "DEMO 모의 응답 · 실제 AI 아님검색: HYBRIDMOCK · 실제 웹 검색 아님맥락 자동 압축 CK-5 · 원문 보존 · MOCK 토큰통과2026-11-27-21:57"
     },
     {
       "id": "E09",
@@ -84,7 +90,7 @@
       "id": "E14",
       "name": "worker 실제 OCR 처리",
       "result": "PASS",
-      "detail": "502697ae-d611-4ca9-b640-ea991060e3ca"
+      "detail": "4f4468c6-1905-493d-b7d3-d7f78f1d6cdc"
     },
     {
       "id": "E15",
@@ -101,6 +107,12 @@
     {
       "id": "E17",
       "name": "품질 평가 사례 목록·상세",
+      "result": "PASS",
+      "detail": ""
+    },
+    {
+      "id": "E21",
+      "name": "운영 모니터링: 업무 큐·압축·검토 필요·MOCK 구분 표시",
       "result": "PASS",
       "detail": ""
     },
@@ -125,8 +137,8 @@
   ],
   "consoleErrors": [
     "http://127.0.0.1:3000/login?next=%2F :: Failed to load resource: the server responded with a status of 401 (Unauthorized)",
-    "http://127.0.0.1:3000/chat?s=eb864d8b-452f-449f-a90e-4fcc1f19936b :: Failed to load resource: the server responded with a status of 404 (Not Found)",
-    "http://127.0.0.1:3000/chat?s=eb864d8b-452f-449f-a90e-4fcc1f19936b :: Failed to load resource: the server responded with a status of 404 (Not Found)",
-    "http://127.0.0.1:3000/chat?s=eb864d8b-452f-449f-a90e-4fcc1f19936b :: Failed to load resource: the server responded with a status of 404 (Not Found)"
+    "http://127.0.0.1:3000/chat?s=4d900f1c-55cf-41bc-a4a7-16edc1dcff82 :: Failed to load resource: the server responded with a status of 404 (Not Found)",
+    "http://127.0.0.1:3000/chat?s=4d900f1c-55cf-41bc-a4a7-16edc1dcff82 :: Failed to load resource: the server responded with a status of 404 (Not Found)",
+    "http://127.0.0.1:3000/chat?s=4d900f1c-55cf-41bc-a4a7-16edc1dcff82 :: Failed to load resource: the server responded with a status of 404 (Not Found)"
   ]
 }

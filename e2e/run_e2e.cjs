@@ -98,6 +98,15 @@ async function newChat(page) {
     await shot(page, "05_chat_work_record_submitted");
     rec("E08", "업무 기록 제출 → Staging 후보·규칙 검증", true, (await page.textContent("section[aria-label='업무 기록과 근거']")).match(/검증 VF-\d+/)?.[0] || "");
     const sessUrl = page.url();
+    // 장시간 대화: 같은 채팅창에서 자동 맥락 압축 후 계속 (모의 모델 한도 기준)
+    await newChat(page);
+    await sendAndWait(page, "가람내과의원 DPH20-1001 QC 12.5 mg/dL 나왔어. 기준은 10 mg/dL 이하");
+    const filler = "지난 점검 내용을 길게 정리하면 배관 연결부와 시약 라인을 순서대로 확인했고 특이 소견은 기록지에 남겼습니다. ".repeat(40);
+    for (let i = 1; i <= 5; i++) await sendAndWait(page, `${filler} (${i})`);
+    await sendAndWait(page, "아까 QC 수치 기준으로 다음 확인 사항 알려줘");
+    const lastMeta = await page.$$eval(".msg.a .meta", (els) => els[els.length - 1].textContent);
+    await shot(page, "19_chat_long_compaction");
+    rec("E22", "장시간 대화: 같은 채팅창 자동 맥락 압축·원문 보존 표시(MOCK 토큰)", /맥락 자동 압축 CK-\d+/.test(lastMeta) && lastMeta.includes("MOCK"), lastMeta.slice(0, 120));
 
     await page.goto(`${BASE}/reports?tab=qc`);
     await page.waitForSelector("table");
@@ -179,6 +188,14 @@ async function newChat(page) {
     const firstCase = await page.$("tbody tr.click");
     if (firstCase) { await firstCase.click(); await page.waitForURL(/\/quality\/.+/); await page.waitForSelector("h2"); await shot(page, "14_quality_case"); }
     rec("E17", "품질 평가 사례 목록·상세", !!firstCase, "");
+    await page.goto(`${BASE}/monitor`);
+    await page.waitForSelector(".kpi .v");
+    const monText = await page.textContent("main");
+    await shot(page, "17_monitor");
+    await page.click("role=tab[name='컨텍스트·체크포인트']");
+    await page.waitForSelector("text=/CK-\\d+|체크포인트가 없습니다/", { timeout: 15000 });
+    await shot(page, "18_monitor_checkpoints");
+    rec("E21", "운영 모니터링: 업무 큐·압축·검토 필요·MOCK 구분 표시", monText.includes("미처리 업무 큐") && monText.includes("관리자 검토 필요") && monText.includes("모의 모델"), "");
     await page.goto(`${BASE}/settings`);
     await page.waitForSelector("text=사례 분석 파라미터");
     await page.waitForTimeout(800);

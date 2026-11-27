@@ -130,9 +130,15 @@ def build_state(db: Session, sess: ChatSession, msgs: list[Message], prior: dict
     }
 
 
+def _cut(x, n=80) -> str:
+    x = str(x or "").replace("\n", " ")
+    return x if len(x) <= n else x[:n] + "…"
+
+
 def summarize(state: dict, from_seq: int, to_seq: int) -> str:
-    c = "; ".join(f"{k}={v['value']}" for k, v in state["confirmed"].items()) or "없음"
-    i = "; ".join(f"{k}={v['value']}(추정)" for k, v in state["inferred"].items()) or "없음"
+    """모델에 보내는 요약(짧게). 전체 구조화 상태·원문은 DB 에 있고 필요 시 재조회한다."""
+    c = "; ".join(f"{k}={_cut(v['value'])}" for k, v in state["confirmed"].items()) or "없음"
+    i = "; ".join(f"{k}={_cut(v['value'])}(추정)" for k, v in state["inferred"].items()) or "없음"
     # 직원이 말한 수치(단위 포함 우선)를 모두 앞에 두고, 시스템 응답의 집계 수치는 개수만 표시 — 원본 수치가 요약에서 밀려나지 않게
     seen, user_nums = set(), []
     for x in sorted(state["numbers"], key=lambda x: (x["role"] != "user", x["unit"] is None, x["seq"])):
@@ -143,7 +149,7 @@ def summarize(state: dict, from_seq: int, to_seq: int) -> str:
     sys_n = sum(1 for x in state["numbers"] if x["role"] != "user")
     n = (", ".join(user_nums[:40]) or "없음") + (f" · 시스템 응답 수치 {sys_n}개는 원문 참조" if sys_n else "")
     e = state["entities"]
-    return (f"[맥락 체크포인트 · 원문 #{from_seq}~#{to_seq} 보존·참조] 목표: {state['goal'] or '-'} / 최근 요청: {state['latest_request'] or '-'} / "
+    return (f"[맥락 체크포인트 · 원문 #{from_seq}~#{to_seq} 보존·참조] 목표: {_cut(state['goal'], 160) or '-'} / 최근 요청: {_cut(state['latest_request'], 120) or '-'} / "
             f"대상: {e.get('customer_name') or '-'} {e.get('device_label') or ''} / 확정: {c} / 추정: {i} / 미확인: {', '.join(state['unresolved']) or '없음'} / "
             f"원문 수치: {n} / 출처: {', '.join(state['sources']) or '없음'} / 오류: {', '.join(state['errors']) or '없음'}")
 
@@ -181,7 +187,7 @@ def prepare(db: Session, *, run: AgentRun, sess: ChatSession, agent_id, allowed:
     msgs = list(db.scalars(select(Message).where(Message.session_id == sess.session_id, Message.seq > after, Message.role.in_(("user", "assistant")))
                           .order_by(Message.seq)))
     hist = [{"role": m.role, "content": m.content} for m in msgs]
-    ck_payload = {"summary": ck.summary, "state": ck.state} if ck else None
+    ck_payload = {"summary": ck.summary} if ck else None  # 모델에는 요약만 — 구조화 상태는 DB(재조회)
     u = measure(spec, system=system, tools=tools, history=hist, evidence=evidence, memories=memories, checkpoint=ck_payload)
     compacted, handoff = False, None
     over = (u["ratio"] is not None and u["ratio"] > float(spec.compaction_ratio)) or force_compact
@@ -200,9 +206,25 @@ def prepare(db: Session, *, run: AgentRun, sess: ChatSession, agent_id, allowed:
                                  checks=checks, status="VERIFIED" if checks["ok"] else "FAILED", needs_admin=not checks["ok"])
         db.add(handoff)
         if checks["ok"]:
-            msgs, ck_payload, compacted = recent, {"summary": new_ck.summary, "state": state}, True
-            hist = [{"role": m.role, "content": m.content} for m in msgs]
-            u2 = measure(spec, system=system, tools=tools, history=hist, evidence=evidence, memories=memories, checkpoint=ck_payload)
+            msgs, ck_payload, compacted = recent, {"summary": new_ck.summary}, True
+            # 아직 넘으면 최근 원문 보존 개수를 줄인다(최소 2) — 빠지는 원문도 이미 체크포인트 범위 밖이므로 다음 압축에서 상태로 흡수
+            keep = KEEP_RECENT
+            while True:
+                hist = [{"role": m.role, "content": m.content} for m in msgs[-keep:]]
+                u2 = measure(spec, system=system, tools=tools, history=hist, evidence=evidence, memories=memories, checkpoint=ck_payload)
+                if u2["ratio"] is None or u2["ratio"] <= float(spec.compaction_ratio) or keep <= 2:
+                    break
+                keep -= 1
+            if keep < len(msgs):  # 줄인 만큼 체크포인트 범위를 확장해 상태에 포함(원문 범위 누락 방지)
+                extra = msgs[:-keep]
+                state = build_state(db, sess, old + extra, ck.state if ck else None)
+                checks = verify(state, old + extra, sess, harness_version, harness_version, allowed)
+                new_ck.state, new_ck.to_seq, new_ck.verification = state, extra[-1].seq, checks
+                new_ck.summary = summarize(state, old[0].seq, extra[-1].seq)
+                new_ck.status = "VALID" if checks["ok"] else "INVALID"
+                handoff.checks, handoff.status, handoff.needs_admin = checks, ("VERIFIED" if checks["ok"] else "FAILED"), not checks["ok"]
+                ck_payload = {"summary": new_ck.summary}
+                u2 = measure(spec, system=system, tools=tools, history=hist, evidence=evidence, memories=memories, checkpoint=ck_payload)
             new_ck.tokens_after = u2["total"]
             u = u2
         # 검증 실패: 압축본을 쓰지 않고 원문 대화로 계속(데이터 유실 방지) + 관리자 검토
@@ -211,7 +233,8 @@ def prepare(db: Session, *, run: AgentRun, sess: ChatSession, agent_id, allowed:
                         context_window=u["window"], breakdown=u["breakdown"], total_tokens=u["total"],
                         ratio=Decimal(str(u["ratio"])) if u["ratio"] is not None else None, compacted=compacted,
                         checkpoint_id=ck.checkpoint_id if ck else None, is_mock=bool(spec is None or spec.is_mock)))
-    return {"messages": hist, "checkpoint": ck_payload, "usage": u, "compacted": compacted,
+    over_limit = bool(u["window"] and u["total"] > u["window"])  # 압축 후에도 한도 초과 — 실제 모델이면 호출 실패 → 관리자 검토
+    return {"messages": hist, "checkpoint": ck_payload, "usage": u, "compacted": compacted, "over_limit": over_limit,
             "checkpoint_no": ck.checkpoint_no if ck else None, "handoff_status": handoff.status if handoff else None,
             "is_mock": bool(spec is None or spec.is_mock), "model_key": spec.model_key if spec else provider}
 

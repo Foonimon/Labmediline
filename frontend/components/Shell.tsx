@@ -28,6 +28,7 @@ const NAV: { href: string; label: string; icon: string; admin?: boolean; group?:
   { href: "/integration", label: "데이터 통합 관리", icon: "M12 3v12m0 0-4-4m4 4 4-4M4 17v3h16v-3", admin: true, group: "데이터·품질 (관리자)" },
   { href: "/review", label: "원본 비교 검수", icon: "M3 12s3-7 9-7 9 7 9 7-3 7-9 7-9-7-9-7zm9 3a3 3 0 1 0 0-6 3 3 0 0 0 0 6z", admin: true },
   { href: "/quality", label: "품질 평가", icon: "M5 12l4 4 10-10", admin: true },
+  { href: "/monitor", label: "운영 모니터링", icon: "M3 12h4l3-8 4 16 3-8h4", admin: true },
   { href: "/settings", label: "설정", icon: "M12 15a3 3 0 1 0 0-6 3 3 0 0 0 0 6zM4 12h2m12 0h2M12 4v2m0 12v2" },
 ];
 export const Ico = ({ d, size = 18 }: { d: string; size?: number }) => (

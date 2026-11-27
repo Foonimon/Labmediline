@@ -256,6 +256,8 @@ function Bubble({ m, selected, onSelect, onOpen, onChoice }: { m: Msg; selected:
         {b.provider === "fixture" ? <DemoBadge /> : b.provider === "manual" ? <Pill kind="p-warn">수동 Claude 응답 (본인 세션)</Pill> : <RuleBadge />}
         {b.search_mode?.selected && <Pill kind="p-ink">검색: {b.search_mode.selected}</Pill>}
         {b.evidence?.web?.is_mock && <MockBadge />}
+        {b.evidence?.context_window?.compacted && <Pill kind="p-info" title={b.evidence.context_window.checkpoint_summary || ""}>맥락 자동 압축 CK-{b.evidence.context_window.checkpoint_no} · 원문 보존{b.evidence.context_window.is_mock ? " · MOCK 토큰" : ""}</Pill>}
+        {b.evidence?.restored_context && <Pill kind="p-info">이전 세션 맥락 {b.evidence.restored_context.items.length}건 복원</Pill>}
         {v && <St s={v.status} />}
         {m.status === "NEEDS_INPUT" && <St s="AMBIGUOUS" />}
         <span>{kst(m.created_at)}</span>

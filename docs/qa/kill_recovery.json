@@ -1,0 +1,21 @@
+{
+ "steps": [],
+ "after_kill": {
+  "run_status": "MODEL",
+  "job_status": "RUNNING",
+  "job_locked_by": "vm:6798",
+  "assistant_messages": 0
+ },
+ "after_restart": {
+  "run_status": "COMPLETED",
+  "job_status": "SUCCEEDED",
+  "attempts": 2,
+  "assistant_messages": 1,
+  "recovery_seconds": 1.7,
+  "history": [
+   "LEASE_RELEASED_DEAD_WORKER",
+   "SUCCEEDED"
+  ]
+ },
+ "result": "PASS"
+}

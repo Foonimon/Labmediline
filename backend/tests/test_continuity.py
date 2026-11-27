@@ -57,6 +57,8 @@ def test_compaction_same_session_preserves_numbers_and_originals(staff_a):
         assert db.scalar(select(ContextHandoff.status).where(ContextHandoff.checkpoint_id == ck.checkpoint_id)) == "VERIFIED"
         usage = db.scalars(select(ContextUsage).where(ContextUsage.session_id == uuid.UUID(sid)).order_by(ContextUsage.usage_id)).all()
         assert any(u.compacted for u in usage) and all(u.is_mock for u in usage)  # 모의 추정 명시
+        last = usage[-1]
+        assert last.total_tokens <= last.context_window   # 압축 후 한도 이내로 모델 호출(초과 시 CTX-02 로 검토 대상)
     finally:
         db.close()
     # 같은 채팅창에서 계속: 다음 응답이 정상 생성되고 체크포인트 요약이 근거에 포함
@@ -166,7 +168,7 @@ def test_repeated_failure_quarantined_for_admin(staff_a, monkeypatch, admin):
     from app.harness import runtime
 
     s = get_settings()
-    monkeypatch.setattr(s, "job_retry_backoff_seconds", 0)
+    monkeypatch.setattr(s, "job_retry_backoff_seconds", 3600)  # 재시도 대기 중 다른 프로세스(개발 서버 job loop)가 가져가지 않도록
     calls = {"n": 0}
 
     def boom(*a, **k):
@@ -182,6 +184,7 @@ def test_repeated_failure_quarantined_for_admin(staff_a, monkeypatch, admin):
         db.close()
         if j.status != "QUEUED":
             break
+        _expire(j.job_id)                      # 대기 시간을 테스트에서만 즉시 만료 → 이 프로세스가 바로 점유
         jobs.claim_and_process(j.job_id)
     db = _db()
     try:

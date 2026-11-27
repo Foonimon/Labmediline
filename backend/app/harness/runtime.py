@@ -10,6 +10,7 @@ QUEUED → RUNNING → RETRIEVING → MODEL → VERIFYING → COMPLETED
   최종 응답·평가·완료 표시는 한 트랜잭션 → 커밋 직후 장애에도 중복 응답이 생기지 않는다.
 - 모델 호출 직전 맥락 관리자(context.py)가 사용량 계산·자동 압축·인계 검증을 수행한다.
 """
+import os
 import time
 import traceback
 import uuid
@@ -303,6 +304,8 @@ def execute_run(run_id) -> None:
 
         # 모델 호출 (Gateway)
         _status(db, run, "MODEL")
+        if os.environ.get("RUN_TEST_SLEEP_AT_MODEL"):  # QA 전용: 실제 프로세스 강제 종료 시험용 지연 (운영 미사용)
+            time.sleep(float(os.environ["RUN_TEST_SLEEP_AT_MODEL"]))
         all_mems = db.scalars(select(AgentMemory).where(AgentMemory.agent_id == agent.agent_id, AgentMemory.active.is_(True)).order_by(AgentMemory.created_at)).all()
         names = [(p.get("customer") or {}).get("name"), *[d.get("model") for d in (p.get("devices") or [])], *(models or [])]
         memories, mem_excluded = ctxmgr.select_memories(all_mems, text, names)
@@ -315,9 +318,11 @@ def execute_run(run_id) -> None:
         evidence["context"] = {**evidence.get("context", {}), "memory_selected": len(memories), "memory_excluded": mem_excluded}
         evidence["context_window"] = {"usage": cm["usage"], "compacted": cm["compacted"], "checkpoint_no": cm["checkpoint_no"],
                                       "handoff_status": cm["handoff_status"], "is_mock": cm["is_mock"], "model_key": cm["model_key"],
-                                      "checkpoint_summary": (cm["checkpoint"] or {}).get("summary")}
+                                      "checkpoint_summary": (cm["checkpoint"] or {}).get("summary"), "over_limit": cm["over_limit"]}
         if cm["compacted"]:
             _event(db, run, "context", {"status": "COMPACTED", "checkpoint_no": cm["checkpoint_no"], "ratio": cm["usage"]["ratio"], "is_mock": cm["is_mock"]})
+        if cm["over_limit"]:
+            findings.append(Finding("CTX-02", "MAJOR", f"압축 후에도 컨텍스트 한도 초과({cm['usage']['total']}/{cm['usage']['window']}, MOCK 추정) — 근거 축약 필요", target="context"))
         if cm["handoff_status"] == "FAILED":
             findings.append(Finding("CTX-01", "MAJOR", "맥락 압축 인계 검증 실패 — 원문 대화로 계속, 관리자 검토", target="context"))
         db.commit()
