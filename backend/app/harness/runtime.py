@@ -39,7 +39,8 @@ from ..providers.base import PROMPT_VERSION, SYSTEM_POLICY, ModelRequest
 from ..security import allowed_customer_ids
 from ..validation.rules import RULE_VERSION, Finding
 from ..validation.scoring import RUN_NOT_APPLICABLE, SCORING_VERSION, score
-from . import planner, tools, verifier, websearch, work_records
+from . import orchestrator, planner, tools, verifier, websearch, work_records
+from .. import cbr
 
 TERMINAL = {"COMPLETED", "FAILED", "CANCELLED", "NEEDS_INPUT"}
 ACTIVE = {"QUEUED", "RUNNING", "RETRIEVING", "MODEL", "VERIFYING"}
@@ -196,6 +197,18 @@ def execute_run(run_id) -> None:
             evidence["inbox"] = [{"summary": i.summary, "event_id": str(i.event_id)} for i in inbox]
             for i in inbox:
                 i.delivered_at = datetime.now(timezone.utc)
+        # 사례 기반 분석: 여러 거래처 사례 종합·조치 효과 질문 → 총괄 오케스트레이터 요청 (단순 조회는 개별 에이전트가 처리)
+        if cbr.wants_case_analysis(text) and cbr.resolve_equipment_model(db, user.org_id, text)["status"] != "EMPTY":
+            _event(db, run, "cbr", {"status": "REQUESTED"})
+            db.commit()
+            oreq = orchestrator.request_analysis(db, user=user, session_id=sess.session_id, run_id=run.run_id, text=text)
+            result = orchestrator.execute(db, oreq)
+            orchestrator.publish_session_context(db, oreq)
+            evidence["cbr"] = result
+            _event(db, run, "cbr", {"status": result["status"], "cases": (result.get("stats") or {}).get("unique_cases")})
+            if result["status"] == "FAILED":
+                findings.append(Finding("CBR-04", "CRITICAL", f"총괄 분석 실패: {result.get('error', '')[:120]}", target="orchestrator"))
+            db.commit()
         # 외부 웹 검색
         mode = "NONE"
         internal_used = bool(p.get("customer"))
@@ -221,6 +234,7 @@ def execute_run(run_id) -> None:
                     findings.append(Finding("WEB-01", "MAJOR", c["message"], target=r["url"], expected=", ".join(c["internal"]), actual=c["external"]))
         elif web_wanted and not web_allowed:
             evidence["web"] = {"status": "SKIPPED_BY_SETTING", "results": [], "is_mock": False}
+        internal_used = internal_used or "cbr" in evidence
         mode = "HYBRID" if (internal_used and web_used) else "WEB" if web_used else "INTERNAL" if internal_used else "NONE"
         evidence["search_mode"] = {"selected": mode, "setting": settings}
         db.commit()

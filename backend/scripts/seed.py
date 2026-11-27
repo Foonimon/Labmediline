@@ -62,16 +62,19 @@ def base(db):
         db.flush()
         db.add(Agent(user_id=u.user_id, org_id=org.org_id, policy_version=s.policy_version))
         admin = admin or (u if role == "ADMIN" else None)
-    for manu, std, syn in [("(합성) 제조사A", "DPH20", ["DPH-20", "DPH 20", "dph20"]), ("(합성) 제조사B", "AFIAS-6", ["AFIAS6", "AFIAS 6", "afias-6"])]:
+    for manu, std, syn in [("(합성) 제조사A", "DPH20", ["DPH-20", "DPH 20", "dph20"]), ("(합성) 제조사B", "AFIAS-6", ["AFIAS6", "AFIAS 6", "afias-6"]),
+                           ("(합성) 제조사C", "LX-7180", ["LX7180", "LX 7180", "7180"]), ("(합성) 제조사C", "LX-7810", ["LX7810", "LX 7810", "7810"])]:
         db.add(EquipmentModel(org_id=org.org_id, manufacturer=manu, standard_name=std, synonyms=syn))
     db.commit()
     log("org/users/agents/equipment_models 생성")
     return org, admin
 
 
-def copy_to_data_import():
+def copy_to_data_import(refresh_synthetic: bool = False):
+    """합성 fixture 를 data_import 에 복사. 기존 파일은 덮어쓰지 않는다.
+    refresh_synthetic(--reset): 같은 이름의 '합성 fixture' 파일만 최신본으로 교체(로그 기록). 그 외 파일(실제 자료 등)은 절대 건드리지 않음."""
     di = get_settings().data_import_dir
-    copied = 0
+    copied = replaced = 0
     for dt, meta in DATA_TYPES.items():
         dst = di / meta["folder"]
         dst.mkdir(parents=True, exist_ok=True)
@@ -79,10 +82,15 @@ def copy_to_data_import():
         if dt == "SERVICE_REPORT":
             srcs += [p for p in (FIX / "scans").glob("*") if p.name != LIVE_DEMO_FILE]
         for src in srcs:
-            if not (dst / src.name).exists():
-                shutil.copyfile(src, dst / src.name)
+            target = dst / src.name
+            if not target.exists():
+                shutil.copyfile(src, target)
                 copied += 1
-    log(f"data_import 폴더에 합성 파일 {copied}건 복사 (원본 수정·삭제 없음)")
+            elif refresh_synthetic and target.read_bytes() != src.read_bytes():
+                shutil.copyfile(src, target)
+                replaced += 1
+                log(f"  합성 fixture 최신본으로 교체: {target.relative_to(di.parent)}")
+    log(f"data_import 폴더에 합성 파일 {copied}건 복사, 합성본 갱신 {replaced}건 (그 외 파일 수정·삭제 없음)")
 
 
 def folder_register(db, admin, data_type):
@@ -141,7 +149,7 @@ def main():
         log("로컬 DB 스키마 초기화 완료")
     gen_synthetic.main()
     gen_integration.main()
-    copy_to_data_import()
+    copy_to_data_import(refresh_synthetic="--reset" in sys.argv)
     db = SessionLocal()
     org, admin = base(db)
     # 직원B 거래처 접근 범위 (기준 데이터 승인 후 설정)

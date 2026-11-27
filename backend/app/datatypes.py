@@ -32,7 +32,9 @@ FIELD_SPECS = {
     "CAL": [("serial_no", "시리얼번호", True), ("performed_at", "수행일", True), ("analyte", "항목", True), ("lot", "Lot", False), ("result", "결과", True)],
     "CONSULTATION": [("occurred_at", "일자", True), ("customer_code", "거래처코드", False), ("customer_name", "거래처명", True), ("customer_region", "지역", False),
                      ("serial_no", "시리얼번호", False), ("channel", "유형", False), ("content", "내용", True), ("staff", "담당자", False)],
-    "MANUAL": [("title", "제목", True), ("doc_kind", "문서 종류", False), ("models", "적용 모델", False), ("doc_version", "버전", False)],
+    "MANUAL": [("title", "제목", True), ("doc_kind", "문서 종류", False), ("models", "적용 모델", False), ("doc_version", "버전", False),
+               ("manufacturer", "제조사", False), ("revised_on", "개정일", False), ("hw_version", "하드웨어 버전", False), ("sw_version", "소프트웨어 버전", False),
+               ("scope", "적용 범위", False)],
 }
 
 # 열 머리글 동의어 (정규화 후 비교). 매핑은 제안일 뿐이며 관리자가 수정·확정한다.

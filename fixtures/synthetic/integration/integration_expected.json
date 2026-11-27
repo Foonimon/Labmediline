@@ -1,7 +1,7 @@
 [
   {
     "file": "01_customers/customers_master.xlsx",
-    "rows": 8,
+    "rows": 9,
     "defects": {
       "가람내과의원(서울 서초)": "DUP-02",
       "한빛의원": "EXT-01"
@@ -9,7 +9,7 @@
   },
   {
     "file": "02_equipment/equipment_master.xlsx",
-    "rows": 15,
+    "rows": 21,
     "defects": {
       "XQ9-0001": "EXT-06",
       "DPH20-1001(미르)": "DUP-03",
@@ -22,6 +22,30 @@
     "rows": 3,
     "defects": {
       "DPH20-7777": "ENT-02"
+    }
+  },
+  {
+    "file": "03_service_reports/service_history_LX7180.xlsx",
+    "rows": 14,
+    "expected_cbr": {
+      "model": "LX-7180",
+      "symptom": "LEAK",
+      "customers": 5,
+      "devices": 5,
+      "unique_cases": 6,
+      "visits": 8,
+      "resolved": 4,
+      "partial": 1,
+      "unresolved": 0,
+      "unknown": 1,
+      "resolution_rate": 0.8,
+      "recurrence_eligible": 3,
+      "recurred": 1,
+      "recurrence_insufficient": 1,
+      "excluded_other_model": 1,
+      "excluded_duplicate": 1,
+      "excluded_unidentified": 1,
+      "prohibited": "ADHESIVE_SEAL"
     }
   },
   {
@@ -52,6 +76,13 @@
     "file": "05_consultations/consultation_note_2026-11-19.pdf",
     "rows": 1,
     "defects": {}
+  },
+  {
+    "file": "06_manuals/LX7180_*.pdf",
+    "rows": 2,
+    "defects": {
+      "v1.1": "SUPERSEDED, 피팅 조임 우선 지침이 현행과 충돌"
+    }
   },
   {
     "file": "06_manuals/DPH20_QC_SOP_v1.2.pdf",

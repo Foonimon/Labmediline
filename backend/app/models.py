@@ -470,6 +470,13 @@ class KnowledgeDocument(Base):
     doc_kind: Mapped[str | None] = mapped_column(String(30))  # MANUAL | SOP
     models: Mapped[list | None] = mapped_column(JSONB)
     doc_version: Mapped[str | None] = mapped_column(String(50))
+    manufacturer: Mapped[str | None] = mapped_column(String(100))
+    hw_version: Mapped[str | None] = mapped_column(String(50))
+    sw_version: Mapped[str | None] = mapped_column(String(50))
+    revised_on: Mapped[date | None] = mapped_column(Date)
+    scope: Mapped[str | None] = mapped_column(String(200))
+    validity_status: Mapped[str] = mapped_column(String(20), nullable=False, server_default="CURRENT")  # CURRENT | SUPERSEDED | CONFLICT_REVIEW
+    validity_note: Mapped[str | None] = mapped_column(Text)
     source_document_id: Mapped[uuid.UUID] = fk("documents.document_id")
     candidate_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), ForeignKey("record_candidates.candidate_id"), unique=True, nullable=False)
     approved_by: Mapped[uuid.UUID] = fk("users.user_id")
@@ -493,6 +500,37 @@ class SymptomCode(Base):
     org_id: Mapped[uuid.UUID] = fk("orgs.org_id")
     label: Mapped[str] = mapped_column(String(100), nullable=False)
     synonyms: Mapped[list] = mapped_column(JSONB, nullable=False, default=list)
+
+
+class SymptomCodeHistory(Base):
+    """분류 사전 변경 이력 (버전 = 누적 변경 번호)."""
+
+    __tablename__ = "symptom_code_history"
+    history_id: Mapped[int] = mapped_column(BigInteger, Identity(), primary_key=True)
+    org_id: Mapped[uuid.UUID] = fk("orgs.org_id")
+    version: Mapped[int] = mapped_column(Integer, nullable=False)
+    code: Mapped[str] = mapped_column(String(30), nullable=False)
+    action: Mapped[str] = mapped_column(String(30), nullable=False)  # SEED | ADD_SYNONYM | REMOVE_SYNONYM | RELABEL
+    value: Mapped[str | None] = mapped_column(Text)
+    reason: Mapped[str | None] = mapped_column(Text)
+    changed_by: Mapped[uuid.UUID | None] = fk("users.user_id", nullable=True)
+    created_at: Mapped[datetime] = created()
+
+
+class RegressionCase(Base):
+    """관리자가 승인한 실패 사례 → 회귀 테스트 데이터셋 (하네스·사전·정책 변경 전후 재검증용)."""
+
+    __tablename__ = "regression_cases"
+    regression_id: Mapped[uuid.UUID] = pk()
+    org_id: Mapped[uuid.UUID] = fk("orgs.org_id")
+    case_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), ForeignKey("validation_cases.case_id"), unique=True, nullable=False)
+    input: Mapped[dict] = mapped_column(JSONB, nullable=False)  # 재현 입력 (메시지 원문·대상 후보 등)
+    expected: Mapped[str] = mapped_column(Text, nullable=False)  # 관리자가 확정한 올바른 결과
+    failure_codes: Mapped[list] = mapped_column(JSONB, nullable=False)
+    registered_by: Mapped[uuid.UUID] = fk("users.user_id")
+    last_run_status: Mapped[str | None] = mapped_column(String(20))
+    last_run_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    created_at: Mapped[datetime] = created()
 
 
 class FailureCase(Base):
@@ -569,7 +607,9 @@ class CaseRevision(Base):
 
     __tablename__ = "case_revisions"
     revision_id: Mapped[uuid.UUID] = pk()
-    failure_case_id: Mapped[uuid.UUID] = fk("failure_cases.failure_case_id")
+    # 사례는 승인 리포트에서 재생성되는 파생 데이터 → 정정은 기준 리포트(anchor)에 묶어 재생성 후에도 다시 적용
+    failure_case_id: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True), ForeignKey("failure_cases.failure_case_id", ondelete="SET NULL"), index=True)
+    anchor_report_id: Mapped[uuid.UUID] = fk("service_reports.report_id")
     field: Mapped[str] = mapped_column(String(50), nullable=False)
     old_value: Mapped[str | None] = mapped_column(Text)
     new_value: Mapped[str | None] = mapped_column(Text)

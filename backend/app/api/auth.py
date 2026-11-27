@@ -1,4 +1,4 @@
-from fastapi import APIRouter, Depends, Response
+from fastapi import APIRouter, Depends, Request, Response
 from pydantic import BaseModel
 from sqlalchemy import select
 from sqlalchemy.orm import Session
@@ -46,6 +46,16 @@ def login(body: LoginIn, response: Response, db: Session = Depends(get_db)):
 def logout(response: Response):
     response.delete_cookie(COOKIE, path="/")
     return {"ok": True}
+
+
+@router.get("/session")
+def session(request: Request, db: Session = Depends(get_db)):
+    """로그인 여부 확인용 (미로그인도 200 + authenticated=false). 인가가 필요한 API 는 /me 와 동일하게 401."""
+    try:
+        u = current_user(request, db)
+    except Exception:
+        return {"authenticated": False}
+    return {"authenticated": True, "user": me_dict(db, u)}
 
 
 @router.get("/me")

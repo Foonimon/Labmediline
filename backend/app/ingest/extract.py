@@ -28,7 +28,7 @@ FIELDS = [
 ]
 FIELD_KO = dict(FIELDS)
 KNOWN_ANALYTES = ["HbA1c", "CRP", "TSH", "T4"]
-KNOWN_MODELS = ["DPH20", "AFIAS-6"]
+KNOWN_MODELS = ["DPH20", "AFIAS-6", "LX-7180", "LX-7810"]  # OCR 표기 보정용 후보 (정확 일치 우선)
 DATE_RE = re.compile(r"(\d{4})\s*[-./]\s*(\d{1,2})\s*[-./]\s*(\d{1,2})")
 NUM_RE = re.compile(r"^-?\d+(?:[.,]\d+)?$")
 

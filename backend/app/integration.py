@@ -72,7 +72,7 @@ def normalize(db: Session, org_id, record_type: str, field: str, raw: str | None
     if raw is None or str(raw).strip() == "":
         return None
     v = str(raw).strip()
-    if field in ("installed_at", "event_date", "visit_date", "measured_at", "performed_at", "occurred_at", "name_changed_on"):
+    if field in ("installed_at", "event_date", "visit_date", "measured_at", "performed_at", "occurred_at", "name_changed_on", "revised_on"):
         d = parse_date(v)
         return d.isoformat() if d else None
     if field in ("serial_no", "serial", "replaced_by_serial"):
@@ -375,15 +375,24 @@ def process_pdf_document(db: Session, doc: Document, pages: list[Page]) -> dict:
         return {"candidates": 1}
     # MANUAL / SOP: 제목·종류·적용 모델·버전 + 페이지 텍스트 (승인 후 검색 조각 생성)
     first = next((ln.strip() for ln in (texts.get(1) or "").splitlines() if ln.strip()), None)
+    meta = _label_fields(pages, [("manufacturer", "제조사"), ("revised_on", "개정일"), ("hw_version", "하드웨어"), ("sw_version", "소프트웨어"), ("scope", "적용 범위"),
+                                 ("models", "적용 모델")])
+    if meta.get("models", {}).get("raw"):
+        models = [m.strip() for m in re.split(r"[,/]", meta["models"]["raw"]) if m.strip()]
     alltext = "\n".join(texts.values())
     models = [m for m in KNOWN_MODELS if norm_key(m) in norm_key(alltext)]
     ver = re.search(r"(?:버전|Rev\.?|Ver\.?|개정)\s*[:：]?\s*([\w.\-]+)", alltext, re.I)
     flds = {"title": {"raw": first, "normalized": first, "page_no": 1 if first else None, "source_text": first},
             "doc_kind": {"raw": "SOP" if re.search(r"SOP|표준\s*작업", alltext) else "MANUAL", "normalized": "SOP" if re.search(r"SOP|표준\s*작업", alltext) else "MANUAL",
                          "page_no": None, "source_text": None},
-            "models": {"raw": ", ".join(models) or None, "normalized": ", ".join(models) or None, "page_no": None, "source_text": None},
+            "models": {"raw": ", ".join(models) or None, "normalized": ", ".join(models) or None, "page_no": meta.get("models", {}).get("page_no"),
+                       "source_text": meta.get("models", {}).get("source_text")},
             "doc_version": {"raw": ver.group(1) if ver else None, "normalized": ver.group(1) if ver else None, "page_no": 1 if ver else None,
                             "source_text": ver.group(0) if ver else None}}
+    for k2, fd in meta.items():
+        if k2 == "models":
+            continue
+        flds[k2] = fd | {"normalized": (parse_date(fd["raw"]).isoformat() if k2 == "revised_on" and parse_date(fd["raw"]) else fd["raw"])}
     create_label_candidate(db, doc, "MANUAL", flds, texts)
     return {"candidates": 1}
 
@@ -723,14 +732,26 @@ def approve_record(db: Session, cand: RecordCandidate, user) -> dict:
         _memory(db, cand, user, "CONSULTATION", c.consult_id, f"상담 {v['occurred_at']} {v['content'][:80]}", {"customer_id": str(cand.customer_id)})
     elif rt == "MANUAL":
         k = KnowledgeDocument(org_id=cand.org_id, title=v["title"], doc_kind=v.get("doc_kind"), models=[m.strip() for m in (v.get("models") or "").split(",") if m.strip()],
-                              doc_version=v.get("doc_version"), source_document_id=cand.document_id, candidate_id=cand.candidate_id, approved_by=user.user_id)
+                              doc_version=v.get("doc_version"), manufacturer=v.get("manufacturer"), hw_version=v.get("hw_version"), sw_version=v.get("sw_version"),
+                              revised_on=parse_date(v.get("revised_on")), scope=v.get("scope"),
+                              source_document_id=cand.document_id, candidate_id=cand.candidate_id, approved_by=user.user_id)
         db.add(k)
         db.flush()
         for p in db.scalars(select(Page).where(Page.document_id == cand.document_id).order_by(Page.page_no)):
             db.add(KnowledgeChunk(knowledge_id=k.knowledge_id, page_no=p.page_no, text=p.ocr_text or ""))
+        db.flush()
+        from . import cbr
+
+        result["guidelines"] = str(cbr.extract_guidelines(db, k))
+        cbr.recompute_validity(db, cand.org_id)
         _memory(db, cand, user, "KNOWLEDGE", k.knowledge_id, f"매뉴얼/SOP {v['title']}", {})
     else:
         raise ValueError(rt)
+    if rt in ("QC", "CAL", "CONSULTATION") and cand.device_id:
+        from . import cbr
+
+        db.flush()
+        cbr.rebuild_device(db, cand.device_id)  # 후속 기록 → 재발 관찰 기간(last_checked) 갱신
     return result
 
 

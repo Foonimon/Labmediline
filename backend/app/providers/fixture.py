@@ -15,6 +15,12 @@ class FixtureProvider:
         if ctx.get("customer_name"):
             dev = ctx.get("device_label")
             lines.append(f"식별: {ctx['customer_name']}" + (f" / {dev}" if dev else "") + " (서버 규칙 식별 결과)")
+        cb = ev.get("cbr") or {}
+        if cb.get("narrative"):
+            lines.append(cb["narrative"].replace("[DEMO 모의 응답 · 실제 AI 아님] ", ""))
+            lines.append("수치·사례·권장 순서는 우측 '사례 분석' 패널의 SQL 집계와 규칙 정렬 결과 그대로입니다.")
+        elif cb.get("status") in ("INSUFFICIENT", "FAILED"):
+            lines.append("사례 분석: " + (cb.get("error") or "; ".join(cb.get("limits", [])[:1]) or "근거 부족"))
         hist = ev.get("service_history") or {}
         if hist.get("status") == "OK":
             recs = hist.get("records", [])

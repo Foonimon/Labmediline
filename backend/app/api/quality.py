@@ -108,6 +108,7 @@ class ReviewIn(BaseModel):
     verdict: str = Field(pattern="^(AGREE|FALSE_POSITIVE|NEEDS_MORE)$")
     score: int | None = Field(default=None, ge=0, le=100)
     comment: str | None = None
+    register_regression: bool = False  # 승인된 실패 사례 → 회귀 테스트 데이터셋
 
 
 @router.post("/cases/{case_id}/reviews")
@@ -124,6 +125,21 @@ def add_review(case_id: str, body: ReviewIn, user: User = Depends(require_admin)
     cand = db.get(RecordCandidate, c.candidate_id) if c.candidate_id else None
     if cand and body.verdict == "NEEDS_MORE" and cand.status in ("VERIFIED", "NEEDS_INPUT", "FAILED"):
         cand.status = "NEEDS_INPUT"  # 보완 요청: 승인 불가 상태로 전환
+    if body.register_regression:
+        from ..models import RegressionCase
+
+        if not body.comment:
+            raise err(422, "EXPECTED_REQUIRED", "회귀 테스트 등록에는 '올바른 결과'(의견)가 필요합니다")
+        if not db.scalar(select(RegressionCase).where(RegressionCase.case_id == c.case_id)):
+            codes = sorted({i.code for i in db.scalars(select(FailureItem).where(FailureItem.case_id == c.case_id))})
+            inp = {"case_type": c.case_type, "candidate_id": str(c.candidate_id) if c.candidate_id else None, "run_id": str(c.run_id) if c.run_id else None}
+            if c.run_id:
+                from ..models import AgentRun
+
+                run = db.get(AgentRun, c.run_id)
+                um = db.get(Message, run.user_message_id) if run and run.user_message_id else None
+                inp["text"] = um.content if um else None
+            db.add(RegressionCase(org_id=user.org_id, case_id=c.case_id, input=inp, expected=body.comment, failure_codes=codes, registered_by=user.user_id))
     audit(db, org_id=user.org_id, actor_id=user.user_id, action="quality.review", target_type="validation_case", target_id=c.case_id,
           detail=body.model_dump())
     db.commit()

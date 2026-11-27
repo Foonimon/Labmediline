@@ -1,0 +1,132 @@
+{
+  "base": "http://127.0.0.1:3000",
+  "at": "2026-11-27T05:13:04.697Z",
+  "results": [
+    {
+      "id": "E01",
+      "name": "미인증 접근 → 로그인 리다이렉트",
+      "result": "PASS",
+      "detail": "http://127.0.0.1:3000/login?next=%2F"
+    },
+    {
+      "id": "E02",
+      "name": "잘못된 비밀번호 거부",
+      "result": "PASS",
+      "detail": "이메일 또는 비밀번호가 올바르지 않습니다"
+    },
+    {
+      "id": "E03",
+      "name": "대시보드 실제 DB 집계 표시",
+      "result": "PASS",
+      "detail": "23 / 16 / 26 / 27"
+    },
+    {
+      "id": "E04",
+      "name": "CBR: 7180 누수 → 총괄 분석·통계·순위 표시",
+      "result": "PASS",
+      "detail": "해결률80%:true 재발33.3%:true 유사명제외:true 금지조치:true"
+    },
+    {
+      "id": "E05",
+      "name": "모의 응답 DEMO 표시",
+      "result": "PASS",
+      "detail": "DEMO 모의 응답 · 실제 AI 아님검색: INTERNAL통과2026-11-27-14:12[DEMO 모의 응답 · 실제 AI 아님]\n승인된 L"
+    },
+    {
+      "id": "E06",
+      "name": "병원·장비 자동 식별 + SQL 승인 이력 자동 조회",
+      "result": "PASS",
+      "detail": "업무 기록 (Staging)근거·출처사례 분석외부 자료SQL 실제 결과승인 정본만 · 권한 범위 내 · 검색 방식: INTERNAL가람내과의원 (서울 강남) · DPH20 DPH20-1001서비스 이력OK총 1건· "
+    },
+    {
+      "id": "E07",
+      "name": "업무 기록 구조화: 원문 근거 추출 · 미확인 유지",
+      "result": "PASS",
+      "detail": "증상=\"A병원 DPH20-1001 QC가 또 이상하대.\" 확정원인=\"(미확인)\""
+    },
+    {
+      "id": "E08",
+      "name": "업무 기록 제출 → Staging 후보·규칙 검증",
+      "result": "PASS",
+      "detail": "검증 VF-256"
+    },
+    {
+      "id": "E09",
+      "name": "QC 전체 조회(총건수·페이지)",
+      "result": "PASS",
+      "detail": ""
+    },
+    {
+      "id": "E10",
+      "name": "장애 분석 대시보드 SQL 집계",
+      "result": "PASS",
+      "detail": ""
+    },
+    {
+      "id": "E11",
+      "name": "타 직원 세션 접근 차단",
+      "result": "PASS",
+      "detail": "직원A 세션 URL 직접 접근 → 내용 노출 없음"
+    },
+    {
+      "id": "E12",
+      "name": "직원B 거래처 범위 제한",
+      "result": "PASS",
+      "detail": "가람내과의원, 다온의원"
+    },
+    {
+      "id": "E13",
+      "name": "웹 업로드 등록·대사",
+      "result": "PASS",
+      "detail": ""
+    },
+    {
+      "id": "E14",
+      "name": "worker 실제 OCR 처리",
+      "result": "PASS",
+      "detail": "856f54bc-7100-4b24-b376-8a498d506fae"
+    },
+    {
+      "id": "E15",
+      "name": "원본 비교 검수 → 승인(검증 통과 시)",
+      "result": "PASS",
+      "detail": "승인 완료"
+    },
+    {
+      "id": "E16",
+      "name": "동일 파일 재등록 중복 차단",
+      "result": "PASS",
+      "detail": ""
+    },
+    {
+      "id": "E17",
+      "name": "품질 평가 사례 목록·상세",
+      "result": "PASS",
+      "detail": ""
+    },
+    {
+      "id": "E18",
+      "name": "설정: Gateway DEMO·MOCK·제안값 표시",
+      "result": "PASS",
+      "detail": ""
+    },
+    {
+      "id": "E19",
+      "name": "폰 폭(400px) 가로 스크롤 없음",
+      "result": "PASS",
+      "detail": "scrollWidth>false"
+    },
+    {
+      "id": "E20",
+      "name": "브라우저 콘솔 오류 없음",
+      "result": "PASS",
+      "detail": "0건"
+    }
+  ],
+  "consoleErrors": [
+    "http://127.0.0.1:3000/login?next=%2F :: Failed to load resource: the server responded with a status of 401 (Unauthorized)",
+    "http://127.0.0.1:3000/chat?s=fd0b7587-1707-43de-8cd7-7c41f8b856f6 :: Failed to load resource: the server responded with a status of 404 (Not Found)",
+    "http://127.0.0.1:3000/chat?s=fd0b7587-1707-43de-8cd7-7c41f8b856f6 :: Failed to load resource: the server responded with a status of 404 (Not Found)",
+    "http://127.0.0.1:3000/chat?s=fd0b7587-1707-43de-8cd7-7c41f8b856f6 :: Failed to load resource: the server responded with a status of 404 (Not Found)"
+  ]
+}

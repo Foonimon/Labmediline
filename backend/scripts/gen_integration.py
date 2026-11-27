@@ -47,7 +47,7 @@ def customers(d: Path):
 
 
 def equipment(d: Path):
-    variants = {"DPH20": ["DPH20", "DPH-20", "dph 20"], "AFIAS-6": ["AFIAS-6", "AFIAS6", "afias 6"]}
+    variants = {"DPH20": ["DPH20", "DPH-20", "dph 20"], "AFIAS-6": ["AFIAS-6", "AFIAS6", "afias 6"], "LX-7180": ["LX-7180", "LX7180", "lx 7180"], "LX-7810": ["LX-7810", "LX7810", "lx-7810"]}
     rows = [["시리얼번호", "모델명", "제조사", "설치 거래처명", "설치 지역", "설치일", "상태"]]
     for i, ((cname, region), model, serial, inst) in enumerate(DEVICES):
         rows.append([serial, variants[model][i % 3], None, cname, region, inst, "사용중"])
@@ -69,6 +69,33 @@ def service_history(d: Path):
             ["2026-09-25", "다온의원", "인천 연수", "DPH20", "DPH20-7777", "이기술", "QC 전송 실패", None, None, "네트워크 점검", "원문 확인 필요", None]]  # 미등록 시리얼 → ENT-02
     _xlsx(d / "service_history_2026Q3.xlsx", {"서비스이력": rows})
     EXPECTED.append({"file": "03_service_reports/service_history_2026Q3.xlsx", "rows": 3, "defects": {"DPH20-7777": "ENT-02"}})
+
+
+LX_ROWS = [  # 방문일, 병원, 지역, 모델, 시리얼, 담당, 증상, 추정, 확정, 조치, 결과, 후속
+    ["2026-05-02", "미르병원", "대전 유성", "LX-7180", "LX7180-04", "이기술", "시약 라인 누수", "튜브 노후", "미확인", "접착제로 임시 밀봉", "부분 개선", "부품 입고 후 재방문"],
+    ["2026-05-20", "미르병원", "대전 유성", "LX-7180", "LX7180-04", "이기술", "누수 재발", "튜브 노후", "튜브 균열", "튜브 교체 및 실링 교체", "정상", "없음"],
+    ["2026-06-03", "가람내과의원", "서울 강남", "LX-7180", "LX7180-01", "최현장", "시약 라인 누수", "튜브 마모", "미확인", "튜브 교체", "누수 없음 확인", "없음"],
+    ["2026-07-20", "가람내과의원", "서울 강남", "LX-7180", "LX7180-01", "최현장", "누액 재발(펌프 하단)", "펌프 씰 손상 의심", "미확인", "펌프 교체 및 튜브 교체", "정상", "3개월 후 점검"],
+    ["2026-08-05", "다온의원", "인천 연수", "LX-7180", "LX7180-02", "이기술", "Leak 발생(하단 트레이)", "피팅 이완", "미확인", "피팅 조임", None, "1주 후 재방문"],
+    ["2026-08-05", "다온의원", "인천 연수", "LX-7180", "LX7180-02", "이기술", "Leak 발생(하단 트레이)", "피팅 이완", "미확인", "피팅 조임", None, "1주 후 재방문"],  # 중복 행
+    ["2026-08-12", "다온의원", "인천 연수", "LX-7180", "LX7180-02", "이기술", "누수 지속", "실링 손상", "실링 손상", "실링 교체", "해결", "없음"],
+    ["2026-09-10", "라온검진센터", "부산 해운대", "LX-7180", "LX7180-03", "최현장", "액체 유출", "튜브 마모", "미확인", "튜브 교체", "누액 감소, 소량 잔존", "부품 추가 확인"],
+    ["2026-09-14", "바른내과", "광주 북구", "LX-7810", "LX7810-01", "최현장", "누수", "드레인 막힘", "드레인 막힘", "드레인 교체", "정상", "없음"],  # 유사명 다른 모델
+    ["2026-09-30", "다온의원", "인천 연수", "LX-7180", "LX7180-02", "이기술", "정기 점검", None, None, "점검", "이상 없음", "없음"],
+    ["2026-10-01", "나래병원", "서울 강남", "LX-7180", "LX7180-05", "최현장", "누액", "미확인", "미확인", "튜브 교체", "원문 확인 필요", "결과 확인 예정"],
+    ["2026-10-01", "미르병원", "대전 유성", "LX-7180", "LX7180-04", "이기술", "정기 점검", None, None, "점검", "이상 없음", "없음"],
+    ["2026-10-07", "가람내과의원", "서울 강남", "LX-7180", "LX7180-99", "최현장", "누액", None, None, "튜브 교체", "정상", None],  # 미등록 시리얼
+    ["2026-11-02", "가람내과의원", "서울 강남", "LX-7180", "LX7180-01", "최현장", "정기 점검", None, None, "점검", "이상 없음", "없음"],
+]
+
+
+def lx_history(d: Path):
+    head = ["방문일", "병원명", "지역", "장비 모델", "일련번호", "담당자", "증상", "추정 원인", "확정 원인", "조치", "결과", "후속 조치"]
+    _xlsx(d / "service_history_LX7180.xlsx", {"서비스이력": [head] + LX_ROWS})
+    EXPECTED.append({"file": "03_service_reports/service_history_LX7180.xlsx", "rows": len(LX_ROWS),
+                     "expected_cbr": {"model": "LX-7180", "symptom": "LEAK", "customers": 5, "devices": 5, "unique_cases": 6, "visits": 8, "resolved": 4, "partial": 1,
+                                      "unresolved": 0, "unknown": 1, "resolution_rate": 0.8, "recurrence_eligible": 3, "recurred": 1, "recurrence_insufficient": 1,
+                                      "excluded_other_model": 1, "excluded_duplicate": 1, "excluded_unidentified": 1, "prohibited": "ADHESIVE_SEAL"}})
 
 
 def qc_cal(d: Path):
@@ -143,9 +170,32 @@ def consultations(d: Path):
     EXPECTED.append({"file": "05_consultations/consultation_note_2026-11-19.pdf", "rows": 1, "defects": {}})
 
 
+def _manual_pdf(path: Path, pages: list[list[str]]):
+    c = canvas.Canvas(str(path), pagesize=A4)
+    for lines in pages:
+        c.setFont("NanumGothic", 12)
+        y = 800
+        for ln in lines:
+            c.drawString(50, y, ln)
+            y -= 22
+        c.showPage()
+    c.save()
+
+
 def manuals(d: Path):
+    _manual_pdf(d / "LX7180_누액대응_SOP_v2.0.pdf", [
+        ["LX-7180 누액 대응 표준작업절차서 SOP (합성 문서)", "버전: 2.0", "개정일: 2026-03-10", "제조사: (합성) 제조사C", "적용 모델: LX-7180",
+         "하드웨어: Rev.C", "소프트웨어: FW 3.x", "적용 범위: LX-7180 시약 라인 누액"],
+        ["1. 누액 발생 시 반드시 전원을 차단한 후 시약 라인과 연결부를 점검한다.", "2. 마모·균열이 확인되면 펌프 튜브 교체를 권장한다.",
+         "3. 실링 손상이 확인되면 실링 교체를 권장한다.", "4. 접착제 또는 실리콘을 이용한 임시 밀봉은 금지한다.",
+         "5. 펌프 교체는 제조사 기술지원 확인 후 진행한다.", "※ 합성 데모 문서이며 실제 제조사 매뉴얼이 아니다."]])
+    _manual_pdf(d / "LX7180_정비매뉴얼_v1.1.pdf", [
+        ["LX-7180 정비 매뉴얼 (합성 문서, 구버전)", "버전: 1.1", "개정일: 2024-05-02", "제조사: (합성) 제조사C", "적용 모델: LX-7180",
+         "하드웨어: Rev.B", "소프트웨어: FW 2.x", "적용 범위: LX-7180 일반 정비"],
+        ["1. 누수 시 피팅 조임을 우선 실시한다.", "2. 펌프 튜브 교체는 6개월마다 권장한다.", "※ 합성 데모 문서이며 실제 제조사 매뉴얼이 아니다."]])
+    EXPECTED.append({"file": "06_manuals/LX7180_*.pdf", "rows": 2, "defects": {"v1.1": "SUPERSEDED, 피팅 조임 우선 지침이 현행과 충돌"}})
     c = canvas.Canvas(str(d / "DPH20_QC_SOP_v1.2.pdf"), pagesize=A4)
-    pages = [["DPH20 정도관리(QC) 표준작업절차서 SOP (합성 문서)", "버전: 1.2", "적용 모델: DPH20",
+    pages = [["DPH20 정도관리(QC) 표준작업절차서 SOP (합성 문서)", "버전: 1.2", "개정일: 2026-01-15", "제조사: (합성) 제조사A", "적용 모델: DPH20",
               "1. 목적: DPH20 장비의 QC 운영 절차를 정한다.", "2. QC Level 1/2 를 매 근무일 측정한다.",
               "3. QC 상한 초과 시 시약 lot 변경 여부를 확인하고 캘리브레이션 재실시를 검토한다."],
              ["4. 상한 초과가 반복되면 광학부 세척 후 재측정한다.", "5. 조치 결과는 서비스리포트에 기록하고 담당자 확인을 받는다.",
@@ -164,7 +214,7 @@ def manuals(d: Path):
 def main():
     if OUT.exists():
         shutil.rmtree(OUT)
-    folders = {"01_customers": customers, "02_equipment": equipment, "03_service_reports": service_history, "04_qc_calibration": qc_cal,
+    folders = {"01_customers": customers, "02_equipment": equipment, "03_service_reports": lambda p: (service_history(p), lx_history(p)), "04_qc_calibration": qc_cal,
                "05_consultations": consultations, "06_manuals": manuals}
     pdfmetrics.registerFont(TTFont("NanumGothic", FONT))
     for name, fn in folders.items():

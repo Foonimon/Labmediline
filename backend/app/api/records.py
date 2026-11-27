@@ -37,7 +37,7 @@ def _report_dict(db: Session, r: ServiceReport) -> dict:
     d = db.get(Device, r.device_id) if r.device_id else None
     out = row(r, "report_id", "report_no", "customer_id", "device_id", "occurred_at", "symptom", "suspected_cause", "confirmed_cause", "action",
               "outcome", "outcome_verification", "technician", "follow_up", "revision", "source_type", "source_document_id", "source_session_id",
-              "candidate_id", "approved_at")
+              "source_sheet", "source_row", "source_page", "candidate_id", "approved_at")
     out |= {"code": f"SR-{r.report_no:04d}", "customer_name": c.canonical_name, "customer_region": c.region,
             "device_model": d.model if d else None, "serial_no": d.serial_no if d else None}
     return out

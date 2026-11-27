@@ -170,7 +170,7 @@ def _sync_work_record(db: Session, cand: RecordCandidate, status: str | None = N
 def _persist_case(db: Session, cand: RecordCandidate, findings, actor_id) -> ValidationCase:
     sc = score(findings)
     prev = db.scalar(select(ValidationCase).where(ValidationCase.candidate_id.in_(
-        select(RecordCandidate.candidate_id).where(RecordCandidate.lineage_id == cand.lineage_id))).order_by(ValidationCase.created_at.desc()).limit(1))
+        select(RecordCandidate.candidate_id).where(RecordCandidate.lineage_id == cand.lineage_id))).order_by(ValidationCase.case_no.desc()).limit(1))
     outcome = "FAIL" if sc["critical"] else ("NEEDS_INPUT" if sc["blocking"] else "PASS")
     case = ValidationCase(org_id=cand.org_id, candidate_id=cand.candidate_id, case_type="CANDIDATE", candidate_version=cand.version, document_id=cand.document_id,
                           session_id=cand.session_id, rule_version=RULE_VERSION, scoring_version=SCORING_VERSION, trace_id=new_trace(),
@@ -359,7 +359,7 @@ def revise(db: Session, cand: RecordCandidate, *, user, field_edits: dict, row_e
 
 # ------------------------------------------------------------------ approve / reject
 def latest_case(db: Session, cand: RecordCandidate) -> ValidationCase | None:
-    return db.scalar(select(ValidationCase).where(ValidationCase.candidate_id == cand.candidate_id).order_by(ValidationCase.created_at.desc()).limit(1))
+    return db.scalar(select(ValidationCase).where(ValidationCase.candidate_id == cand.candidate_id).order_by(ValidationCase.case_no.desc()).limit(1))
 
 
 def approve(db: Session, candidate_id, *, user, expected_version: int | None = None) -> dict:
@@ -423,7 +423,8 @@ def _approve_report(db: Session, cand: RecordCandidate, user, expected_version) 
                            outcome_verification="DOCUMENTED" if cand.source_type == "DOCUMENT" else "STAFF_REPORTED",
                            technician=flds.get("technician"), follow_up=flds.get("follow_up"), revision=cand.version,
                            source_type=cand.source_type, source_document_id=cand.document_id, source_session_id=cand.session_id,
-                           candidate_id=cand.candidate_id, approved_by=user.user_id)
+                           candidate_id=cand.candidate_id, approved_by=user.user_id, source_sheet=cand.sheet_name, source_row=cand.row_no,
+                           source_page=next((f.page_no for f in fields_of(db, cand.candidate_id) if f.field_name in ("symptom", "action") and f.page_no), None))
     db.add(report)
     db.flush()
     for r in rows_of(db, cand.candidate_id):
@@ -443,6 +444,10 @@ def _approve_report(db: Session, cand: RecordCandidate, user, expected_version) 
 
         refresh_document_status(db, cand.document_id)
     _sync_work_record(db, cand, "APPROVED")
+    if cand.device_id:
+        from . import cbr
+
+        cbr.rebuild_device(db, cand.device_id)  # 승인 리포트 → 장애 사례(파생) 재생성
     cust = db.get(Customer, cand.customer_id)
     summary = f"{cust.canonical_name} {occurred.isoformat()} 증상:{flds.get('symptom') or '-'} 조치:{flds.get('action') or '-'} 결과:{flds.get('outcome') or '-'}"
     db.add(MemoryVersion(org_id=cand.org_id, subject_type="SERVICE_REPORT", subject_id=report.report_id, version=1, summary=summary, approved_by=user.user_id))
