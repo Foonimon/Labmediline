@@ -665,6 +665,14 @@ class OrchestratorRequest(Base):
     error: Mapped[str | None] = mapped_column(Text)
     created_at: Mapped[datetime] = created()
     finished_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    # 업무 단위 실행 컨텍스트 상태 (A9 3.5) — 총괄은 대화 이력이 아니라 이 상태로 재개한다
+    harness_version: Mapped[str | None] = mapped_column(String(40))
+    steps_done: Mapped[list | None] = mapped_column(JSONB)
+    next_step: Mapped[str | None] = mapped_column(String(40))
+    checkpoint: Mapped[dict | None] = mapped_column(JSONB)
+    last_checkpoint_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    recoverable: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True, server_default="true")
+    delivery_status: Mapped[str | None] = mapped_column(String(20))  # DELIVERED(요청 세션) | FAILED
 
 
 class ToolCall(Base):
@@ -974,4 +982,150 @@ class AuditLog(Base):
     status: Mapped[str] = mapped_column(String(20), nullable=False, default="OK")
     trace_id: Mapped[str | None] = mapped_column(String(64))
     detail: Mapped[dict | None] = mapped_column(JSONB)
+    created_at: Mapped[datetime] = created()
+
+
+# ---------------------------------------------------------------- 업무 연속성 (A9 PHASE 3~5, migration 0004)
+class WorkJob(Base):
+    """영속 업무 큐. 에이전트 실행·outbox 정리 등을 프로세스와 분리해 재시작 후에도 재개한다.
+    QUEUED → RUNNING(lease) → SUCCEEDED | FAILED | QUARANTINED(반복 실패·관리자 검토)"""
+
+    __tablename__ = "work_jobs"
+    job_id: Mapped[uuid.UUID] = pk()
+    job_no: Mapped[int] = mapped_column(BigInteger, Identity(), unique=True, nullable=False)
+    org_id: Mapped[uuid.UUID] = fk("orgs.org_id")
+    kind: Mapped[str] = mapped_column(String(30), nullable=False)  # AGENT_RUN | OUTBOX_SWEEP
+    ref_id: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True), index=True)  # run_id 등
+    idempotency_key: Mapped[str] = mapped_column(String(200), nullable=False, unique=True)
+    user_id: Mapped[uuid.UUID | None] = fk("users.user_id", nullable=True)
+    session_id: Mapped[uuid.UUID | None] = fk("chat_sessions.session_id", nullable=True)
+    status: Mapped[str] = mapped_column(String(20), nullable=False, default="QUEUED")
+    attempts: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    max_attempts: Mapped[int] = mapped_column(Integer, nullable=False, default=3)
+    locked_by: Mapped[str | None] = mapped_column(String(120))
+    lease_until: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    timeout_seconds: Mapped[int] = mapped_column(Integer, nullable=False, default=300)
+    started_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    harness_version: Mapped[str | None] = mapped_column(String(40))
+    checkpoint: Mapped[dict | None] = mapped_column(JSONB)  # {"steps_done": [...], "next_step": ...}
+    last_error: Mapped[str | None] = mapped_column(Text)
+    needs_admin: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
+    history: Mapped[list | None] = mapped_column(JSONB)  # 시도별 결과 [{attempt, worker, outcome, at}]
+    created_at: Mapped[datetime] = created()
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now(), onupdate=func.now(), nullable=False)
+    finished_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    __table_args__ = (Index("ix_work_jobs_claim", "status", "lease_until"),)
+
+
+class ModelSpec(Base):
+    """모델 사양 — 컨텍스트 한도는 코드가 아니라 이 표에서 읽는다(A9 3.2). 실제 모델 값은 5단계 연동 시 공식 문서로 확인 후 VERIFIED."""
+
+    __tablename__ = "model_specs"
+    model_key: Mapped[str] = mapped_column(String(80), primary_key=True)  # fixture-demo | claude-opus-5-5
+    provider: Mapped[str] = mapped_column(String(20), nullable=False)
+    context_window: Mapped[int | None] = mapped_column(Integer)
+    max_output_tokens: Mapped[int | None] = mapped_column(Integer)
+    compaction_ratio: Mapped[Decimal] = mapped_column(Numeric(4, 3), nullable=False)  # 사용량/한도 가 이 값을 넘으면 압축 (PROPOSED)
+    token_counter: Mapped[str] = mapped_column(String(40), nullable=False)  # MOCK_CHAR_ESTIMATE | API_COUNT_TOKENS
+    is_mock: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
+    spec_status: Mapped[str] = mapped_column(String(20), nullable=False, default="PROPOSED")  # PROPOSED | VERIFIED | UNVERIFIED
+    note: Mapped[str | None] = mapped_column(Text)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now(), onupdate=func.now(), nullable=False)
+
+
+class ContextCheckpoint(Base):
+    """맥락 체크포인트 — 원문은 messages 에 그대로 두고, 구조화 상태 + 원문 참조 + 요약을 분리 저장(A9 3.3)."""
+
+    __tablename__ = "context_checkpoints"
+    checkpoint_id: Mapped[uuid.UUID] = pk()
+    checkpoint_no: Mapped[int] = mapped_column(BigInteger, Identity(), unique=True, nullable=False)
+    org_id: Mapped[uuid.UUID] = fk("orgs.org_id")
+    scope: Mapped[str] = mapped_column(String(20), nullable=False)  # AGENT_SESSION | ORCH_TASK
+    agent_id: Mapped[uuid.UUID | None] = fk("agents.agent_id", nullable=True)
+    session_id: Mapped[uuid.UUID | None] = fk("chat_sessions.session_id", nullable=True)
+    orchestrator_request_id: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True), index=True)
+    run_id: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True))
+    reason: Mapped[str] = mapped_column(String(20), nullable=False)  # THRESHOLD | RECOVERY | MANUAL
+    from_seq: Mapped[int | None] = mapped_column(Integer)  # 압축 대상 원문 메시지 범위(원문은 삭제하지 않음)
+    to_seq: Mapped[int | None] = mapped_column(Integer)
+    state: Mapped[dict] = mapped_column(JSONB, nullable=False)  # confirmed / inferred / entities / numbers / open_issues / pending / sources / errors
+    summary: Mapped[str] = mapped_column(Text, nullable=False)
+    summarizer: Mapped[str] = mapped_column(String(40), nullable=False)  # rules-0.1.0 (MVP) | claude (5단계)
+    model_key: Mapped[str | None] = mapped_column(String(80))
+    tokens_before: Mapped[int | None] = mapped_column(Integer)
+    tokens_after: Mapped[int | None] = mapped_column(Integer)
+    is_mock_tokens: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
+    harness_version: Mapped[str] = mapped_column(String(40), nullable=False)
+    verification: Mapped[dict | None] = mapped_column(JSONB)
+    status: Mapped[str] = mapped_column(String(20), nullable=False)  # VALID | INVALID
+    created_at: Mapped[datetime] = created()
+
+
+class ContextHandoff(Base):
+    """새 실행 컨텍스트로의 인계 기록. 검증 실패 시 완료 처리하지 않고 관리자 검토(A9 4.2)."""
+
+    __tablename__ = "context_handoffs"
+    handoff_id: Mapped[uuid.UUID] = pk()
+    org_id: Mapped[uuid.UUID] = fk("orgs.org_id")
+    kind: Mapped[str] = mapped_column(String(20), nullable=False)  # SAME_SESSION | NEW_SESSION | JOB_RETRY
+    checkpoint_id: Mapped[uuid.UUID | None] = fk("context_checkpoints.checkpoint_id", nullable=True)
+    run_id: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True), index=True)
+    session_id: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True), index=True)
+    checks: Mapped[dict] = mapped_column(JSONB, nullable=False)
+    status: Mapped[str] = mapped_column(String(20), nullable=False)  # VERIFIED | FAILED
+    needs_admin: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
+    created_at: Mapped[datetime] = created()
+
+
+class ContextUsage(Base):
+    """실행별 컨텍스트 사용량 (모의 추정과 실제 계수를 is_mock 으로 구분)."""
+
+    __tablename__ = "context_usage"
+    usage_id: Mapped[int] = mapped_column(BigInteger, Identity(), primary_key=True)
+    org_id: Mapped[uuid.UUID] = fk("orgs.org_id")
+    run_id: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True), index=True)
+    agent_id: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True), index=True)
+    session_id: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True), index=True)
+    model_key: Mapped[str] = mapped_column(String(80), nullable=False)
+    context_window: Mapped[int | None] = mapped_column(Integer)
+    breakdown: Mapped[dict] = mapped_column(JSONB, nullable=False)  # system/tools/history/evidence/memories/reserved_output
+    total_tokens: Mapped[int] = mapped_column(Integer, nullable=False)
+    ratio: Mapped[Decimal | None] = mapped_column(Numeric(6, 4))
+    compacted: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
+    checkpoint_id: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True))
+    is_mock: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
+    created_at: Mapped[datetime] = created()
+
+
+class HarnessVersion(Base):
+    """하네스(정책·프롬프트·검색 정책·분류 사전 묶음) 버전. 변경은 관리자 승인 + 회귀 통과 후에만 ACTIVE(A6-5, A9 5.2)."""
+
+    __tablename__ = "harness_versions"
+    version: Mapped[str] = mapped_column(String(40), primary_key=True)
+    org_id: Mapped[uuid.UUID] = fk("orgs.org_id")
+    config: Mapped[dict] = mapped_column(JSONB, nullable=False)
+    status: Mapped[str] = mapped_column(String(20), nullable=False)  # DRAFT | APPROVED | ACTIVE | RETIRED | ROLLED_BACK
+    parent_version: Mapped[str | None] = mapped_column(String(40))
+    regression_run_id: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True))
+    created_by: Mapped[uuid.UUID | None] = fk("users.user_id", nullable=True)
+    approved_by: Mapped[uuid.UUID | None] = fk("users.user_id", nullable=True)
+    note: Mapped[str | None] = mapped_column(Text)
+    created_at: Mapped[datetime] = created()
+    activated_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+
+class RegressionRun(Base):
+    """회귀 데이터셋 재실행 결과(하네스 변경 전후 비교)."""
+
+    __tablename__ = "regression_runs"
+    regression_run_id: Mapped[uuid.UUID] = pk()
+    org_id: Mapped[uuid.UUID] = fk("orgs.org_id")
+    harness_version: Mapped[str] = mapped_column(String(40), nullable=False)
+    baseline_version: Mapped[str | None] = mapped_column(String(40))
+    total: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    passed: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    failed: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    results: Mapped[list] = mapped_column(JSONB, nullable=False)
+    status: Mapped[str] = mapped_column(String(20), nullable=False)  # PASS | FAIL
+    run_by: Mapped[uuid.UUID | None] = fk("users.user_id", nullable=True)
     created_at: Mapped[datetime] = created()
