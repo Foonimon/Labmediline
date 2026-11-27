@@ -1,0 +1,78 @@
+"""통합 AI 업무지원 시스템 MVP — FastAPI 진입점. OpenAPI: /docs, /openapi.json"""
+from contextlib import asynccontextmanager
+
+from fastapi import Depends, FastAPI
+from sqlalchemy import func, select, text
+from sqlalchemy.orm import Session
+
+from .api import auth, candidates, imports, integration, quality, records, sessions
+from .api.common import Paging, row
+from .config import get_settings
+from .db import engine, get_db
+from .harness import runtime, websearch
+from .ingest import ocr, storage
+from .models import AuditLog, Document, User
+from .providers import gateway
+from .security import current_user, require_admin
+
+APP_VERSION = "0.4.0-mvp"
+
+
+@asynccontextmanager
+async def lifespan(app: FastAPI):
+    n = runtime.recover_interrupted()
+    if n:
+        print(f"[startup] 중단된 실행 {n}건을 FAILED(SYS-INTERRUPTED) 처리", flush=True)
+    yield
+
+
+app = FastAPI(title="통합 AI 업무지원 시스템 API (MVP 1~4단계)", version=APP_VERSION, lifespan=lifespan,
+              description="모든 모델 응답은 Fixture(DEMO)/Manual 입니다. 실제 Claude API·웹 검색은 5단계 후속이며 비활성.")
+for r in (auth, imports, integration, candidates, quality, records, sessions):
+    app.include_router(r.router)
+
+
+@app.get("/api/health")
+def health(db: Session = Depends(get_db)):
+    db.execute(text("select 1"))
+    return {"status": "ok", "db": "ok", "version": APP_VERSION}
+
+
+@app.get("/api/settings/status")
+def status(user: User = Depends(current_user), db: Session = Depends(get_db)):
+    s = get_settings()
+    try:
+        tver = ocr.tesseract_version()
+    except Exception as e:  # OCR 엔진 부재 시 명시
+        tver = f"UNAVAILABLE ({e})"
+    pg = db.execute(text("show server_version")).scalar()
+    queue = {k: n for k, n in db.execute(select(Document.status, func.count()).where(Document.org_id == user.org_id).group_by(Document.status))}
+    return {"version": APP_VERSION, "model_gateway": gateway.status(), "policy_version": s.policy_version,
+            "web_search": {"provider": websearch.get_provider().name, "is_mock": websearch.get_provider().is_mock, "policy_version": websearch.POLICY_VERSION,
+                           "preferred_domains": websearch.PREFERRED_DOMAINS, "note": "MVP 는 MockSearchProvider — 실제 웹 검색 미수행"},
+            "ocr": {"engine": tver, "langs": s.ocr_langs, "dpi": s.ocr_dpi}, "postgres": pg, "storage_backend": storage.backend().name,
+            "document_queue": queue, "phases": {"1-4": "MVP 구현", "5": "Claude API 실연동 (미연결)", "6": "총괄 오케스트레이터 자동화 (미연결)", "7": "실시간 음성 (후속 예정)"}}
+
+
+@app.get("/api/admin/audit")
+def audit_log(action: str | None = None, paging: Paging = Depends(), user: User = Depends(require_admin), db: Session = Depends(get_db)):
+    base = select(AuditLog).where(AuditLog.org_id == user.org_id)
+    if action:
+        base = base.where(AuditLog.action.startswith(action))
+    total = db.scalar(select(func.count()).select_from(base.subquery()))
+    items = []
+    for a in db.scalars(base.order_by(AuditLog.audit_id.desc()).offset(paging.offset).limit(paging.page_size)):
+        actor = db.get(User, a.actor_id) if a.actor_id else None
+        items.append(row(a, "audit_id", "action", "target_type", "target_id", "status", "trace_id", "detail", "created_at") | {"actor": actor.name if actor else "system"})
+    return paging.wrap(items, total)
+
+
+@app.get("/api/admin/users")
+def users(user: User = Depends(require_admin), db: Session = Depends(get_db)):
+    from .models import Customer, UserCustomerScope
+
+    out = []
+    for u in db.scalars(select(User).where(User.org_id == user.org_id).order_by(User.email)):
+        scope = [db.get(Customer, s.customer_id).canonical_name for s in db.scalars(select(UserCustomerScope).where(UserCustomerScope.user_id == u.user_id))]
+        out.append(row(u, "user_id", "email", "name", "role", "department", "active") | {"customer_scope": scope or "전체"})
+    return {"items": out}

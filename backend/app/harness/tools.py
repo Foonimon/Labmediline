@@ -16,7 +16,7 @@ from sqlalchemy.orm import Session
 from ..api.common import jsonable
 from ..config import get_settings
 from ..identify import resolve_customer as _resolve_customer
-from ..models import CalEvent, Customer, Device, QcResult, ServiceReport, User
+from ..models import CalEvent, Consultation, Customer, Device, KnowledgeChunk, KnowledgeDocument, QcResult, ServiceReport, User
 
 
 @dataclass
@@ -163,7 +163,49 @@ def search_service_history(ctx: ToolContext, a: ServiceHistoryIn):
                        "query": a.query, "limit": a.limit, "approved_only": True})
 
 
+class ConsultationsIn(BaseModel):
+    customer_id: uuid.UUID
+    query: str | None = Field(default=None, max_length=200)
+    limit: int = Field(default=5, ge=1, le=50)
+
+
+class ManualsIn(BaseModel):
+    query: str = Field(min_length=1, max_length=200)
+    model: str | None = Field(default=None, max_length=50)
+    limit: int = Field(default=3, ge=1, le=20)
+
+
+def search_consultations(ctx: ToolContext, a: ConsultationsIn):
+    if a.customer_id not in ctx.allowed:
+        return _out("DENIED", ctx)
+    base = select(Consultation).where(Consultation.customer_id == a.customer_id)
+    if a.query:
+        terms = [t for t in a.query.split() if len(t) >= 2][:6]
+        if terms:
+            base = base.where(or_(*[Consultation.content.ilike(f"%{t}%") for t in terms]))
+    total = ctx.db.scalar(select(func.count()).select_from(base.subquery()))
+    recs = [jsonable({"consult_id": c.consult_id, "code": f"CS-{c.consult_no:04d}", "occurred_at": c.occurred_at, "channel": c.channel, "content": c.content,
+                      "staff": c.staff, "source_document_id": c.source_document_id, "source_sheet": c.source_sheet, "source_row": c.source_row})
+            for c in ctx.db.scalars(base.order_by(Consultation.occurred_at.desc()).limit(a.limit))]
+    return _out("OK" if recs else "EMPTY", ctx, records=recs, total=total, source_ids=[r["consult_id"] for r in recs], scope={"customer_id": str(a.customer_id), "approved_only": True})
+
+
+def search_manuals(ctx: ToolContext, a: ManualsIn):
+    terms = [t for t in a.query.split() if len(t) >= 2][:6]
+    base = select(KnowledgeChunk, KnowledgeDocument).join(KnowledgeDocument, KnowledgeDocument.knowledge_id == KnowledgeChunk.knowledge_id).where(
+        KnowledgeDocument.org_id == ctx.user.org_id)
+    if terms:
+        base = base.where(or_(*[KnowledgeChunk.text.ilike(f"%{t}%") for t in terms]))
+    rows = ctx.db.execute(base.limit(a.limit)).all()
+    recs = [jsonable({"knowledge_id": k.knowledge_id, "title": k.title, "doc_kind": k.doc_kind, "doc_version": k.doc_version, "page_no": c.page_no,
+                      "excerpt": c.text[:400], "source_document_id": k.source_document_id}) for c, k in rows
+            if not a.model or not k.models or a.model in k.models]
+    return _out("OK" if recs else "EMPTY", ctx, records=recs, total=len(recs), scope={"query": a.query, "model": a.model, "approved_only": True})
+
+
 REGISTRY = {
+    "search_consultations": (ConsultationsIn, search_consultations, "승인된 상담·통화 이력 (거래처 범위)"),
+    "search_manuals": (ManualsIn, search_manuals, "승인된 기술 매뉴얼·SOP 조각"),
     "resolve_customer": (ResolveCustomerIn, resolve_customer, "접근 가능한 병원 후보 ID·별칭·식별 상태"),
     "list_devices": (ListDevicesIn, list_devices, "권한 내 장비 ID, 모델, 일련번호"),
     "get_qc_history": (QcHistoryIn, get_qc_history, "QC 원본 행·단위·날짜·건수·다음 페이지 (승인 정본)"),

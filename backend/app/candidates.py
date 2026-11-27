@@ -2,12 +2,14 @@
 
 정본(service_reports/qc_results/cal_events)은 approve() 의 단일 트랜잭션에서만 생성된다.
 """
+import copy
 import uuid
 from datetime import date
 from decimal import Decimal
 
 from sqlalchemy import select
 from sqlalchemy.orm import Session
+from sqlalchemy.orm.attributes import flag_modified
 
 from .audit import audit, new_trace
 from .identify import resolve_customer, resolve_device
@@ -63,7 +65,7 @@ def identify(db: Session, org_id, fields: dict) -> tuple[dict, uuid.UUID | None,
         cust["pending_master"] = _pending_master(db, org_id, "CUSTOMER", "name", name)
     model = (fields.get("model") or {}).get("normalized")
     serial = (fields.get("serial") or {}).get("normalized")
-    dev = resolve_device(db, org_id, customer_id, model, serial)
+    dev = resolve_device(db, org_id, customer_id, model, serial, parse_date((fields.get("visit_date") or {}).get("normalized")))
     device_id = uuid.UUID(dev["device_id"]) if dev["status"] == "OK" else None
     if dev["status"] != "OK" and serial:
         from .integration import _pending_master
@@ -101,7 +103,7 @@ def reidentify(db: Session, cand: RecordCandidate) -> None:
     """재검증 시 확정되지 않은 식별을 승인된 기준 데이터로 다시 수행 (master 승인 후 이력 연결)."""
     if cand.source_type == "CHAT":
         return
-    old = dict(cand.identification or {})
+    old = copy.deepcopy(cand.identification or {})
     if cand.record_type == "SERVICE_REPORT" and cand.source_type == "DOCUMENT":
         flds = {f.field_name: {"normalized": f.normalized_value} for f in fields_of(db, cand.candidate_id)}
         new, cid, did = identify(db, cand.org_id, flds)
@@ -118,13 +120,17 @@ def reidentify(db: Session, cand: RecordCandidate) -> None:
         if k in old:
             new[k] = old[k]
     if did and cid and cand.record_type == "SERVICE_REPORT":
+        from .identify import device_customer_at
+
         d = db.get(Device, did)
         dev = dict(new.get("device") or {})
         dev.pop("conflict", None)
-        if d.customer_id != cid:
+        visit = parse_date(next((f.normalized_value for f in fields_of(db, cand.candidate_id) if f.field_name == "visit_date"), None))
+        if device_customer_at(db, d, visit) != cid:
             dev["conflict"] = "SERIAL_BELONGS_TO_OTHER_CUSTOMER"
         new["device"] = dev
     cand.identification, cand.customer_id, cand.device_id = new, cid, did
+    flag_modified(cand, "identification")
 
 
 def validate(db: Session, cand: RecordCandidate, actor_id=None) -> ValidationCase:
@@ -147,6 +153,20 @@ def validate(db: Session, cand: RecordCandidate, actor_id=None) -> ValidationCas
     return _persist_case(db, cand, run_rules(ctx), actor_id)
 
 
+def _sync_work_record(db: Session, cand: RecordCandidate, status: str | None = None) -> None:
+    from .models import SessionWorkRecord
+
+    rec = db.scalar(select(SessionWorkRecord).where(SessionWorkRecord.candidate_id == cand.candidate_id))
+    if rec is None:
+        return
+    if status:
+        rec.status = status
+    elif cand.status in ("NEEDS_INPUT", "FAILED"):
+        rec.status = cand.status
+    elif cand.status == "VERIFIED":
+        rec.status = "SUBMITTED"
+
+
 def _persist_case(db: Session, cand: RecordCandidate, findings, actor_id) -> ValidationCase:
     sc = score(findings)
     prev = db.scalar(select(ValidationCase).where(ValidationCase.candidate_id.in_(
@@ -165,6 +185,7 @@ def _persist_case(db: Session, cand: RecordCandidate, findings, actor_id) -> Val
     # 실제 AI 평가는 MVP 에서 실행하지 않는다 (6단계). 가짜 점수 생성 금지 → NOT_RUN 기록
     db.add(Score(case_id=case.case_id, scorer="AI", status="NOT_RUN", total=None, breakdown=None, criteria_version=SCORING_VERSION))
     cand.status = {"PASS": "VERIFIED", "NEEDS_INPUT": "NEEDS_INPUT", "FAIL": "FAILED"}[outcome]
+    _sync_work_record(db, cand)
     audit(db, org_id=cand.org_id, actor_id=actor_id, action="candidate.validate", target_type="candidate", target_id=cand.candidate_id,
           trace_id=case.trace_id, detail={"outcome": outcome, "score": str(sc["total"]), "codes": [x.code for x in findings]})
     return case
@@ -221,7 +242,7 @@ def revise(db: Session, cand: RecordCandidate, *, user, field_edits: dict, row_e
                           source_type=cand.source_type, document_id=cand.document_id, session_id=cand.session_id,
                           source_message_ids=cand.source_message_ids, customer_id=cand.customer_id, device_id=cand.device_id,
                           record_type=cand.record_type, sheet_name=cand.sheet_name, row_no=cand.row_no, mapping_id=cand.mapping_id,
-                          identification=dict(cand.identification or {}), status="VALIDATING", schema_version=cand.schema_version,
+                          identification=copy.deepcopy(cand.identification or {}), status="VALIDATING", schema_version=cand.schema_version,
                           extractor_version=cand.extractor_version, created_by=user.user_id, change_reason=reason)
     db.add(new)
     db.flush()
@@ -290,7 +311,7 @@ def revise(db: Session, cand: RecordCandidate, *, user, field_edits: dict, row_e
                 nr.origin = "MANUAL"
                 nr.manual_verified = bool(e.get("verified_against_original")) and is_admin
         db.add(nr)
-    ident = new.identification
+    ident = copy.deepcopy(new.identification or {})  # JSONB 제자리 수정 금지 (변경 감지 누락 방지)
     if customer_id is not None and str(cand.customer_id or "") != customer_id:
         c = db.get(Customer, uuid.UUID(customer_id)) if customer_id else None
         if customer_id and (not c or c.org_id != cand.org_id):
@@ -327,6 +348,7 @@ def revise(db: Session, cand: RecordCandidate, *, user, field_edits: dict, row_e
         corr("decision", ident.get("decision"), decision["action"])
         ident["decision"] = decision["action"]
     new.identification = ident
+    flag_modified(new, "identification")
     cand.status = "SUPERSEDED"
     db.flush()
     audit(db, org_id=cand.org_id, actor_id=user.user_id, action="candidate.revise", target_type="candidate", target_id=new.candidate_id,
@@ -348,6 +370,13 @@ def approve(db: Session, candidate_id, *, user, expected_version: int | None = N
         return _approve_generic(db, cand, user, expected_version)
     rep = _approve_report(db, cand, user, expected_version)
     return {"record_type": "SERVICE_REPORT", "report_id": str(rep.report_id), "code": f"SR-{rep.report_no:04d}"}
+
+
+def record_block(db: Session, candidate_id, user) -> None:
+    """승인 차단 후(savepoint/트랜잭션 롤백 뒤) 차단 사유를 검증 사례로 보존한다."""
+    cand = db.get(RecordCandidate, candidate_id)
+    if cand and cand.status not in ("APPROVED", "REJECTED", "SUPERSEDED"):
+        validate(db, cand, actor_id=user.user_id)
 
 
 def _gate(db: Session, cand: RecordCandidate, user, expected_version) -> None:
@@ -413,12 +442,18 @@ def _approve_report(db: Session, cand: RecordCandidate, user, expected_version) 
         from .integration import refresh_document_status
 
         refresh_document_status(db, cand.document_id)
+    _sync_work_record(db, cand, "APPROVED")
     cust = db.get(Customer, cand.customer_id)
     summary = f"{cust.canonical_name} {occurred.isoformat()} 증상:{flds.get('symptom') or '-'} 조치:{flds.get('action') or '-'} 결과:{flds.get('outcome') or '-'}"
     db.add(MemoryVersion(org_id=cand.org_id, subject_type="SERVICE_REPORT", subject_id=report.report_id, version=1, summary=summary, approved_by=user.user_id))
-    db.add(Outbox(org_id=cand.org_id, event_type="service_report.approved", dedupe_key=f"service_report.approved:{report.report_id}",
-                  payload={"report_id": str(report.report_id), "customer_id": str(cand.customer_id),
-                           "device_id": str(cand.device_id) if cand.device_id else None, "summary": summary}))
+    ev = Outbox(org_id=cand.org_id, event_type="service_report.approved", dedupe_key=f"service_report.approved:{report.report_id}",
+                payload={"report_id": str(report.report_id), "customer_id": str(cand.customer_id),
+                         "device_id": str(cand.device_id) if cand.device_id else None, "summary": summary})
+    db.add(ev)
+    db.flush()
+    from .memory_delivery import deliver
+
+    deliver(db, ev)
     audit(db, org_id=cand.org_id, actor_id=user.user_id, action="candidate.approve", target_type="service_report", target_id=report.report_id,
           detail={"candidate_id": str(cand.candidate_id), "version": cand.version})
     db.flush()
@@ -430,6 +465,7 @@ def reject(db: Session, cand: RecordCandidate, *, user, reason: str) -> None:
         raise CandidateError("NOT_EDITABLE", f"{cand.status} 후보는 반려할 수 없습니다")
     cand.status = "REJECTED"
     cand.change_reason = reason
+    _sync_work_record(db, cand, "REJECTED")
     db.flush()
     if cand.document_id:
         from .integration import refresh_document_status

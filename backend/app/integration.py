@@ -151,13 +151,18 @@ def resolve_customer_ref(db, org_id, code, name, region) -> dict:
     return {"status": "EMPTY", "method": "EXACT_NAME", "pending_master": _pending_master(db, org_id, "CUSTOMER", "name", name)}
 
 
-def resolve_device_ref(db, org_id, serial) -> dict:
+def resolve_device_ref(db, org_id, serial, on_date: str | None = None) -> dict:
+    """시리얼 정확 일치만. on_date 가 있으면 이전 이력을 반영한 그 시점의 설치 거래처를 반환."""
+    from .identify import device_customer_at
+
     if not serial:
         return {"status": "EMPTY", "reason": "no_serial"}
     d = db.scalar(select(Device).where(Device.org_id == org_id, Device.serial_no == serial.upper()))
     if not d:
         return {"status": "EMPTY", "reason": "serial_not_found", "pending_master": _pending_master(db, org_id, "EQUIPMENT", "serial_no", serial)}
-    return {"status": "OK", "device_id": str(d.device_id), "customer_id": str(d.customer_id), "model": d.model, "serial_no": d.serial_no, "device_status": d.status}
+    cust = device_customer_at(db, d, parse_date(on_date))
+    return {"status": "OK", "device_id": str(d.device_id), "customer_id": str(cust), "current_customer_id": str(d.customer_id), "model": d.model,
+            "serial_no": d.serial_no, "device_status": d.status, "as_of": on_date}
 
 
 def identify_record(db: Session, cand: RecordCandidate, f: dict) -> dict:
@@ -196,7 +201,7 @@ def identify_record(db: Session, cand: RecordCandidate, f: dict) -> dict:
         if f.get("replaced_by_serial"):
             ident["replaced_by"] = resolve_device_ref(db, org, f.get("replaced_by_serial"))
     elif rt in ("QC", "CAL"):
-        dref = resolve_device_ref(db, org, f.get("serial_no"))
+        dref = resolve_device_ref(db, org, f.get("serial_no"), f.get("measured_at") or f.get("performed_at"))
         ident["device"] = dref
         if dref["status"] == "OK":
             dev_id, cust_id = uuid.UUID(dref["device_id"]), uuid.UUID(dref["customer_id"])
@@ -206,7 +211,7 @@ def identify_record(db: Session, cand: RecordCandidate, f: dict) -> dict:
         ident["customer"] = cref
         cust_id = uuid.UUID(cref["customer_id"]) if cref["status"] == "OK" else None
         if f.get("serial_no"):
-            dref = resolve_device_ref(db, org, f.get("serial_no"))
+            dref = resolve_device_ref(db, org, f.get("serial_no"), f.get("occurred_at"))
             ident["device"] = dref
             if dref["status"] == "OK":
                 dev_id = uuid.UUID(dref["device_id"])
@@ -216,7 +221,7 @@ def identify_record(db: Session, cand: RecordCandidate, f: dict) -> dict:
         cref = resolve_customer_ref(db, org, f.get("customer_code"), f.get("hospital"), f.get("region"))
         ident["customer"] = cref
         cust_id = uuid.UUID(cref["customer_id"]) if cref["status"] == "OK" else None
-        dref = resolve_device_ref(db, org, f.get("serial"))
+        dref = resolve_device_ref(db, org, f.get("serial"), f.get("visit_date"))
         dev = {"status": dref["status"], "candidates": [], "method": "SERIAL"}
         if dref["status"] == "OK":
             dev_id = uuid.UUID(dref["device_id"])
@@ -518,6 +523,12 @@ def record_findings(db: Session, cand: RecordCandidate, sources: dict) -> list[F
             F.append(Finding("DUP-01", "MAJOR", "동일 명칭·지역 거래처가 이미 존재 — 기존 거래처 연결(별칭/갱신) 또는 반려 결정 필요", target="customer"))
         if c.get("similar_existing") and not dec:
             F.append(Finding("DUP-02", "MAJOR", "동일 명칭(다른 지역/별칭) 거래처 존재 — 자동 병합 금지, 신규 확정 또는 기존 연결 결정 필요", target="customer"))
+        elif not dec and v.get("name") and not c.get("exact_existing"):
+            for o in db.scalars(others):
+                ov = norm_values(db, o)
+                if norm_key(ov.get("name") or "") == norm_key(v["name"]) and norm_key(ov.get("region") or "") != norm_key(v.get("region") or ""):
+                    F.append(Finding("DUP-02", "MAJOR", f"같은 명칭의 다른 지역 거래처 후보가 함께 대기 중({ov.get('region') or '지역 없음'}) — 자동 병합 금지, 신규 확정 결정 필요", target="customer"))
+                    break
         in_batch_dup(["name", "region"])
     elif rt == "EQUIPMENT":
         cust_findings(ident.get("customer"), "설치 거래처")
@@ -610,7 +621,12 @@ def sources_for(db: Session, cand: RecordCandidate) -> dict:
 # ------------------------------------------------------------------ approval (canonical writes)
 def _memory(db, cand, user, subject_type, subject_id, summary, payload):
     db.add(MemoryVersion(org_id=cand.org_id, subject_type=subject_type, subject_id=subject_id, version=1, summary=summary[:2000], approved_by=user.user_id))
-    db.add(Outbox(org_id=cand.org_id, event_type=f"{subject_type.lower()}.approved", dedupe_key=f"{subject_type.lower()}.approved:{subject_id}", payload=payload | {"summary": summary[:500]}))
+    ev = Outbox(org_id=cand.org_id, event_type=f"{subject_type.lower()}.approved", dedupe_key=f"{subject_type.lower()}.approved:{subject_id}", payload=payload | {"summary": summary[:500]})
+    db.add(ev)
+    db.flush()
+    from .memory_delivery import deliver
+
+    deliver(db, ev)
 
 
 def approve_record(db: Session, cand: RecordCandidate, user) -> dict:
@@ -701,7 +717,7 @@ def approve_record(db: Session, cand: RecordCandidate, user) -> dict:
         f = _fields_dict(db, cand)
         c = Consultation(org_id=cand.org_id, customer_id=cand.customer_id, device_id=cand.device_id, occurred_at=parse_date(v["occurred_at"]), channel=v.get("channel"),
                          content=v["content"], staff=v.get("staff"), candidate_id=cand.candidate_id, source_document_id=cand.document_id,
-                         source_sheet=cand.sheet_name, source_row=cand.row_no, page_no=f["content"].page_no)
+                         source_sheet=cand.sheet_name, source_row=cand.row_no, page_no=f["content"].page_no, approved_by=user.user_id)
         db.add(c)
         db.flush()
         _memory(db, cand, user, "CONSULTATION", c.consult_id, f"상담 {v['occurred_at']} {v['content'][:80]}", {"customer_id": str(cand.customer_id)})

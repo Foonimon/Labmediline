@@ -1,0 +1,431 @@
+{
+  "upscale": 1.5,
+  "engine": "tesseract 5.3.4",
+  "documents": 12,
+  "field_accuracy": {
+    "correct": 108,
+    "total": 132,
+    "rate": 81.8
+  },
+  "qc_cell_accuracy": {
+    "correct": 97,
+    "total": 120,
+    "rate": 80.8
+  },
+  "per_field": {
+    "visit_date": {
+      "correct": 10,
+      "total": 12
+    },
+    "hospital": {
+      "correct": 10,
+      "total": 12
+    },
+    "model": {
+      "correct": 10,
+      "total": 12
+    },
+    "serial": {
+      "correct": 10,
+      "total": 12
+    },
+    "technician": {
+      "correct": 8,
+      "total": 12
+    },
+    "symptom": {
+      "correct": 9,
+      "total": 12
+    },
+    "suspected_cause": {
+      "correct": 11,
+      "total": 12
+    },
+    "confirmed_cause": {
+      "correct": 12,
+      "total": 12
+    },
+    "action": {
+      "correct": 9,
+      "total": 12
+    },
+    "outcome": {
+      "correct": 9,
+      "total": 12
+    },
+    "follow_up": {
+      "correct": 10,
+      "total": 12
+    }
+  },
+  "per_document": [
+    {
+      "file": "SR-2026-001_가람_DPH20.png",
+      "quality": "clean",
+      "render": "png",
+      "correct": 27,
+      "total": 29
+    },
+    {
+      "file": "SR-2026-002_가람_DPH20.jpg",
+      "quality": "skew",
+      "render": "jpg",
+      "correct": 22,
+      "total": 29
+    },
+    {
+      "file": "SR-2026-003_가람_DPH20-2호기.png",
+      "quality": "clean",
+      "render": "png",
+      "correct": 20,
+      "total": 23
+    },
+    {
+      "file": "SR-2026-004_수원나래_AFIAS6.pdf",
+      "quality": "clean",
+      "render": "pdf_scan",
+      "correct": 24,
+      "total": 29
+    },
+    {
+      "file": "SR-2026-005_나래_지역누락.png",
+      "quality": "clean",
+      "render": "png",
+      "correct": 10,
+      "total": 11
+    },
+    {
+      "file": "SR-2026-006_다온_필드누락.png",
+      "quality": "clean",
+      "render": "png",
+      "correct": 10,
+      "total": 11
+    },
+    {
+      "file": "SR-2026-007_라온_텍스트PDF.pdf",
+      "quality": "clean",
+      "render": "pdf_text",
+      "correct": 23,
+      "total": 23
+    },
+    {
+      "file": "SR-2026-008_미르_일련번호불일치.png",
+      "quality": "clean",
+      "render": "png",
+      "correct": 17,
+      "total": 17
+    },
+    {
+      "file": "SR-2026-009_다온_수치모순.png",
+      "quality": "clean",
+      "render": "png",
+      "correct": 16,
+      "total": 17
+    },
+    {
+      "file": "SR-2026-010_저품질스캔.jpg",
+      "quality": "poor",
+      "render": "jpg",
+      "correct": 6,
+      "total": 11
+    },
+    {
+      "file": "SR-2026-011_가람_AFIAS6.png",
+      "quality": "noisy",
+      "render": "png",
+      "correct": 2,
+      "total": 23
+    },
+    {
+      "file": "SR-2026-012_가람_DPH20_재발.png",
+      "quality": "clean",
+      "render": "png",
+      "correct": 28,
+      "total": 29
+    }
+  ],
+  "failures": [
+    {
+      "file": "SR-2026-001_가람_DPH20.png",
+      "field": "outcome",
+      "expected": "QC 재측정 결과 정상 범위",
+      "got": "Qc ASS 결과 정상 범위"
+    },
+    {
+      "file": "SR-2026-001_가람_DPH20.png",
+      "field": "qc[1].analyte",
+      "expected": "HbA1c",
+      "got": "6016"
+    },
+    {
+      "file": "SR-2026-002_가람_DPH20.jpg",
+      "field": "suspected_cause",
+      "expected": "시약 lot 변경 후 보정 미실시",
+      "got": "시약 lot HS 후 보정 미실시"
+    },
+    {
+      "file": "SR-2026-002_가람_DPH20.jpg",
+      "field": "follow_up",
+      "expected": "lot 변경 시 보정 절차 안내",
+      "got": "101 변경 시 보정 절차 안내"
+    },
+    {
+      "file": "SR-2026-002_가람_DPH20.jpg",
+      "field": "qc[1].analyte",
+      "expected": "HbA1c",
+      "got": "6416"
+    },
+    {
+      "file": "SR-2026-002_가람_DPH20.jpg",
+      "field": "qc[3].measured_at",
+      "expected": "2026-10-12",
+      "got": null
+    },
+    {
+      "file": "SR-2026-002_가람_DPH20.jpg",
+      "field": "qc[3].analyte",
+      "expected": "HbA1c",
+      "got": "2026-1"
+    },
+    {
+      "file": "SR-2026-002_가람_DPH20.jpg",
+      "field": "qc[3].level",
+      "expected": "L2",
+      "got": null
+    },
+    {
+      "file": "SR-2026-002_가람_DPH20.jpg",
+      "field": "qc[3].lot",
+      "expected": "QC2410A",
+      "got": "0-12 HbAt1c L2 QC2410A"
+    },
+    {
+      "file": "SR-2026-003_가람_DPH20-2호기.png",
+      "field": "technician",
+      "expected": "최현장",
+      "got": "죄현장"
+    },
+    {
+      "file": "SR-2026-003_가람_DPH20-2호기.png",
+      "field": "qc[1].value",
+      "expected": "8.7",
+      "got": null
+    },
+    {
+      "file": "SR-2026-003_가람_DPH20-2호기.png",
+      "field": "qc[1].unit",
+      "expected": "mg/L",
+      "got": null
+    },
+    {
+      "file": "SR-2026-004_수원나래_AFIAS6.pdf",
+      "field": "serial",
+      "expected": "AF6-2003",
+      "got": "사6-2003"
+    },
+    {
+      "file": "SR-2026-004_수원나래_AFIAS6.pdf",
+      "field": "action",
+      "expected": "온도 센서 점검 및 QC 재측정",
+      "got": "온도 센서 점검 및 0 재측정"
+    },
+    {
+      "file": "SR-2026-004_수원나래_AFIAS6.pdf",
+      "field": "qc[1].unit",
+      "expected": "uIU/mL",
+      "got": "ulU/mL"
+    },
+    {
+      "file": "SR-2026-004_수원나래_AFIAS6.pdf",
+      "field": "qc[2].unit",
+      "expected": "uIU/mL",
+      "got": "ulU/mL"
+    },
+    {
+      "file": "SR-2026-004_수원나래_AFIAS6.pdf",
+      "field": "qc[3].analyte",
+      "expected": "T4",
+      "got": "14"
+    },
+    {
+      "file": "SR-2026-005_나래_지역누락.png",
+      "field": "technician",
+      "expected": "최현장",
+      "got": "죄현장"
+    },
+    {
+      "file": "SR-2026-006_다온_필드누락.png",
+      "field": "action",
+      "expected": null,
+      "got": "_"
+    },
+    {
+      "file": "SR-2026-009_다온_수치모순.png",
+      "field": "symptom",
+      "expected": "CRP 15.2 mg/L 로 상승 보고",
+      "got": "CRP 15.2 m¢o/L= 상승 보고"
+    },
+    {
+      "file": "SR-2026-010_저품질스캔.jpg",
+      "field": "visit_date",
+      "expected": "2026-11-12",
+      "got": null
+    },
+    {
+      "file": "SR-2026-010_저품질스캔.jpg",
+      "field": "hospital",
+      "expected": "라온검진센터 (부산 해운대)",
+      "got": null
+    },
+    {
+      "file": "SR-2026-010_저품질스캔.jpg",
+      "field": "model",
+      "expected": "DPH20",
+      "got": null
+    },
+    {
+      "file": "SR-2026-010_저품질스캔.jpg",
+      "field": "technician",
+      "expected": "이기술",
+      "got": null
+    },
+    {
+      "file": "SR-2026-010_저품질스캔.jpg",
+      "field": "symptom",
+      "expected": "화면 터치 불량",
+      "got": "화면 터치 Be"
+    },
+    {
+      "file": "SR-2026-011_가람_AFIAS6.png",
+      "field": "visit_date",
+      "expected": "2026-11-14",
+      "got": null
+    },
+    {
+      "file": "SR-2026-011_가람_AFIAS6.png",
+      "field": "hospital",
+      "expected": "가람내과의원 (서울 강남)",
+      "got": null
+    },
+    {
+      "file": "SR-2026-011_가람_AFIAS6.png",
+      "field": "model",
+      "expected": "AFIAS-6",
+      "got": null
+    },
+    {
+      "file": "SR-2026-011_가람_AFIAS6.png",
+      "field": "serial",
+      "expected": "AF6-2001",
+      "got": null
+    },
+    {
+      "file": "SR-2026-011_가람_AFIAS6.png",
+      "field": "technician",
+      "expected": "최현장",
+      "got": null
+    },
+    {
+      "file": "SR-2026-011_가람_AFIAS6.png",
+      "field": "symptom",
+      "expected": "정기 점검",
+      "got": null
+    },
+    {
+      "file": "SR-2026-011_가람_AFIAS6.png",
+      "field": "action",
+      "expected": "정기 점검 및 QC 확인",
+      "got": null
+    },
+    {
+      "file": "SR-2026-011_가람_AFIAS6.png",
+      "field": "outcome",
+      "expected": "정상",
+      "got": null
+    },
+    {
+      "file": "SR-2026-011_가람_AFIAS6.png",
+      "field": "follow_up",
+      "expected": "6개월 후 정기 점검",
+      "got": null
+    },
+    {
+      "file": "SR-2026-011_가람_AFIAS6.png",
+      "field": "qc[1].measured_at",
+      "expected": "2026-11-14",
+      "got": null
+    },
+    {
+      "file": "SR-2026-011_가람_AFIAS6.png",
+      "field": "qc[1].analyte",
+      "expected": "TSH",
+      "got": null
+    },
+    {
+      "file": "SR-2026-011_가람_AFIAS6.png",
+      "field": "qc[1].level",
+      "expected": "L1",
+      "got": null
+    },
+    {
+      "file": "SR-2026-011_가람_AFIAS6.png",
+      "field": "qc[1].lot",
+      "expected": "TS2411",
+      "got": null
+    },
+    {
+      "file": "SR-2026-011_가람_AFIAS6.png",
+      "field": "qc[1].value",
+      "expected": "0.49",
+      "got": null
+    },
+    {
+      "file": "SR-2026-011_가람_AFIAS6.png",
+      "field": "qc[1].unit",
+      "expected": "uIU/mL",
+      "got": null
+    },
+    {
+      "file": "SR-2026-011_가람_AFIAS6.png",
+      "field": "qc[2].measured_at",
+      "expected": "2026-11-14",
+      "got": null
+    },
+    {
+      "file": "SR-2026-011_가람_AFIAS6.png",
+      "field": "qc[2].analyte",
+      "expected": "TSH",
+      "got": null
+    },
+    {
+      "file": "SR-2026-011_가람_AFIAS6.png",
+      "field": "qc[2].level",
+      "expected": "L2",
+      "got": null
+    },
+    {
+      "file": "SR-2026-011_가람_AFIAS6.png",
+      "field": "qc[2].lot",
+      "expected": "TS2411",
+      "got": null
+    },
+    {
+      "file": "SR-2026-011_가람_AFIAS6.png",
+      "field": "qc[2].value",
+      "expected": "4.91",
+      "got": null
+    },
+    {
+      "file": "SR-2026-011_가람_AFIAS6.png",
+      "field": "qc[2].unit",
+      "expected": "uIU/mL",
+      "got": null
+    },
+    {
+      "file": "SR-2026-012_가람_DPH20_재발.png",
+      "field": "outcome",
+      "expected": "QC 재측정 결과 정상 범위",
+      "got": "Qc ASS 결과 정상 범위"
+    }
+  ]
+}

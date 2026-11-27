@@ -24,21 +24,24 @@ def summary(user: User = Depends(require_admin), db: Session = Depends(get_db)):
     revalidated = db.scalar(select(func.count()).select_from(ValidationCase).where(org, ValidationCase.previous_case_id.is_not(None)))
     codes = {k: n for k, n in db.execute(select(FailureItem.code, func.count()).join(ValidationCase, ValidationCase.case_id == FailureItem.case_id)
                                          .where(org).group_by(FailureItem.code).order_by(FailureItem.code))}
+    by_type = {k: n for k, n in db.execute(select(ValidationCase.case_type, func.count()).where(org).group_by(ValidationCase.case_type))}
     pending_review = db.scalar(select(func.count()).select_from(RecordCandidate).where(
         RecordCandidate.org_id == user.org_id, RecordCandidate.status.in_(["VERIFIED", "NEEDS_INPUT", "FAILED"])))
     return {"total_cases": total, "by_outcome": by_outcome, "failed": by_outcome.get("FAIL", 0) + by_outcome.get("NEEDS_INPUT", 0),
             "admin_reviewed": reviewed, "revalidated": revalidated, "codes": codes, "candidates_pending": pending_review,
-            "ai_evaluation": "NOT_RUN (6단계 총괄 자동화 후속)"}
+            "ai_evaluation": "NOT_RUN (6단계 총괄 자동화 후속)", "by_type": by_type}
 
 
 @router.get("/cases")
-def list_cases(outcome: str | None = None, code: str | None = None, latest_only: bool = True, paging: Paging = Depends(),
+def list_cases(outcome: str | None = None, code: str | None = None, case_type: str | None = None, latest_only: bool = True, paging: Paging = Depends(),
                user: User = Depends(require_admin), db: Session = Depends(get_db)):
     base = select(ValidationCase).where(ValidationCase.org_id == user.org_id)
     if outcome:
         base = base.where(ValidationCase.outcome.in_(outcome.split(",")))
     if code:
-        base = base.where(ValidationCase.case_id.in_(select(FailureItem.case_id).where(FailureItem.code == code)))
+        base = base.where(ValidationCase.case_id.in_(select(FailureItem.case_id).where(FailureItem.code.startswith(code))))
+    if case_type:
+        base = base.where(ValidationCase.case_type == case_type)
     if latest_only:
         base = base.where(~ValidationCase.case_id.in_(select(ValidationCase.previous_case_id).where(ValidationCase.previous_case_id.is_not(None))))
     total = db.scalar(select(func.count()).select_from(base.subquery()))
@@ -47,10 +50,11 @@ def list_cases(outcome: str | None = None, code: str | None = None, latest_only:
         codes = sorted({i.code for i in db.scalars(select(FailureItem).where(FailureItem.case_id == c.case_id))})
         rule = db.scalar(select(Score).where(Score.case_id == c.case_id, Score.scorer == "RULE"))
         admin = db.scalar(select(AdminReview).where(AdminReview.case_id == c.case_id).order_by(AdminReview.created_at.desc()).limit(1))
-        cand = db.get(RecordCandidate, c.candidate_id)
-        x = row(c, "case_id", "case_no", "outcome", "blocking", "candidate_id", "candidate_version", "document_id", "session_id", "created_at")
+        cand = db.get(RecordCandidate, c.candidate_id) if c.candidate_id else None
+        x = row(c, "case_id", "case_no", "case_type", "outcome", "blocking", "candidate_id", "run_id", "candidate_version", "document_id", "session_id", "created_at")
         x |= {"code": f"VF-{c.case_no:03d}", "codes": codes, "rule_score": str(rule.total) if rule and rule.total is not None else None,
-              "admin_verdict": admin.verdict if admin else None, "candidate_status": cand.status, "source_type": cand.source_type}
+              "admin_verdict": admin.verdict if admin else None, "candidate_status": cand.status if cand else None,
+              "source_type": cand.source_type if cand else "AGENT_RUN", "record_type": cand.record_type if cand else None}
         if c.document_id:
             x["doc_filename"] = db.get(Document, c.document_id).filename
         items.append(x)
@@ -63,8 +67,21 @@ def case_detail(case_id: str, user: User = Depends(require_admin), db: Session =
     if not c or c.org_id != user.org_id:
         raise err(404, "NOT_FOUND", "사례 없음")
     out = case_dict(db, c)
+    out["case_type"] = c.case_type
+    if c.run_id:
+        from ..models import AgentRun, WebSource
+
+        run = db.get(AgentRun, c.run_id)
+        ids = [i for i in (run.user_message_id, run.assistant_message_id) if i]
+        out["run"] = row(run, "run_id", "status", "provider", "model_id", "trace_id", "policy_version", "prompt_version", "plan", "verification", "created_at")
+        out["messages"] = [row(m, "message_id", "seq", "role", "content", "created_at") for m in db.scalars(select(Message).where(Message.message_id.in_(ids)).order_by(Message.seq))]
+        out["web_sources"] = [row(w, "rank", "url", "domain", "title", "tier", "published_at", "retrieved_at", "verification_status", "injection_flags", "conflicts", "is_mock")
+                              for w in db.scalars(select(WebSource).where(WebSource.run_id == run.run_id).order_by(WebSource.rank))]
+        out["retrieval_summary"] = {k: (v.get("status") if isinstance(v, dict) else [x.get("status") for x in v]) for k, v in (run.retrieval or {}).items() if k in ("service_history", "qc_history", "cal_history", "consultations", "manuals", "similar_cases", "web")}
+        out["history"], out["next_case_id"] = [], None
+        return out
     cand = db.get(RecordCandidate, c.candidate_id)
-    out["candidate"] = row(cand, "candidate_id", "version", "status", "source_type", "lineage_id")
+    out["candidate"] = row(cand, "candidate_id", "version", "status", "source_type", "record_type", "lineage_id")
     # 관련 원본 (권한 검증 후 참조 — 원문을 복제하지 않고 위치만 연결)
     pages_needed = sorted({i["page_no"] for i in out["items"] if i["page_no"]})
     if c.document_id:
@@ -104,8 +121,8 @@ def add_review(case_id: str, body: ReviewIn, user: User = Depends(require_admin)
     if body.score is not None:
         db.add(Score(case_id=c.case_id, scorer="ADMIN", status="SCORED", total=body.score, breakdown={"verdict": body.verdict},
                      criteria_version=SCORING_VERSION, created_by=user.user_id))
-    cand = db.get(RecordCandidate, c.candidate_id)
-    if body.verdict == "NEEDS_MORE" and cand.status in ("VERIFIED", "NEEDS_INPUT", "FAILED"):
+    cand = db.get(RecordCandidate, c.candidate_id) if c.candidate_id else None
+    if cand and body.verdict == "NEEDS_MORE" and cand.status in ("VERIFIED", "NEEDS_INPUT", "FAILED"):
         cand.status = "NEEDS_INPUT"  # 보완 요청: 승인 불가 상태로 전환
     audit(db, org_id=user.org_id, actor_id=user.user_id, action="quality.review", target_type="validation_case", target_id=c.case_id,
           detail=body.model_dump())

@@ -28,6 +28,7 @@ class Settings(BaseSettings):
     # OCR
     ocr_langs: str = "kor+eng"
     ocr_dpi: int = 300
+    ocr_upscale: float = 1.0
     text_layer_min_chars: int = 40
     worker_max_attempts: int = 3
     worker_lease_seconds: int = 120

@@ -1,0 +1,61 @@
+[
+  {
+    "file": "01_customers/customers_master.xlsx",
+    "rows": 8,
+    "defects": {
+      "가람내과의원(서울 서초)": "DUP-02",
+      "한빛의원": "EXT-01"
+    }
+  },
+  {
+    "file": "02_equipment/equipment_master.xlsx",
+    "rows": 15,
+    "defects": {
+      "XQ9-0001": "EXT-06",
+      "DPH20-1001(미르)": "DUP-03",
+      "DPH20-1006": "ENT-01",
+      "DPH20-1004 이전": "CON-07"
+    }
+  },
+  {
+    "file": "03_service_reports/service_history_2026Q3.xlsx",
+    "rows": 3,
+    "defects": {
+      "DPH20-7777": "ENT-02"
+    }
+  },
+  {
+    "file": "04_qc_calibration/qc_cal_2026H2.xlsx",
+    "rows": 59,
+    "defects": {
+      "DPH20-9999": "ENT-02",
+      "mg/dL": "NUM-02",
+      "AF6-2005 2024": "CON-09",
+      "DPH20-1001 10.9": "CON-05",
+      "ref": "CON-08",
+      "DPH20-8888": "ENT-02"
+    }
+  },
+  {
+    "file": "04_qc_calibration/qc_report_AF6-2003_2026-11.pdf",
+    "rows": 3,
+    "defects": {}
+  },
+  {
+    "file": "05_consultations/consultations_2026.xls",
+    "rows": 5,
+    "defects": {
+      "나래병원(지역 없음)": "ENT-01 AMBIGUOUS"
+    }
+  },
+  {
+    "file": "05_consultations/consultation_note_2026-11-19.pdf",
+    "rows": 1,
+    "defects": {}
+  },
+  {
+    "file": "06_manuals/DPH20_QC_SOP_v1.2.pdf",
+    "rows": 1,
+    "defects": {}
+  }
+]

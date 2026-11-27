@@ -123,6 +123,10 @@ def plan(db: Session, org_id, allowed: set, text: str, session_ctx: dict | None,
     if chosen and (sig["cal"] or sig["qc"] or sig["issue"]):
         for d in chosen:
             p["retrievals"].append({"tool": "get_cal_history", "args": {"device_id": str(d.device_id)}, "reason": f"{d.model} {d.serial_no} Cal 조회"})
+    p["retrievals"].append({"tool": "search_consultations", "args": {"customer_id": str(cid), "limit": 5}, "reason": "거래처 상담·통화 이력 조회", "as": "consultations"})
+    if (sig["issue"] or sig["qc"] or sig["cal"]) and p["keywords"]:
+        p["retrievals"].append({"tool": "search_manuals", "args": {"query": " ".join(p["keywords"]), **({"model": chosen[0].model} if chosen else {}), "limit": 3},
+                                "reason": "승인된 매뉴얼·SOP 조회", "as": "manuals"})
     if sig["issue"] and p["keywords"]:
         p["retrievals"].append({"tool": "search_service_history", "args": {"query": " ".join(p["keywords"]), "exclude_customer_id": str(cid), "limit": 3},
                                 "reason": "권한 범위 내 타 거래처 유사 사례 (분리 표시)", "as": "similar_cases"})

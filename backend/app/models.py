@@ -384,6 +384,9 @@ class ServiceReport(Base):
     source_type: Mapped[str] = mapped_column(String(20), nullable=False)
     source_document_id: Mapped[uuid.UUID | None] = fk("documents.document_id", nullable=True)
     source_session_id: Mapped[uuid.UUID | None] = fk("chat_sessions.session_id", nullable=True)
+    source_sheet: Mapped[str | None] = mapped_column(String(120))  # Excel 시트명
+    source_row: Mapped[int | None] = mapped_column(Integer)  # Excel 행 번호
+    source_page: Mapped[int | None] = mapped_column(Integer)  # PDF/스캔 페이지
     candidate_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), ForeignKey("record_candidates.candidate_id"), unique=True, nullable=False)
     approved_by: Mapped[uuid.UUID] = fk("users.user_id")
     approved_at: Mapped[datetime] = created()
@@ -479,6 +482,167 @@ class KnowledgeChunk(Base):
     knowledge_id: Mapped[uuid.UUID] = fk("knowledge_documents.knowledge_id")
     page_no: Mapped[int] = mapped_column(Integer, nullable=False)
     text: Mapped[str] = mapped_column(Text, nullable=False)
+
+
+# ---------------------------------------------------------------- 사례 기반 추론(CBR): 장애 사례 · 방문 · 조치 · 결과
+class SymptomCode(Base):
+    """표준 증상 분류 + 동의어 (Query Expansion 사전). 원본 표현은 failure_cases.symptom_raw 에 별도 보존."""
+
+    __tablename__ = "symptom_codes"
+    code: Mapped[str] = mapped_column(String(30), primary_key=True)
+    org_id: Mapped[uuid.UUID] = fk("orgs.org_id")
+    label: Mapped[str] = mapped_column(String(100), nullable=False)
+    synonyms: Mapped[list] = mapped_column(JSONB, nullable=False, default=list)
+
+
+class FailureCase(Base):
+    """고유 장애 사례 (동일 장비·동일 증상의 반복 방문은 하나의 사례로 묶고 방문을 case_visits 로 연결).
+    resolution_status: RESOLVED | PARTIAL | UNRESOLVED | UNKNOWN
+    recurrence_status: RECURRED | NO_RECURRENCE_OBSERVED | UNKNOWN  (관찰 기간 미충족·후속 기록 없음 → UNKNOWN)"""
+
+    __tablename__ = "failure_cases"
+    failure_case_id: Mapped[uuid.UUID] = pk()
+    case_no: Mapped[int] = mapped_column(BigInteger, Identity(), unique=True, nullable=False)
+    org_id: Mapped[uuid.UUID] = fk("orgs.org_id")
+    customer_id: Mapped[uuid.UUID] = fk("customers.customer_id")
+    device_id: Mapped[uuid.UUID] = fk("devices.device_id")
+    manufacturer: Mapped[str | None] = mapped_column(String(100))
+    model: Mapped[str] = mapped_column(String(100), nullable=False, index=True)
+    serial_no: Mapped[str] = mapped_column(String(100), nullable=False)
+    occurred_at: Mapped[date] = mapped_column(Date, nullable=False)
+    symptom_raw: Mapped[str | None] = mapped_column(Text)
+    symptom_code: Mapped[str] = mapped_column(String(30), nullable=False, index=True)  # UNCLASSIFIED 허용
+    error_code: Mapped[str | None] = mapped_column(String(50))
+    location: Mapped[str | None] = mapped_column(String(100))
+    is_repeat: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
+    prev_case_id: Mapped[uuid.UUID | None] = fk("failure_cases.failure_case_id", nullable=True)
+    suspected_cause: Mapped[str | None] = mapped_column(Text)
+    confirmed_cause: Mapped[str | None] = mapped_column(Text)
+    resolution_status: Mapped[str] = mapped_column(String(20), nullable=False, default="UNKNOWN")
+    resolution_confirmed_at: Mapped[date | None] = mapped_column(Date)
+    resolution_evidence: Mapped[str | None] = mapped_column(Text)
+    recurrence_status: Mapped[str] = mapped_column(String(30), nullable=False, default="UNKNOWN")
+    recurred_at: Mapped[date | None] = mapped_column(Date)
+    observation_days: Mapped[int | None] = mapped_column(Integer)
+    last_checked_at: Mapped[date | None] = mapped_column(Date)
+    extraction_method: Mapped[str] = mapped_column(String(40), nullable=False)
+    verification_status: Mapped[str] = mapped_column(String(20), nullable=False, default="APPROVED")
+    evidence_level: Mapped[str] = mapped_column(String(20), nullable=False)  # DOCUMENTED | STAFF_REPORTED
+    approved_by: Mapped[uuid.UUID] = fk("users.user_id")
+    created_at: Mapped[datetime] = created()
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now(), onupdate=func.now(), nullable=False)
+    __table_args__ = (Index("ix_failure_model_symptom", "model", "symptom_code"),)
+
+
+class CaseVisit(Base):
+    __tablename__ = "case_visits"
+    visit_id: Mapped[uuid.UUID] = pk()
+    failure_case_id: Mapped[uuid.UUID] = fk("failure_cases.failure_case_id")
+    report_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), ForeignKey("service_reports.report_id"), unique=True, nullable=False)
+    visit_seq: Mapped[int] = mapped_column(Integer, nullable=False)
+    visit_type: Mapped[str] = mapped_column(String(20), nullable=False)  # INITIAL | FOLLOW_UP
+    visit_date: Mapped[date] = mapped_column(Date, nullable=False)
+    outcome_raw: Mapped[str | None] = mapped_column(Text)
+    resolution_status: Mapped[str] = mapped_column(String(20), nullable=False)
+    follow_up: Mapped[str | None] = mapped_column(Text)
+
+
+class CaseAction(Base):
+    """방문별 수행 조치 (원문 + 표준 조치 유형). combined=True 면 같은 방문에 다른 조치가 함께 수행됨 → 단독 효과로 귀속 금지."""
+
+    __tablename__ = "case_actions"
+    action_id: Mapped[uuid.UUID] = pk()
+    failure_case_id: Mapped[uuid.UUID] = fk("failure_cases.failure_case_id")
+    visit_id: Mapped[uuid.UUID] = fk("case_visits.visit_id")
+    report_id: Mapped[uuid.UUID] = fk("service_reports.report_id")
+    seq: Mapped[int] = mapped_column(Integer, nullable=False)
+    action_type: Mapped[str] = mapped_column(String(40), nullable=False, index=True)
+    action_raw: Mapped[str] = mapped_column(Text, nullable=False)
+    parts: Mapped[list | None] = mapped_column(JSONB)
+    staff: Mapped[str | None] = mapped_column(String(100))
+    performed_at: Mapped[date] = mapped_column(Date, nullable=False)
+    combined: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
+
+
+class CaseRevision(Base):
+    """관리자 정정 이력 — 원본/기존 값 덮어쓰기 없이 보존."""
+
+    __tablename__ = "case_revisions"
+    revision_id: Mapped[uuid.UUID] = pk()
+    failure_case_id: Mapped[uuid.UUID] = fk("failure_cases.failure_case_id")
+    field: Mapped[str] = mapped_column(String(50), nullable=False)
+    old_value: Mapped[str | None] = mapped_column(Text)
+    new_value: Mapped[str | None] = mapped_column(Text)
+    reason: Mapped[str] = mapped_column(Text, nullable=False)
+    revised_by: Mapped[uuid.UUID] = fk("users.user_id")
+    created_at: Mapped[datetime] = created()
+
+
+class ActionGuideline(Base):
+    """승인된 매뉴얼·SOP 에서 추출한 조치 지침. stance: RECOMMENDED | CAUTION | PROHIBITED"""
+
+    __tablename__ = "action_guidelines"
+    guideline_id: Mapped[uuid.UUID] = pk()
+    org_id: Mapped[uuid.UUID] = fk("orgs.org_id")
+    model: Mapped[str | None] = mapped_column(String(100))
+    action_type: Mapped[str] = mapped_column(String(40), nullable=False)
+    stance: Mapped[str] = mapped_column(String(20), nullable=False)
+    text: Mapped[str] = mapped_column(Text, nullable=False)
+    knowledge_id: Mapped[uuid.UUID] = fk("knowledge_documents.knowledge_id")
+    page_no: Mapped[int | None] = mapped_column(Integer)
+
+
+class CbrSetting(Base):
+    """가중치·최소 표본·관찰 기간 (관리자 설정, 버전 관리). 초기값은 검증용 제안값(PROPOSED) — Owner 승인 전 운영 기준 아님."""
+
+    __tablename__ = "cbr_settings"
+    setting_id: Mapped[uuid.UUID] = pk()
+    org_id: Mapped[uuid.UUID] = fk("orgs.org_id")
+    version: Mapped[int] = mapped_column(Integer, nullable=False)
+    params: Mapped[dict] = mapped_column(JSONB, nullable=False)
+    status: Mapped[str] = mapped_column(String(20), nullable=False, default="PROPOSED")  # PROPOSED | APPROVED
+    created_by: Mapped[uuid.UUID | None] = fk("users.user_id", nullable=True)
+    created_at: Mapped[datetime] = created()
+    __table_args__ = (UniqueConstraint("org_id", "version", name="uq_cbr_setting_version"),)
+
+
+class OrchestratorRequest(Base):
+    """개별 에이전트 → 총괄 분석 요청. 요청자 권한 범위·대상 세션은 백엔드가 확정(AI 변경 불가)."""
+
+    __tablename__ = "orchestrator_requests"
+    request_id: Mapped[uuid.UUID] = pk()
+    org_id: Mapped[uuid.UUID] = fk("orgs.org_id")
+    user_id: Mapped[uuid.UUID] = fk("users.user_id")
+    session_id: Mapped[uuid.UUID] = fk("chat_sessions.session_id")
+    run_id: Mapped[uuid.UUID | None] = fk("agent_runs.run_id", nullable=True)
+    kind: Mapped[str] = mapped_column(String(30), nullable=False)  # CBR_ANALYSIS
+    input: Mapped[dict] = mapped_column(JSONB, nullable=False)
+    status: Mapped[str] = mapped_column(String(20), nullable=False, default="QUEUED")  # QUEUED|RUNNING|COMPLETED|FAILED
+    attempts: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    engine: Mapped[str] = mapped_column(String(40), nullable=False)  # cbr-rules-0.1.0 (MVP) | (6단계) orchestrator-claude
+    settings_version: Mapped[int | None] = mapped_column(Integer)
+    result: Mapped[dict | None] = mapped_column(JSONB)
+    error: Mapped[str | None] = mapped_column(Text)
+    created_at: Mapped[datetime] = created()
+    finished_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+
+class ToolCall(Base):
+    """도구 실행 로그 (개별 에이전트·총괄 공통)."""
+
+    __tablename__ = "tool_calls"
+    call_id: Mapped[int] = mapped_column(BigInteger, Identity(), primary_key=True)
+    org_id: Mapped[uuid.UUID] = fk("orgs.org_id")
+    caller: Mapped[str] = mapped_column(String(20), nullable=False)  # AGENT | ORCHESTRATOR
+    run_id: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True), index=True)
+    orchestrator_request_id: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True), index=True)
+    tool: Mapped[str] = mapped_column(String(60), nullable=False)
+    args: Mapped[dict | None] = mapped_column(JSONB)
+    status: Mapped[str] = mapped_column(String(20), nullable=False)
+    total_count: Mapped[int | None] = mapped_column(Integer)
+    latency_ms: Mapped[int | None] = mapped_column(Integer)
+    error: Mapped[str | None] = mapped_column(Text)
+    created_at: Mapped[datetime] = created()
 
 
 # ---------------------------------------------------------------- 검증/평가
@@ -681,6 +845,45 @@ class WebSource(Base):
     is_mock: Mapped[bool] = mapped_column(Boolean, nullable=False)
 
 
+class SessionWorkRecord(Base):
+    """개별 채팅 세션의 실시간 업무 기록 (Staging). 공식 정본이 아니며, 제출→검증→관리자 승인 후에만 정본 반영.
+    status: DRAFT | SUBMITTED | VERIFIED | NEEDS_INPUT | FAILED | APPROVED | REJECTED"""
+
+    __tablename__ = "session_work_records"
+    work_record_id: Mapped[uuid.UUID] = pk()
+    org_id: Mapped[uuid.UUID] = fk("orgs.org_id")
+    session_id: Mapped[uuid.UUID] = fk("chat_sessions.session_id")
+    user_id: Mapped[uuid.UUID] = fk("users.user_id")
+    seq: Mapped[int] = mapped_column(Integer, nullable=False, default=1)  # 세션 내 기록 번호 (제출 후 새 기록 시작)
+    version: Mapped[int] = mapped_column(Integer, nullable=False, default=1)
+    schema_version: Mapped[str] = mapped_column(String(40), nullable=False)
+    data: Mapped[dict] = mapped_column(JSONB, nullable=False)  # WorkRecordData JSON (JSON Schema 검증)
+    extractor: Mapped[str] = mapped_column(String(40), nullable=False)  # rules-1.0 | (5단계) anthropic-structured-output
+    extractor_is_mock: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
+    status: Mapped[str] = mapped_column(String(20), nullable=False, default="DRAFT")
+    candidate_id: Mapped[uuid.UUID | None] = fk("record_candidates.candidate_id", nullable=True)
+    created_at: Mapped[datetime] = created()
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now(), onupdate=func.now(), nullable=False)
+    __table_args__ = (UniqueConstraint("session_id", "seq", name="uq_work_record_session_seq"),)
+
+
+class SessionWorkRecordRevision(Base):
+    """구조화 기록의 모든 갱신(자동 추출·직원 수정) 이력. 원본 대화는 messages 에 별도 보존."""
+
+    __tablename__ = "session_work_record_revisions"
+    revision_id: Mapped[uuid.UUID] = pk()
+    work_record_id: Mapped[uuid.UUID] = fk("session_work_records.work_record_id")
+    version: Mapped[int] = mapped_column(Integer, nullable=False)
+    actor: Mapped[str] = mapped_column(String(20), nullable=False)  # EXTRACTOR | STAFF | SYSTEM
+    actor_user_id: Mapped[uuid.UUID | None] = fk("users.user_id", nullable=True)
+    run_id: Mapped[uuid.UUID | None] = fk("agent_runs.run_id", nullable=True)
+    data: Mapped[dict] = mapped_column(JSONB, nullable=False)
+    changed_fields: Mapped[list | None] = mapped_column(JSONB)
+    note: Mapped[str | None] = mapped_column(Text)
+    created_at: Mapped[datetime] = created()
+    __table_args__ = (UniqueConstraint("work_record_id", "version", name="uq_work_record_rev"),)
+
+
 # ---------------------------------------------------------------- 후속(6단계) 계약 + 감사
 class MemoryVersion(Base):
     __tablename__ = "memory_versions"
@@ -708,10 +911,14 @@ class Outbox(Base):
 
 
 class SessionInbox(Base):
+    """승인된 통합 메모리 → 권한 있는 관련 세션 전달함. 다음 실행 시 근거로 주입(delivered_at 기록)."""
+
     __tablename__ = "session_inbox"
     inbox_id: Mapped[uuid.UUID] = pk()
     session_id: Mapped[uuid.UUID] = fk("chat_sessions.session_id")
     event_id: Mapped[uuid.UUID] = fk("outbox.event_id")
+    summary: Mapped[str | None] = mapped_column(Text)
+    created_at: Mapped[datetime] = created()
     delivered_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     __table_args__ = (UniqueConstraint("session_id", "event_id", name="uq_inbox_session_event"),)
 

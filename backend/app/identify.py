@@ -89,7 +89,21 @@ def devices_for(db: Session, customer_id) -> list[Device]:
     return list(db.scalars(select(Device).where(Device.customer_id == customer_id).order_by(Device.model, Device.serial_no)))
 
 
-def resolve_device(db: Session, org_id, customer_id, model: str | None, serial: str | None) -> dict:
+def device_customer_at(db: Session, device: Device, on_date=None):
+    """장비 이전 이력(TRANSFER)을 반영한 특정 일자의 설치 거래처."""
+    from .models import DeviceEvent
+
+    evs = list(db.scalars(select(DeviceEvent).where(DeviceEvent.device_id == device.device_id, DeviceEvent.event_type == "TRANSFER").order_by(DeviceEvent.event_date)))
+    if not evs or on_date is None:
+        return device.customer_id
+    cust = evs[0].from_customer_id or device.customer_id
+    for e in evs:
+        if e.event_date <= on_date:
+            cust = e.to_customer_id
+    return cust
+
+
+def resolve_device(db: Session, org_id, customer_id, model: str | None, serial: str | None, on_date=None) -> dict:
     if serial:
         key = serial.upper().replace(" ", "")
         d = db.scalar(select(Device).where(Device.org_id == org_id, Device.serial_no == key))
@@ -103,7 +117,7 @@ def resolve_device(db: Session, org_id, customer_id, model: str | None, serial: 
         if d is None:
             return {"status": "EMPTY", "candidates": [], "method": method, "reason": "serial_not_found"}
         res = {"status": "OK", "device_id": str(d.device_id), "candidates": [_dev_dict(d)], "method": method}
-        if customer_id and str(d.customer_id) != str(customer_id):
+        if customer_id and str(device_customer_at(db, d, on_date)) != str(customer_id):
             res["conflict"] = "SERIAL_BELONGS_TO_OTHER_CUSTOMER"
         if model and d.model.upper() != model.upper():
             res["model_conflict"] = {"written": model, "registered": d.model}

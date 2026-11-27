@@ -30,7 +30,7 @@ def case_dict(db: Session, c: ValidationCase) -> dict:
     items = db.scalars(select(FailureItem).where(FailureItem.case_id == c.case_id).order_by(FailureItem.severity, FailureItem.code)).all()
     scores = db.scalars(select(Score).where(Score.case_id == c.case_id).order_by(Score.created_at)).all()
     reviews = db.scalars(select(AdminReview).where(AdminReview.case_id == c.case_id).order_by(AdminReview.created_at)).all()
-    out = row(c, "case_id", "case_no", "candidate_id", "candidate_version", "document_id", "session_id", "rule_version", "scoring_version",
+    out = row(c, "case_id", "case_no", "case_type", "run_id", "candidate_id", "candidate_version", "document_id", "session_id", "rule_version", "scoring_version",
               "trace_id", "outcome", "blocking", "created_at", "previous_case_id")
     out["code"] = f"VF-{c.case_no:03d}"
     out["items"] = [row(i, "item_id", "code", "category", "severity", "target", "expected", "actual", "page_no", "message_id", "message", "status") for i in items]
@@ -176,6 +176,9 @@ def approve(candidate_id: str, body: ApproveIn, user: User = Depends(require_adm
         db.commit()
     except svc.CandidateError as e:
         db.rollback()
+        if e.code == "VALIDATION_BLOCKED":
+            svc.record_block(db, cand.candidate_id, user)  # 차단 사유를 검증 사례로 보존
+            db.commit()
         raise err(e.status, e.code, e.message)
     return res | {"candidate": candidate_dict(db, cand)}
 

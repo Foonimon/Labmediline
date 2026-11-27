@@ -1,8 +1,8 @@
-"""initial schema stage 1-4 with data integration and web search
+"""initial schema mvp stage 1-4
 
 Revision ID: 0001
 Revises: 
-Create Date: 2026-11-27 03:25:17.534902
+Create Date: 2026-11-27 03:39:49.996136
 """
 from alembic import op
 import sqlalchemy as sa
@@ -404,6 +404,8 @@ def upgrade() -> None:
     sa.Column('inbox_id', sa.UUID(), nullable=False),
     sa.Column('session_id', sa.UUID(), nullable=False),
     sa.Column('event_id', sa.UUID(), nullable=False),
+    sa.Column('summary', sa.Text(), nullable=True),
+    sa.Column('created_at', sa.DateTime(timezone=True), server_default=sa.text('now()'), nullable=False),
     sa.Column('delivered_at', sa.DateTime(timezone=True), nullable=True),
     sa.ForeignKeyConstraint(['event_id'], ['outbox.event_id'], name=op.f('fk_session_inbox_event_id_outbox')),
     sa.ForeignKeyConstraint(['session_id'], ['chat_sessions.session_id'], name=op.f('fk_session_inbox_session_id_chat_sessions')),
@@ -665,6 +667,32 @@ def upgrade() -> None:
     op.create_index(op.f('ix_service_reports_org_id'), 'service_reports', ['org_id'], unique=False)
     op.create_index(op.f('ix_service_reports_source_document_id'), 'service_reports', ['source_document_id'], unique=False)
     op.create_index(op.f('ix_service_reports_source_session_id'), 'service_reports', ['source_session_id'], unique=False)
+    op.create_table('session_work_records',
+    sa.Column('work_record_id', sa.UUID(), nullable=False),
+    sa.Column('org_id', sa.UUID(), nullable=False),
+    sa.Column('session_id', sa.UUID(), nullable=False),
+    sa.Column('user_id', sa.UUID(), nullable=False),
+    sa.Column('seq', sa.Integer(), nullable=False),
+    sa.Column('version', sa.Integer(), nullable=False),
+    sa.Column('schema_version', sa.String(length=40), nullable=False),
+    sa.Column('data', postgresql.JSONB(astext_type=sa.Text()), nullable=False),
+    sa.Column('extractor', sa.String(length=40), nullable=False),
+    sa.Column('extractor_is_mock', sa.Boolean(), nullable=False),
+    sa.Column('status', sa.String(length=20), nullable=False),
+    sa.Column('candidate_id', sa.UUID(), nullable=True),
+    sa.Column('created_at', sa.DateTime(timezone=True), server_default=sa.text('now()'), nullable=False),
+    sa.Column('updated_at', sa.DateTime(timezone=True), server_default=sa.text('now()'), nullable=False),
+    sa.ForeignKeyConstraint(['candidate_id'], ['record_candidates.candidate_id'], name=op.f('fk_session_work_records_candidate_id_record_candidates')),
+    sa.ForeignKeyConstraint(['org_id'], ['orgs.org_id'], name=op.f('fk_session_work_records_org_id_orgs')),
+    sa.ForeignKeyConstraint(['session_id'], ['chat_sessions.session_id'], name=op.f('fk_session_work_records_session_id_chat_sessions')),
+    sa.ForeignKeyConstraint(['user_id'], ['users.user_id'], name=op.f('fk_session_work_records_user_id_users')),
+    sa.PrimaryKeyConstraint('work_record_id', name=op.f('pk_session_work_records')),
+    sa.UniqueConstraint('session_id', 'seq', name='uq_work_record_session_seq')
+    )
+    op.create_index(op.f('ix_session_work_records_candidate_id'), 'session_work_records', ['candidate_id'], unique=False)
+    op.create_index(op.f('ix_session_work_records_org_id'), 'session_work_records', ['org_id'], unique=False)
+    op.create_index(op.f('ix_session_work_records_session_id'), 'session_work_records', ['session_id'], unique=False)
+    op.create_index(op.f('ix_session_work_records_user_id'), 'session_work_records', ['user_id'], unique=False)
     op.create_table('validation_cases',
     sa.Column('case_id', sa.UUID(), nullable=False),
     sa.Column('case_no', sa.BigInteger(), sa.Identity(always=False), nullable=False),
@@ -839,11 +867,35 @@ def upgrade() -> None:
     )
     op.create_index(op.f('ix_scores_case_id'), 'scores', ['case_id'], unique=False)
     op.create_index(op.f('ix_scores_created_by'), 'scores', ['created_by'], unique=False)
+    op.create_table('session_work_record_revisions',
+    sa.Column('revision_id', sa.UUID(), nullable=False),
+    sa.Column('work_record_id', sa.UUID(), nullable=False),
+    sa.Column('version', sa.Integer(), nullable=False),
+    sa.Column('actor', sa.String(length=20), nullable=False),
+    sa.Column('actor_user_id', sa.UUID(), nullable=True),
+    sa.Column('run_id', sa.UUID(), nullable=True),
+    sa.Column('data', postgresql.JSONB(astext_type=sa.Text()), nullable=False),
+    sa.Column('changed_fields', postgresql.JSONB(astext_type=sa.Text()), nullable=True),
+    sa.Column('note', sa.Text(), nullable=True),
+    sa.Column('created_at', sa.DateTime(timezone=True), server_default=sa.text('now()'), nullable=False),
+    sa.ForeignKeyConstraint(['actor_user_id'], ['users.user_id'], name=op.f('fk_session_work_record_revisions_actor_user_id_users')),
+    sa.ForeignKeyConstraint(['run_id'], ['agent_runs.run_id'], name=op.f('fk_session_work_record_revisions_run_id_agent_runs')),
+    sa.ForeignKeyConstraint(['work_record_id'], ['session_work_records.work_record_id'], name=op.f('fk_session_work_record_revisions_work_record_id_session_work_records')),
+    sa.PrimaryKeyConstraint('revision_id', name=op.f('pk_session_work_record_revisions')),
+    sa.UniqueConstraint('work_record_id', 'version', name='uq_work_record_rev')
+    )
+    op.create_index(op.f('ix_session_work_record_revisions_actor_user_id'), 'session_work_record_revisions', ['actor_user_id'], unique=False)
+    op.create_index(op.f('ix_session_work_record_revisions_run_id'), 'session_work_record_revisions', ['run_id'], unique=False)
+    op.create_index(op.f('ix_session_work_record_revisions_work_record_id'), 'session_work_record_revisions', ['work_record_id'], unique=False)
     # ### end Alembic commands ###
 
 
 def downgrade() -> None:
     # ### commands auto generated by Alembic - please adjust! ###
+    op.drop_index(op.f('ix_session_work_record_revisions_work_record_id'), table_name='session_work_record_revisions')
+    op.drop_index(op.f('ix_session_work_record_revisions_run_id'), table_name='session_work_record_revisions')
+    op.drop_index(op.f('ix_session_work_record_revisions_actor_user_id'), table_name='session_work_record_revisions')
+    op.drop_table('session_work_record_revisions')
     op.drop_index(op.f('ix_scores_created_by'), table_name='scores')
     op.drop_index(op.f('ix_scores_case_id'), table_name='scores')
     op.drop_table('scores')
@@ -879,6 +931,11 @@ def downgrade() -> None:
     op.drop_index(op.f('ix_validation_cases_document_id'), table_name='validation_cases')
     op.drop_index(op.f('ix_validation_cases_candidate_id'), table_name='validation_cases')
     op.drop_table('validation_cases')
+    op.drop_index(op.f('ix_session_work_records_user_id'), table_name='session_work_records')
+    op.drop_index(op.f('ix_session_work_records_session_id'), table_name='session_work_records')
+    op.drop_index(op.f('ix_session_work_records_org_id'), table_name='session_work_records')
+    op.drop_index(op.f('ix_session_work_records_candidate_id'), table_name='session_work_records')
+    op.drop_table('session_work_records')
     op.drop_index(op.f('ix_service_reports_source_session_id'), table_name='service_reports')
     op.drop_index(op.f('ix_service_reports_source_document_id'), table_name='service_reports')
     op.drop_index(op.f('ix_service_reports_org_id'), table_name='service_reports')

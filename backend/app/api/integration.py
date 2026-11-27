@@ -180,6 +180,7 @@ def approve_verified(document_id: str, user: User = Depends(require_admin), db: 
             ok += 1
         except svc.CandidateError as e:
             sp.rollback()
+            svc.record_block(db, cid, user)
             blocked.append({"candidate_id": str(cid), "code": e.code, "message": e.message})
     integ.refresh_document_status(db, d.document_id)
     db.commit()

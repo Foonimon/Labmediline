@@ -132,7 +132,7 @@ SENSITIVE_RES = {
     "email": re.compile(r"[\w.+-]+@[\w-]+\.[\w.]+"),
     "rrn": re.compile(r"\b\d{6}[-\s]?[1-4]\d{6}\b"),
     "serial_pattern": re.compile(r"\b[A-Z]{2,6}\d*-\d{3,}\b"),
-    "measurement": re.compile(r"(?<![A-Za-z])\d+(?:\.\d+)?(?![A-Za-z])"),
+    "measurement": re.compile(r"(?<![\w.\-])\d+(?:\.\d+)?(?![\w.\-])"),  # 독립된 숫자만 (모델명 내부 숫자 제외)
 }
 
 

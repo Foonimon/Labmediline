@@ -5,6 +5,7 @@
 import csv
 import html
 import io
+import os
 import re
 import subprocess
 from dataclasses import dataclass, field
@@ -38,7 +39,8 @@ class PageResult:
 
 def _run(cmd: list[str], **kw) -> subprocess.CompletedProcess:
     try:
-        return subprocess.run(cmd, capture_output=True, timeout=TIMEOUT, check=True, **kw)
+        env = os.environ | {"OMP_THREAD_LIMIT": "1"}  # 다중 worker/프로세스 동시 실행 시 스레드 경합 방지
+        return subprocess.run(cmd, capture_output=True, timeout=TIMEOUT, check=True, env=env, **kw)
     except subprocess.CalledProcessError as e:
         raise OcrError(f"{cmd[0]} 실패: {e.stderr.decode(errors='ignore')[:300]}") from e
     except subprocess.TimeoutExpired as e:
@@ -96,7 +98,10 @@ def preprocess(img: Image.Image) -> tuple[Image.Image, float]:
 
 def _tesseract_tsv(img_path: Path) -> tuple[str, list, float | None]:
     s = get_settings()
-    out = _run(["tesseract", str(img_path), "stdout", "-l", s.ocr_langs, "--psm", "6", "tsv"]).stdout.decode("utf-8", errors="ignore")
+    base = img_path.with_suffix("")
+    _run(["tesseract", str(img_path), str(base), "-l", s.ocr_langs, "--psm", "6", "txt", "tsv"])  # 1회 인식으로 텍스트(띄어쓰기 보존)+좌표
+    out = base.with_suffix(".tsv").read_text(encoding="utf-8", errors="ignore")
+    plain = base.with_suffix(".txt").read_text(encoding="utf-8", errors="ignore")
     reader = csv.DictReader(io.StringIO(out), delimiter="\t", quoting=csv.QUOTE_NONE)
     words, lines, confs = [], {}, []
     for row in reader:
@@ -109,11 +114,11 @@ def _tesseract_tsv(img_path: Path) -> tuple[str, list, float | None]:
         key = (int(row["block_num"]), int(row["par_num"]), int(row["line_num"]))
         bbox = [int(row["left"]), int(row["top"]), int(row["width"]), int(row["height"])]
         line_idx = list(lines).index(key) if key in lines else len(lines)
-        lines.setdefault(key, []).append(txt)
+        lines.setdefault(key, []).append((txt, bbox))
         words.append({"text": txt, "conf": conf, "bbox": bbox, "line": line_idx})
         if conf is not None:
             confs.append(conf)
-    text = "\n".join(" ".join(ws) for ws in lines.values())
+    text = "\n".join(ln.rstrip() for ln in plain.splitlines() if ln.strip())
     return text, words, (sum(confs) / len(confs) if confs else None)
 
 
@@ -154,6 +159,9 @@ def process_page(path: Path, mime: str, page_no: int, workdir: Path) -> PageResu
         img = Image.open(path)
         img.load()
     proc, angle = preprocess(img)
+    scale = s.ocr_upscale if proc.width < 2000 else 1.0  # 저해상도 스캔 확대 (정답셋 평가로 결정, DECISIONS 참조)
+    if scale != 1.0:
+        proc = proc.resize((int(proc.width * scale), int(proc.height * scale)), Image.LANCZOS)
     proc_path = workdir / f"view-{page_no}.png"
     proc.save(proc_path, "PNG")
     text, words, conf = _tesseract_tsv(proc_path)

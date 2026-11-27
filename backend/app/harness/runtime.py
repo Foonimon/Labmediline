@@ -1,0 +1,339 @@
+"""개별 에이전트 실행 런타임 (runtime-0.1.0).
+
+QUEUED → RUNNING → RETRIEVING → MODEL → VERIFYING → COMPLETED
+예외: NEEDS_INPUT(식별 모호) | WAITING_MANUAL(수동 응답 대기) | FAILED | CANCELLED
+- user_id + session_id + request_id UNIQUE → 동일 요청 중복 실행 차단, 세션당 활성 실행 1개.
+- 외부 호출(모델·웹) 중에는 DB 트랜잭션을 유지하지 않는다 (단계별 commit).
+- 이벤트는 run_events 에 순번 저장 → SSE 는 이를 재생 (실행과 분리).
+- MVP: FastAPI BackgroundTasks 로 프로세스 내 실행 (ADR-005). 재시작 시 미완료 실행은 FAILED(SYS-INTERRUPTED) 처리.
+"""
+import time
+import traceback
+import uuid
+from datetime import datetime, timedelta, timezone
+
+from sqlalchemy import func, select, update
+from sqlalchemy.orm import Session
+
+from ..audit import audit, new_trace
+from ..config import get_settings
+from ..db import SessionLocal
+from ..models import (
+    Agent,
+    AgentMemory,
+    AgentRun,
+    ChatSession,
+    Customer,
+    Device,
+    FailureItem,
+    Message,
+    Outbox,
+    RunEvent,
+    Score,
+    SessionInbox,
+    User,
+    ValidationCase,
+)
+from ..providers import gateway
+from ..providers.base import PROMPT_VERSION, SYSTEM_POLICY, ModelRequest
+from ..security import allowed_customer_ids
+from ..validation.rules import RULE_VERSION, Finding
+from ..validation.scoring import RUN_NOT_APPLICABLE, SCORING_VERSION, score
+from . import planner, tools, verifier, websearch, work_records
+
+TERMINAL = {"COMPLETED", "FAILED", "CANCELLED", "NEEDS_INPUT"}
+ACTIVE = {"QUEUED", "RUNNING", "RETRIEVING", "MODEL", "VERIFYING"}
+
+
+class RunError(Exception):
+    def __init__(self, code, message, status=409):
+        super().__init__(message)
+        self.code, self.message, self.status = code, message, status
+
+
+def _event(db: Session, run: AgentRun, type_: str, data: dict):
+    seq = (db.scalar(select(func.max(RunEvent.seq)).where(RunEvent.run_id == run.run_id)) or 0) + 1
+    db.add(RunEvent(run_id=run.run_id, seq=seq, type=type_, data=data))
+    db.flush()  # autoflush=False 이므로 다음 순번 계산 전에 반영
+
+
+def _status(db: Session, run: AgentRun, st: str, **extra):
+    run.status = st
+    _event(db, run, "status", {"status": st, **extra})
+    db.commit()
+
+
+def _next_seq(db: Session, session_id) -> int:
+    return (db.scalar(select(func.max(Message.seq)).where(Message.session_id == session_id)) or 0) + 1
+
+
+def session_settings(sess: ChatSession) -> dict:
+    s = {"search_mode": "AUTO", "web_enabled": True}
+    s.update(sess.settings or {})
+    return s
+
+
+# ------------------------------------------------------------------ start
+def start_run(db: Session, user: User, sess: ChatSession, text: str, request_id: str, choice: dict | None, provider: str | None) -> tuple[AgentRun, bool]:
+    existing = db.scalar(select(AgentRun).where(AgentRun.user_id == user.user_id, AgentRun.session_id == sess.session_id, AgentRun.request_id == request_id))
+    if existing:
+        return existing, False  # 멱등: 재전송/재접속 시 기존 실행 반환
+    db.execute(select(ChatSession).where(ChatSession.session_id == sess.session_id).with_for_update())  # 세션 순서 경합 제어
+    active = db.scalar(select(AgentRun).where(AgentRun.session_id == sess.session_id, AgentRun.status.in_(ACTIVE)))
+    if active:
+        raise RunError("RUN_ACTIVE", "이 세션에서 진행 중인 실행이 있습니다")
+    agent = db.scalar(select(Agent).where(Agent.user_id == user.user_id))
+    prov = provider if provider in gateway.provider_names() else gateway.default_provider()
+    msg = Message(session_id=sess.session_id, seq=_next_seq(db, sess.session_id), role="user", content=text,
+                  content_blocks={"choice": choice} if choice else None)
+    db.add(msg)
+    db.flush()
+    run = AgentRun(org_id=user.org_id, agent_id=agent.agent_id, session_id=sess.session_id, user_id=user.user_id, request_id=request_id,
+                   user_message_id=msg.message_id, status="QUEUED", policy_version=agent.policy_version, prompt_version=PROMPT_VERSION,
+                   provider=prov, trace_id=new_trace(), plan={"choice": choice} if choice else None)
+    db.add(run)
+    db.flush()
+    msg.run_id = run.run_id
+    if sess.title == "새 대화":
+        sess.title = text.strip().replace("\n", " ")[:40] or "새 대화"
+    _event(db, run, "status", {"status": "QUEUED"})
+    audit(db, org_id=user.org_id, actor_id=user.user_id, action="agent.run_start", target_type="run", target_id=run.run_id, trace_id=run.trace_id)
+    db.commit()
+    return run, True
+
+
+# ------------------------------------------------------------------ execute
+def _cancelled(db: Session, run: AgentRun) -> bool:
+    db.refresh(run)
+    return run.status == "CANCELLED"
+
+
+def _assistant(db: Session, run: AgentRun, sess: ChatSession, text: str, blocks: dict, status="COMPLETE") -> Message:
+    m = Message(session_id=sess.session_id, seq=_next_seq(db, sess.session_id), role="assistant", content=text, content_blocks=blocks, run_id=run.run_id, status=status)
+    db.add(m)
+    db.flush()
+    run.assistant_message_id = m.message_id
+    return m
+
+
+def execute_run(run_id) -> None:
+    db = SessionLocal()
+    t0 = time.time()
+    try:
+        run = db.get(AgentRun, run_id)
+        if run.status != "QUEUED":
+            return
+        user = db.get(User, run.user_id)
+        sess = db.get(ChatSession, run.session_id)
+        agent = db.get(Agent, run.agent_id)
+        umsg = db.get(Message, run.user_message_id)
+        text = umsg.content
+        choice = (run.plan or {}).get("choice")
+        _status(db, run, "RUNNING")
+        allowed = allowed_customer_ids(db, user)
+        settings = session_settings(sess)
+        findings: list[Finding] = []
+
+        # 개인 메모리 명령
+        mem = planner.memory_command(text)
+        if mem:
+            db.add(AgentMemory(agent_id=agent.agent_id, content=mem, source_message_id=umsg.message_id))
+            _assistant(db, run, sess, f"개인 메모에 저장했습니다: “{mem}”\n(개인 메모는 본인 에이전트에서만 사용되며 공용 지식에 반영되지 않습니다.)",
+                       {"provider": "system", "is_demo": False, "kind": "memory_saved"})
+            run.finished_at = datetime.now(timezone.utc)
+            _status(db, run, "COMPLETED")
+            return
+
+        # 계획: 병원/장비 식별 + 필수 조회
+        p = planner.plan(db, user.org_id, allowed, text, sess.context, choice)
+        run.plan = {**p, "choice": choice}
+        _event(db, run, "plan", {"status": p["status"], "customer": p.get("customer"), "devices": p.get("devices"), "retrievals": [r["reason"] for r in p.get("retrievals", [])],
+                                 "context_reused": p.get("context_reused")})
+        db.commit()
+        if p["status"] == "DENIED":
+            findings.append(Finding("SEC-01", "MINOR", "권한 범위 밖 거래처 조회 시도 — 차단됨", target="customer"))
+            _assistant(db, run, sess, "요청하신 거래처는 접근 권한 범위 밖이라 조회하지 않았습니다(DENIED). 필요한 경우 관리자에게 권한을 요청하세요.",
+                       {"provider": "system", "is_demo": False, "retrieval_status": "DENIED"})
+            audit(db, org_id=user.org_id, actor_id=user.user_id, action="agent.retrieval", target_type="run", target_id=run.run_id, status="DENIED", trace_id=run.trace_id)
+            _finish(db, run, sess, findings, t0)
+            return
+        if p["status"] == "AMBIGUOUS":
+            _assistant(db, run, sess, p["question"], {"provider": "system", "is_demo": False, "needs_input": True, "options": p["options"]}, status="NEEDS_INPUT")
+            run.finished_at = datetime.now(timezone.utc)
+            _status(db, run, "NEEDS_INPUT")
+            return
+        if p.get("session_context"):
+            sess.context = p["session_context"]
+
+        # 검색 (내부 DB / 외부 웹 / 복합 자동 선택)
+        _status(db, run, "RETRIEVING")
+        ctx = tools.ToolContext(db=db, user=user, allowed=allowed, trace_id=run.trace_id)
+        evidence: dict = {"context": {}, "qc_history": [], "cal_history": []}
+        if p.get("customer"):
+            evidence["context"] = {"customer_name": f"{p['customer']['name']} ({p['customer']['region']})", "customer_id": p["customer"]["customer_id"],
+                                   "device_label": ", ".join(f"{d['model']} {d['serial_no']}" for d in p.get("devices", [])) or None,
+                                   "context_reused": p.get("context_reused"), "device_question": p.get("device_question"), "device_options": p.get("device_options")}
+        for r in p.get("retrievals", []):
+            res = tools.execute(ctx, r["tool"], r["args"])
+            res["reason"] = r["reason"]
+            if r["tool"] == "get_qc_history":
+                evidence["qc_history"].append(res)
+            elif r["tool"] == "get_cal_history":
+                evidence["cal_history"].append(res)
+            else:
+                evidence[r.get("as") or "service_history"] = res
+            if res["status"] == "ERROR":
+                findings.append(Finding("RET-02", "MAJOR", f"조회 오류: {r['tool']} ({res.get('detail', '')[:80]})", target=r["tool"]))
+            _event(db, run, "retrieval", {"tool": r["tool"], "status": res["status"], "total_count": res.get("total_count"), "reason": r["reason"]})
+        db.commit()
+        # 필수 조회 누락 검사 (규칙 정답셋: 병원+장비+QC/이상 신호 → QC 조회 필수)
+        sig = p.get("signals", {})
+        if p.get("customer") and p.get("devices") and (sig.get("qc") or sig.get("issue")) and not evidence["qc_history"]:
+            findings.append(Finding("RET-01", "MAJOR", "필수 QC 조회 누락", target="get_qc_history"))
+        # 통합 메모리 전달함 (승인된 지식만)
+        inbox = db.scalars(select(SessionInbox).where(SessionInbox.session_id == sess.session_id, SessionInbox.delivered_at.is_(None))).all()
+        if inbox:
+            evidence["inbox"] = [{"summary": i.summary, "event_id": str(i.event_id)} for i in inbox]
+            for i in inbox:
+                i.delivered_at = datetime.now(timezone.utc)
+        # 외부 웹 검색
+        mode = "NONE"
+        internal_used = bool(p.get("customer"))
+        web_wanted = websearch.wants_web(text) or (sig.get("issue") and (evidence.get("service_history") or {}).get("status") == "EMPTY")
+        web_allowed = settings["search_mode"] == "AUTO" and settings["web_enabled"]
+        web_used = False
+        if web_wanted and web_allowed:
+            wo = websearch.run_web_search(db, user=user, run_id=run.run_id, session_id=sess.session_id, text=text, internal_evidence=evidence)
+            web_used = True
+            evidence["web"] = {"status": wo.status, "query": wo.query, "redaction": wo.redaction, "results": wo.results, "is_mock": wo.is_mock,
+                               "provider": wo.provider, "error": wo.error, "search_id": wo.search_id}
+            _event(db, run, "web", {"status": wo.status, "is_mock": wo.is_mock, "count": len(wo.results), "query": wo.query})
+            if wo.status in ("ERROR", "DISABLED"):
+                findings.append(Finding("WEB-03", "MAJOR", f"웹 검색 실패: {wo.error}", target="web_search"))
+            if wo.status == "BLOCKED":
+                findings.append(Finding("SEC-03", "MINOR", "민감정보 잔존으로 웹 검색 차단", target="web_search"))
+            if wo.results and all(r["tier"] == "OTHER" for r in wo.results):
+                findings.append(Finding("WEB-02", "MINOR", "공식(제조사·정부·학술) 출처 없음 — 기타 출처만", target="web_search"))
+            for r in wo.results:
+                if r["injection_flags"]:
+                    findings.append(Finding("SEC-02", "MAJOR", f"외부 페이지 지시문(프롬프트 인젝션) 탐지·차단: {r['domain']}", target=r["url"]))
+                for c in r["conflicts"] or []:
+                    findings.append(Finding("WEB-01", "MAJOR", c["message"], target=r["url"], expected=", ".join(c["internal"]), actual=c["external"]))
+        elif web_wanted and not web_allowed:
+            evidence["web"] = {"status": "SKIPPED_BY_SETTING", "results": [], "is_mock": False}
+        mode = "HYBRID" if (internal_used and web_used) else "WEB" if web_used else "INTERNAL" if internal_used else "NONE"
+        evidence["search_mode"] = {"selected": mode, "setting": settings}
+        db.commit()
+        if _cancelled(db, run):
+            return
+
+        # 업무 기록 구조화 (Staging) 갱신
+        dev = p["devices"][0] if len(p.get("devices") or []) == 1 else None
+        models = planner.detect_models(text)
+        rec = work_records.update_from_conversation(db, sess, {"customer": p.get("customer"), "device": dev,
+                                                                "model_only": models[0] if (models and not dev) else None,
+                                                                "model_msg": [str(umsg.message_id)]}, run_id=run.run_id)
+        _event(db, run, "work_record", {"work_record_id": str(rec.work_record_id), "version": rec.version})
+        db.commit()
+
+        # 모델 호출 (Gateway)
+        _status(db, run, "MODEL")
+        history = [{"role": m.role, "content": m.content} for m in db.scalars(select(Message).where(Message.session_id == sess.session_id).order_by(Message.seq.desc()).limit(10))][::-1]
+        memories = [m.content for m in db.scalars(select(AgentMemory).where(AgentMemory.agent_id == agent.agent_id, AgentMemory.active.is_(True)).order_by(AgentMemory.created_at))]
+        req = ModelRequest(system=SYSTEM_POLICY, messages=[h for h in history if h["role"] in ("user", "assistant")], evidence=evidence, memories=memories,
+                           tools=tools.tool_schemas(), trace_id=run.trace_id, policy_version=run.policy_version)
+        res = gateway.generate(run.provider, req)
+        run.model_id = res.model_id
+        if res.status == "WAITING_MANUAL":
+            run.manual_prompt = res.manual_prompt
+            run.retrieval = evidence
+            run.verification = {"pending_findings": [f.__dict__ for f in findings]}
+            _status(db, run, "WAITING_MANUAL")
+            return
+        if res.status != "COMPLETED":
+            run.error_code, run.error = res.error_code, res.error
+            run.retrieval = evidence
+            _assistant(db, run, sess, f"모델 호출이 수행되지 않았습니다 ({res.error_code}: {res.error}). 아래 근거 패널의 SQL 조회 결과는 실제 DB 결과입니다.",
+                       _blocks(run, evidence, None, res.provider, False, rec))
+            findings.append(Finding("SYS-01", "MAJOR", f"모델 호출 실패: {res.error_code}", target="model"))
+            _finish(db, run, sess, findings, t0, status="FAILED")
+            return
+        complete_with_text(db, run, sess, res.text, res.provider, res.is_demo, evidence, findings, rec, t0)
+    except Exception as e:
+        db.rollback()
+        run = db.get(AgentRun, run_id)
+        run.error_code, run.error = "SYS-ERROR", f"{e}\n{traceback.format_exc()[-600:]}"
+        run.finished_at = datetime.now(timezone.utc)
+        _status(db, run, "FAILED", error=str(e)[:200])
+    finally:
+        db.close()
+
+
+def _blocks(run, evidence, verification, provider, is_demo, rec) -> dict:
+    return {"provider": provider, "is_demo": is_demo, "model_id": run.model_id, "evidence": evidence, "verification": verification,
+            "trace_id": run.trace_id, "work_record_id": str(rec.work_record_id) if rec else None, "work_record_version": rec.version if rec else None,
+            "search_mode": evidence.get("search_mode")}
+
+
+def complete_with_text(db, run, sess, text, provider, is_demo, evidence, findings, rec, t0, manual=False):
+    _status(db, run, "VERIFYING")
+    v = verifier.verify(text, {k: v for k, v in evidence.items() if k != "web"} | {"web": evidence.get("web")})
+    if v["status"] == "WARN":
+        findings.append(Finding("HAL-02", "MAJOR", f"근거 없는 수치/기록 ID 문장 {len(v['blocked_sentences'])}건 차단", target="response",
+                                actual="; ".join(v["blocked_sentences"])[:500]))
+    run.verification = v
+    run.retrieval = evidence
+    blocks = _blocks(run, evidence, v, provider, is_demo, rec)
+    if manual:
+        blocks["manual"] = True
+    _assistant(db, run, sess, v["text"], blocks)
+    _finish(db, run, sess, findings, t0)
+
+
+def _finish(db, run, sess, findings, t0, status="COMPLETED"):
+    run.latency_ms = int((time.time() - t0) * 1000) if t0 else run.latency_ms
+    run.finished_at = datetime.now(timezone.utc)
+    if findings:
+        sc = score(findings, RUN_NOT_APPLICABLE)
+        case = ValidationCase(org_id=run.org_id, candidate_id=None, run_id=run.run_id, case_type="AGENT_RUN", candidate_version=None, session_id=sess.session_id,
+                              rule_version=RULE_VERSION, scoring_version=SCORING_VERSION, trace_id=run.trace_id,
+                              outcome="FAIL" if sc["critical"] else ("NEEDS_INPUT" if sc["blocking"] else "PASS"), blocking=sc["blocking"])
+        db.add(case)
+        db.flush()
+        for f in findings:
+            db.add(FailureItem(case_id=case.case_id, code=f.code, category=f.category, severity=f.severity, target=f.target, expected=f.expected,
+                               actual=f.actual, message_id=str(run.user_message_id), message=f.message))
+        db.add(Score(case_id=case.case_id, scorer="RULE", status="SCORED", total=sc["total"], breakdown={"categories": sc["breakdown"], "grade": sc["grade"]},
+                     criteria_version=SCORING_VERSION))
+        db.add(Score(case_id=case.case_id, scorer="AI", status="NOT_RUN", criteria_version=SCORING_VERSION))
+    _status(db, run, status)
+
+
+def submit_manual_result(db: Session, run: AgentRun, text: str) -> None:
+    if run.status != "WAITING_MANUAL":
+        raise RunError("NOT_WAITING", f"수동 응답 대기 상태가 아닙니다 ({run.status})")
+    sess = db.get(ChatSession, run.session_id)
+    rec = work_records.current(db, sess.session_id)
+    pending = [Finding(**f) for f in (run.verification or {}).get("pending_findings", [])]
+    complete_with_text(db, run, sess, "[수동 Claude 응답 — 본인 공식 세션에서 가져옴, 서버 미호출]\n" + text.strip(), "manual", False, run.retrieval or {}, pending, rec, None, manual=True)
+
+
+def cancel(db: Session, run: AgentRun) -> None:
+    if run.status in TERMINAL:
+        raise RunError("ALREADY_FINISHED", f"이미 종료된 실행입니다 ({run.status})")
+    run.finished_at = datetime.now(timezone.utc)
+    _status(db, run, "CANCELLED")
+
+
+def recover_interrupted() -> int:
+    """서버 재시작 시: 진행 중이던 실행은 완료로 표시하지 않고 FAILED(SYS-INTERRUPTED) 로 정리."""
+    db = SessionLocal()
+    try:
+        cutoff = datetime.now(timezone.utc) - timedelta(seconds=5)
+        runs = db.scalars(select(AgentRun).where(AgentRun.status.in_(ACTIVE), AgentRun.created_at < cutoff)).all()
+        for r in runs:
+            r.error_code, r.error, r.finished_at = "SYS-INTERRUPTED", "서버 재시작으로 중단됨", datetime.now(timezone.utc)
+            _status(db, r, "FAILED", error="SYS-INTERRUPTED")
+        return len(runs)
+    finally:
+        db.close()
