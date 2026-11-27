@@ -26,6 +26,14 @@ class Settings(BaseSettings):
     cookie_secure: bool = False  # 로컬 http 개발용. 운영(HTTPS)에서는 true
     # 임시 공개 검수(터널) 모드: 로그인 화면 데모 계정 안내 숨김. 비밀번호는 scripts.demo_passwords 로 무작위화
     public_demo: bool = False
+    # 영속 업무 큐 (jobs-0.1.0)
+    job_loop_in_api: bool = True       # API 프로세스 안에서 job loop 실행(별도 worker 없이도 재시작 복구)
+    job_max_attempts: int = 3
+    job_timeout_seconds: int = 300
+    job_lease_seconds: int = 60
+    job_retry_backoff_seconds: int = 2
+    job_poll_seconds: float = 1.0
+    harness_version: str = "harness-0.2.0"  # 실행 시 harness_versions 의 ACTIVE 가 우선
     login_max_failures: int = 5      # 같은 이메일 또는 같은 접속지에서 연속 실패 허용 횟수
     login_lock_minutes: int = 10
 

@@ -12,6 +12,7 @@ from sqlalchemy.orm import Session
 
 from ..audit import audit
 from ..db import SessionLocal, get_db
+from .. import jobs
 from ..harness import runtime, work_records
 from ..models import Agent, AgentMemory, AgentRun, ChatSession, Message, RunEvent, SessionInbox, SessionWorkRecordRevision, User, WebSearchRequest, WebSource
 from ..security import current_user
@@ -119,8 +120,8 @@ def create_run(body: RunIn, bg: BackgroundTasks, user: User = Depends(current_us
     except runtime.RunError as e:
         db.rollback()
         raise err(e.status, e.code, e.message)
-    if created:
-        bg.add_task(runtime.execute_run, run.run_id)
+    if created:  # 업무는 이미 영속 큐에 있음. 응답 후 즉시 처리 시도 — 실패·중단 시 job loop/worker 가 회수
+        bg.add_task(jobs.claim_and_process, runtime.job_id_for(db, run.run_id))
     return _run_dict(db, run) | {"created": created}
 
 

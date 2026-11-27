@@ -7,6 +7,7 @@ from sqlalchemy.orm import Session
 
 from .api import auth, candidates, cbr, imports, integration, quality, records, sessions
 from .api.common import Paging, row
+from . import jobs
 from .config import get_settings
 from .db import engine, get_db
 from .harness import runtime, websearch
@@ -22,8 +23,12 @@ APP_VERSION = "0.4.0-mvp"
 async def lifespan(app: FastAPI):
     n = runtime.recover_interrupted()
     if n:
-        print(f"[startup] 중단된 실행 {n}건을 FAILED(SYS-INTERRUPTED) 처리", flush=True)
+        print(f"[startup] 업무 큐 이전 실행 {n}건을 FAILED(SYS-INTERRUPTED) 처리", flush=True)
+    if get_settings().job_loop_in_api:
+        jobs.start_background_loop()  # 재시작 시 죽은 worker 의 업무를 즉시 회수하고 대기 업무를 처리
+        print("[startup] job loop 시작 (영속 업무 큐 재개)", flush=True)
     yield
+    jobs._stop.set()
 
 
 app = FastAPI(title="통합 AI 업무지원 시스템 API (MVP 1~4단계)", version=APP_VERSION, lifespan=lifespan,

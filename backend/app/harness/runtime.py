@@ -5,7 +5,10 @@ QUEUED → RUNNING → RETRIEVING → MODEL → VERIFYING → COMPLETED
 - user_id + session_id + request_id UNIQUE → 동일 요청 중복 실행 차단, 세션당 활성 실행 1개.
 - 외부 호출(모델·웹) 중에는 DB 트랜잭션을 유지하지 않는다 (단계별 commit).
 - 이벤트는 run_events 에 순번 저장 → SSE 는 이를 재생 (실행과 분리).
-- MVP: FastAPI BackgroundTasks 로 프로세스 내 실행 (ADR-005). 재시작 시 미완료 실행은 FAILED(SYS-INTERRUPTED) 처리.
+- 실행은 영속 업무 큐(work_jobs, ADR-032)로 처리: 요청 트랜잭션에서 업무 생성 → API 내 job loop / 별도 worker 가 점유·실행.
+  서버가 죽어도 lease 만료 후 재개되며, 외부 호출(총괄 분석·웹 검색) 결과는 업무 체크포인트에 저장해 재시도 시 재사용한다.
+  최종 응답·평가·완료 표시는 한 트랜잭션 → 커밋 직후 장애에도 중복 응답이 생기지 않는다.
+- 모델 호출 직전 맥락 관리자(context.py)가 사용량 계산·자동 압축·인계 검증을 수행한다.
 """
 import time
 import traceback
@@ -23,6 +26,7 @@ from ..models import (
     AgentMemory,
     AgentRun,
     ChatSession,
+    ContextHandoff,
     Customer,
     Device,
     FailureItem,
@@ -40,7 +44,9 @@ from ..security import allowed_customer_ids
 from ..validation.rules import RULE_VERSION, Finding
 from ..validation.scoring import RUN_NOT_APPLICABLE, SCORING_VERSION, score
 from . import orchestrator, planner, tools, verifier, websearch, work_records
-from .. import cbr
+from .. import cbr, jobs
+from . import context as ctxmgr
+from ..models import WorkJob
 
 TERMINAL = {"COMPLETED", "FAILED", "CANCELLED", "NEEDS_INPUT"}
 ACTIVE = {"QUEUED", "RUNNING", "RETRIEVING", "MODEL", "VERIFYING"}
@@ -61,6 +67,11 @@ def _event(db: Session, run: AgentRun, type_: str, data: dict):
 def _status(db: Session, run: AgentRun, st: str, **extra):
     run.status = st
     _event(db, run, "status", {"status": st, **extra})
+    if st in TERMINAL or st == "WAITING_MANUAL":
+        jobs.fault("before_final_commit")  # 최종 커밋 직전 프로세스 종료 모의 — 전부 롤백되어 재실행돼야 함
+        jobs.complete_in_tx(db, "SUCCEEDED")  # 실행 결과와 같은 트랜잭션에서 업무 완료 표시
+    else:
+        jobs.renew(db)
     db.commit()
 
 
@@ -98,9 +109,15 @@ def start_run(db: Session, user: User, sess: ChatSession, text: str, request_id:
     if sess.title == "새 대화":
         sess.title = text.strip().replace("\n", " ")[:40] or "새 대화"
     _event(db, run, "status", {"status": "QUEUED"})
+    jobs.enqueue(db, org_id=user.org_id, kind="AGENT_RUN", ref_id=run.run_id, key=f"run:{run.run_id}", user_id=user.user_id,
+                 session_id=sess.session_id, harness_version=agent.policy_version)
     audit(db, org_id=user.org_id, actor_id=user.user_id, action="agent.run_start", target_type="run", target_id=run.run_id, trace_id=run.trace_id)
     db.commit()
     return run, True
+
+
+def job_id_for(db: Session, run_id) -> uuid.UUID | None:
+    return db.scalar(select(WorkJob.job_id).where(WorkJob.idempotency_key == f"run:{run_id}"))
 
 
 # ------------------------------------------------------------------ execute
@@ -118,11 +135,14 @@ def _assistant(db: Session, run: AgentRun, sess: ChatSession, text: str, blocks:
 
 
 def execute_run(run_id) -> None:
+    """업무 큐에서 호출. 예외는 jobs.process 로 전달되어 재시도/격리를 결정한다."""
     db = SessionLocal()
     t0 = time.time()
     try:
         run = db.get(AgentRun, run_id)
-        if run.status != "QUEUED":
+        if run.status in TERMINAL or run.status == "WAITING_MANUAL":
+            jobs.complete_in_tx(db)  # 이미 끝난 실행(중복 전달) — 재실행하지 않음
+            db.commit()
             return
         user = db.get(User, run.user_id)
         sess = db.get(ChatSession, run.session_id)
@@ -130,6 +150,21 @@ def execute_run(run_id) -> None:
         umsg = db.get(Message, run.user_message_id)
         text = umsg.content
         choice = (run.plan or {}).get("choice")
+        resumed = run.status != "QUEUED"
+        if resumed:  # 프로세스 중단 후 재개: 권한·소유·하네스 버전 재확인(인계 검증)
+            checks = {"user_active": bool(user and user.active), "session_owner": sess.user_id == run.user_id and not sess.archived,
+                      "harness_version_match": agent.policy_version == run.policy_version, "previous_status": run.status,
+                      "steps_done": (jobs.checkpoint_data(db, "steps_done") or [])}
+            ok = checks["user_active"] and checks["session_owner"] and checks["harness_version_match"]
+            db.add(ContextHandoff(org_id=run.org_id, kind="JOB_RETRY", run_id=run.run_id, session_id=sess.session_id, checks=checks,
+                                  status="VERIFIED" if ok else "FAILED", needs_admin=not ok))
+            _event(db, run, "status", {"status": "RECOVERED", "checks": checks})
+            if not ok:
+                run.error_code = "SEC-REVOKED" if not (checks["user_active"] and checks["session_owner"]) else "HARNESS-CHANGED"
+                run.error, run.finished_at = "재개 전 인계 검증 실패 — 실행하지 않음(관리자 검토)", datetime.now(timezone.utc)
+                _status(db, run, "FAILED", error=run.error_code)
+                return
+            db.commit()
         _status(db, run, "RUNNING")
         allowed = allowed_customer_ids(db, user)
         settings = session_settings(sess)
@@ -138,7 +173,8 @@ def execute_run(run_id) -> None:
         # 개인 메모리 명령
         mem = planner.memory_command(text)
         if mem:
-            db.add(AgentMemory(agent_id=agent.agent_id, content=mem, source_message_id=umsg.message_id))
+            if not db.scalar(select(AgentMemory).where(AgentMemory.source_message_id == umsg.message_id)):  # 재시도 시 중복 저장 방지
+                db.add(AgentMemory(agent_id=agent.agent_id, content=mem, source_message_id=umsg.message_id))
             _assistant(db, run, sess, f"개인 메모에 저장했습니다: “{mem}”\n(개인 메모는 본인 에이전트에서만 사용되며 공용 지식에 반영되지 않습니다.)",
                        {"provider": "system", "is_demo": False, "kind": "memory_saved"})
             run.finished_at = datetime.now(timezone.utc)
@@ -193,17 +229,20 @@ def execute_run(run_id) -> None:
             findings.append(Finding("RET-01", "MAJOR", "필수 QC 조회 누락", target="get_qc_history"))
         # 통합 메모리 전달함 (승인된 지식만)
         inbox = db.scalars(select(SessionInbox).where(SessionInbox.session_id == sess.session_id, SessionInbox.delivered_at.is_(None))).all()
-        if inbox:
-            evidence["inbox"] = [{"summary": i.summary, "event_id": str(i.event_id)} for i in inbox]
-            for i in inbox:
-                i.delivered_at = datetime.now(timezone.utc)
+        if inbox:  # 전달 완료 표시는 최종 응답과 같은 트랜잭션(_finish)에서 — 중간 장애 시 유실 방지
+            evidence["inbox"] = [{"summary": i.summary, "event_id": str(i.event_id), "inbox_id": str(i.inbox_id)} for i in inbox]
         # 사례 기반 분석: 여러 거래처 사례 종합·조치 효과 질문 → 총괄 오케스트레이터 요청 (단순 조회는 개별 에이전트가 처리)
         if cbr.wants_case_analysis(text) and cbr.resolve_equipment_model(db, user.org_id, text)["status"] != "EMPTY":
             _event(db, run, "cbr", {"status": "REQUESTED"})
             db.commit()
-            oreq = orchestrator.request_analysis(db, user=user, session_id=sess.session_id, run_id=run.run_id, text=text)
-            result = orchestrator.execute(db, oreq)
-            orchestrator.publish_session_context(db, oreq)
+            oreq = db.scalar(select(orchestrator.OrchestratorRequest).where(orchestrator.OrchestratorRequest.run_id == run.run_id)
+                             .order_by(orchestrator.OrchestratorRequest.created_at.desc()).limit(1))
+            if oreq and oreq.status == "COMPLETED" and oreq.result:
+                result = oreq.result  # 재시도: 완료된 총괄 분석 재사용(중복 실행 방지)
+            else:
+                oreq = oreq or orchestrator.request_analysis(db, user=user, session_id=sess.session_id, run_id=run.run_id, text=text)
+                result = orchestrator.execute(db, oreq)
+                orchestrator.publish_session_context(db, oreq)
             evidence["cbr"] = result
             _event(db, run, "cbr", {"status": result["status"], "cases": (result.get("stats") or {}).get("unique_cases")})
             if result["status"] == "FAILED":
@@ -216,10 +255,17 @@ def execute_run(run_id) -> None:
         web_allowed = settings["search_mode"] == "AUTO" and settings["web_enabled"]
         web_used = False
         if web_wanted and web_allowed:
-            wo = websearch.run_web_search(db, user=user, run_id=run.run_id, session_id=sess.session_id, text=text, internal_evidence=evidence)
+            cached = jobs.checkpoint_data(db, "web")
+            if cached:  # 재시도: 이미 수행한 웹 검색 결과 재사용(유료 호출 중복 방지)
+                wo = websearch.WebSearchOutcome(**{k: cached[k] for k in ("status", "search_id", "query", "redaction", "results", "is_mock", "provider", "error")})
+            else:
+                wo = websearch.run_web_search(db, user=user, run_id=run.run_id, session_id=sess.session_id, text=text, internal_evidence=evidence)
             web_used = True
             evidence["web"] = {"status": wo.status, "query": wo.query, "redaction": wo.redaction, "results": wo.results, "is_mock": wo.is_mock,
                                "provider": wo.provider, "error": wo.error, "search_id": wo.search_id}
+            if not cached:
+                jobs.checkpoint(db, "web", evidence["web"])
+                db.commit()
             _event(db, run, "web", {"status": wo.status, "is_mock": wo.is_mock, "count": len(wo.results), "query": wo.query})
             if wo.status in ("ERROR", "DISABLED"):
                 findings.append(Finding("WEB-03", "MAJOR", f"웹 검색 실패: {wo.error}", target="web_search"))
@@ -252,9 +298,28 @@ def execute_run(run_id) -> None:
 
         # 모델 호출 (Gateway)
         _status(db, run, "MODEL")
-        history = [{"role": m.role, "content": m.content} for m in db.scalars(select(Message).where(Message.session_id == sess.session_id).order_by(Message.seq.desc()).limit(10))][::-1]
-        memories = [m.content for m in db.scalars(select(AgentMemory).where(AgentMemory.agent_id == agent.agent_id, AgentMemory.active.is_(True)).order_by(AgentMemory.created_at))]
-        req = ModelRequest(system=SYSTEM_POLICY, messages=[h for h in history if h["role"] in ("user", "assistant")], evidence=evidence, memories=memories,
+        all_mems = db.scalars(select(AgentMemory).where(AgentMemory.agent_id == agent.agent_id, AgentMemory.active.is_(True)).order_by(AgentMemory.created_at)).all()
+        names = [(p.get("customer") or {}).get("name"), *[d.get("model") for d in (p.get("devices") or [])], *(models or [])]
+        memories, mem_excluded = ctxmgr.select_memories(all_mems, text, names)
+        restored = ctxmgr.restore_related(db, sess=sess, agent_id=agent.agent_id, allowed=allowed, customer_id=(p.get("customer") or {}).get("customer_id"), run_id=run.run_id)
+        if restored:
+            evidence["restored_context"] = restored
+        cm = ctxmgr.prepare(db, run=run, sess=sess, agent_id=agent.agent_id, allowed=allowed, provider=run.provider, system=SYSTEM_POLICY,
+                            tools=tools.tool_schemas(), evidence=evidence, memories=memories, harness_version=run.policy_version,
+                            force_compact=bool((sess.settings or {}).get("force_compact")))
+        evidence["context"] = {**evidence.get("context", {}), "memory_selected": len(memories), "memory_excluded": mem_excluded}
+        evidence["context_window"] = {"usage": cm["usage"], "compacted": cm["compacted"], "checkpoint_no": cm["checkpoint_no"],
+                                      "handoff_status": cm["handoff_status"], "is_mock": cm["is_mock"], "model_key": cm["model_key"],
+                                      "checkpoint_summary": (cm["checkpoint"] or {}).get("summary")}
+        if cm["compacted"]:
+            _event(db, run, "context", {"status": "COMPACTED", "checkpoint_no": cm["checkpoint_no"], "ratio": cm["usage"]["ratio"], "is_mock": cm["is_mock"]})
+        if cm["handoff_status"] == "FAILED":
+            findings.append(Finding("CTX-01", "MAJOR", "맥락 압축 인계 검증 실패 — 원문 대화로 계속, 관리자 검토", target="context"))
+        db.commit()
+        msgs = cm["messages"]
+        if cm["checkpoint"]:
+            msgs = [{"role": "user", "content": cm["checkpoint"]["summary"]}, {"role": "assistant", "content": "체크포인트를 확인했습니다."}] + msgs
+        req = ModelRequest(system=SYSTEM_POLICY, messages=msgs, evidence=evidence, memories=memories,
                            tools=tools.tool_schemas(), trace_id=run.trace_id, policy_version=run.policy_version)
         res = gateway.generate(run.provider, req)
         run.model_id = res.model_id
@@ -273,12 +338,29 @@ def execute_run(run_id) -> None:
             _finish(db, run, sess, findings, t0, status="FAILED")
             return
         complete_with_text(db, run, sess, res.text, res.provider, res.is_demo, evidence, findings, rec, t0)
-    except Exception as e:
+    except Exception:
         db.rollback()
+        raise  # jobs.process 가 재시도(제한)·격리를 결정 → on_job_failure
+    finally:
+        db.close()
+
+
+def on_job_failure(run_id, outcome: str, err: str) -> None:
+    """업무 큐의 실패 판정을 실행 상태에 반영. RETRY 면 진행 중 유지, 그 외는 FAILED."""
+    db = SessionLocal()
+    try:
         run = db.get(AgentRun, run_id)
-        run.error_code, run.error = "SYS-ERROR", f"{e}\n{traceback.format_exc()[-600:]}"
-        run.finished_at = datetime.now(timezone.utc)
-        _status(db, run, "FAILED", error=str(e)[:200])
+        if not run or run.status in TERMINAL:
+            return
+        if outcome == "RETRY":
+            _event(db, run, "status", {"status": "RETRY_SCHEDULED", "error": err[:200]})
+            db.commit()
+            return
+        run.error_code = "SYS-RETRY-EXHAUSTED" if outcome == "QUARANTINED" else "SYS-ERROR"
+        run.error, run.finished_at = err[:2000], datetime.now(timezone.utc)
+        run.status = "FAILED"
+        _event(db, run, "status", {"status": "FAILED", "error": run.error_code})
+        db.commit()
     finally:
         db.close()
 
@@ -305,6 +387,10 @@ def complete_with_text(db, run, sess, text, provider, is_demo, evidence, finding
 
 
 def _finish(db, run, sess, findings, t0, status="COMPLETED"):
+    for i in ((run.retrieval or {}).get("inbox") or []):
+        ib = db.get(SessionInbox, uuid.UUID(i["inbox_id"])) if i.get("inbox_id") else None
+        if ib and not ib.delivered_at:
+            ib.delivered_at = datetime.now(timezone.utc)
     run.latency_ms = int((time.time() - t0) * 1000) if t0 else run.latency_ms
     run.finished_at = datetime.now(timezone.utc)
     if findings:
@@ -340,11 +426,12 @@ def cancel(db: Session, run: AgentRun) -> None:
 
 
 def recover_interrupted() -> int:
-    """서버 재시작 시: 진행 중이던 실행은 완료로 표시하지 않고 FAILED(SYS-INTERRUPTED) 로 정리."""
+    """서버 재시작 시: 업무 큐가 없는 과거(0004 이전) 실행만 FAILED(SYS-INTERRUPTED) 로 정리. 큐 업무는 lease 만료 후 재개."""
     db = SessionLocal()
     try:
         cutoff = datetime.now(timezone.utc) - timedelta(seconds=5)
         runs = db.scalars(select(AgentRun).where(AgentRun.status.in_(ACTIVE), AgentRun.created_at < cutoff)).all()
+        runs = [r for r in runs if not job_id_for(db, r.run_id)]  # 업무 큐에 있는 실행은 재개 대상(실패 처리하지 않음)
         for r in runs:
             r.error_code, r.error, r.finished_at = "SYS-INTERRUPTED", "서버 재시작으로 중단됨", datetime.now(timezone.utc)
             _status(db, r, "FAILED", error="SYS-INTERRUPTED")
