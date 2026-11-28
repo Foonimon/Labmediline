@@ -44,7 +44,7 @@
 | R-QUAL-01 | SQL 전체 집계/RAG 분리, 분류 사전 버전, 객관 검증, 문서 유효성 | 확정 | A6-1~4 | `symptom_codes(_history)`, `knowledge_documents`, `action_guidelines` | IMPLEMENTED | VERIFIED(pytest rag_topk·dictionary·old_manual) | 없음 | 의미 검색(pgvector) 미구현 — RAG 는 키워드 |
 | R-QUAL-02 | 회귀 데이터셋 등록 → 하네스 변경 전후 자동 재실행·비교·롤백 | 확정 | A6-5·6, A9 5.2·7.4 | `harness/versions.py`, `harness_versions`·`regression_runs`, `/api/harness/*`, 모니터링 화면 | IMPLEMENTED | VERIFIED(pytest 잘못된 변경 차단·활성화·롤백) | 없음 | 회귀 판정 = 기록된 실패 코드 재검출. AGENT_RUN 의 SEC·WEB·RET 코드는 외부 상태 의존으로 기록값 비교(한계) |
 | R-QUAL-03 | 동일 모델 에이전트 간 공통 오류 검증 | 확정 | A6-6 | 없음 | PENDING | NOT TESTED | 없음 | 실제 모델 없이 의미 있는 검증 불가 → 5단계, 설계만 |
-| R-QUAL-04 | 관리자 대시보드에서 검색 누락·잘못된 출처·환각 사례 검토 | 확정 | A3-12 | 품질 평가 화면(사례 목록) | IMPLEMENTED(부분) | VERIFIED(E17 목록·상세) | 없음 | 검색 누락·환각 유형 분류 필터 없음(PENDING) |
+| R-QUAL-04 | 관리자 대시보드에서 검색 누락·잘못된 출처·환각 사례 검토 | 확정 | A3-12 | 품질 평가 화면(사례 목록)·문제 유형 필터(`GET /api/quality/issue-types`, `cases?issue=`) | IMPLEMENTED | VERIFIED(E17, pytest `test_quality_issue_type_filter`) | 없음 | 2026-11-28 유형 필터 구현(검색 누락·웹 검색 실패·출처·모순·환각) |
 | R-UI-01 | 관리자 UI 전 화면(업로드·검수·승인·품질·통계·설정) | 확정 | v2.2, A2-6 | `frontend/app/*` 15화면 | IMPLEMENTED | VERIFIED(E01~E20) | 없음 | "업무 진행 상태 관리"(A9 2.6) 전용 화면 없음 → R-MON-01 로 통합 |
 | R-UI-02 | 모바일 우선·Claude 유사 UI | 확정(지시) | A8 #16·#19 | ADR-030 | IMPLEMENTED | VERIFIED(E19, 모바일 스크린샷) | 없음 | 클라이언트 확인 대기 |
 | R-OPS-01 | 임시 공개 검수(터널), 상시 배포 금지 | 확정 | A8 #21 | `deploy/review/*`, compose `tunnel`, ADR-031 | IMPLEMENTED | 부분(PC 실행 NOT TESTED) | 없음 | — |
@@ -78,7 +78,7 @@
 v2.2 §15 릴리스 차단 테스트 6개 실측 PASS(`docs/qa/release_gate.json`). 게이트로 발견한 결함 2건 수정: Excel 수입 QC·Cal 조회 누락(R-DATA-01·R-CHAT-01 영향), 업무 기록 검증 결과 새로고침 후 소실(R-CHAT-04). §16 산출물: OpenAPI(`docs/openapi.json`)·5~7단계 계획(`09`) 추가. 잔여: Docker BLOCKED.
 
 ## 4-1. 2026-11-27 갱신(PHASE 3~8 구현 후)
-신규 요구(A9) R-CTX-01~07·R-MON-01·R-HAR-01·R-QUAL-02·R-SPEC-01·R-DEV-01 구현. 남은 PENDING: R-QUAL-03(5단계), R-CHAT-02 Web Fetch(5단계), R-QUAL-04 유형 필터, R-ARCH-01 실제 모델 확인(5단계). CONFLICT: 없음(R-CHAT-04 는 Owner 결정으로 해소).
+신규 요구(A9) R-CTX-01~07·R-MON-01·R-HAR-01·R-QUAL-02·R-SPEC-01·R-DEV-01 구현. 남은 PENDING: R-QUAL-03(5단계), R-CHAT-02 Web Fetch(5단계), R-ARCH-01 실제 모델 확인(5단계). CONFLICT: 없음(R-CHAT-04 는 Owner 결정으로 해소).
 
 ## 4. PHASE 1 결론
 - **Owner 원문 유실: 정본 문서 기준 10건 누락(인수인계 이후 지시) → 원문 그대로 복원 완료.** A0~A7 은 내용 손실·왜곡 없음(A5 는 서식만 압축, 문구 보존).

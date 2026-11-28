@@ -11,6 +11,15 @@
 
 > 2026-11-28 Owner 시연: `docs/qa/OWNER_DEMO_REPORT.md` (시연 16/16, 로컬 실행 `deploy/local/start_local.ps1` · 접속 http://localhost:3000)
 
+### 2026-11-28 추가 (4단계 마무리·실자료 대비)
+- 업무 기록 추출기 rules-1.1(질문 문장 제외·조치/결과 분리·세션 내 모델 언급으로 장비 연결), 품질 평가 문제 유형 필터(R-QUAL-04 구현).
+- 부하 실측(`docs/qa/load_result.json`, 이 환경 1대): 동시 10명 10/10 완료 p95 1.81초, 목록 API p95 57ms, QC 2,000행 Excel 약 85초. 발견·수정: DB 연결 고갈, 파일 내 중복 검사 O(n²), Excel 처리 중 점유 미갱신.
+- '거래처+장비 통합 Master' 수입 유형(MASTER_COMBINED), 원본 추가 열 보존(attributes, migration 0007), 년월 정규화, 시리얼 손상 의심(ENT-08). migration 0006(인덱스)·0007.
+- 검증: pytest 50, E2E 25/25(2026-11-28), 시연 화면 `docs/screenshots/demo/16~18`.
+- 실자료(2026-02-06 Master) 사전 점검은 클라우드 임시 DB 에서만 수행 후 삭제. 승인 가능 거래처 386·장비 785, 보류 986(설치처 미식별 762·S/N 없음 189·S/N 중복 143·손상 의심 4). 운영 DB 반영은 Owner PC 에서 수행·결정 필요.
+- 매출명세서(건별)는 지원 수입 유형 없음 → 신규 유형 필요(PENDING, Owner 결정: 미등록 거래처명 처리).
+- API 키 구매 준비: `docs/handoff/10_API키_구매_준비.md`(PROPOSED). 키를 사도 실제 연동은 5단계 구현 전까지 동작하지 않음.
+
 ## 1. 단계별 판정
 | 단계·영역 | 판정 | 근거 |
 |---|---|---|
@@ -46,7 +55,7 @@ cd backend && uv venv -p 3.12 .venv && uv pip install -p .venv -r requirements.t
 # 에이전트 실행 업무 큐는 API 프로세스 안 job loop 가 처리(JOB_LOOP_IN_API=true 기본). 별도 실행: python -m app.jobs
 cd ../frontend && npm ci && npm run dev            # 터미널 3 → http://127.0.0.1:3000
 ```
-테스트: `cd backend && .venv/bin/python -m pytest tests -q`(43) · 강제 종료 복구: `python -m scripts.qa_kill_recovery` · E2E: `node e2e/run_e2e.cjs` (seed 직후 권장) · OCR 평가: `python -m scripts.eval_ocr` · 백업·복원: `python -m scripts.backup_restore roundtrip` · 문서 재생성: `python -m scripts.gen_docs`
+테스트: `cd backend && .venv/bin/python -m pytest tests -q`(50) · 강제 종료 복구: `python -m scripts.qa_kill_recovery` · E2E: `node e2e/run_e2e.cjs` (seed 직후 권장) · OCR 평가: `python -m scripts.eval_ocr` · 백업·복원: `python -m scripts.backup_restore roundtrip` · 문서 재생성: `python -m scripts.gen_docs`
 데모 계정(합성): `admin@demo.local` / `staff.a@demo.local` / `staff.b@demo.local`(가람·다온만 접근) · 비밀번호 `Demo!2026`
 
 ## 3. 시연 순서 (약 10분)
