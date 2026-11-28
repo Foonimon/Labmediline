@@ -868,6 +868,42 @@ class CustomerNote(Base):
     created_at: Mapped[datetime] = created()
 
 
+class TeamMember(Base):
+    """팀 일정 담당자 명단(대시보드). 로그인 계정과 별개 — user_id 로 연결하면 개인 에이전트·내 일정과 이어진다."""
+
+    __tablename__ = "team_members"
+    member_id: Mapped[uuid.UUID] = pk()
+    org_id: Mapped[uuid.UUID] = fk("orgs.org_id")
+    name: Mapped[str] = mapped_column(String(100), nullable=False)
+    title: Mapped[str] = mapped_column(String(50), nullable=False, default="")
+    user_id: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True), ForeignKey("users.user_id"))
+    color: Mapped[str] = mapped_column(String(20), nullable=False, default="")
+    sort_order: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    active: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
+    created_at: Mapped[datetime] = created()
+
+
+class TeamEvent(Base):
+    """팀 공유 일정·할 일. start_date 가 없으면 '날짜 미정'(대시보드 우측 목록) — 캘린더로 끌어 놓으면 날짜가 정해진다."""
+
+    __tablename__ = "team_events"
+    event_id: Mapped[uuid.UUID] = pk()
+    org_id: Mapped[uuid.UUID] = fk("orgs.org_id")
+    title: Mapped[str] = mapped_column(String(200), nullable=False)
+    note: Mapped[str] = mapped_column(Text, nullable=False, default="")
+    kind: Mapped[str] = mapped_column(String(20), nullable=False, default="TASK")  # VISIT | TASK | MEETING | LEAVE | ETC
+    start_date: Mapped[date | None] = mapped_column(Date)
+    end_date: Mapped[date | None] = mapped_column(Date)
+    start_time: Mapped[str] = mapped_column(String(5), nullable=False, default="")  # HH:MM (선택)
+    assignee_ids: Mapped[list] = mapped_column(JSONB, nullable=False, default=list)  # team_members.member_id 목록
+    customer_id: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True), ForeignKey("customers.customer_id"))
+    status: Mapped[str] = mapped_column(String(20), nullable=False, default="TODO")  # TODO | DONE
+    created_by: Mapped[uuid.UUID] = fk("users.user_id")
+    created_at: Mapped[datetime] = created()
+    updated_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    active: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
+
+
 class WebSearchRequest(Base):
     """외부 웹 검색 실행 이력. 원문 질의는 저장하지 않고 민감정보 제거된 질의와 제거 요약만 저장한다."""
 

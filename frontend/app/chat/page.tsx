@@ -343,7 +343,7 @@ function Bubble({ m, selected, onSelect, onOpen, onChoice }: { m: Msg; selected:
         <span>{kst(m.created_at)}</span>
       </div>
       <div className={b.provider === "fixture" || b.provider === "manual" || b.provider?.startsWith("test_") ? "ai" : ""}>{m.content}</div>
-      {b.kind === "master_change" && b.request_id && <MasterChangeCard id={b.request_id} />}
+      {b.kind === "master_change" && (b.request_ids || (b.request_id ? [b.request_id] : [])).map((id: string) => <MasterChangeCard key={id} id={id} />)}
       {v?.general_numbers?.length > 0 && <div className="note">일반 지식 수치(회사 DB 근거 아님): {v.general_numbers.join(", ")}</div>}
       {v?.blocked_sentences?.length > 0 && <div className="note">검증 차단 {v.blocked_sentences.length}문장 — 근거 없는 수치 {v.unknown_numbers.join(", ") || "-"} / 기록 ID {v.unknown_citations.join(", ") || "-"}</div>}
       {b.options && (

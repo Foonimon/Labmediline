@@ -262,3 +262,21 @@ pre.code{background:var(--sunk);border-radius:10px;padding:12px;font-family:var(
 .composer.drop { outline: 2px dashed var(--accent, #d9653b); outline-offset: 2px; }
 .msg.u.att { display: grid; gap: 4px; }
 .msg.u.att a { text-decoration: underline; }
+
+/* 팀 대시보드 (월간 캘린더 + 우측 일정 패널) */
+.dash{display:grid;grid-template-columns:minmax(0,1fr) 340px;gap:12px;align-items:start}
+@media (max-width:1000px){.dash{grid-template-columns:minmax(0,1fr)}}
+.cal{display:grid;grid-template-columns:repeat(7,minmax(0,1fr));border-top:1px solid var(--line);border-left:1px solid var(--line)}
+.cal-wd{font-size:.75rem;color:var(--muted);text-align:center;padding:4px 0;border-right:1px solid var(--line);border-bottom:1px solid var(--line);background:var(--sunk)}
+.cal-day{min-height:104px;padding:4px;border-right:1px solid var(--line);border-bottom:1px solid var(--line);display:flex;flex-direction:column;gap:2px;min-width:0}
+.cal-day.out{background:var(--sunk);opacity:.6}
+.cal-day.today .cal-n{background:var(--ink);color:var(--on-ink);border-radius:999px;width:22px;text-align:center}
+.cal-day.over{outline:2px dashed var(--ink);outline-offset:-2px;background:var(--ink-soft)}
+.cal-n{font-size:.75rem;font-weight:600}
+.sun{color:#c0392b}.sat{color:#2e6fb7}
+.cal-ev{font-size:.72rem;line-height:1.35;padding:2px 5px;border-left:4px solid var(--line-2);background:var(--surface);box-shadow:var(--ring);border-radius:4px;cursor:grab;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.cal-ev.done{text-decoration:line-through;opacity:.55}
+.undated{display:flex;flex-direction:column;gap:4px;max-height:30vh;overflow:auto}
+.undated .cal-ev{white-space:normal;font-size:.8rem;padding:5px 8px}
+.btn.mem.on{background:var(--ink-soft)}
+@media (max-width:640px){.cal-day{min-height:64px}.cal-ev{font-size:.62rem}}

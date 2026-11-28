@@ -21,6 +21,7 @@ export const closeDrawer = () => document.documentElement.removeAttribute("data-
 
 const NAV: { href: string; label: string; icon: string; admin?: boolean; group?: string }[] = [
   { href: "/chat", label: "AI 업무 채팅", icon: "M4 5h16v11H8l-4 4z" },
+  { href: "/dashboard", label: "대시보드", icon: "M4 6h16v14H4zM4 10h16M8 3v4m8-4v4" },
   { href: "/", label: "업무 현황", icon: "M4 13h6V4H4zm10 7h6V4h-6zM4 20h6v-4H4z" },
   { href: "/records", label: "거래처·장비 이력", icon: "M5 4h14v16H5zM8 8h8M8 12h8M8 16h5", group: "업무 이력" },
   { href: "/reports", label: "서비스리포트·QC", icon: "M7 3h7l5 5v13H7zM14 3v5h5" },

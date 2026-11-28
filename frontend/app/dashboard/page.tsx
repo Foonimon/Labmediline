@@ -1,0 +1,216 @@
+"use client";
+// 팀 대시보드: 좌측 월간 캘린더 · 우측 일정 생성/날짜 미정 목록 · 끌어다 놓기로 날짜 지정 → 담당자 지정
+import { useCallback, useEffect, useMemo, useState } from "react";
+import { api, qs } from "@/lib/api";
+import { useMe } from "@/components/Shell";
+import { errMsg, Modal, useToast } from "@/components/ui";
+
+type Member = { member_id: string; name: string; title: string; color: string; user_id: string | null; active: boolean };
+type Ev = { event_id: string; title: string; note: string; kind: string; start_date: string | null; end_date: string | null; start_time: string;
+  assignee_ids: string[]; status: string; customer_name?: string | null };
+
+const KINDS: Record<string, string> = { VISIT: "방문", TASK: "할 일", MEETING: "회의", LEAVE: "휴가·부재", ETC: "기타" };
+const WD = ["일", "월", "화", "수", "목", "금", "토"];
+const pad = (n: number) => String(n).padStart(2, "0");
+const ymd = (d: Date) => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
+const parse = (s: string) => { const [y, m, d] = s.split("-").map(Number); return new Date(y, m - 1, d); };
+const addDays = (s: string, n: number) => { const d = parse(s); d.setDate(d.getDate() + n); return ymd(d); };
+const diffDays = (a: string, b: string) => Math.round((parse(b).getTime() - parse(a).getTime()) / 86400000);
+
+export default function Dashboard() {
+  const me = useMe();
+  const toast = useToast();
+  const admin = me?.role === "ADMIN";
+  const [month, setMonth] = useState(() => { const d = new Date(); return new Date(d.getFullYear(), d.getMonth(), 1); });
+  const [members, setMembers] = useState<Member[]>([]);
+  const [events, setEvents] = useState<Ev[]>([]);
+  const [filter, setFilter] = useState<string[]>([]);
+  const [edit, setEdit] = useState<Ev | null>(null);
+  const [roster, setRoster] = useState("");
+  const [showRoster, setShowRoster] = useState(false);
+  const [overDay, setOverDay] = useState<string | null>(null);
+  const blank = { title: "", kind: "TASK", note: "", start_date: "", start_time: "", assignee_ids: [] as string[] };
+  const [form, setForm] = useState(blank);
+
+  const days = useMemo(() => {
+    const first = new Date(month);
+    first.setDate(1 - first.getDay());
+    return Array.from({ length: 42 }, (_, i) => { const d = new Date(first); d.setDate(first.getDate() + i); return ymd(d); });
+  }, [month]);
+  const load = useCallback(async () => {
+    try {
+      const [m, e] = await Promise.all([api.get("/api/team/members"), api.get("/api/team/events" + qs({ start: days[0], end: days[41] }))]);
+      setMembers(m.items);
+      setEvents(e.items);
+    } catch (e) { toast(errMsg(e), true); }
+  }, [days]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => { load(); }, [load]);
+  useEffect(() => { const t = setInterval(load, 30000); return () => clearInterval(t); }, [load]);  // 팀원 변경 반영(30초)
+
+  const active = members.filter((m) => m.active);
+  const mem = (id: string) => members.find((m) => m.member_id === id);
+  const color = (e: Ev) => mem(e.assignee_ids[0])?.color || "var(--line-2)";
+  const visible = (e: Ev) => !filter.length || e.assignee_ids.some((a) => filter.includes(a)) || (filter.includes("none") && !e.assignee_ids.length);
+  const undated = events.filter((e) => !e.start_date && visible(e));
+  const onDay = (d: string) => events.filter((e) => e.start_date && visible(e) && e.start_date <= d && (e.end_date || e.start_date) >= d);
+  const today = ymd(new Date());
+
+  const patch = async (id: string, body: any, then?: (e: Ev) => void) => {
+    setEvents((xs) => xs.map((x) => (x.event_id === id ? { ...x, ...body } : x)));  // 즉시 반영 후 서버 저장
+    try { const r = await api.patch(`/api/team/events/${id}`, body); setEvents((xs) => xs.map((x) => (x.event_id === id ? { ...x, ...r } : x))); then?.(r); }
+    catch (e) { toast(errMsg(e), true); load(); }
+  };
+  const create = async () => {
+    if (!form.title.trim()) return toast("제목을 입력하세요", true);
+    try {
+      const r = await api.post("/api/team/events", { ...form, start_date: form.start_date || null });
+      setEvents((xs) => [...xs, r]);
+      setForm({ ...blank, kind: form.kind });
+      toast(r.start_date ? "일정을 만들었습니다" : "날짜 미정으로 만들었습니다 — 캘린더 날짜로 끌어다 놓으세요");
+    } catch (e) { toast(errMsg(e), true); }
+  };
+  // 끌어다 놓기: 일정(ev:) → 날짜 지정/이동, 담당자(mem:) → 일정에 담당자 추가
+  const dropDay = (d: string, dt: DataTransfer) => {
+    setOverDay(null);
+    const v = dt.getData("text/plain");
+    if (!v.startsWith("ev:")) return;
+    const e = events.find((x) => x.event_id === v.slice(3));
+    if (!e) return;
+    const span = e.start_date && e.end_date ? diffDays(e.start_date, e.end_date) : 0;
+    const body = { start_date: d, end_date: span ? addDays(d, span) : null };
+    patch(e.event_id, body, (r) => { if (!r.assignee_ids.length) setEdit(r); });  // 담당자 없으면 바로 지정 창
+  };
+  const dropOnEvent = (e: Ev, dt: DataTransfer) => {
+    const v = dt.getData("text/plain");
+    if (!v.startsWith("mem:")) return false;
+    const id = v.slice(4);
+    if (!e.assignee_ids.includes(id)) patch(e.event_id, { assignee_ids: [...e.assignee_ids, id] });
+    return true;
+  };
+  const addRoster = async () => {
+    try { const r = await api.post("/api/team/members/bulk", { text: roster }); setMembers(r.items); setRoster(""); setShowRoster(false); toast(`${r.added}명 추가했습니다`); }
+    catch (e) { toast(errMsg(e), true); }
+  };
+
+  const Chip = ({ e, compact }: { e: Ev; compact?: boolean }) => (
+    <div className={"cal-ev" + (e.status === "DONE" ? " done" : "")} draggable title={`${e.title}${e.note ? `\n${e.note}` : ""}`}
+      style={{ borderLeftColor: color(e) }}
+      onDragStart={(x) => { x.dataTransfer.setData("text/plain", "ev:" + e.event_id); x.dataTransfer.effectAllowed = "move"; }}
+      onDragOver={(x) => { x.preventDefault(); x.stopPropagation(); }}
+      onDrop={(x) => { if (dropOnEvent(e, x.dataTransfer)) { x.preventDefault(); x.stopPropagation(); } }}
+      onClick={() => setEdit(e)}>
+      {e.start_time && <span className="muted">{e.start_time} </span>}{compact ? "" : `[${KINDS[e.kind] || e.kind}] `}{e.title}
+      {e.assignee_ids.length > 0 && <span className="muted"> · {e.assignee_ids.map((a) => mem(a)?.name).filter(Boolean).join(", ")}</span>}
+    </div>
+  );
+
+  return (
+    <>
+      <div className="head"><div><h1>대시보드</h1><p>팀 일정·할 일 공유 · 우측에서 만들고 캘린더 날짜로 끌어다 놓은 뒤 담당자 지정 · 담당자 이름을 일정 위로 끌어다 놓아도 배정됩니다</p></div></div>
+      <div className="dash">
+        <section className="panel">
+          <header>
+            <div className="row">
+              <button className="btn sm" aria-label="이전 달" onClick={() => setMonth(new Date(month.getFullYear(), month.getMonth() - 1, 1))}>◀</button>
+              <h2 style={{ margin: 0, minWidth: 120, textAlign: "center" }}>{month.getFullYear()}년 {month.getMonth() + 1}월</h2>
+              <button className="btn sm" aria-label="다음 달" onClick={() => setMonth(new Date(month.getFullYear(), month.getMonth() + 1, 1))}>▶</button>
+              <button className="btn sm" onClick={() => { const d = new Date(); setMonth(new Date(d.getFullYear(), d.getMonth(), 1)); }}>오늘</button>
+            </div>
+            <div className="row" style={{ flexWrap: "wrap", gap: 4 }}>
+              {active.map((m) => (
+                <button key={m.member_id} className={"btn sm mem" + (filter.includes(m.member_id) ? " on" : "")} style={{ borderLeft: `4px solid ${m.color}` }}
+                  draggable onDragStart={(x) => x.dataTransfer.setData("text/plain", "mem:" + m.member_id)}
+                  onClick={() => setFilter((f) => (f.includes(m.member_id) ? f.filter((x) => x !== m.member_id) : [...f, m.member_id]))}
+                  title="클릭: 이 사람 일정만 보기 · 끌어서 일정 위에 놓기: 담당자 지정">{m.name} {m.title}</button>))}
+              {filter.length > 0 && <button className="btn sm ghost" onClick={() => setFilter([])}>전체 보기</button>}
+            </div>
+          </header>
+          <div className="cal">
+            {WD.map((w, i) => <div key={w} className={"cal-wd" + (i === 0 ? " sun" : i === 6 ? " sat" : "")}>{w}</div>)}
+            {days.map((d) => {
+              const dd = parse(d);
+              const out = dd.getMonth() !== month.getMonth();
+              const list = onDay(d);
+              return (
+                <div key={d} className={"cal-day" + (out ? " out" : "") + (d === today ? " today" : "") + (overDay === d ? " over" : "")}
+                  onDragOver={(x) => { x.preventDefault(); setOverDay(d); }} onDragLeave={() => setOverDay((o) => (o === d ? null : o))}
+                  onDrop={(x) => { x.preventDefault(); dropDay(d, x.dataTransfer); }}
+                  onDoubleClick={() => setForm({ ...form, start_date: d })}>
+                  <div className={"cal-n" + (dd.getDay() === 0 ? " sun" : dd.getDay() === 6 ? " sat" : "")}>{dd.getDate()}</div>
+                  {list.slice(0, 4).map((e) => <Chip key={e.event_id} e={e} compact />)}
+                  {list.length > 4 && <div className="note">+{list.length - 4}건</div>}
+                </div>
+              );
+            })}
+          </div>
+        </section>
+
+        <aside className="panel">
+          <header><h2>일정 만들기</h2></header>
+          <input className="input" aria-label="제목" placeholder="제목 (예: 노송병원 AU480 설치 점검)" value={form.title} onChange={(e) => setForm({ ...form, title: e.target.value })}
+            onKeyDown={(e) => { if (e.key === "Enter" && !e.nativeEvent.isComposing) create(); }} />
+          <div className="row" style={{ flexWrap: "wrap" }}>
+            {Object.entries(KINDS).map(([k, l]) => <button key={k} className={"btn sm" + (form.kind === k ? " pri" : "")} onClick={() => setForm({ ...form, kind: k })}>{l}</button>)}
+          </div>
+          <div className="row">
+            <input className="input" type="date" aria-label="날짜(비우면 날짜 미정)" value={form.start_date} onChange={(e) => setForm({ ...form, start_date: e.target.value })} />
+            <input className="input" type="time" aria-label="시간(선택)" value={form.start_time} onChange={(e) => setForm({ ...form, start_time: e.target.value })} />
+          </div>
+          <div className="row" style={{ flexWrap: "wrap", gap: 4 }}>
+            <span className="note">담당자</span>
+            {active.map((m) => {
+              const on = form.assignee_ids.includes(m.member_id);
+              return <button key={m.member_id} className={"btn sm" + (on ? " pri" : "")} onClick={() => setForm({ ...form, assignee_ids: on ? form.assignee_ids.filter((x) => x !== m.member_id) : [...form.assignee_ids, m.member_id] })}>{m.name}</button>;
+            })}
+          </div>
+          <textarea className="input" rows={2} aria-label="메모" placeholder="메모(선택)" value={form.note} onChange={(e) => setForm({ ...form, note: e.target.value })} />
+          <button className="btn pri" onClick={create}>{form.start_date ? "일정 추가" : "날짜 미정으로 추가"}</button>
+
+          <h3 style={{ margin: "8px 0 0" }}>날짜 미정 <span className="note">{undated.length}건 · 캘린더 날짜로 끌어다 놓으세요</span></h3>
+          <div className="undated">{undated.map((e) => <Chip key={e.event_id} e={e} />)}{undated.length === 0 && <div className="note">없음</div>}</div>
+
+          <h3 style={{ margin: "8px 0 0" }}>팀원 <span className="note">{active.length}명</span></h3>
+          {active.length === 0 && <div className="note">담당자 명단이 비어 있습니다.{admin ? " 아래에서 등록하세요." : " 관리자에게 등록을 요청하세요."}</div>}
+          {admin && (showRoster || active.length === 0 ? (
+            <>
+              <textarea className="input" rows={3} aria-label="팀원 명단" placeholder="이름 직급 / 이름 직급 … (슬래시·줄바꿈·쉼표로 구분)" value={roster} onChange={(e) => setRoster(e.target.value)} />
+              <button className="btn" disabled={!roster.trim()} onClick={addRoster}>명단 등록</button>
+            </>
+          ) : <button className="btn sm" onClick={() => setShowRoster(true)}>+ 팀원 추가</button>)}
+        </aside>
+      </div>
+
+      {edit && <EventEditor ev={edit} members={active} onClose={() => setEdit(null)}
+        onSave={async (b) => { await patch(edit.event_id, b); setEdit(null); }}
+        onDelete={async () => { try { await api.del(`/api/team/events/${edit.event_id}`); setEvents((xs) => xs.filter((x) => x.event_id !== edit.event_id)); setEdit(null); } catch (e) { toast(errMsg(e), true); } }} />}
+    </>
+  );
+}
+
+function EventEditor({ ev, members, onClose, onSave, onDelete }: { ev: Ev; members: Member[]; onClose: () => void; onSave: (b: any) => void; onDelete: () => void }) {
+  const [f, setF] = useState({ title: ev.title, kind: ev.kind, note: ev.note, start_date: ev.start_date || "", end_date: ev.end_date || "", start_time: ev.start_time,
+    assignee_ids: ev.assignee_ids, status: ev.status });
+  return (
+    <Modal title={ev.assignee_ids.length ? "일정 수정" : "담당자 지정"} onClose={onClose}
+      extra={<div className="row"><button className="btn" onClick={() => { if (confirm("이 일정을 삭제할까요?")) onDelete(); }}>삭제</button>
+        <button className="btn pri" onClick={() => onSave({ ...f, start_date: f.start_date || null, end_date: f.end_date || null })}>저장</button></div>}>
+      <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
+        <input className="input" aria-label="제목" value={f.title} onChange={(e) => setF({ ...f, title: e.target.value })} />
+        <div className="row" style={{ flexWrap: "wrap", gap: 4 }}><span className="note">담당자</span>
+          {members.map((m) => {
+            const on = f.assignee_ids.includes(m.member_id);
+            return <button key={m.member_id} className={"btn sm" + (on ? " pri" : "")} style={{ borderLeft: `4px solid ${m.color}` }}
+              onClick={() => setF({ ...f, assignee_ids: on ? f.assignee_ids.filter((x) => x !== m.member_id) : [...f.assignee_ids, m.member_id] })}>{m.name} {m.title}</button>;
+          })}</div>
+        <div className="row" style={{ flexWrap: "wrap" }}>{Object.entries(KINDS).map(([k, l]) => <button key={k} className={"btn sm" + (f.kind === k ? " pri" : "")} onClick={() => setF({ ...f, kind: k })}>{l}</button>)}</div>
+        <div className="row" style={{ flexWrap: "wrap" }}>
+          <label className="note">시작 <input className="input" type="date" value={f.start_date} onChange={(e) => setF({ ...f, start_date: e.target.value })} /></label>
+          <label className="note">종료 <input className="input" type="date" value={f.end_date} onChange={(e) => setF({ ...f, end_date: e.target.value })} /></label>
+          <label className="note">시간 <input className="input" type="time" value={f.start_time} onChange={(e) => setF({ ...f, start_time: e.target.value })} /></label>
+        </div>
+        <textarea className="input" rows={3} aria-label="메모" value={f.note} onChange={(e) => setF({ ...f, note: e.target.value })} />
+        <label className="row"><input type="checkbox" checked={f.status === "DONE"} onChange={(e) => setF({ ...f, status: e.target.checked ? "DONE" : "TODO" })} /> 완료</label>
+      </div>
+    </Modal>
+  );
+}

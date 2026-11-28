@@ -55,6 +55,8 @@ FIELD_HINTS = [  # (정규식, 대상, 필드)
 ]
 CORRECT_WORDS = ["잘못", "틀렸", "틀려", "틀린", "정정", "수정해", "수정 해", "수정 요청", "바꿔", "바꿨", "바뀌었", "바뀜", "교체했", "교체됐", "교체 했", "변경했", "변경됐", "변경해", "변경 해", "고쳐", "아니고", "아니라", "오기", "오타"]
 CREATE_RE = re.compile(r"(?:장비|거래처|병원)\s*(?:를|을)?\s*(?:새로\s*)?(?:추가|등록|신규\s*등록)\s*(?:해|요청|부탁)|신규\s*(?:거래처|장비)|새\s*(?:거래처|장비)\s*(?:등록|추가)|새로\s*설치")
+REPLACE_RE = re.compile(r"교체|바꿨|바뀌었|바뀜|새\s*장비|새로\s*들어|들어왔|변경됐|변경했")
+TYPO_RE = re.compile(r"잘못|틀렸|틀려|틀린|오타|오기|아니고|아니라")
 INFO_RE = re.compile(r"(?:정보|등록\s*내용|마스터|master)\s*(?:가|이)?\s*(?:잘못|틀)", re.I)
 PARTICLE_TAIL = re.compile(r"(?:이에요|예요|입니다|이야|이다|이고|으로|라고|이라고|야|임|로|이|가|을|를|은|는|에|요|임다)$")
 NEW_VALUE_RES = [
@@ -213,6 +215,18 @@ def parse(db: Session, org_id, allowed: set, text: str, session_ctx: dict | None
         nm = re.search(r"[\"'“‘]([^\"'”’]{2,60})[\"'”’]", text)
         out["changes"] = {"canonical_name": {"new": nm.group(1).strip() if nm else None}, "region": {"new": None}}
         notes[:] = [] if nm else ["새 거래처명을 따옴표로 적어 주시거나 카드에서 입력"]
+    # 실제 장비 교체(“7180 → AU480 으로 바꿨어/교체했어”): 모델명 수정이 아니라 ① 기존 장비 상태 변경 + ② 새 장비 추가 요청 두 건
+    if (kind == "UPDATE" and target_type == "DEVICE" and REPLACE_RE.search(text) and not TYPO_RE.search(text)
+            and (out["changes"].get("model") or {}).get("new")
+            and (target_obj is None or norm_key(out["changes"]["model"]["new"]) != norm_key(target_obj.model))):
+        new_model = out["changes"]["model"]["new"]
+        sm = SERIAL_RE.search(text)
+        out["changes"] = {"status": {"new": "DISPOSED"}}
+        out["replacement"] = {"model": {"new": new_model}, "serial_no": {"new": sm.group(1) if sm else None},
+                              **({"customer_id": {"new": str(cust.customer_id), "new_label": cust.canonical_name}} if cust else {})}
+        notes[:] = [n for n in notes if "새 값" not in n and "항목" not in n]
+        notes.append("장비 교체로 인식 — ① 기존 장비 상태 '폐기'(회수·타처 이전이면 '미사용'으로 바꿔 주세요) ② 새 장비 추가 요청을 따로 만들었습니다")
+        return out
     if serial_hits and len(serial_hits) == 1:
         notes[:] = [n for n in notes if "여러 곳" not in n]
     if not field and kind == "UPDATE":

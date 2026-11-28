@@ -226,6 +226,24 @@ def execute_run(run_id) -> None:
                 db.add(req)
                 mcmod.refresh_old(db, req)
                 db.flush()
+                if parsed.get("replacement"):  # 장비 교체: 새 장비 추가 요청을 짝으로 생성
+                    rep = mcmod.MasterChangeRequest(org_id=user.org_id, kind="CREATE", target_type="DEVICE", target_id=None, changes=parsed["replacement"],
+                                                    reason=text[:1000], source="CHAT", session_id=sess.session_id, message_id=None, parser=mcmod.PARSER_VERSION,
+                                                    parse_notes=[f"장비 교체 — 기존 장비 요청 MC-{req.request_code:06d} 와 짝"]
+                                                    + ([] if (parsed["replacement"].get("serial_no") or {}).get("new") else ["새 장비 S/N 비어 있음 — 카드에서 입력"]),
+                                                    requested_by=user.user_id, status="DRAFT")
+                    db.add(rep)
+                    db.flush()
+                    req.parse_notes = (req.parse_notes or []) + [{"pair_request_id": str(rep.request_id)}]
+                    db.flush()
+            pair = next((n["pair_request_id"] for n in (req.parse_notes or []) if isinstance(n, dict) and n.get("pair_request_id")), None)
+            if pair:
+                _assistant(db, run, sess, f"장비 교체로 이해했습니다. 요청 초안 2건을 만들었습니다: ① 기존 장비 상태 변경(MC-{req.request_code:06d}) ② 새 장비 추가.\n"
+                           "각 카드에서 대상·새 장비 S/N 을 확인하고 '요청 보내기'를 누르세요(관리자는 '바로 반영'). 이전 장비 이력은 그대로 보존됩니다.",
+                           {"provider": "system", "is_demo": False, "kind": "master_change", "request_id": str(req.request_id), "request_ids": [str(req.request_id), pair]})
+                run.finished_at = datetime.now(timezone.utc)
+                _status(db, run, "COMPLETED")
+                return
             what = "추가" if req.kind == "CREATE" else "정정"
             _assistant(db, run, sess, f"거래처·장비 정보 {what} 요청 초안(MC-{req.request_code:06d})을 만들었습니다. 아래 카드에서 대상·항목·새 값을 확인하고 '요청 보내기'를 누르세요.\n"
                        "관리자가 승인해야 정본에 반영되며, 이전 값은 이력으로 보존됩니다. (규칙 기반 초안 — 문장에서 확정하지 못한 값은 비워 두었습니다)",
