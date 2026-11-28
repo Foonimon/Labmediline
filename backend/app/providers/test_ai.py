@@ -211,7 +211,16 @@ class TestAIProvider:
         key = api_key(self.name)
         used, fallback = model, None
         try:
-            text, u = self._primary_stream(key, model, msgs, float(s.test_ai_primary_first_response_s), req.on_delta)
+            budget = float(s.test_ai_primary_first_response_s)
+            end = time.monotonic() + budget
+            while True:  # 기본 모델 '혼잡(503)'은 즉시 거절이 많아 10초 안에서 짧게 재시도한 뒤에만 대체 모델로 넘김
+                try:
+                    text, u = self._primary_stream(key, model, msgs, max(end - time.monotonic(), 3.0), req.on_delta)
+                    break
+                except _Fail as pe:
+                    if pe.code not in ("HTTP_503", "HTTP_429") or end - time.monotonic() < 4.0:
+                        raise
+                    time.sleep(1.5)
             if not text.strip():
                 raise _Fail("EMPTY")
         except (_Fail, httpx.HTTPError, json.JSONDecodeError) as e:
