@@ -148,11 +148,18 @@ async def run_events(run_id: str, request: Request, user: User = Depends(current
     rid = r.run_id
     last = int(request.headers.get("last-event-id") or 0)
 
+    from ..harness import live
+
     async def gen():
         nonlocal last
-        for _ in range(600):  # 최대 약 3분
+        sent_part = None
+        for _ in range(600):  # 최대 약 3분 — 끊기면 화면이 자동 재연결
             if await request.is_disconnected():
                 return
+            part = live.get_text(rid)
+            if part is not None and part != sent_part:  # 생성 중 답변(실시간) — id 없이 보내 재연결 순번에 영향 없음
+                sent_part = part
+                yield f"event: delta\ndata: {json.dumps({'text': part}, ensure_ascii=False)}\n\n"
             s = SessionLocal()
             try:
                 evs = s.scalars(select(RunEvent).where(RunEvent.run_id == rid, RunEvent.seq > last).order_by(RunEvent.seq)).all()

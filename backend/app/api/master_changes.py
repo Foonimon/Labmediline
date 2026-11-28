@@ -184,3 +184,23 @@ def reject(rid: str, body: ReviewIn, admin: User = Depends(require_admin), db: S
     audit(db, org_id=admin.org_id, actor_id=admin.user_id, action="master_change.reject", target_type="master_change", target_id=req.request_id)
     db.commit()
     return mc.to_dict(db, req)
+
+
+@router.post("/{rid}/apply-now")
+def apply_now(rid: str, body: ReviewIn, admin: User = Depends(require_admin), db: Session = Depends(get_db)):
+    """관리자 직접 편집: 작성 중(DRAFT) 요청을 제출·승인 없이 바로 정본에 반영(이전 값·감사 기록은 동일하게 남음)."""
+    req = _get(db, admin, rid)
+    if req.status not in ("DRAFT", "PROPOSED"):
+        raise err(409, "NOT_PENDING", "작성 중·승인 대기 요청만 바로 반영할 수 있습니다")
+    mc.refresh_old(db, req)
+    errs = mc.validate(db, req, allowed_customer_ids(db, admin))
+    if errs:
+        raise err(422, "INVALID", " · ".join(errs))
+    req.status = "PROPOSED"
+    try:
+        mc.apply(db, req, admin, body.note or "관리자 직접 편집")
+    except mc.Stale as e:
+        db.rollback()
+        raise err(409, "STALE", str(e))
+    db.commit()
+    return mc.to_dict(db, req)

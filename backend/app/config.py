@@ -61,7 +61,7 @@ class Settings(BaseSettings):
     test_ai_enabled: bool = False
     test_ai_gemini_api_key: str = ""
     test_ai_gemini_model: str = ""  # 비우면 gemini-3.8-flash (Owner 지정)
-    test_ai_gemini_fallback_model: str = ""  # 비우면 gemini-3.6-flash — 기본 모델이 첫 응답 지연·과부하일 때 자동 전환
+    test_ai_gemini_fallback_model: str = ""  # 쉼표로 여러 개(순서대로 시도). 비우면 gemini-3.6-flash,gemini-3.5-flash-lite,gemini-flash-lite-latest
     test_ai_primary_first_response_s: int = 10  # 기본 모델 첫 응답 대기 상한(초, Owner 지정)
     test_ai_api_key: str = ""  # (이전 단일 키 — 호환용, Gemini 로 간주)
     test_ai_provider: str = ""

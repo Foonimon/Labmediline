@@ -34,6 +34,7 @@ export default function ChatPage() {
   const esRef = useRef<EventSource | null>(null);  // 현재 따라가는 실행 스트림
   const fileRef = useRef<HTMLInputElement>(null);
   const [attType, setAttType] = useState("AUTO");
+  const [liveText, setLiveText] = useState("");  // 생성 중인 답변(실시간)
   const [uploading, setUploading] = useState(false);
   const [drag, setDrag] = useState(false);
   const me = useMe();
@@ -71,6 +72,7 @@ export default function ChatPage() {
     if (!sid) return;
     sidRef.current = sid;
     esRef.current?.close(); esRef.current = null;  // 이전 세션 스트림 정리(서버의 답변 생성은 계속됨)
+    setLiveText("");
     history.replaceState(null, "", `/chat?s=${sid}`);
     setLoadErr(null); setData(null); setRun(null); setEvents([]); setSelMsg(null); // 이전 세션 내용이 남아 보이지 않도록 즉시 비움
     loadMessages(sid).catch((e) => { setLoadErr(errMsg(e)); toast(errMsg(e), true); });
@@ -95,6 +97,7 @@ export default function ChatPage() {
     esRef.current = es;
     const push = (type: string) => (e: MessageEvent) => setEvents((x) => [...x, { type, data: JSON.parse(e.data) }]);
     ["status", "plan", "retrieval", "web", "work_record", "cbr"].forEach((t) => es.addEventListener(t, push(t) as EventListener));
+    es.addEventListener("delta", ((e: MessageEvent) => { if (sidRef.current === runSid) { setLiveText(JSON.parse(e.data).text || ""); endRef.current?.scrollIntoView({ block: "end" }); } }) as EventListener);
     let ended = false;
     const finish = async () => {
       if (ended) return;
@@ -108,6 +111,7 @@ export default function ChatPage() {
       if (sidRef.current !== runSid) return;  // 다른 세션을 보고 있으면 목록만 갱신(돌아오면 결과 표시)
       setRun(r.status === "WAITING_MANUAL" ? r : null);
       await loadMessages(runSid);
+      setLiveText("");
       setWrVer((v) => v + 1);
       if (r.status === "FAILED") toast(`실행 실패: ${r.error_code || ""}`, true);
     };
@@ -227,7 +231,8 @@ export default function ChatPage() {
                 onSelect={() => setSelMsg(m.message_id)} onOpen={(k) => { setSelMsg(m.message_id); openTab(k); }} onChoice={(c, label) => send(label, c)} />)}
               {busy && (
                 <div className="msg a" aria-live="polite">
-                  <div className="meta"><RuleBadge /> 실행 진행 상태</div>
+                  <div className="meta">{liveText ? <Pill kind="p-warn">외부 AI 답변 작성 중</Pill> : <><RuleBadge /> 실행 진행 상태</>}</div>
+                  {liveText ? <div className="ai" style={{ whiteSpace: "pre-wrap" }}>{liveText}<span className="thinking" aria-hidden="true"><i /><i /><i /></span></div> : (
                   <div className="progress">
                     {events.filter((e) => e.type !== "status" || ["RETRIEVING", "MODEL", "VERIFYING"].includes(e.data.status)).map((e, i) => (
                       <div key={i}><i className={`dot ${e.data.status === "ERROR" || e.data.status === "DENIED" ? "b" : e.data.status === "EMPTY" ? "g" : ""}`} />
@@ -235,7 +240,7 @@ export default function ChatPage() {
                       </div>
                     ))}
                     <div><span className="thinking" aria-hidden="true"><i /><i /><i /></span>{events.length === 0 ? "대기 중…" : "처리 중…"}</div>
-                  </div>
+                  </div>)}
                 </div>
               )}
               <div ref={endRef} />
@@ -330,6 +335,7 @@ function Bubble({ m, selected, onSelect, onOpen, onChoice }: { m: Msg; selected:
       </div>
       <div className={b.provider === "fixture" || b.provider === "manual" || b.provider?.startsWith("test_") ? "ai" : ""}>{m.content}</div>
       {b.kind === "master_change" && b.request_id && <MasterChangeCard id={b.request_id} />}
+      {v?.general_numbers?.length > 0 && <div className="note">일반 지식 수치(회사 DB 근거 아님): {v.general_numbers.join(", ")}</div>}
       {v?.blocked_sentences?.length > 0 && <div className="note">검증 차단 {v.blocked_sentences.length}문장 — 근거 없는 수치 {v.unknown_numbers.join(", ") || "-"} / 기록 ID {v.unknown_citations.join(", ") || "-"}</div>}
       {b.options && (
         <div className="row" style={{ marginTop: 6 }}>

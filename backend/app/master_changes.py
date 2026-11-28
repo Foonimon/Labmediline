@@ -32,7 +32,8 @@ PARSER_VERSION = "rules-mc-1.0"
 
 # 필드 정의: (대상, 키) → 표시명. attr:* 는 attributes JSON 키.
 FIELDS = {
-    "CUSTOMER": {"canonical_name": "거래처명", "region": "지역", "attr:account_manager": "담당자", "attr:note": "비고"},
+    "CUSTOMER": {"canonical_name": "거래처명", "region": "지역", "attr:account_manager": "담당자", "attr:note": "비고", "attr:check_flag": "확인 표시",
+                 "active": "사용 여부(true/false)"},
     "DEVICE": {"serial_no": "S/N(일련번호)", "model": "장비명(모델)", "manufacturer": "제조사", "customer_id": "설치처(거래처)",
                "attr:installed_ym": "세팅(설치) 년월", "attr:manufactured_ym": "제조년월", "attr:category_major": "장비대분류",
                "attr:acquisition_type": "도입 형태", "attr:account_manager": "담당자", "attr:note": "비고", "status": "상태"},
@@ -279,6 +280,8 @@ def validate(db: Session, req: MasterChangeRequest, allowed: set) -> list[str]:
                     errs.append("설치처: 권한 범위 밖 거래처")
             except ValueError:
                 errs.append("설치처: 거래처를 목록에서 선택하세요")
+        if f == "active" and nv is not None and str(nv).strip().lower() not in ("true", "false", "1", "0", "y", "n", "yes", "no", "사용", "미사용", "o", "x"):
+            errs.append("사용 여부는 true/false")
         if f == "status" and nv and nv not in DEVICE_STATUS:
             errs.append("상태는 ACTIVE·INACTIVE·DISPOSED 중 하나")
         if f == "serial_no" and nv:
@@ -330,6 +333,9 @@ def apply(db: Session, req: MasterChangeRequest, admin: User, note: str | None) 
                 em = _resolve_model(db, obj.org_id, nv)
                 obj.model = em.standard_name if em else nv
                 obj.model_id = em.model_id if em else None
+            elif f == "active":
+                nv = str(nv).strip().lower() in ("true", "1", "y", "yes", "사용", "o")
+                obj.active = nv
             else:
                 setattr(obj, f, nv)
             result["after"][f] = nv

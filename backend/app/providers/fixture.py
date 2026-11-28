@@ -15,6 +15,10 @@ class FixtureProvider:
         if ctx.get("customer_name"):
             dev = ctx.get("device_label")
             lines.append(f"식별: {ctx['customer_name']}" + (f" / {dev}" if dev else "") + " (서버 규칙 식별 결과)")
+        osum = (ev.get("org_summary") or {}).get("records") or []
+        if osum:
+            o = osum[0]
+            lines.append(f"현재 등록 현황(권한 범위): 거래처 {o['customers']}곳 · 장비 {o['devices']}대 · 서비스리포트 {o['service_reports']}건 · 검수 대기 {o['review_pending']}건 · 정보 정정 승인 대기 {o['master_change_pending']}건")
         prof = ev.get("profile") or {}
         if prof.get("status") == "OK":
             recs = prof.get("records") or []
@@ -60,7 +64,7 @@ class FixtureProvider:
             lines.append("대화에서 업무 기록 초안을 만들었습니다. 원인은 확정되지 않았다면 '미확인'으로, 결과는 '직원 보고'로 구분됩니다. 확인 후 검토 요청을 보내세요.")
         if req.memories:
             lines.append(f"개인 메모 {len(req.memories)}건을 참고했습니다.")
-        if len(lines) == 1:
-            lines.append("업무 관련 병원·장비 언급이 없어 자동 조회를 생략했습니다. 병원명과 장비를 말씀해 주시면 승인 이력을 조회합니다.")
+        if len(lines) == 1 or (osum and len(lines) == 2):
+            lines.append("특정 병원·장비를 말씀해 주시면 해당 거래처의 장비·이력을 조회합니다.") if osum else lines.append("업무 관련 병원·장비 언급이 없어 자동 조회를 생략했습니다. 병원명과 장비를 말씀해 주시면 승인 이력을 조회합니다.")
         lines.append("※ 기술 조치는 승인 매뉴얼과 담당자 확인이 필요합니다.")
         return ModelResponse(status="COMPLETED", text="\n".join(lines), provider=self.name, model_id="fixture-demo", is_demo=True)

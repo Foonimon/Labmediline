@@ -231,7 +231,33 @@ def get_customer_profile(ctx: ToolContext, a: CustomerProfileIn):
     return _out(status, ctx, records=recs, total=len(devs), scope={"customer_id": str(a.customer_id), "shown": len(recs)}, customer_attributes=attrs, sales=sales)
 
 
+class OrgSummaryIn(BaseModel):
+    pass
+
+
+def get_org_summary(ctx: ToolContext, a: OrgSummaryIn):
+    """권한 범위 전체 집계: 거래처·장비·장비 분류별 대수·서비스리포트·검수 대기. 개별 거래처명은 포함하지 않는다."""
+    from ..models import MasterChangeRequest, RecordCandidate
+
+    al = list(ctx.allowed)
+    n_c = len(al)
+    n_d = ctx.db.scalar(select(func.count()).select_from(Device).where(Device.customer_id.in_(al))) or 0
+    n_r = ctx.db.scalar(select(func.count()).select_from(ServiceReport).where(ServiceReport.customer_id.in_(al))) or 0
+    from sqlalchemy import literal_column
+
+    cat = literal_column("devices.attributes->>'category'")
+    cats = ctx.db.execute(select(cat, func.count()).where(Device.customer_id.in_(al)).group_by(cat).order_by(func.count().desc()).limit(8)).all()
+    pending = ctx.db.scalar(select(func.count()).select_from(RecordCandidate).where(RecordCandidate.org_id == ctx.user.org_id,
+                                                                                    RecordCandidate.status.in_(("VERIFIED", "NEEDS_INPUT", "FAILED")))) or 0
+    mc = ctx.db.scalar(select(func.count()).select_from(MasterChangeRequest).where(MasterChangeRequest.org_id == ctx.user.org_id,
+                                                                                    MasterChangeRequest.status == "PROPOSED")) or 0
+    rec = {"customers": n_c, "devices": n_d, "service_reports": n_r, "devices_by_category": {k or "미분류": v for k, v in cats},
+           "review_pending": pending, "master_change_pending": mc}
+    return _out("OK", ctx, records=[rec], total=1, scope={"allowed_customers": n_c})
+
+
 REGISTRY = {
+    "get_org_summary": (OrgSummaryIn, get_org_summary, "권한 범위 전체 집계(거래처·장비·분류별 대수·검수 대기)"),
     "get_customer_profile": (CustomerProfileIn, get_customer_profile, "거래처 설치 장비 목록(세팅 년월·도입 형태·담당자 등)과 매출명세 참고 요약"),
     "search_consultations": (ConsultationsIn, search_consultations, "승인된 상담·통화 이력 (거래처 범위)"),
     "search_manuals": (ManualsIn, search_manuals, "승인된 기술 매뉴얼·SOP 조각"),

@@ -7,7 +7,7 @@ import uuid
 from datetime import datetime
 
 import openpyxl
-from sqlalchemy import select
+from sqlalchemy import func, select
 
 from app.db import SessionLocal
 from app.models import Customer, Device, RecordCandidate
@@ -140,3 +140,29 @@ def test_force_all_mode_and_bulk_reject(admin):
         db.close()
     with pytest.raises(ValueError):
         ops_bootstrap.run(admin_id, f"합성원본_{tag2}.xlsx", data2)
+
+
+def test_same_file_force_mode_resumes_existing_upload(admin):
+    """데이터 통합 관리로 이미 올라간(미승인) 같은 파일을 운영 자료 적재 전량 승인 모드로 다시 올리면 초기화 없이 기존 문서를 이어서 처리."""
+    from app import ops_bootstrap
+    from app.models import Customer, Device, User
+
+    tag = uuid.uuid4().hex[:5].upper()
+    data, names = _book(tag)
+    r = admin.post("/api/imports", data={"data_type": "MASTER_COMBINED", "attested": "true"},
+                   files=[("files", (f"합성_{tag}.xlsx", data, "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"))])
+    _wait(admin, r.json()["results"][0]["document_id"])
+    db = SessionLocal()
+    try:
+        admin_id = db.scalar(select(User.user_id).where(User.email == "admin@demo.local"))
+    finally:
+        db.close()
+    rep = ops_bootstrap.run(admin_id, f"합성_{tag}.xlsx", data, force_all=True)
+    assert rep["Master 등록"].startswith("이미 등록된 파일")
+    db = SessionLocal()
+    try:
+        n = db.scalar(select(func.count()).select_from(Device).join(Customer, Customer.customer_id == Device.customer_id)
+                      .where(Customer.canonical_name.like(f"%{tag}%")))
+        assert n == 5
+    finally:
+        db.close()

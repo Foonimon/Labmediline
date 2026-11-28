@@ -2,6 +2,7 @@
 import Link from "next/link";
 import { useMemo, useState } from "react";
 import { api } from "@/lib/api";
+import { useMe } from "@/components/Shell";
 import { errMsg, Guard, Pager, Pill, SqlBadge, St, useApi, useToast } from "@/components/ui";
 
 const LIMIT = 30;
@@ -23,6 +24,7 @@ export default function Records() {
   const [sp, setSp] = useState(1);
   const sales = useApi<any>(cid ? `/api/customers/${cid}/sales?page_size=15&page=${sp}` : null);
   const toast = useToast();
+  const admin = useMe()?.role === "ADMIN";
   const ask = (target_type: "CUSTOMER" | "DEVICE", target_id: string | null, kind = "UPDATE") =>
     api.post("/api/master-changes", { kind, target_type, target_id, changes: kind === "CREATE" && cid ? { customer_id: cid } : {} })
       .then((r) => (location.href = `/changes?id=${r.request_id}`)).catch((e) => toast(errMsg(e), true));
@@ -55,7 +57,7 @@ export default function Records() {
             <Guard q={det}>{(d) => (
               <>
                 <header><h2>{d.customer.canonical_name} <span className="muted" style={{ fontWeight: 400 }}>{d.customer.region} · {master.data?.customer.code}</span></h2>
-                  <div className="row"><button className="btn sm" onClick={() => ask("CUSTOMER", d.customer.customer_id)}>거래처 정보 정정</button><button className="btn sm" onClick={() => ask("DEVICE", null, "CREATE")}>장비 추가 요청</button><a className="btn sm" href="/api/devices/source-check.csv" title="원본 장비구분·장비명 불일치 장비 전체 목록(엑셀)">원본 확인 목록</a><SqlBadge /></div></header>
+                  <div className="row"><button className="btn sm" onClick={() => ask("CUSTOMER", d.customer.customer_id)}>{admin ? "거래처 편집" : "거래처 정보 정정"}</button><button className="btn sm" onClick={() => ask("DEVICE", null, "CREATE")}>{admin ? "장비 추가" : "장비 추가 요청"}</button><a className="btn sm" href="/api/devices/source-check.csv" title="원본 장비구분·장비명 불일치 장비 전체 목록(엑셀)">원본 확인 목록</a><SqlBadge /></div></header>
                 <div className="note">별칭: {d.customer.aliases.join(" · ") || "—"} {master.data?.name_history?.length > 0 && `· 명칭 변경: ${master.data.name_history.map((n: any) => `${n.old_name} → ${n.new_name}${n.changed_on ? ` (${n.changed_on})` : ""}`).join(", ")}`}</div>
                 <div className="tbl"><table><thead><tr><th>장비 ID</th><th>모델 (제조사)</th><th>시리얼</th><th>상태</th><th className="r">QC</th><th className="r">Cal</th><th></th></tr></thead><tbody>
                   {d.devices.map((v: any) => {
@@ -63,7 +65,7 @@ export default function Records() {
                     return (
                       <tr key={v.device_id}><td className="mono">{m?.code || "—"}</td><td>{v.model} <span className="muted">{m?.manufacturer || ""}</span>
                         {v.source_check && <div><Pill kind="p-warn" title={v.source_check.message}>원본 확인 필요 · 장비구분 '{v.source_check.category}'</Pill></div>}</td><td className="mono">{v.serial_no}</td><td><St s={v.status === "ACTIVE" ? "OK" : v.status} /></td>
-                        <td className="r">{v.qc_count}</td><td className="r">{v.cal_count}</td><td><div className="row"><Link className="btn sm" href={`/reports?tab=qc&device_id=${v.device_id}`}>QC·Cal</Link><button className="btn sm" onClick={() => ask("DEVICE", v.device_id)}>정정 요청</button></div></td></tr>
+                        <td className="r">{v.qc_count}</td><td className="r">{v.cal_count}</td><td><div className="row"><Link className="btn sm" href={`/reports?tab=qc&device_id=${v.device_id}`}>QC·Cal</Link><button className="btn sm" onClick={() => ask("DEVICE", v.device_id)}>{admin ? "편집" : "정정 요청"}</button></div></td></tr>
                     );
                   })}
                   {d.devices.length === 0 && <tr><td colSpan={7} className="muted">등록 장비 없음</td></tr>}

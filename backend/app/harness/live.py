@@ -1,0 +1,22 @@
+"""생성 중인 답변의 실시간 부분 텍스트(프로세스 메모리). SSE 가 'delta' 이벤트로 화면에 흘려 보낸다.
+실행과 SSE 가 같은 프로세스일 때만 보이며(Railway 단일 서비스·개발 서버), 다른 프로세스면 완료 시 전체 답변만 보인다.
+정본·이력에 쓰이지 않으며 최종 답변은 검증 후 메시지로 저장된다."""
+import threading
+
+_lock = threading.Lock()
+_partial: dict[str, str] = {}
+
+
+def set_text(run_id, text: str) -> None:
+    with _lock:
+        _partial[str(run_id)] = text
+
+
+def get_text(run_id) -> str | None:
+    with _lock:
+        return _partial.get(str(run_id))
+
+
+def clear(run_id) -> None:
+    with _lock:
+        _partial.pop(str(run_id), None)

@@ -4,6 +4,7 @@
 모델은 DB 에 직접 접근하지 않으며, 업무 조회는 서버 도구 실행기가 수행한 결과(evidence)만 전달받는다.
 """
 from dataclasses import dataclass, field
+from typing import Callable
 from typing import Protocol
 
 PROMPT_VERSION = "agent-prompt-0.1.0"
@@ -26,6 +27,7 @@ class ModelRequest:
     trace_id: str
     policy_version: str
     prompt_version: str = PROMPT_VERSION
+    on_delta: Callable[[str], None] | None = None  # 스트리밍 provider 가 생성 중 누적 텍스트를 알림(화면 실시간 표시용)
 
 
 @dataclass

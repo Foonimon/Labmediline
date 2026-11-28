@@ -11,6 +11,7 @@ QUEUED → RUNNING → RETRIEVING → MODEL → VERIFYING → COMPLETED
 - 모델 호출 직전 맥락 관리자(context.py)가 사용량 계산·자동 압축·인계 검증을 수행한다.
 """
 import os
+import re
 import time
 import traceback
 import uuid
@@ -235,6 +236,8 @@ def execute_run(run_id) -> None:
         _status(db, run, "RETRIEVING")
         ctx = tools.ToolContext(db=db, user=user, allowed=allowed, trace_id=run.trace_id)
         evidence: dict = {"context": {}, "qc_history": [], "cal_history": []}
+        if p["status"] == "NO_CONTEXT" and re.search(r"몇|개수|갯수|수는|총|전체|현황|얼마나|등록|통계|몇\s*대|몇\s*곳", text):  # 거래처 언급 없는 현황 질문 → 권한 범위 전체 집계
+            evidence["org_summary"] = tools.execute(ctx, "get_org_summary", {})
         if p.get("customer"):
             evidence["context"] = {"customer_name": p['customer']['name'] + (f" ({p['customer']['region']})" if p['customer']['region'] else ""), "customer_id": p["customer"]["customer_id"],
                                    "device_label": ", ".join(f"{d['model']} {d['serial_no']}" for d in p.get("devices", [])) or None,
@@ -354,8 +357,11 @@ def execute_run(run_id) -> None:
         msgs = cm["messages"]
         if cm["checkpoint"]:
             msgs = [{"role": "user", "content": cm["checkpoint"]["summary"]}, {"role": "assistant", "content": "체크포인트를 확인했습니다."}] + msgs
+        from . import live
+
         req = ModelRequest(system=SYSTEM_POLICY, messages=msgs, evidence=evidence, memories=memories,
-                           tools=tools.tool_schemas(), trace_id=run.trace_id, policy_version=run.policy_version)
+                           tools=tools.tool_schemas(), trace_id=run.trace_id, policy_version=run.policy_version,
+                           on_delta=lambda txt, _rid=run.run_id: live.set_text(_rid, txt))  # 생성 중 텍스트 → 화면 실시간 표시
         res = gateway.generate(gateway.provider_for_user(run.provider, user), req)  # 실행 시점 재확인(권한 회수 대비)
         run.model_id = res.model_id
         if res.status == "WAITING_MANUAL":
@@ -423,7 +429,11 @@ def _blocks(run, evidence, verification, provider, is_demo, rec) -> dict:
 
 def complete_with_text(db, run, sess, text, provider, is_demo, evidence, findings, rec, t0, manual=False):
     _status(db, run, "VERIFYING")
-    v = verifier.verify(text, {k: v for k, v in evidence.items() if k != "web"} | {"web": evidence.get("web")})
+    v = verifier.verify(text, {k: v for k, v in evidence.items() if k != "web"} | {"web": evidence.get("web")},
+                        conversational=str(provider or "").startswith("test_"))  # 외부 AI 대화형: 회사 사실 문장만 엄격 검증
+    from . import live
+
+    live.clear(run.run_id)
     if v["status"] == "WARN":
         findings.append(Finding("HAL-02", "MAJOR", f"근거 없는 수치/기록 ID 문장 {len(v['blocked_sentences'])}건 차단", target="response",
                                 actual="; ".join(v["blocked_sentences"])[:500]))

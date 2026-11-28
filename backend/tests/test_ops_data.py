@@ -144,7 +144,7 @@ def _last(c, sid):
 
 def test_test_ai_gemini_primary_and_account_gate(staff_a, staff_b, monkeypatch):
     seen = _test_ai_setup(monkeypatch, "ok")
-    assert staff_a.get("/api/auth/me").json()["test_ai"] == [{"provider": "test_gemini", "label": "Google Gemini", "model": "gemini-3.8-flash", "fallback": "gemini-3.6-flash"}]
+    assert staff_a.get("/api/auth/me").json()["test_ai"] == [{"provider": "test_gemini", "label": "Google Gemini", "model": "gemini-3.8-flash", "fallback": "gemini-3.6-flash → gemini-3.5-flash-lite → gemini-flash-lite-latest"}]
     assert staff_b.get("/api/auth/me").json()["test_ai"] == []
     sid, run = run_chat(staff_a, "가람내과의원 장비 알려줘", provider="test_gemini")
     assert run["status"] == "COMPLETED" and run["provider"] == "test_gemini" and run["model_id"] == "gemini-3.8-flash"
@@ -317,3 +317,59 @@ def test_chat_attachment_upload_goes_to_ocr_pipeline(staff_a):
     assert staff_a.get(f"/api/sessions/{other}/attachments/{item['document_id']}").status_code == 404  # 다른 세션에서 조회 불가
     assert staff_a.post(f"/api/sessions/{sid}/attachments", data={"data_type": "PASSWORD"},
                         files=[("files", ("a.png", buf.getvalue(), "image/png"))]).status_code == 422
+
+
+def test_admin_apply_now_direct_edit(admin, staff_a):
+    """관리자 직접 편집: 작성 중 요청을 바로 정본 반영(이력 보존). 직원은 불가."""
+    from app.models import Device
+
+    garam = next(c for c in admin.get("/api/customers").json()["items"] if c["canonical_name"] == "가람내과의원")
+    dev = admin.get(f"/api/customers/{garam['customer_id']}").json()["devices"][0]
+    note = f"직접편집{uuid.uuid4().hex[:4]}"
+    x = admin.post("/api/master-changes", json={"kind": "UPDATE", "target_type": "DEVICE", "target_id": dev["device_id"], "changes": {"attr:note": note}}).json()
+    y = staff_a.post("/api/master-changes", json={"kind": "UPDATE", "target_type": "DEVICE", "target_id": dev["device_id"], "changes": {"attr:note": "x"}}).json()
+    assert staff_a.post(f"/api/master-changes/{y['request_id']}/apply-now", json={}).status_code == 403
+    r = admin.post(f"/api/master-changes/{x['request_id']}/apply-now", json={})
+    assert r.status_code == 200 and r.json()["status"] == "APPLIED"
+    db = SessionLocal()
+    try:
+        assert db.get(Device, uuid.UUID(dev["device_id"])).attributes["note"] == note
+    finally:
+        db.close()
+
+
+def test_test_ai_skips_busy_fallback_to_lite(staff_a, monkeypatch):
+    """3.8 혼잡 → 3.6 도 503 → 3.5 Flash-Lite 가 답함(대체 순서·건너뛴 모델 기록)."""
+    from app.providers import test_ai
+
+    seen = _test_ai_setup(monkeypatch, "http503")
+
+    class Busy:
+        status_code = 503
+        text = "busy"
+
+    class Ok:
+        status_code = 200
+        text = ""
+
+        def json(self):
+            return {"choices": [{"message": {"content": "경량 모델 응답입니다."}}], "usage": {}}
+
+    def fake_post(url, headers=None, json=None, timeout=None):
+        seen["post"].append(json["model"])
+        return Busy() if json["model"] == "gemini-3.6-flash" else Ok()
+
+    monkeypatch.setattr(test_ai.httpx, "post", fake_post)
+    monkeypatch.setattr(test_ai.time, "sleep", lambda s: None)
+    sid, run = run_chat(staff_a, "가람내과의원 장비 알려줘", provider="test_gemini")
+    assert run["status"] == "COMPLETED" and run["model_id"] == "gemini-3.5-flash-lite"
+    assert seen["post"] == ["gemini-3.6-flash", "gemini-3.5-flash-lite"]
+
+
+def test_general_question_gets_org_summary(staff_a):
+    """병원 언급 없는 일반 질문 → 권한 범위 전체 집계를 근거로 답(거래처 수 등)."""
+    sid, run = run_chat(staff_a, "거래처 몇개 등록되있어?")
+    last = [m for m in staff_a.get(f"/api/sessions/{sid}/messages").json()["items"] if m["role"] == "assistant"][-1]
+    o = last["content_blocks"]["evidence"]["org_summary"]["records"][0]
+    assert o["customers"] >= 2 and o["devices"] >= 1
+    assert f"거래처 {o['customers']}곳" in last["content"]
