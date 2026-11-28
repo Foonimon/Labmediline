@@ -87,6 +87,16 @@ def plan(db: Session, org_id, allowed: set, text: str, session_ctx: dict | None,
             for c in m["customers"]:
                 if c not in cands:
                     cands.append(c)
+        # 같은 병원이 용도별로 나뉜 거래처(예: '…병원*' / '…병원_시약*')는 부르는 이름이 같으므로 함께 후보로 → 되묻기
+        if cands and not (ctx.get("chosen") and ctx.get("customer_id") in {str(c.customer_id) for c in cands}):
+            from ..identify import _alias_rows
+            from ..ingest.extract import norm_key as _nk
+            from ..names import display_forms as _df
+
+            base = {_nk(f) for c in cands for f in _df(c.canonical_name)}
+            for _, c2 in _alias_rows(db, org_id):
+                if c2 not in cands and base & {_nk(f) for f in _df(c2.canonical_name)}:
+                    cands.append(c2)
         # 지역 단서로 동명 병원 좁히기
         regions = [r for r in REGION_WORDS if r in text]
         if len(cands) > 1 and regions:
