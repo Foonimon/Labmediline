@@ -29,7 +29,7 @@ export default function Reports() {
       <section className="panel">
         <div className="row">
           <select className="input" aria-label="거래처" value={f.customer_id || ""} onChange={(e) => set("customer_id", e.target.value)}>
-            <option value="">전체 거래처</option>{customers.data?.items.map((c: any) => <option key={c.customer_id} value={c.customer_id}>{c.canonical_name} ({c.region})</option>)}
+            <option value="">전체 거래처</option>{customers.data?.items.map((c: any) => <option key={c.customer_id} value={c.customer_id}>{c.canonical_name}{c.region ? ` (${c.region})` : ""}</option>)}
           </select>
           <select className="input" aria-label="장비" value={f.device_id || ""} onChange={(e) => set("device_id", e.target.value)}>
             <option value="">전체 장비</option>{devices.data?.items.filter((d: any) => !f.customer_id || d.customer_id === f.customer_id).map((d: any) => <option key={d.device_id} value={d.device_id}>{d.model} {d.serial_no} · {d.customer_name}</option>)}

@@ -88,7 +88,7 @@ def plan(db: Session, org_id, allowed: set, text: str, session_ctx: dict | None,
         if len(visible) > 1:
             p["status"] = "AMBIGUOUS"
             p["question"] = "같은 이름의 거래처가 여러 곳입니다. 어느 병원인가요?"
-            p["options"] = [{"customer_id": str(c.customer_id), "label": f"{c.canonical_name} ({c.region})"} for c in visible]
+            p["options"] = [{"customer_id": str(c.customer_id), "label": c.canonical_name + (f" ({c.region})" if c.region else "")} for c in visible]
             return p
         cust = visible[0]
         if ctx.get("customer_id") != str(cust.customer_id):

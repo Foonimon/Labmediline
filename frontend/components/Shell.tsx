@@ -27,6 +27,7 @@ const NAV: { href: string; label: string; icon: string; admin?: boolean; group?:
   { href: "/changes", label: "정보 정정 요청", icon: "M4 20h4L19 9l-4-4L4 16zM14 6l4 4" },
   { href: "/analytics", label: "장애 분석", icon: "M4 20V10m6 10V4m6 16v-7m4 7H3" },
   { href: "/integration", label: "데이터 통합 관리", icon: "M12 3v12m0 0-4-4m4 4 4-4M4 17v3h16v-3", admin: true, group: "데이터·품질 (관리자)" },
+  { href: "/ops-load", label: "운영 자료 적재", icon: "M4 4h16v6H4zM4 14h16v6H4zM8 7h.01M8 17h.01", admin: true },
   { href: "/review", label: "원본 비교 검수", icon: "M3 12s3-7 9-7 9 7 9 7-3 7-9 7-9-7-9-7zm9 3a3 3 0 1 0 0-6 3 3 0 0 0 0 6z", admin: true },
   { href: "/quality", label: "품질 평가", icon: "M5 12l4 4 10-10", admin: true },
   { href: "/monitor", label: "운영 모니터링", icon: "M3 12h4l3-8 4 16 3-8h4", admin: true },

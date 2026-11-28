@@ -80,7 +80,11 @@ class Settings(BaseSettings):
 
     def db_url(self) -> str:
         if self.database_url:
-            return self.database_url
+            u = self.database_url  # Railway 등 관리형 PostgreSQL 은 postgresql:// 또는 postgres:// 로 준다 → psycopg3 드라이버 지정
+            for pre in ("postgresql://", "postgres://"):
+                if u.startswith(pre):
+                    return "postgresql+psycopg://" + u[len(pre):]
+            return u
         return (
             f"postgresql+psycopg://{self.postgres_user}:{self.postgres_password}"
             f"@{self.postgres_host}:{self.postgres_port}/{self.postgres_db}"

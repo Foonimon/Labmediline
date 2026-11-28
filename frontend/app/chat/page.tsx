@@ -28,6 +28,7 @@ export default function ChatPage() {
   const [loadErr, setLoadErr] = useState<string | null>(null);
   const taRef = useRef<HTMLTextAreaElement>(null);
   const me = useMe();
+  useEffect(() => { if (me?.test_ai?.length) setProvider((p) => (p === "fixture" ? me.test_ai![0].provider : p)); }, [me?.test_ai]); // 외부 AI 시험 계정은 기본으로 AI 응답
   const newOnce = useRef(false);
   const endRef = useRef<HTMLDivElement>(null);
 

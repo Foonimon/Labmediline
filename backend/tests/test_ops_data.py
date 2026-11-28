@@ -168,3 +168,53 @@ def test_test_ai_auth_error_no_fallback(staff_a, monkeypatch):
     seen = _test_ai_setup(monkeypatch, "http401")
     _, run = run_chat(staff_a, "가람내과의원 장비 알려줘", provider="test_gemini")
     assert run["status"] == "FAILED" and seen["post"] == []  # 키 오류는 대체 모델로 넘기지 않음
+
+
+def test_display_forms_and_tags():
+    from app.names import display_forms
+
+    assert display_forms("(서진)삼성바른병원") == ["삼성바른병원"]
+    assert display_forms("서진메디칼_지씨쎌_삼성바른병원") == ["삼성바른병원"]
+    assert display_forms("(의)상원의료재단 인천힘찬종합병원**") == ["상원의료재단 인천힘찬종합병원", "인천힘찬종합병원"]
+    assert normalize_name("(서진)삼성바른병원") == normalize_name("삼성바른병원")
+
+
+def test_device_source_check_flags_category_mismatch():
+    from types import SimpleNamespace
+
+    from app.device_check import check
+
+    emap = {"원심분리기": "원심분리기", "혈액학": "혈액학분석기"}
+    ok = SimpleNamespace(model="원심분리기, DM0424", attributes={"category": "원심분리기"})
+    bad = SimpleNamespace(model="뇨화학분석기, UroMeter-120", attributes={"category": "원심분리기"})
+    unknown = SimpleNamespace(model="X", attributes={"category": "희귀분류"})
+    assert check(ok, emap) is None and check(unknown, emap) is None
+    r = check(bad, emap)
+    assert r["code"] == "SRC-CAT" and r["expected_class"] == "원심분리기"
+
+
+def test_customers_list_counts_and_ops_admin_only(admin, staff_a):
+    d = admin.get("/api/customers").json()
+    garam = next(c for c in d["items"] if c["canonical_name"] == "가람내과의원")
+    assert garam["device_count"] >= 4 and garam["report_count"] >= 1 and "가람내과" in garam["aliases"]
+    assert staff_a.get("/api/ops/load").status_code == 403
+    assert admin.get("/api/ops/load").json()["status"] in ("IDLE", "DONE", "FAILED", "RUNNING")
+    assert staff_a.get("/api/devices/source-check.csv").status_code == 200
+    det = admin.get(f"/api/customers/{garam['customer_id']}").json()
+    assert all("source_check" in v for v in det["devices"])
+
+
+def test_ops_init_creates_admin_only_on_empty_db(monkeypatch, capsys):
+    from scripts import ops_init
+
+    monkeypatch.setenv("OPS_ADMIN_EMAIL", "never@example.invalid")
+    monkeypatch.setenv("OPS_ADMIN_PASSWORD", "x" * 12)
+    ops_init.main()
+    assert "이미 있어 건너뜀" in capsys.readouterr().out
+    db = SessionLocal()
+    try:
+        from app.models import User
+
+        assert not db.scalar(select(User).where(User.email == "never@example.invalid"))
+    finally:
+        db.close()

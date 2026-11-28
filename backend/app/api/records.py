@@ -85,19 +85,24 @@ def dashboard(user: User = Depends(current_user), db: Session = Depends(get_db))
 
 @router.get("/api/customers")
 def customers(q: str | None = None, user: User = Depends(current_user), db: Session = Depends(get_db)):
+    """거래처 목록 — 집계는 묶음 SQL 3회(거래처 수와 무관). 화면은 검색어로 즉시 좁힌다."""
     allowed = allowed_customer_ids(db, user)
     base = select(Customer).where(Customer.org_id == user.org_id, Customer.customer_id.in_(allowed))
     if q:
         sub = select(CustomerAlias.customer_id).where(CustomerAlias.alias.ilike(f"%{q}%"))
         base = base.where(or_(Customer.canonical_name.ilike(f"%{q}%"), Customer.region.ilike(f"%{q}%"), Customer.customer_id.in_(sub)))
-    items = []
-    for c in db.scalars(base.order_by(Customer.canonical_name, Customer.region)):
-        aliases = list(db.scalars(select(CustomerAlias.alias).where(CustomerAlias.customer_id == c.customer_id)))
-        n_dev = db.scalar(select(func.count()).select_from(Device).where(Device.customer_id == c.customer_id))
-        n_rep = db.scalar(select(func.count()).select_from(ServiceReport).where(ServiceReport.customer_id == c.customer_id))
-        last = db.scalar(select(func.max(ServiceReport.occurred_at)).where(ServiceReport.customer_id == c.customer_id))
-        items.append(row(c, "customer_id", "canonical_name", "region") | {"aliases": aliases, "device_count": n_dev, "report_count": n_rep,
-                                                                         "last_visit": last.isoformat() if last else None})
+    custs = db.scalars(base.order_by(Customer.canonical_name, Customer.region)).all()
+    ids = [c.customer_id for c in custs]
+    aliases: dict = {}
+    for cid, a in db.execute(select(CustomerAlias.customer_id, CustomerAlias.alias).where(CustomerAlias.customer_id.in_(ids))):
+        aliases.setdefault(cid, []).append(a)
+    n_dev = dict(db.execute(select(Device.customer_id, func.count()).where(Device.customer_id.in_(ids)).group_by(Device.customer_id)).all())
+    rep = {cid: (n, last) for cid, n, last in db.execute(select(ServiceReport.customer_id, func.count(), func.max(ServiceReport.occurred_at))
+                                                         .where(ServiceReport.customer_id.in_(ids)).group_by(ServiceReport.customer_id))}
+    items = [row(c, "customer_id", "canonical_name", "region") | {"aliases": aliases.get(c.customer_id, []), "device_count": n_dev.get(c.customer_id, 0),
+                                                                  "report_count": rep.get(c.customer_id, (0, None))[0],
+                                                                  "last_visit": rep[c.customer_id][1].isoformat() if c.customer_id in rep and rep[c.customer_id][1] else None}
+             for c in custs]
     return {"items": items, "total_count": len(items), "status": "OK" if items else "EMPTY"}
 
 
@@ -107,9 +112,13 @@ def customer_detail(customer_id: str, user: User = Depends(current_user), db: Se
     devices = db.scalars(select(Device).where(Device.customer_id == c.customer_id).order_by(Device.model, Device.serial_no)).all()
     reports = db.scalars(select(ServiceReport).where(ServiceReport.customer_id == c.customer_id).order_by(ServiceReport.occurred_at.desc())).all()
     aliases = list(db.scalars(select(CustomerAlias.alias).where(CustomerAlias.customer_id == c.customer_id)))
+    from ..device_check import check as _dcheck, expected_map
+
+    emap = expected_map(db, user.org_id)
     devs = []
     for d in devices:
-        devs.append(row(d, "device_id", "model", "serial_no", "installed_at", "status") | {
+        devs.append(row(d, "device_id", "model", "serial_no", "installed_at", "status") | {"source_check": _dcheck(d, emap),
+                                                                                         "category": (d.attributes or {}).get("category"),
             "qc_count": db.scalar(select(func.count()).select_from(QcResult).where(QcResult.device_id == d.device_id)),
             "cal_count": db.scalar(select(func.count()).select_from(CalEvent).where(CalEvent.device_id == d.device_id))})
     return {"customer": row(c, "customer_id", "canonical_name", "region") | {"aliases": aliases}, "devices": devs,
@@ -262,3 +271,24 @@ def customer_sales(customer_id: str, q: Paging = Depends(), user: User = Depends
                       for s in items], "total_count": total, "page": q.page, "pages": max(1, -(-total // q.page_size)),
             "summary": {"supply_amount": jsonable(agg[0]), "from": jsonable(agg[1]), "to": jsonable(agg[2]), "categories": cats},
             "is_reference": True}
+
+
+@router.get("/api/devices/source-check.csv")
+def device_source_check_csv(user: User = Depends(current_user), db: Session = Depends(get_db)):
+    """원본 장비구분·장비명 불일치 장비 목록(Owner 원본 확인용, 권한 범위 내)."""
+    from ..device_check import check as _dcheck, expected_map
+
+    allowed = allowed_customer_ids(db, user)
+    emap = expected_map(db, user.org_id)
+    buf = io.StringIO()
+    w = csv.writer(buf)
+    w.writerow(["거래처", "장비 ID", "장비명(원본)", "S/N", "원본 장비구분", "장비구분 기준 예상 분류", "원본 제조사", "담당자"])
+    rows = db.execute(select(Device, Customer).join(Customer, Customer.customer_id == Device.customer_id)
+                      .where(Device.org_id == user.org_id, Device.customer_id.in_(allowed)).order_by(Customer.canonical_name, Device.model))
+    for d, c in rows:
+        chk = _dcheck(d, emap)
+        if chk:
+            w.writerow([c.canonical_name, f"EQ-{d.device_code:06d}", d.model, d.serial_no, chk["category"], chk["expected_class"], d.manufacturer or "",
+                        (d.attributes or {}).get("account_manager") or ""])
+    return StreamingResponse(iter(["\ufeff" + buf.getvalue()]), media_type="text/csv; charset=utf-8",
+                             headers={"Content-Disposition": "attachment; filename=device_source_check.csv"})

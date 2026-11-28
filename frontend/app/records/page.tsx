@@ -1,14 +1,23 @@
 "use client";
 import Link from "next/link";
-import { useState } from "react";
+import { useMemo, useState } from "react";
 import { api } from "@/lib/api";
-import { errMsg, Guard, Pager, SqlBadge, St, useApi, useToast } from "@/components/ui";
+import { errMsg, Guard, Pager, Pill, SqlBadge, St, useApi, useToast } from "@/components/ui";
+
+const LIMIT = 30;
 
 export default function Records() {
   const [q, setQ] = useState("");
   const [sel, setSel] = useState<string | null>(null);
-  const list = useApi<any>(`/api/customers${q ? `?q=${encodeURIComponent(q)}` : ""}`);
-  const cid = sel || list.data?.items?.[0]?.customer_id || null;
+  const list = useApi<any>("/api/customers");  // 한 번만 불러오고 검색은 화면에서 즉시 좁힘
+  const key = (s: string) => (s || "").toLowerCase().replace(/[\s()\[\]*·.,_\-]/g, "");
+  const shown = useMemo(() => {
+    const items: any[] = list.data?.items || [];
+    const k = key(q);
+    const hit = k ? items.filter((c) => key(c.canonical_name).includes(k) || key(c.region).includes(k) || c.aliases.some((a: string) => key(a).includes(k))) : items;
+    return { total: hit.length, rows: hit.slice(0, LIMIT) };
+  }, [list.data, q]);
+  const cid = sel || shown.rows[0]?.customer_id || null;
   const det = useApi<any>(cid ? `/api/customers/${cid}` : null);
   const master = useApi<any>(cid ? `/api/integration/master/customers/${cid}` : null);
   const [sp, setSp] = useState(1);
@@ -21,30 +30,39 @@ export default function Records() {
     <>
       <div className="head"><div><h1>거래처·장비 이력</h1><p>승인 정본만 표시 · 접근 권한 범위 내 거래처 · 거래처 Master 는 고객사 등록 자료 기준</p>
           <div className="note mc-banner">거래처·장비 정보는 <b>초안</b>(2026-02-06 작성)입니다. 틀린 정보는 채팅에서 “다온의원 LX7180-02 시리얼 잘못됐어, 실제는 ○○야”처럼 말하거나 아래 <b>정정 요청</b> 버튼으로 고칠 수 있습니다(관리자 승인 후 반영, 이전 값 보존).</div></div>
-        <div className="row"><input className="input" placeholder="거래처·별칭·지역 검색" aria-label="거래처 검색" value={q} onChange={(e) => setQ(e.target.value)} /></div></div>
+        </div>
       <div className="split" style={{ gridTemplateColumns: "minmax(0,.8fr) minmax(0,1.6fr)" }}>
         <section className="panel"><header><h2>거래처</h2><SqlBadge /></header>
-          <Guard q={list}>{(d) => d.items.length === 0 ? <div className="state">해당 거래처가 없습니다(또는 접근 권한 없음).</div> : (
-            <div className="tbl"><table><thead><tr><th>거래처</th><th className="r">장비</th><th className="r">리포트</th><th>최근 방문</th></tr></thead><tbody>
-              {d.items.map((c: any) => (
-                <tr key={c.customer_id} className="click" onClick={() => { setSel(c.customer_id); setSp(1); }} style={c.customer_id === cid ? { outline: "2px solid var(--ink)" } : undefined}>
-                  <td><b>{c.canonical_name}</b><div className="note">{c.region} · {c.aliases.filter((a: string) => a !== c.canonical_name).join(", ")}</div></td>
-                  <td className="r">{c.device_count}</td><td className="r">{c.report_count}</td><td className="num">{c.last_visit || "—"}</td></tr>
-              ))}
-            </tbody></table></div>)}</Guard>
+          <input className="input" style={{ width: "100%" }} autoFocus placeholder="거래처명·별칭·지역 입력 (예: 본베스트, 삼성바른)" aria-label="거래처 검색" value={q}
+            onChange={(e) => { setQ(e.target.value); setSel(null); }} />
+          <Guard q={list}>{(d) => d.items.length === 0 ? <div className="state">등록된 거래처가 없습니다(또는 접근 권한 없음).</div> : shown.total === 0 ? <div className="state">“{q}”와 맞는 거래처가 없습니다.</div> : (
+            <>
+              <div className="note" style={{ margin: "6px 0" }}>{q ? `검색 결과 ${shown.total}곳` : `전체 ${d.items.length}곳`}{shown.total > LIMIT ? ` · 상위 ${LIMIT}곳 표시 — 검색어를 더 입력하세요` : ""}</div>
+              <div className="tbl" style={{ maxHeight: "60vh", overflow: "auto" }}><table><thead><tr><th>거래처</th><th className="r">장비</th><th className="r">리포트</th><th>최근 방문</th></tr></thead><tbody>
+                {shown.rows.map((c: any) => {
+                  const other = c.aliases.filter((a: string) => a !== c.canonical_name);
+                  return (
+                    <tr key={c.customer_id} className="click" onClick={() => { setSel(c.customer_id); setSp(1); }} style={c.customer_id === cid ? { outline: "2px solid var(--ink)" } : undefined}>
+                      <td><b>{c.canonical_name}</b>{(c.region || other.length > 0) && <div className="note">{[c.region, other.slice(0, 2).join(", ")].filter(Boolean).join(" · ")}</div>}</td>
+                      <td className="r">{c.device_count}</td><td className="r">{c.report_count}</td><td className="num">{c.last_visit || "—"}</td></tr>
+                  );
+                })}
+              </tbody></table></div>
+            </>)}</Guard>
         </section>
         <section className="panel">
           {!cid ? <div className="state">거래처를 선택하세요.</div> : (
             <Guard q={det}>{(d) => (
               <>
                 <header><h2>{d.customer.canonical_name} <span className="muted" style={{ fontWeight: 400 }}>{d.customer.region} · {master.data?.customer.code}</span></h2>
-                  <div className="row"><button className="btn sm" onClick={() => ask("CUSTOMER", d.customer.customer_id)}>거래처 정보 정정</button><button className="btn sm" onClick={() => ask("DEVICE", null, "CREATE")}>장비 추가 요청</button><SqlBadge /></div></header>
+                  <div className="row"><button className="btn sm" onClick={() => ask("CUSTOMER", d.customer.customer_id)}>거래처 정보 정정</button><button className="btn sm" onClick={() => ask("DEVICE", null, "CREATE")}>장비 추가 요청</button><a className="btn sm" href="/api/devices/source-check.csv" title="원본 장비구분·장비명 불일치 장비 전체 목록(엑셀)">원본 확인 목록</a><SqlBadge /></div></header>
                 <div className="note">별칭: {d.customer.aliases.join(" · ") || "—"} {master.data?.name_history?.length > 0 && `· 명칭 변경: ${master.data.name_history.map((n: any) => `${n.old_name} → ${n.new_name}${n.changed_on ? ` (${n.changed_on})` : ""}`).join(", ")}`}</div>
                 <div className="tbl"><table><thead><tr><th>장비 ID</th><th>모델 (제조사)</th><th>시리얼</th><th>상태</th><th className="r">QC</th><th className="r">Cal</th><th></th></tr></thead><tbody>
                   {d.devices.map((v: any) => {
                     const m = master.data?.devices?.find((x: any) => x.device_id === v.device_id);
                     return (
-                      <tr key={v.device_id}><td className="mono">{m?.code || "—"}</td><td>{v.model} <span className="muted">{m?.manufacturer || ""}</span></td><td className="mono">{v.serial_no}</td><td><St s={v.status === "ACTIVE" ? "OK" : v.status} /></td>
+                      <tr key={v.device_id}><td className="mono">{m?.code || "—"}</td><td>{v.model} <span className="muted">{m?.manufacturer || ""}</span>
+                        {v.source_check && <div><Pill kind="p-warn" title={v.source_check.message}>원본 확인 필요 · 장비구분 '{v.source_check.category}'</Pill></div>}</td><td className="mono">{v.serial_no}</td><td><St s={v.status === "ACTIVE" ? "OK" : v.status} /></td>
                         <td className="r">{v.qc_count}</td><td className="r">{v.cal_count}</td><td><div className="row"><Link className="btn sm" href={`/reports?tab=qc&device_id=${v.device_id}`}>QC·Cal</Link><button className="btn sm" onClick={() => ask("DEVICE", v.device_id)}>정정 요청</button></div></td></tr>
                     );
                   })}

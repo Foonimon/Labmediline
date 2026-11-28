@@ -151,7 +151,8 @@ class TestAIProvider:
             _count[self.name] = _count.get(self.name, 0) + 1
         evidence = json.dumps(req.evidence, ensure_ascii=False, default=str)[:24000]
         system = (req.system + "\n- 한국어로 간결하게 답한다. EVIDENCE 의 장비·S/N·이력만 근거로 말하고, 없으면 '자료 없음'이라고 한다."
-                  "\n- 매출명세는 참고 자료이며 확정 사실처럼 말하지 않는다.")
+                  "\n- 매출명세는 참고 자료이며 확정 사실처럼 말하지 않는다."
+                  "\n- 내부 식별자(UUID·customer_id·device_id 등)는 답변에 쓰지 않는다. 거래처명·장비명·S/N·기록 코드만 쓴다.")
         msgs = [{"role": "system", "content": system}]
         if req.memories:
             msgs.append({"role": "system", "content": "직원 개인 메모(참고): " + " / ".join(req.memories)[:2000]})
