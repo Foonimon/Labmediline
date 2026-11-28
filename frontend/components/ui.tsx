@@ -9,7 +9,7 @@ const PILL: Record<string, string> = {
   PASS: "p-ok", FAIL: "p-bad", CRITICAL: "p-bad", MAJOR: "p-warn", MINOR: "p-gray", UNVERIFIED: "p-gray", CONFLICT: "p-warn",
   COMPLETED: "p-ok", RUNNING: "p-info", RETRIEVING: "p-info", MODEL: "p-info", VERIFYING: "p-info", WAITING_MANUAL: "p-warn", CANCELLED: "p-gray",
   RESOLVED: "p-ok", PARTIAL: "p-warn", UNRESOLVED: "p-bad", UNKNOWN: "p-gray", RECURRED: "p-bad", NO_RECURRENCE_OBSERVED: "p-ok",
-  MANUFACTURER: "p-ok", GOVERNMENT: "p-info", ACADEMIC: "p-info", OTHER: "p-gray", PROPOSED: "p-warn",
+  MANUFACTURER: "p-ok", GOVERNMENT: "p-info", ACADEMIC: "p-info", OTHER: "p-gray", PROPOSED: "p-warn", APPLIED: "p-ok",
 };
 const LABEL: Record<string, string> = {
   APPROVED: "승인", VERIFIED: "검증 통과", NEEDS_INPUT: "보완 필요", FAILED: "실패", REJECTED: "반려", SUPERSEDED: "이전 버전", VALIDATING: "검증 중",
@@ -18,7 +18,7 @@ const LABEL: Record<string, string> = {
   CRITICAL: "치명", MAJOR: "중대", MINOR: "경미", UNVERIFIED: "미검증", CONFLICT: "모순", COMPLETED: "완료", RUNNING: "실행 중",
   RETRIEVING: "조회 중", MODEL: "응답 생성", VERIFYING: "검증 중", WAITING_MANUAL: "수동 응답 대기", CANCELLED: "취소",
   RESOLVED: "해결", PARTIAL: "부분 해결", UNRESOLVED: "미해결", UNKNOWN: "미확인", RECURRED: "재발", NO_RECURRENCE_OBSERVED: "재발 없음(관찰 충족)",
-  MANUFACTURER: "제조사", GOVERNMENT: "정부기관", ACADEMIC: "학술", OTHER: "기타", PROPOSED: "제안값",
+  MANUFACTURER: "제조사", GOVERNMENT: "정부기관", ACADEMIC: "학술", OTHER: "기타", PROPOSED: "제안값", APPLIED: "반영됨",
 };
 
 export function Pill({ children, kind = "p-gray", title }: { children: ReactNode; kind?: string; title?: string }) {

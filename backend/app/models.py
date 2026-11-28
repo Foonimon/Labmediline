@@ -1134,4 +1134,34 @@ class RegressionRun(Base):
 
 
 # 대량 Excel 파일 내 중복(DUP-03) 조회용 함수 인덱스 — migration 0006 (모델에 선언해 autogenerate 가 지우지 않게 함)
+
+# ---------------------------------------------------------------- 기준 정보(거래처·장비) 정정 요청 (Owner 2026-11-28, migration 0008)
+class MasterChangeRequest(Base):
+    """채팅·화면에서 직원이 올린 거래처·장비 정보 정정/추가 요청. 관리자 승인 시에만 정본에 반영(이전 값 스냅샷 보존).
+    kind: UPDATE | CREATE · target_type: CUSTOMER | DEVICE · status: DRAFT | PROPOSED | APPLIED | REJECTED | CANCELLED"""
+
+    __tablename__ = "master_change_requests"
+    request_id: Mapped[uuid.UUID] = pk()
+    request_code: Mapped[int] = mapped_column(BigInteger, Identity(), unique=True, nullable=False)  # MC-000001
+    org_id: Mapped[uuid.UUID] = fk("orgs.org_id")
+    kind: Mapped[str] = mapped_column(String(10), nullable=False, default="UPDATE")
+    target_type: Mapped[str] = mapped_column(String(10), nullable=False)
+    target_id: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True))
+    changes: Mapped[dict] = mapped_column(JSONB, nullable=False, default=dict)  # {field: {"old": .., "new": ..}}
+    reason: Mapped[str | None] = mapped_column(Text)
+    source: Mapped[str] = mapped_column(String(10), nullable=False, default="CHAT")  # CHAT | SCREEN
+    session_id: Mapped[uuid.UUID | None] = fk("chat_sessions.session_id", nullable=True)
+    message_id: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True), unique=True)  # 같은 메시지 재처리 시 중복 생성 방지
+    parser: Mapped[str | None] = mapped_column(String(30))
+    parse_notes: Mapped[list | None] = mapped_column(JSONB)
+    status: Mapped[str] = mapped_column(String(12), nullable=False, default="DRAFT", index=True)
+    requested_by: Mapped[uuid.UUID] = fk("users.user_id")
+    reviewed_by: Mapped[uuid.UUID | None] = fk("users.user_id", nullable=True)
+    reviewed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    review_note: Mapped[str | None] = mapped_column(Text)
+    applied: Mapped[dict | None] = mapped_column(JSONB)  # 반영 직전 정본 스냅샷 + 반영 결과
+    created_at: Mapped[datetime] = created()
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now(), onupdate=func.now(), nullable=False)
+
+
 Index("ix_extracted_fields_key", ExtractedField.field_name, func.upper(ExtractedField.normalized_value))

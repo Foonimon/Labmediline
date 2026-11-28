@@ -57,6 +57,15 @@
 | GET | `/api/integration/models` | Models | integration |
 | GET | `/api/integration/overview` | Overview | integration |
 | POST | `/api/integration/revalidate-unlinked` | Revalidate Unlinked | integration |
+| POST | `/api/master-changes` | Create | master-changes |
+| GET | `/api/master-changes` | List Requests | master-changes |
+| GET | `/api/master-changes/targets` | Targets | master-changes |
+| GET | `/api/master-changes/{rid}` | Get One | master-changes |
+| PATCH | `/api/master-changes/{rid}` | Edit | master-changes |
+| POST | `/api/master-changes/{rid}/approve` | Approve | master-changes |
+| POST | `/api/master-changes/{rid}/cancel` | Cancel | master-changes |
+| POST | `/api/master-changes/{rid}/reject` | Reject | master-changes |
+| POST | `/api/master-changes/{rid}/submit` | Submit | master-changes |
 | GET | `/api/memories` | Memories | sessions |
 | POST | `/api/memories` | Add Memory | sessions |
 | DELETE | `/api/memories/{memory_id}` | Del Memory | sessions |
@@ -69,6 +78,7 @@
 | GET | `/api/quality/cases` | List Cases | quality |
 | GET | `/api/quality/cases/{case_id}` | Case Detail | quality |
 | POST | `/api/quality/cases/{case_id}/reviews` | Add Review | quality |
+| GET | `/api/quality/issue-types` | Issue Types | quality |
 | GET | `/api/quality/summary` | Summary | quality |
 | GET | `/api/reports` | Reports | records |
 | GET | `/api/reports/{report_id}` | Report Detail | records |

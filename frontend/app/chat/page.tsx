@@ -1,4 +1,5 @@
 "use client";
+import { MasterChangeCard } from "@/components/MasterChange";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { api, kst, newRequestId } from "@/lib/api";
 import { EvidencePanel, WebPanel } from "@/components/Evidence";
@@ -269,6 +270,7 @@ function Bubble({ m, selected, onSelect, onOpen, onChoice }: { m: Msg; selected:
         <span>{kst(m.created_at)}</span>
       </div>
       <div className={b.provider === "fixture" || b.provider === "manual" ? "ai" : ""}>{m.content}</div>
+      {b.kind === "master_change" && b.request_id && <MasterChangeCard id={b.request_id} />}
       {v?.blocked_sentences?.length > 0 && <div className="note">검증 차단 {v.blocked_sentences.length}문장 — 근거 없는 수치 {v.unknown_numbers.join(", ") || "-"} / 기록 ID {v.unknown_citations.join(", ") || "-"}</div>}
       {b.options && (
         <div className="row" style={{ marginTop: 6 }}>

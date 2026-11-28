@@ -1,0 +1,186 @@
+"""거래처·장비 정보 정정/추가 요청 API. 직원: 본인 요청 작성·제출·취소 / 관리자: 전체 조회·승인(정본 반영)·반려."""
+import uuid
+from datetime import datetime, timezone
+
+from fastapi import APIRouter, Depends
+from pydantic import BaseModel
+from sqlalchemy import func, select
+from sqlalchemy.orm import Session
+
+from .. import master_changes as mc
+from ..audit import audit
+from ..db import get_db
+from ..models import ChatSession, Customer, Device, MasterChangeRequest, User
+from ..security import allowed_customer_ids, current_user, require_admin
+from .common import Paging, err, parse_uuid
+
+router = APIRouter(prefix="/api/master-changes", tags=["master-changes"])
+
+
+class ChangeIn(BaseModel):
+    kind: str | None = None
+    target_type: str | None = None
+    target_id: str | None = None
+    changes: dict[str, str | None] | None = None  # {field: new_value}
+    reason: str | None = None
+    session_id: str | None = None
+
+
+class ReviewIn(BaseModel):
+    note: str | None = None
+
+
+def _get(db: Session, user: User, rid: str) -> MasterChangeRequest:
+    req = db.get(MasterChangeRequest, parse_uuid(rid, "요청"))
+    if not req or req.org_id != user.org_id or (user.role != "ADMIN" and req.requested_by != user.user_id):
+        raise err(404, "NOT_FOUND", "요청 없음")
+    return req
+
+
+def _apply_input(db: Session, req: MasterChangeRequest, body: ChangeIn, user: User):
+    if body.kind:
+        if body.kind not in ("UPDATE", "CREATE"):
+            raise err(422, "INVALID", "kind 는 UPDATE·CREATE")
+        req.kind = body.kind
+    if body.target_type:
+        if body.target_type not in mc.FIELDS:
+            raise err(422, "INVALID", "target_type 은 CUSTOMER·DEVICE")
+        if body.target_type != req.target_type:
+            req.changes = {}
+        req.target_type = body.target_type
+    if body.target_id is not None:
+        req.target_id = uuid.UUID(body.target_id) if body.target_id else None
+    if req.kind == "CREATE":
+        req.target_id = None
+    if body.changes is not None:
+        ch = {}
+        for f, nv in body.changes.items():
+            if f not in mc.FIELDS.get(req.target_type or "", {}):
+                raise err(422, "INVALID", f"허용되지 않은 항목: {f}")
+            ch[f] = {"new": (nv.strip() if isinstance(nv, str) else nv) or None}
+        req.changes = ch
+    if body.reason is not None:
+        req.reason = body.reason[:1000]
+    mc.refresh_old(db, req)
+
+
+@router.post("")
+def create(body: ChangeIn, user: User = Depends(current_user), db: Session = Depends(get_db)):
+    """화면에서 직접 만드는 요청(SCREEN). 채팅 요청은 에이전트 실행이 DRAFT 로 만든다."""
+    sid = None
+    if body.session_id:
+        s = db.get(ChatSession, parse_uuid(body.session_id))
+        if s and s.user_id == user.user_id:
+            sid = s.session_id
+    req = MasterChangeRequest(org_id=user.org_id, kind=body.kind or "UPDATE", target_type=body.target_type or "DEVICE", requested_by=user.user_id,
+                              source="SCREEN", session_id=sid, changes={}, status="DRAFT")
+    db.add(req)
+    _apply_input(db, req, body, user)
+    db.flush()
+    db.commit()
+    return mc.to_dict(db, req)
+
+
+@router.get("")
+def list_requests(status: str | None = None, mine: bool = False, q: Paging = Depends(), user: User = Depends(current_user), db: Session = Depends(get_db)):
+    base = select(MasterChangeRequest).where(MasterChangeRequest.org_id == user.org_id)
+    if user.role != "ADMIN" or mine:
+        base = base.where(MasterChangeRequest.requested_by == user.user_id)
+    if user.role == "ADMIN" and not mine:
+        base = base.where(MasterChangeRequest.status != "DRAFT")  # 관리자 목록: 제출된 요청만
+    if status:
+        base = base.where(MasterChangeRequest.status.in_(status.split(",")))
+    total = db.scalar(select(func.count()).select_from(base.subquery()))
+    items = db.scalars(base.order_by(MasterChangeRequest.created_at.desc()).offset((q.page - 1) * q.page_size).limit(q.page_size)).all()
+    counts = dict(db.execute(select(MasterChangeRequest.status, func.count()).where(MasterChangeRequest.org_id == user.org_id,
+                                                                                  *([MasterChangeRequest.requested_by == user.user_id] if user.role != "ADMIN" else []))
+                             .group_by(MasterChangeRequest.status)).all())
+    return {"items": [mc.to_dict(db, r) for r in items], "total_count": total, "page": q.page, "pages": max(1, -(-total // q.page_size)), "counts": counts}
+
+
+@router.get("/targets")
+def targets(target_type: str, q: str = "", customer_id: str | None = None, user: User = Depends(current_user), db: Session = Depends(get_db)):
+    """카드의 대상·설치처 선택용 검색(권한 범위 안, 최대 30건)."""
+    allowed = allowed_customer_ids(db, user)
+    if target_type == "CUSTOMER":
+        base = select(Customer).where(Customer.org_id == user.org_id, Customer.customer_id.in_(allowed))
+        if q:
+            base = base.where(Customer.canonical_name.ilike(f"%{q}%"))
+        return {"items": [{"id": str(c.customer_id), "label": c.canonical_name + (f" ({c.region})" if c.region else "")}
+                          for c in db.scalars(base.order_by(Customer.canonical_name).limit(30))]}
+    base = select(Device, Customer).join(Customer, Customer.customer_id == Device.customer_id).where(Device.org_id == user.org_id, Device.customer_id.in_(allowed))
+    if customer_id:
+        base = base.where(Device.customer_id == parse_uuid(customer_id))
+    if q:
+        base = base.where((Device.serial_no.ilike(f"%{q}%")) | (Device.model.ilike(f"%{q}%")) | (Customer.canonical_name.ilike(f"%{q}%")))
+    return {"items": [{"id": str(d.device_id), "label": f"{d.model} {d.serial_no} · {c.canonical_name}"}
+                      for d, c in db.execute(base.order_by(Customer.canonical_name, Device.model).limit(30))]}
+
+
+@router.get("/{rid}")
+def get_one(rid: str, user: User = Depends(current_user), db: Session = Depends(get_db)):
+    return mc.to_dict(db, _get(db, user, rid))
+
+
+@router.patch("/{rid}")
+def edit(rid: str, body: ChangeIn, user: User = Depends(current_user), db: Session = Depends(get_db)):
+    req = _get(db, user, rid)
+    if req.requested_by != user.user_id or req.status not in ("DRAFT", "PROPOSED"):
+        raise err(409, "NOT_EDITABLE", "작성자의 미승인 요청만 수정할 수 있습니다")
+    _apply_input(db, req, body, user)
+    db.commit()
+    return mc.to_dict(db, req)
+
+
+@router.post("/{rid}/submit")
+def submit(rid: str, user: User = Depends(current_user), db: Session = Depends(get_db)):
+    req = _get(db, user, rid)
+    if req.requested_by != user.user_id or req.status != "DRAFT":
+        raise err(409, "NOT_EDITABLE", "작성 중(DRAFT) 요청만 제출할 수 있습니다")
+    mc.refresh_old(db, req)
+    errs = mc.validate(db, req, allowed_customer_ids(db, user))
+    if errs:
+        raise err(422, "INVALID", " · ".join(errs))
+    req.status = "PROPOSED"
+    audit(db, org_id=user.org_id, actor_id=user.user_id, action="master_change.submit", target_type="master_change", target_id=req.request_id,
+          detail={"code": req.request_code, "changes": req.changes})
+    db.commit()
+    return mc.to_dict(db, req)
+
+
+@router.post("/{rid}/cancel")
+def cancel(rid: str, user: User = Depends(current_user), db: Session = Depends(get_db)):
+    req = _get(db, user, rid)
+    if req.requested_by != user.user_id or req.status not in ("DRAFT", "PROPOSED"):
+        raise err(409, "NOT_EDITABLE", "작성자의 미승인 요청만 취소할 수 있습니다")
+    req.status = "CANCELLED"
+    db.commit()
+    return mc.to_dict(db, req)
+
+
+@router.post("/{rid}/approve")
+def approve(rid: str, body: ReviewIn, admin: User = Depends(require_admin), db: Session = Depends(get_db)):
+    req = _get(db, admin, rid)
+    if req.status != "PROPOSED":
+        raise err(409, "NOT_PENDING", "승인 대기(PROPOSED) 요청만 승인할 수 있습니다")
+    errs = mc.validate(db, req, allowed_customer_ids(db, admin))
+    if errs:
+        raise err(422, "INVALID", " · ".join(errs))
+    try:
+        mc.apply(db, req, admin, body.note)
+    except mc.Stale as e:
+        db.rollback()
+        raise err(409, "STALE", str(e))
+    db.commit()
+    return mc.to_dict(db, req)
+
+
+@router.post("/{rid}/reject")
+def reject(rid: str, body: ReviewIn, admin: User = Depends(require_admin), db: Session = Depends(get_db)):
+    req = _get(db, admin, rid)
+    if req.status != "PROPOSED":
+        raise err(409, "NOT_PENDING", "승인 대기(PROPOSED) 요청만 반려할 수 있습니다")
+    req.status, req.reviewed_by, req.reviewed_at, req.review_note = "REJECTED", admin.user_id, datetime.now(timezone.utc), body.note
+    audit(db, org_id=admin.org_id, actor_id=admin.user_id, action="master_change.reject", target_type="master_change", target_id=req.request_id)
+    db.commit()
+    return mc.to_dict(db, req)

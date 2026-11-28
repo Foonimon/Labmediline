@@ -60,6 +60,7 @@
 | R-HAR-01 | 하네스 변경 = 관리자 승인·버전·회귀·롤백 | 확정 | A6-5, A9 5.2 | R-QUAL-02 와 동일 | IMPLEMENTED | VERIFIED | — | — |
 | R-SPEC-01 | 공식 기획서 v2.3(docx 보존 + md 정본, 관리 방식 명시) | 확정 | A9 6.1 | `docs/spec/PROJECT_SPEC_v2.3.md`(편집 원본) → pandoc docx, v2.2 원본 docx 보존 | IMPLEMENTED(초안) | — | — | Owner 확인 대기 |
 | R-DEV-01 | 개발 세션 문서 체계 + Hook 자동화 | 확정 | A9 6.2 | §3 매핑, `.claude/settings.json` SessionStart·PreCompact Hook | IMPLEMENTED | Hook 스크립트 수동 실행 확인 / 실제 압축 시점 동작 NOT TESTED | — | — |
+| R-MASTER-01 | Master(거래처·장비)는 Owner 초안 — 직원이 채팅 세션으로 잘못된 정보 정정·추가, 미연결은 보류 유지 후 추가·수정 | 확정 | A10 | `app/master_changes.py`, `api/master_changes.py`, 채팅 카드 `components/MasterChange.tsx`, `/changes`, 거래처·장비 이력 정정 버튼, migration 0008 | IMPLEMENTED | VERIFIED(pytest `test_master_changes.py` 3, 브라우저 시연 19~24) | 없음 | 정정 문장 해석은 규칙 기반(rules-mc-1.0) — 5단계 AI 로 교체 시 동일 카드·승인 경로 사용 |
 | R-ROAD-01 | 7단계 로드맵, 현재 승인 1~4단계, 유료 API·외부 배포·실데이터 금지 유지 | 확정 | v2.2, A9 2.7·8 | — | 준수 | — | 없음 | 7단계 표현: v2.2 "GPT Live 유사 음성" = A9 "GPT Live 수준 목표" — 동일 취지 |
 
 ## 3. 문서 역할 매핑 (A9 6.2 — 중복 생성하지 않고 기존 문서 재사용)

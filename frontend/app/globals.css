@@ -245,3 +245,15 @@ pre.code{background:var(--sunk);border-radius:10px;padding:12px;font-family:var(
 .modal .mbody{padding:14px 16px 18px;overflow:auto;display:flex;flex-direction:column;gap:10px}
 .modal .mfoot{padding:10px 16px;border-top:1px solid var(--line);display:flex;justify-content:flex-end}
 @media (max-width:640px){.modal-bg{padding:0;place-items:end stretch}.modal{border-radius:18px 18px 0 0;max-height:90dvh;width:100%}}
+
+/* 거래처·장비 정보 정정 요청 카드 */
+.mc-card { border: 1px solid var(--line, #d0d5dd); border-radius: 10px; padding: 10px 12px; margin-top: 8px; display: grid; gap: 8px; background: var(--bg, #fff); }
+.mc-tbl { width: 100%; border-collapse: collapse; font-size: 13px; }
+.mc-tbl th, .mc-tbl td { text-align: left; padding: 4px 6px; border-bottom: 1px solid var(--line, #eaecf0); vertical-align: middle; }
+.mc-tbl .input { width: 100%; min-width: 0; }
+.mc-pick { position: relative; display: inline-block; }
+.mc-drop { position: absolute; z-index: 30; top: 100%; left: 0; width: min(320px, 80vw); max-height: 260px; overflow: auto; background: var(--bg, #fff); border: 1px solid var(--line, #d0d5dd); border-radius: 8px; padding: 6px; box-shadow: 0 6px 20px rgba(0,0,0,.12); display: grid; gap: 2px; }
+.mc-opt { text-align: left; background: none; border: 0; padding: 6px; border-radius: 6px; cursor: pointer; font: inherit; }
+.mc-opt:hover { background: var(--soft, #f2f4f7); }
+.mc-banner { margin-top: 6px; padding: 6px 8px; border-radius: 8px; background: var(--soft, #f2f4f7); }
+@media (max-width: 720px) { .mc-tbl thead { display: none; } .mc-tbl tr { display: grid; grid-template-columns: 1fr; padding: 6px 0; border-bottom: 1px solid var(--line, #eaecf0); } .mc-tbl td { border: 0; } }

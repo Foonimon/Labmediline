@@ -187,6 +187,29 @@ def execute_run(run_id) -> None:
             _status(db, run, "COMPLETED")
             return
 
+        # 거래처·장비 정보 정정/추가 요청 (Master 초안 정정 — 정본은 관리자 승인 후에만 변경)
+        from .. import master_changes as mcmod
+
+        if mcmod.detect(text):
+            req = db.scalar(select(mcmod.MasterChangeRequest).where(mcmod.MasterChangeRequest.message_id == umsg.message_id))
+            if not req:  # 재시도 시 중복 생성 방지
+                parsed = mcmod.parse(db, user.org_id, allowed, text, sess.context)
+                req = mcmod.MasterChangeRequest(org_id=user.org_id, kind=parsed["kind"], target_type=parsed["target_type"] or "DEVICE",
+                                                target_id=parsed["target_id"], changes=parsed["changes"], reason=text[:1000], source="CHAT",
+                                                session_id=sess.session_id, message_id=umsg.message_id, parser=mcmod.PARSER_VERSION,
+                                                parse_notes=parsed["notes"] + ([{"device_options": parsed["options"]}] if parsed["options"] else []),
+                                                requested_by=user.user_id, status="DRAFT")
+                db.add(req)
+                mcmod.refresh_old(db, req)
+                db.flush()
+            what = "추가" if req.kind == "CREATE" else "정정"
+            _assistant(db, run, sess, f"거래처·장비 정보 {what} 요청 초안(MC-{req.request_code:06d})을 만들었습니다. 아래 카드에서 대상·항목·새 값을 확인하고 '요청 보내기'를 누르세요.\n"
+                       "관리자가 승인해야 정본에 반영되며, 이전 값은 이력으로 보존됩니다. (규칙 기반 초안 — 문장에서 확정하지 못한 값은 비워 두었습니다)",
+                       {"provider": "system", "is_demo": False, "kind": "master_change", "request_id": str(req.request_id)})
+            run.finished_at = datetime.now(timezone.utc)
+            _status(db, run, "COMPLETED")
+            return
+
         # 계획: 병원/장비 식별 + 필수 조회
         p = planner.plan(db, user.org_id, allowed, text, sess.context, choice)
         run.plan = {**p, "choice": choice}
