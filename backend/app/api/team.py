@@ -30,7 +30,7 @@ def _m(m: TeamMember) -> dict:
 
 
 def _e(e: TeamEvent, cname: str | None = None) -> dict:
-    return {"event_id": str(e.event_id), "title": e.title, "note": e.note, "kind": e.kind, "start_date": e.start_date.isoformat() if e.start_date else None,
+    return {"event_id": str(e.event_id), "title": e.title, "note": re.sub(r"\s*\[msg:[^\]]+\]", "", e.note or ""), "kind": e.kind, "start_date": e.start_date.isoformat() if e.start_date else None,
             "end_date": e.end_date.isoformat() if e.end_date else None, "start_time": e.start_time, "assignee_ids": e.assignee_ids or [],
             "customer_id": str(e.customer_id) if e.customer_id else None, "customer_name": cname, "status": e.status,
             "created_by": str(e.created_by), "created_at": e.created_at.isoformat() if e.created_at else None}

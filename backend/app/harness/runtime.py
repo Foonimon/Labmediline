@@ -215,6 +215,49 @@ def execute_run(run_id) -> None:
             _status(db, run, "COMPLETED")
             return
 
+        # “○○ 일정 잡아줘” → 팀 일정(대시보드)에 바로 등록·공유 (잘못 잡히면 대시보드에서 수정·삭제)
+        from .. import schedule_chat as sch
+
+        if sch.detect(text):
+            from ..models import TeamEvent
+
+            ev = db.scalar(select(TeamEvent).where(TeamEvent.org_id == user.org_id, TeamEvent.note.like(f"%[msg:{umsg.message_id}]%")))
+            notes: list[str] = []
+            if ev is None:  # 재시도 시 중복 생성 방지(메모 끝 메시지 표식)
+                sp = planner.plan(db, user.org_id, allowed, text, sess.context, choice)
+                cust = sp.get("customer") if sp["status"] not in ("DENIED", "AMBIGUOUS") else None
+                if sp["status"] == "AMBIGUOUS":
+                    notes.append("병원 이름이 여러 곳과 맞아 병원을 비워 두었습니다 — 대시보드에서 선택")
+                d = sch.parse_date(text)
+                ids, an = sch.assignees(db, user, text)
+                notes += an
+                dev = next((x for x in (sp.get("devices") or []) if isinstance(x, dict)), None)
+                body = re.sub(r"\s+", " ", text).strip()[:300]
+                ev = TeamEvent(org_id=user.org_id, title=(cust["name"] if cust else body[:60]), kind=sch.parse_kind(text), start_date=d,
+                               start_time=sch.parse_time(text), assignee_ids=ids, customer_id=uuid.UUID(cust["customer_id"]) if cust else None,
+                               note=body + (f" · 장비 {dev.get('model')} {dev.get('serial_no')}" if dev else "") + f" [msg:{umsg.message_id}]",
+                               created_by=user.user_id)
+                if ev.kind == "VISIT":
+                    ev.end_date = None
+                db.add(ev)
+                db.flush()
+                audit(db, org_id=user.org_id, actor_id=user.user_id, action="team_event.create", target_type="team_event", target_id=ev.event_id,
+                      detail={"source": "chat"})
+                if cust:
+                    sess.context = {**(sp.get("session_context") or sess.context or {})}
+            from ..models import TeamMember
+
+            names = [m.name for m in db.scalars(select(TeamMember).where(TeamMember.member_id.in_([uuid.UUID(i) for i in ev.assignee_ids])))] if ev.assignee_ids else []
+            kind = {"VISIT": "방문", "CONTACT": "연락"}.get(ev.kind, "기타")
+            when = (f"{ev.start_date.month}/{ev.start_date.day}({'월화수목금토일'[ev.start_date.weekday()]})" if ev.start_date else "날짜 미정")
+            msg = (f"팀 일정에 등록했습니다 — {when}{(' ' + ev.start_time) if ev.start_time else ''} [{kind}] {ev.title}"
+                   f" · 담당 {', '.join(names) if names else '미지정'}\n대시보드에서 팀 전체가 볼 수 있습니다. 날짜·담당자가 틀리면 대시보드에서 끌어다 옮기거나 수정하세요."
+                   + ("".join(f"\n· {n}" for n in notes)) + ("" if ev.start_date else "\n· 날짜를 문장에서 찾지 못해 '날짜 미정'에 넣었습니다 — 대시보드에서 날짜로 끌어다 놓으세요"))
+            _assistant(db, run, sess, msg, {"provider": "system", "is_demo": False, "kind": "team_event", "event_id": str(ev.event_id)})
+            run.finished_at = datetime.now(timezone.utc)
+            _status(db, run, "COMPLETED")
+            return
+
         # 거래처·장비 정보 정정/추가 요청 (Master 초안 정정 — 정본은 관리자 승인 후에만 변경)
         from .. import master_changes as mcmod
 

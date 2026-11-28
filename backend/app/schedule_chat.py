@@ -1,0 +1,107 @@
+"""채팅 → 팀 일정 자동 등록 (Owner 2026-11-29: “일정 잡아줘” 하면 대시보드에 바로 공유).
+
+규칙 기반(유료 모델 없이): 날짜·시간·유형·담당자·거래처를 문장과 대화 맥락에서 뽑아 team_events 에 바로 저장.
+날짜를 못 정하면 '날짜 미정'으로 저장(대시보드에서 끌어다 놓기). 잘못 잡히면 대시보드에서 수정·삭제.
+"""
+import re
+from datetime import date, datetime, timedelta
+from zoneinfo import ZoneInfo
+
+from sqlalchemy import select
+from sqlalchemy.orm import Session
+
+from .models import TeamMember, User
+
+INTENT_RE = re.compile(r"일정\s*(?:을|좀)?\s*(?:잡아|등록|추가|넣어|만들어|올려|생성)|스케줄\s*(?:잡아|등록|추가|넣어)|캘린더에\s*(?:넣어|등록|추가)"
+                       r"|(?:방문|통화|연락)\s*(?:일정|예약)\s*(?:잡아|등록|추가)|대시보드에\s*(?:넣어|등록|추가|올려)")
+WD = "월화수목금토일"
+
+
+def detect(text: str) -> bool:
+    return bool(INTENT_RE.search(text))
+
+
+def _today() -> date:
+    return datetime.now(ZoneInfo("Asia/Seoul")).date()
+
+
+def parse_date(text: str, today: date | None = None) -> date | None:
+    t = today or _today()
+    if "모레" in text:
+        return t + timedelta(days=2)
+    if "내일" in text:
+        return t + timedelta(days=1)
+    if "오늘" in text:
+        return t
+    m = re.search(r"(?:(\d{4})\s*[년./-]\s*)?(\d{1,2})\s*(?:월|/|\.)\s*(\d{1,2})\s*일?", text)
+    if m:
+        y = int(m.group(1)) if m.group(1) else t.year
+        try:
+            d = date(y, int(m.group(2)), int(m.group(3)))
+        except ValueError:
+            return None
+        if not m.group(1) and d < t - timedelta(days=30):  # 연도 생략 + 한참 지난 날짜 → 내년
+            d = date(y + 1, d.month, d.day)
+        return d
+    m = re.search(r"(이번\s*주|다음\s*주|담주|다다음\s*주)?\s*([월화수목금토일])요일", text)
+    if m:
+        wd = WD.index(m.group(2))
+        base = t - timedelta(days=t.weekday())  # 이번 주 월요일
+        add = {"다음": 7, "담주": 7, "다다음": 14}.get(re.sub(r"\s|주", "", m.group(1) or "") or "", 0)
+        d = base + timedelta(days=add + wd)
+        if not m.group(1) and d < t:
+            d += timedelta(days=7)
+        return d
+    m = re.search(r"(?<![\d/.월])(\d{1,2})\s*일(?!\s*(?:간|동안|정도))", text)
+    if m:
+        day = int(m.group(1))
+        for k in (0, 1):
+            y, mo = (t.year, t.month + k) if t.month + k <= 12 else (t.year + 1, 1)
+            try:
+                d = date(y, mo, day)
+            except ValueError:
+                continue
+            if d >= t:
+                return d
+    return None
+
+
+def parse_time(text: str) -> str:
+    m = re.search(r"(\d{1,2})\s*:\s*(\d{2})", text)
+    if m:
+        h, mi = int(m.group(1)), int(m.group(2))
+    else:
+        m = re.search(r"(오전|오후|아침|저녁|밤)?\s*(\d{1,2})\s*시\s*(반|(\d{1,2})\s*분)?", text)
+        if not m:
+            return ""
+        h = int(m.group(2))
+        mi = 30 if m.group(3) == "반" else int(m.group(4) or 0)
+        if m.group(1) in ("오후", "저녁", "밤") and h < 12:
+            h += 12
+        elif not m.group(1) and 1 <= h <= 6:  # '3시' → 업무 시간상 오후
+            h += 12
+    return f"{h:02d}:{mi:02d}" if 0 <= h < 24 and 0 <= mi < 60 else ""
+
+
+def parse_kind(text: str) -> str:
+    if re.search(r"연락|전화|통화|문자|메일", text) and not re.search(r"방문|교체|점검|설치|수리|출장", text):
+        return "CONTACT"
+    if re.search(r"방문|교체|점검|설치|수리|출장|회수|교육|납품", text):
+        return "VISIT"
+    return "ETC"
+
+
+def assignees(db: Session, user: User, text: str) -> tuple[list[str], list[str]]:
+    """문장의 팀원 이름 + '내가/제가' → 본인(계정 연결 또는 같은 이름). 반환: (member_id 목록, 메모)"""
+    members = list(db.scalars(select(TeamMember).where(TeamMember.org_id == user.org_id, TeamMember.active.is_(True))))
+    ids, notes = [], []
+    for m in members:
+        if m.name and m.name in text:
+            ids.append(str(m.member_id))
+    if re.search(r"내가|제가|나\s|본인|저\s", text):
+        me = next((m for m in members if m.user_id == user.user_id), None) or next((m for m in members if m.name == user.name), None)
+        if me:
+            ids.append(str(me.member_id))
+        else:
+            notes.append(f"'{user.name}' 계정이 팀원 명단과 연결되지 않아 담당자를 비워 두었습니다(관리자: 대시보드 팀원에 계정 연결)")
+    return list(dict.fromkeys(ids)), notes
