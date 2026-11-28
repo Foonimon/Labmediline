@@ -15,6 +15,21 @@ class FixtureProvider:
         if ctx.get("customer_name"):
             dev = ctx.get("device_label")
             lines.append(f"식별: {ctx['customer_name']}" + (f" / {dev}" if dev else "") + " (서버 규칙 식별 결과)")
+        prof = ev.get("profile") or {}
+        if prof.get("status") == "OK":
+            recs = prof.get("records") or []
+            if recs:
+                lines.append(f"등록 장비 {len(recs)}대(승인 Master 기준):")
+                for r in recs[:8]:
+                    extra = " · ".join(x for x in [r.get("category_major"), r.get("installed_ym") and f"세팅 {r['installed_ym']}", r.get("acquisition_type"),
+                                                     r.get("account_manager") and f"담당 {r['account_manager']}"] if x)
+                    lines.append(f"· {r['model']} (S/N {r['serial_no']})" + (f" — {extra}" if extra else ""))
+                if len(recs) > 8:
+                    lines.append(f"· 외 {len(recs) - 8}대는 근거 패널에 표시")
+            s = prof.get("sales") or {}
+            if s.get("total_count"):
+                last = s.get("recent") or []
+                lines.append(f"매출명세(참고 자료) {s['total_count']}건 — 최근: " + ", ".join(f"{x['sale_date']} {x['product_name']}" for x in last[:3]))
         cb = ev.get("cbr") or {}
         if cb.get("narrative"):
             lines.append(cb["narrative"].replace("[DEMO 모의 응답 · 실제 AI 아님] ", ""))

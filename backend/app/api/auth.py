@@ -27,7 +27,15 @@ def me_dict(db: Session, u: User) -> dict:
     org = db.get(Org, u.org_id)
     return {"user_id": str(u.user_id), "email": u.email, "name": u.name, "role": u.role, "department": u.department,
             "org_id": str(u.org_id), "org_name": org.name, "agent_id": str(agent.agent_id) if agent else None,
-            "policy_version": agent.policy_version if agent else None}
+            "policy_version": agent.policy_version if agent else None, "test_ai": _test_ai(u)}
+
+
+def _test_ai(u: User) -> dict | None:
+    from ..providers.test_ai import endpoint, user_allowed
+
+    if not user_allowed(u.email):
+        return None
+    return {"model": endpoint()[1]}
 
 
 # 로그인 실패 제한 (프로세스 메모리 — 임시 공개 검수용 최소 방어. 다중 프로세스 운영 시 DB/Redis 로 교체)

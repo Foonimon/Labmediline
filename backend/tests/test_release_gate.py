@@ -116,7 +116,7 @@ def test_work_record_rules_11_question_split_outcome_and_device_link(staff_a):
     assert d["action"]["value"] == "펌프튜브교체" and d["outcome"]["value"] == "해결했어"
     assert "직원 보고" in (d["outcome"]["note"] or "")
     assert d["serial_no"]["value"] == "LX7180-01" and d["serial_no"]["status"] == "SYSTEM_IDENTIFIED"   # 가람내과의원 LX-7180 1대
-    assert rec["extractor"] == "rules-1.1"
+    assert rec["extractor"] == "rules-1.2"
 
 
 def test_quality_issue_type_filter(admin):

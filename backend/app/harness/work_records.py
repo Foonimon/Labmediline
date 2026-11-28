@@ -71,7 +71,7 @@ def json_schema() -> dict:
 
 # ------------------------------------------------------------------ extractors
 ISSUE_WORDS = ["이상", "오류", "에러", "고장", "벗어", "초과", "불량", "문제", "지연", "실패", "튀", "높게", "낮게"]
-ACTION_WORDS = ["교체", "세척", "청소", "보정", "캘리브레이션", "재측정", "점검", "업데이트", "조치", "재부팅"]
+ACTION_WORDS = ["교체", "세척", "청소", "보정", "캘리브레이션", "재측정", "점검", "업데이트", "조치", "재부팅", "리셋", "재시작", "초기화"]
 DONE_MARKERS = ["했", "함", "완료", "하였", "해줬", "해 줬", "진행"]
 OUTCOME_WORDS = ["정상", "해결", "개선", "재현 안", "재발", "동일 증상", "그대로"]
 FOLLOW_WORDS = ["다음 주", "다음주", "재방문", "추후", "모니터링", "지켜보", "후속", "확인 예정", "예정"]
@@ -85,7 +85,8 @@ def _sentences(text: str) -> list[str]:
 
 QUESTION_END = re.compile(r"(\?|어떻게|어땠|했어\?|할까|뭐야|뭔가요|알려\s*줘|보여\s*줘|찾아\s*줘|있어\?|인가요|나요|까요)\s*$")
 FACT_CLAUSE = re.compile(r"^(.+?(?:는데|인데|은데|던데|했는데))\s")
-ACT_THEN_OUT = re.compile(r"^(.+?(?:교체|세척|청소|보정|캘리브레이션|재측정|점검|업데이트|조치|재부팅)\S*?)\s*(?:하고|했고|한 뒤|한 후|후에|해서|하니)\s*(.+)$")
+ISSUE_THEN_ACT = re.compile(r"^(.+?\S(?:서|니까|길래))\s+(.+)$")  # '에러가 떠서 점검했어' → 증상 / 조치
+ACT_THEN_OUT = re.compile(r"^(.+?(?:교체|세척|청소|보정|캘리브레이션|재측정|점검|업데이트|조치|재부팅|리셋|재시작|초기화)\S*?)\s*(?:하고|했고|한 뒤|한 후|후에|해서|하니)\s*(.+)$")
 OUTCOME_END = ("해결", "정상", "개선", "재현 안", "재발", "동일 증상", "그대로", "안 돼", "안돼", "안 됨", "멈췄", "사라졌")
 
 
@@ -97,7 +98,7 @@ class RulesExtractor:
     """실제 규칙 기반 추출 (모의 AI 아님). 원문 문장(또는 그 절)을 값으로 사용하며 근거 메시지 ID 를 연결한다.
     rules-1.1(2026-11-28): 질문 문장은 사실 절만 증상으로 사용, '조치하고 결과' 문장은 조치·결과로 분리, 구어체 결과 표현 인식."""
 
-    name, is_mock = "rules-1.1", False
+    name, is_mock = "rules-1.2", False
 
     def extract(self, messages: list[Message], ctx: dict) -> dict:
         out: dict[str, FieldValue] = {}
@@ -112,6 +113,12 @@ class RulesExtractor:
                     fc = FACT_CLAUSE.match(s)
                     if fc and any(w in fc.group(1) for w in ISSUE_WORDS + ["누수", "누액", "Leak", "leak"]) and "symptom" not in out:
                         out["symptom"] = FieldValue(value=fc.group(1).strip(" ,"), status="CONFIRMED", source_message_ids=[mid], note="질문 문장 중 사실 절")
+                    continue
+                ia = ISSUE_THEN_ACT.match(s)
+                if ia and any(w in ia.group(1) for w in ISSUE_WORDS + ["누수", "누액"]) and any(w in ia.group(2) for w in ACTION_WORDS) \
+                        and any(d in ia.group(2) for d in DONE_MARKERS) and not ACT_THEN_OUT.match(ia.group(2)):
+                    out.setdefault("symptom", FieldValue(value=ia.group(1).strip(" ,"), status="CONFIRMED", source_message_ids=[mid]))
+                    out["action"] = FieldValue(value=ia.group(2).strip(" ,."), status="CONFIRMED", source_message_ids=[mid])
                     continue
                 if any(w in s for w in ISSUE_WORDS + ["누수", "누액"]) and not any(w in s for w in ("정상이라고", "해결됐", "해결되", "해결했")) and "symptom" not in out:
                     out["symptom"] = FieldValue(value=s, status="CONFIRMED", source_message_ids=[mid])
@@ -150,7 +157,7 @@ class RulesExtractor:
                     record_type = "CONSULTATION"
         if ctx.get("customer"):
             c = ctx["customer"]
-            out["customer"] = FieldValue(value=f"{c['name']} ({c['region']})", status="SYSTEM_IDENTIFIED", note="서버 DB 거래처 식별")
+            out["customer"] = FieldValue(value=c["name"] + (f" ({c['region']})" if c.get("region") else ""), status="SYSTEM_IDENTIFIED", note="서버 DB 거래처 식별")
         if ctx.get("device"):
             d = ctx["device"]
             out["device_model"] = FieldValue(value=d["model"], status="SYSTEM_IDENTIFIED", note="서버 DB 장비 식별")

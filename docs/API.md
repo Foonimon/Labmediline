@@ -31,6 +31,7 @@
 | GET | `/api/cbr/tools` | Tools | cbr |
 | GET | `/api/customers` | Customers | records |
 | GET | `/api/customers/{customer_id}` | Customer Detail | records |
+| GET | `/api/customers/{customer_id}/sales` | Customer Sales | records |
 | GET | `/api/dashboard/summary` | Dashboard | records |
 | GET | `/api/devices` | Devices | records |
 | GET | `/api/documents` | List Documents | imports |

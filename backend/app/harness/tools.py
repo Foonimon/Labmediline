@@ -16,7 +16,7 @@ from sqlalchemy.orm import Session
 from ..api.common import jsonable
 from ..config import get_settings
 from ..identify import resolve_customer as _resolve_customer
-from ..models import CalEvent, Consultation, Customer, Device, KnowledgeChunk, KnowledgeDocument, QcResult, ServiceReport, User
+from ..models import CalEvent, Consultation, Customer, Device, KnowledgeChunk, KnowledgeDocument, QcResult, SalesLine, ServiceReport, User
 
 
 @dataclass
@@ -205,7 +205,34 @@ def search_manuals(ctx: ToolContext, a: ManualsIn):
     return _out("OK" if recs else "EMPTY", ctx, records=recs, total=len(recs), scope={"query": a.query, "model": a.model, "approved_only": True})
 
 
+class CustomerProfileIn(BaseModel):
+    customer_id: uuid.UUID
+    sales_limit: int = Field(default=3, ge=0, le=20)
+
+
+PROFILE_ATTRS = ("category_major", "installed_ym", "acquisition_type", "account_manager")  # 맥락 절약: 화면·응답에 쓰는 항목만
+
+
+def get_customer_profile(ctx: ToolContext, a: CustomerProfileIn):
+    """승인된 설치 장비 목록(Master 원본 추가 열 포함) + 매출명세 참고 요약. 매출은 참고 자료(검증·승인 대상 아님)."""
+    if a.customer_id not in ctx.allowed:
+        return _out("DENIED", ctx, scope={"customer_id": str(a.customer_id)})
+    c = ctx.db.get(Customer, a.customer_id)
+    devs = ctx.db.scalars(select(Device).where(Device.customer_id == a.customer_id).order_by(Device.model, Device.serial_no)).all()
+    recs = [{"model": d.model, "serial_no": d.serial_no, **({"status": d.status} if d.status != "ACTIVE" else {}),
+             **{k: (d.attributes or {}).get(k) for k in PROFILE_ATTRS if (d.attributes or {}).get(k)}} for d in devs[:40]]
+    sq = select(SalesLine).where(SalesLine.customer_id == a.customer_id)
+    s_total = ctx.db.scalar(select(func.count()).select_from(sq.subquery()))
+    recent = ctx.db.scalars(sq.order_by(SalesLine.sale_date.desc(), SalesLine.source_row).limit(a.sales_limit)).all() if a.sales_limit else []
+    sales = {"total_count": s_total, "is_reference": True,
+             "recent": [jsonable({"sale_date": s.sale_date, "product_name": s.product_name}) for s in recent]}
+    attrs = {k: v for k, v in (c.attributes or {}).items() if k in ("account_manager", "note", "check_flag") and v}
+    status = "OK" if (recs or s_total) else "EMPTY"
+    return _out(status, ctx, records=recs, total=len(devs), scope={"customer_id": str(a.customer_id), "shown": len(recs)}, customer_attributes=attrs, sales=sales)
+
+
 REGISTRY = {
+    "get_customer_profile": (CustomerProfileIn, get_customer_profile, "거래처 설치 장비 목록(세팅 년월·도입 형태·담당자 등)과 매출명세 참고 요약"),
     "search_consultations": (ConsultationsIn, search_consultations, "승인된 상담·통화 이력 (거래처 범위)"),
     "search_manuals": (ManualsIn, search_manuals, "승인된 기술 매뉴얼·SOP 조각"),
     "resolve_customer": (ResolveCustomerIn, resolve_customer, "접근 가능한 병원 후보 ID·별칭·식별 상태"),

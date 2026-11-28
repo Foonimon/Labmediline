@@ -19,6 +19,7 @@
 - 실자료(2026-02-06 Master) 사전 점검은 클라우드 임시 DB 에서만 수행 후 삭제. 승인 가능 거래처 386·장비 785, 보류 986(설치처 미식별 762·S/N 없음 189·S/N 중복 143·손상 의심 4). 운영 DB 반영은 Owner PC 에서 수행·결정 필요.
 - 매출명세서(건별): Owner 확인(2026-11-28) — 참고 자료이며 개발 요청 아님(수입 유형 개발 안 함). 일부 기간만 보낸 파일이라 합계 행 불일치는 무시.
 - **Master 초안 정정(A10)**: 채팅에서 "○○ 장비 시리얼 잘못됐어, 실제는 △△야" → 정정 요청 카드(대상·항목·새 값 자동 채움, 직원 확인 후 제출) → 관리자 '정보 정정 요청' 화면에서 승인 시 정본 반영(이전 값 보존·STALE 차단). 거래처·장비 이력 화면에 초안 안내·정정 버튼. 미연결 보류 장비는 그대로 두고 장비 추가 요청·검수로 연결. pytest 53, E2E 25/25.
+- **운영 모드·실자료 적재(A11)**: `docs/handoff/11_운영모드_실자료_적재.md`. 시연 DB 와 분리된 운영 DB 에 Master·매출명세 적재(장비 승인 1,224/1,771), 실제 거래처 채팅 시연. 업무 기록 rules-1.2(‘~해서 점검했어’ 증상/조치 분리, 리셋·재시작 조치어). 실자료형 장비명(‘분류, 모델’) 인식. 임시 외부 AI 시험(테스트 계정 전용). pytest 60.
 - API 키 구매 준비: `docs/handoff/10_API키_구매_준비.md`(PROPOSED). 키를 사도 실제 연동은 5단계 구현 전까지 동작하지 않음.
 
 ## 1. 단계별 판정
@@ -56,7 +57,7 @@ cd backend && uv venv -p 3.12 .venv && uv pip install -p .venv -r requirements.t
 # 에이전트 실행 업무 큐는 API 프로세스 안 job loop 가 처리(JOB_LOOP_IN_API=true 기본). 별도 실행: python -m app.jobs
 cd ../frontend && npm ci && npm run dev            # 터미널 3 → http://127.0.0.1:3000
 ```
-테스트: `cd backend && .venv/bin/python -m pytest tests -q`(53) · 강제 종료 복구: `python -m scripts.qa_kill_recovery` · E2E: `node e2e/run_e2e.cjs` (seed 직후 권장) · OCR 평가: `python -m scripts.eval_ocr` · 백업·복원: `python -m scripts.backup_restore roundtrip` · 문서 재생성: `python -m scripts.gen_docs`
+테스트: `cd backend && .venv/bin/python -m pytest tests -q`(60) · 강제 종료 복구: `python -m scripts.qa_kill_recovery` · E2E: `node e2e/run_e2e.cjs` (seed 직후 권장) · OCR 평가: `python -m scripts.eval_ocr` · 백업·복원: `python -m scripts.backup_restore roundtrip` · 문서 재생성: `python -m scripts.gen_docs`
 데모 계정(합성): `admin@demo.local` / `staff.a@demo.local` / `staff.b@demo.local`(가람·다온만 접근) · 비밀번호 `Demo!2026`
 
 ## 3. 시연 순서 (약 10분)

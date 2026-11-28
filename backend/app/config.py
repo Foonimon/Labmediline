@@ -57,6 +57,13 @@ class Settings(BaseSettings):
     anthropic_api_key: str = ""
     anthropic_model: str = "claude-opus-5-5"
     allow_paid_api: bool = False
+    # 임시 외부 AI 시험(Owner 2026-11-28): 무료 키 1개를 지정 테스트 계정에서만 사용. 기본 비활성. 키는 .env/환경변수에만.
+    test_ai_enabled: bool = False
+    test_ai_api_key: str = ""
+    test_ai_base_url: str = ""  # OpenAI 호환 엔드포인트(…/chat/completions 앞까지). 비우면 키 접두어로 추정
+    test_ai_model: str = ""
+    test_ai_users: str = ""  # 허용 계정 이메일(쉼표 구분)
+    test_ai_max_calls_per_day: int = 200
 
     # 하네스 정책 (제안값, policy_version 으로 버전 관리)
     policy_version: str = "harness-policy-0.1.0"

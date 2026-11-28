@@ -25,9 +25,28 @@ def _has(text: str, words) -> bool:
     return any(w.lower() in t for w in words)
 
 
-def detect_models(text: str) -> list[str]:
+def detect_models(text: str, extra: list[str] | None = None) -> list[str]:
+    """대화문 속 장비 모델명. extra: DB 에 등록된 해당 거래처 장비 모델(실자료 모델명) — 3자 이상, 긴 이름 우선."""
     t = norm_key(text)
-    return [m for m in KNOWN_MODELS if norm_key(m) in t]
+    out = [m for m in KNOWN_MODELS if norm_key(m) in t]
+    for m in sorted(set(extra or []), key=lambda x: -len(norm_key(x))):
+        if m in out:
+            continue
+        for k in model_keys(m):
+            if k in t and not any(k in norm_key(o) for o in out if o not in (extra or [])):
+                out.append(m)
+                break
+    return out
+
+
+def model_keys(m: str) -> list[str]:
+    """실자료 장비명('뇨화학분석기, UroMeter-720' 등)은 전체 이름과 쉼표·괄호로 나뉜 부분(4자 이상, 영문/숫자 포함)을 모두 키로 쓴다."""
+    keys = [norm_key(m)]
+    for part in re.split(r"[,(/]", m):
+        k = norm_key(part)
+        if len(k) >= 4 and re.search(r"[a-z0-9]", k) and k not in keys:
+            keys.append(k)
+    return [k for k in keys if len(k) >= 3]
 
 
 def keywords(text: str) -> list[str]:
@@ -94,7 +113,7 @@ def plan(db: Session, org_id, allowed: set, text: str, session_ctx: dict | None,
         if sel:
             ctx["device_id"] = choice["device_id"]
     serial_hits = [d for d in devs if norm_key(d.serial_no) in norm_key(text)]
-    models = detect_models(text)
+    models = detect_models(text, [d.model for d in devs])
     chosen = []
     if serial_hits:
         chosen = serial_hits
@@ -123,6 +142,7 @@ def plan(db: Session, org_id, allowed: set, text: str, session_ctx: dict | None,
     if chosen and (sig["cal"] or sig["qc"] or sig["issue"]):
         for d in chosen:
             p["retrievals"].append({"tool": "get_cal_history", "args": {"device_id": str(d.device_id)}, "reason": f"{d.model} {d.serial_no} Cal 조회"})
+    p["retrievals"].append({"tool": "get_customer_profile", "args": {"customer_id": str(cid)}, "reason": "거래처 설치 장비·매출(참고) 조회", "as": "profile"})
     p["retrievals"].append({"tool": "search_consultations", "args": {"customer_id": str(cid), "limit": 5}, "reason": "거래처 상담·통화 이력 조회", "as": "consultations"})
     if (sig["issue"] or sig["qc"] or sig["cal"]) and p["keywords"]:
         p["retrievals"].append({"tool": "search_manuals", "args": {"query": " ".join(p["keywords"]), **({"model": chosen[0].model} if chosen else {}), "limit": 3},

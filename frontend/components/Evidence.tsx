@@ -28,6 +28,16 @@ export function EvidencePanel({ ev }: { ev: any }) {
   const close = useCallback(() => setOpen(null), []);
   if (!ev) return <div className="state">아직 조회된 근거가 없습니다. 병원·장비·증상을 말씀하면 승인 이력을 자동 조회합니다.</div>;
   const items: EvItem[] = [];
+  const pf = ev.profile;
+  if (pf) {
+    const s = pf.sales || {};
+    items.push({ key: "pf", title: "설치 장비·매출(참고)", status: pf.status, count: pf.total_count, desc: `장비 ${pf.total_count ?? 0}대 · 매출명세 ${s.total_count ?? 0}건(참고)`,
+      body: (<><ToolStatus r={pf} />{pf.records?.length > 0 && (
+        <div className="tbl"><table><thead><tr><th>장비 (S/N)</th><th>대분류</th><th>세팅</th><th>도입</th><th>담당</th></tr></thead><tbody>
+          {pf.records.map((d: any) => <tr key={d.serial_no}><td>{d.model}<div className="note mono">{d.serial_no}</div></td><td className="note">{d.category_major || "—"}</td><td className="num">{d.installed_ym || "—"}</td><td className="note">{d.acquisition_type || "—"}</td><td className="note">{d.account_manager || "—"}</td></tr>)}
+        </tbody></table></div>)}
+        {s.total_count > 0 && <div className="note" style={{ marginTop: 6 }}>매출명세(참고 자료 · 검증·승인 대상 아님) {s.total_count}건 — 최근: {s.recent.map((x: any) => `${x.sale_date} ${x.product_name}`).join(" / ")}</div>}</>) });
+  }
   const sh = ev.service_history;
   if (sh) {
     const r0 = sh.records?.[0];

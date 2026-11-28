@@ -133,7 +133,9 @@ def parse(db: Session, org_id, allowed: set, text: str, session_ctx: dict | None
     serial_hits = [d for d in devs if len(norm_key(d.serial_no)) >= 4 and norm_key(d.serial_no) in tk]
     hinted = [(tt, f) for rx, tt, f in FIELD_HINTS if re.search(rx, t, re.I)]
     field_target = next((tt for tt, _ in hinted if tt), None)
-    target_type = "DEVICE" if (serial_hits or field_target == "DEVICE" or "장비" in text) else "CUSTOMER" if (cust or field_target == "CUSTOMER") else None
+    from .harness.planner import detect_models as _dm
+    model_hit = bool(cust and _dm(text, [d.model for d in devs if d.customer_id == cust.customer_id]))
+    target_type = "DEVICE" if (serial_hits or field_target == "DEVICE" or "장비" in text or (model_hit and field_target != "CUSTOMER")) else "CUSTOMER" if (cust or field_target == "CUSTOMER") else None
     if kind == "CREATE":
         target_type = "DEVICE" if "장비" in text or "설치" in text else "CUSTOMER"
     out["target_type"] = target_type
@@ -142,7 +144,7 @@ def parse(db: Session, org_id, allowed: set, text: str, session_ctx: dict | None
             dev = serial_hits[0] if len(serial_hits) == 1 else None
             if not dev and cust:
                 from .harness.planner import detect_models
-                models = detect_models(text)
+                models = detect_models(text, [d.model for d in devs])
                 pool = [d for d in devs if d.customer_id == cust.customer_id and (not models or d.model in models)]
                 if len(pool) == 1:
                     dev = pool[0]
@@ -200,7 +202,7 @@ def parse(db: Session, org_id, allowed: set, text: str, session_ctx: dict | None
         from .harness.planner import detect_models
         sm = SERIAL_RE.search(text)
         out["changes"]["serial_no"] = {"new": sm.group(1) if sm else None}
-        models = detect_models(text)
+        models = detect_models(text, [d.model for d in devs] + [m.standard_name for m in db.scalars(select(EquipmentModel).where(EquipmentModel.org_id == org_id))])
         out["changes"]["model"] = {"new": models[0] if len(models) == 1 else None}
         if cust:
             out["changes"]["customer_id"] = {"new": str(cust.customer_id), "new_label": cust.canonical_name}

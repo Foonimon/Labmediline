@@ -1164,4 +1164,38 @@ class MasterChangeRequest(Base):
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now(), onupdate=func.now(), nullable=False)
 
 
+
+# ---------------------------------------------------------------- 매출 명세(참고 자료, migration 0009)
+class SalesLine(Base):
+    """고객사 매출명세서 건별 행. 참고 자료로만 적재(검증·승인 워크플로 없음, 정본 판단 근거 아님).
+    거래처는 Master 이름(별칭) 정확 일치로만 연결, 미연결은 customer_id NULL 로 보존."""
+
+    __tablename__ = "sales_lines"
+    sales_line_id: Mapped[uuid.UUID] = pk()
+    org_id: Mapped[uuid.UUID] = fk("orgs.org_id")
+    customer_id: Mapped[uuid.UUID | None] = fk("customers.customer_id", nullable=True)
+    customer_name_raw: Mapped[str] = mapped_column(String(200), nullable=False)
+    sale_date: Mapped[date | None] = mapped_column(Date, index=True)
+    statement_date: Mapped[date | None] = mapped_column(Date)
+    product_code: Mapped[str | None] = mapped_column(String(40))
+    product_name: Mapped[str | None] = mapped_column(String(300))
+    spec: Mapped[str | None] = mapped_column(String(100))
+    quantity: Mapped[Decimal | None] = mapped_column(Numeric(14, 3))
+    unit_price: Mapped[Decimal | None] = mapped_column(Numeric(16, 2))
+    supply_amount: Mapped[Decimal | None] = mapped_column(Numeric(16, 2))
+    tax_amount: Mapped[Decimal | None] = mapped_column(Numeric(16, 2))
+    total_amount: Mapped[Decimal | None] = mapped_column(Numeric(16, 2))
+    lot_no: Mapped[str | None] = mapped_column(String(100))
+    expiry: Mapped[str | None] = mapped_column(String(20))
+    detail_note: Mapped[str | None] = mapped_column(Text)
+    note: Mapped[str | None] = mapped_column(Text)
+    tax_invoice: Mapped[str | None] = mapped_column(String(10))
+    category: Mapped[str | None] = mapped_column(String(40))  # 규칙 추정(장비/시약·소모품 등) — 확정 아님
+    source_file_sha256: Mapped[str] = mapped_column(String(64), nullable=False)
+    source_row: Mapped[int] = mapped_column(Integer, nullable=False)
+    created_at: Mapped[datetime] = created()
+    __table_args__ = (UniqueConstraint("org_id", "source_file_sha256", "source_row", name="uq_sales_line_source_row"),
+                      Index("ix_sales_lines_customer", "customer_id", "sale_date"))
+
+
 Index("ix_extracted_fields_key", ExtractedField.field_name, func.upper(ExtractedField.normalized_value))

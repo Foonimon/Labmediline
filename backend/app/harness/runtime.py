@@ -98,7 +98,7 @@ def start_run(db: Session, user: User, sess: ChatSession, text: str, request_id:
     if active:
         raise RunError("RUN_ACTIVE", "이 세션에서 진행 중인 실행이 있습니다")
     agent = db.scalar(select(Agent).where(Agent.user_id == user.user_id))
-    prov = provider if provider in gateway.provider_names() else gateway.default_provider()
+    prov = gateway.provider_for_user(provider, user.email)
     msg = Message(session_id=sess.session_id, seq=_next_seq(db, sess.session_id), role="user", content=text,
                   content_blocks={"choice": choice} if choice else None)
     db.add(msg)
@@ -236,7 +236,7 @@ def execute_run(run_id) -> None:
         ctx = tools.ToolContext(db=db, user=user, allowed=allowed, trace_id=run.trace_id)
         evidence: dict = {"context": {}, "qc_history": [], "cal_history": []}
         if p.get("customer"):
-            evidence["context"] = {"customer_name": f"{p['customer']['name']} ({p['customer']['region']})", "customer_id": p["customer"]["customer_id"],
+            evidence["context"] = {"customer_name": p['customer']['name'] + (f" ({p['customer']['region']})" if p['customer']['region'] else ""), "customer_id": p["customer"]["customer_id"],
                                    "device_label": ", ".join(f"{d['model']} {d['serial_no']}" for d in p.get("devices", [])) or None,
                                    "context_reused": p.get("context_reused"), "device_question": p.get("device_question"), "device_options": p.get("device_options")}
         for r in p.get("retrievals", []):
@@ -356,7 +356,7 @@ def execute_run(run_id) -> None:
             msgs = [{"role": "user", "content": cm["checkpoint"]["summary"]}, {"role": "assistant", "content": "체크포인트를 확인했습니다."}] + msgs
         req = ModelRequest(system=SYSTEM_POLICY, messages=msgs, evidence=evidence, memories=memories,
                            tools=tools.tool_schemas(), trace_id=run.trace_id, policy_version=run.policy_version)
-        res = gateway.generate(run.provider, req)
+        res = gateway.generate(gateway.provider_for_user(run.provider, user.email), req)  # 실행 시점 재확인(권한 회수 대비)
         run.model_id = res.model_id
         if res.status == "WAITING_MANUAL":
             run.manual_prompt = res.manual_prompt

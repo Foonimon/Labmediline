@@ -1,6 +1,6 @@
 {
   "base": "http://127.0.0.1:3000",
-  "at": "2026-11-28T05:38:54.570Z",
+  "at": "2026-11-28T06:05:58.574Z",
   "results": [
     {
       "id": "E01",
@@ -18,7 +18,7 @@
       "id": "E03",
       "name": "대시보드 실제 DB 집계 표시",
       "result": "PASS",
-      "detail": "54 / 36 / 4088 / 809"
+      "detail": "66 / 42 / 4132 / 853"
     },
     {
       "id": "E04",
@@ -30,19 +30,19 @@
       "id": "E05",
       "name": "모의 응답 DEMO 표시",
       "result": "PASS",
-      "detail": "DEMO 모의 응답 · 실제 AI 아님검색: INTERNAL통과2026-11-28-14:38[DEMO 모의 응답 · 실제 AI 아님]\n승인된 L"
+      "detail": "DEMO 모의 응답 · 실제 AI 아님검색: INTERNAL통과2026-11-28-15:05[DEMO 모의 응답 · 실제 AI 아님]\n승인된 L"
     },
     {
       "id": "E06",
       "name": "병원·장비 자동 식별 + SQL 승인 이력 자동 조회",
       "result": "PASS",
-      "detail": "업무 기록 (Staging)근거·출처사례 분석외부 자료SQL 실제 결과승인 정본만 · 권한 범위 내 · 검색 방식: INTERNAL가람내과의원 (서울 강남) · DPH20 DPH20-1001서비스 이력OK3건SR-0"
+      "detail": "업무 기록 (Staging)근거·출처사례 분석외부 자료SQL 실제 결과승인 정본만 · 권한 범위 내 · 검색 방식: INTERNAL가람내과의원 (서울 강남) · DPH20 DPH20-1001설치 장비·매출(참고)OK"
     },
     {
       "id": "E25",
       "name": "데스크톱 근거 패널 우측 고정·목록→팝업 상세·Esc 닫기",
       "result": "PASS",
-      "detail": "패널 x 1008→1008, y=0 · 목록 7개 · 팝업 표 true · Esc true"
+      "detail": "패널 x 1008→1008, y=0 · 목록 8개 · 팝업 표 true · Esc true"
     },
     {
       "id": "E07",
@@ -54,13 +54,13 @@
       "id": "E08",
       "name": "업무 기록 제출 → Staging 후보·규칙 검증",
       "result": "PASS",
-      "detail": "검증 VF-6227"
+      "detail": "검증 VF-6593"
     },
     {
       "id": "E22",
       "name": "장시간 대화: 같은 채팅창 자동 맥락 압축·원문 보존 표시(MOCK 토큰)",
       "result": "PASS",
-      "detail": "DEMO 모의 응답 · 실제 AI 아님검색: HYBRIDMOCK · 실제 웹 검색 아님맥락 자동 압축 CK-277 · 원문 보존 · MOCK 토큰통과2026-11-28-14:38"
+      "detail": "DEMO 모의 응답 · 실제 AI 아님검색: HYBRIDMOCK · 실제 웹 검색 아님맥락 자동 압축 CK-362 · 원문 보존 · MOCK 토큰통과2026-11-28-15:05"
     },
     {
       "id": "E09",
@@ -155,8 +155,8 @@
   ],
   "consoleErrors": [
     "http://127.0.0.1:3000/login?next=%2F :: Failed to load resource: the server responded with a status of 401 (Unauthorized)",
-    "http://127.0.0.1:3000/chat?s=894b6fba-4009-4505-b844-eabe90cb0cc0 :: Failed to load resource: the server responded with a status of 404 (Not Found)",
-    "http://127.0.0.1:3000/chat?s=894b6fba-4009-4505-b844-eabe90cb0cc0 :: Failed to load resource: the server responded with a status of 404 (Not Found)",
-    "http://127.0.0.1:3000/chat?s=894b6fba-4009-4505-b844-eabe90cb0cc0 :: Failed to load resource: the server responded with a status of 404 (Not Found)"
+    "http://127.0.0.1:3000/chat?s=033f19e4-6801-4557-bce6-7937ebe3ebed :: Failed to load resource: the server responded with a status of 404 (Not Found)",
+    "http://127.0.0.1:3000/chat?s=033f19e4-6801-4557-bce6-7937ebe3ebed :: Failed to load resource: the server responded with a status of 404 (Not Found)",
+    "http://127.0.0.1:3000/chat?s=033f19e4-6801-4557-bce6-7937ebe3ebed :: Failed to load resource: the server responded with a status of 404 (Not Found)"
   ]
 }

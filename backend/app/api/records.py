@@ -21,12 +21,13 @@ from ..models import (
     Outbox,
     QcResult,
     RecordCandidate,
+    SalesLine,
     ServiceReport,
     User,
     ValidationCase,
 )
 from ..security import allowed_customer_ids, current_user
-from .common import Paging, err, parse_uuid, row
+from .common import Paging, err, jsonable, parse_uuid, row
 from .imports import reconcile
 
 router = APIRouter(tags=["records"])
@@ -246,3 +247,18 @@ def cal(device_id: str | None = None, customer_id: str | None = None, date_from:
     items = [row(x, "cal_id", "performed_at", "analyte", "lot", "result", "source_document_id", "page_no", "report_id")
              | {"device_model": d.model, "serial_no": d.serial_no, "customer_name": c.canonical_name, "report_code": f"SR-{rn:04d}" if rn else None} for x, d, c, rn in rows_]
     return paging.wrap(items, total)
+
+@router.get("/api/customers/{customer_id}/sales")
+def customer_sales(customer_id: str, q: Paging = Depends(), user: User = Depends(current_user), db: Session = Depends(get_db)):
+    """매출명세(참고 자료) — 검증·승인 대상 아님. 금액 합계는 이 거래처에 연결된 행만."""
+    c = _check_customer(db, user, parse_uuid(customer_id))
+    base = select(SalesLine).where(SalesLine.customer_id == c.customer_id)
+    total = db.scalar(select(func.count()).select_from(base.subquery()))
+    agg = db.execute(select(func.sum(SalesLine.supply_amount), func.min(SalesLine.sale_date), func.max(SalesLine.sale_date))
+                     .where(SalesLine.customer_id == c.customer_id)).one()
+    cats = dict(db.execute(select(SalesLine.category, func.count()).where(SalesLine.customer_id == c.customer_id).group_by(SalesLine.category)).all())
+    items = db.scalars(base.order_by(SalesLine.sale_date.desc(), SalesLine.source_row).offset((q.page - 1) * q.page_size).limit(q.page_size)).all()
+    return {"items": [row(s, "sale_date", "product_code", "product_name", "spec", "quantity", "supply_amount", "lot_no", "expiry", "category", "note")
+                      for s in items], "total_count": total, "page": q.page, "pages": max(1, -(-total // q.page_size)),
+            "summary": {"supply_amount": jsonable(agg[0]), "from": jsonable(agg[1]), "to": jsonable(agg[2]), "categories": cats},
+            "is_reference": True}

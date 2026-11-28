@@ -8,8 +8,9 @@ from .anthropic import AnthropicProvider
 from .base import ModelRequest, ModelResponse
 from .fixture import FixtureProvider
 from .manual import ManualProvider
+from .test_ai import TestAIProvider, user_allowed
 
-PROVIDERS = {"fixture": FixtureProvider(), "manual": ManualProvider(), "anthropic": AnthropicProvider()}
+PROVIDERS = {"fixture": FixtureProvider(), "manual": ManualProvider(), "anthropic": AnthropicProvider(), "test_ai": TestAIProvider()}
 _sem = threading.BoundedSemaphore(4)  # 동시 모델 호출 상한 (제안값)
 
 
@@ -37,6 +38,13 @@ def generate(provider: str, req: ModelRequest) -> ModelResponse:
         _sem.release()
     res.usage = res.usage | {"latency_ms": int((time.time() - t0) * 1000)}
     return res
+
+
+def provider_for_user(provider: str | None, email: str | None) -> str:
+    """요청 provider 를 사용자 권한에 맞게 확정. test_ai 는 허용 테스트 계정만(그 외 DEMO)."""
+    if provider == "test_ai":
+        return "test_ai" if user_allowed(email) else "fixture"
+    return provider if provider in PROVIDERS else default_provider()
 
 
 def status() -> dict:

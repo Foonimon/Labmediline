@@ -2,7 +2,7 @@
 import Link from "next/link";
 import { useState } from "react";
 import { api } from "@/lib/api";
-import { errMsg, Guard, SqlBadge, St, useApi, useToast } from "@/components/ui";
+import { errMsg, Guard, Pager, SqlBadge, St, useApi, useToast } from "@/components/ui";
 
 export default function Records() {
   const [q, setQ] = useState("");
@@ -11,6 +11,8 @@ export default function Records() {
   const cid = sel || list.data?.items?.[0]?.customer_id || null;
   const det = useApi<any>(cid ? `/api/customers/${cid}` : null);
   const master = useApi<any>(cid ? `/api/integration/master/customers/${cid}` : null);
+  const [sp, setSp] = useState(1);
+  const sales = useApi<any>(cid ? `/api/customers/${cid}/sales?page_size=15&page=${sp}` : null);
   const toast = useToast();
   const ask = (target_type: "CUSTOMER" | "DEVICE", target_id: string | null, kind = "UPDATE") =>
     api.post("/api/master-changes", { kind, target_type, target_id, changes: kind === "CREATE" && cid ? { customer_id: cid } : {} })
@@ -25,7 +27,7 @@ export default function Records() {
           <Guard q={list}>{(d) => d.items.length === 0 ? <div className="state">해당 거래처가 없습니다(또는 접근 권한 없음).</div> : (
             <div className="tbl"><table><thead><tr><th>거래처</th><th className="r">장비</th><th className="r">리포트</th><th>최근 방문</th></tr></thead><tbody>
               {d.items.map((c: any) => (
-                <tr key={c.customer_id} className="click" onClick={() => setSel(c.customer_id)} style={c.customer_id === cid ? { outline: "2px solid var(--ink)" } : undefined}>
+                <tr key={c.customer_id} className="click" onClick={() => { setSel(c.customer_id); setSp(1); }} style={c.customer_id === cid ? { outline: "2px solid var(--ink)" } : undefined}>
                   <td><b>{c.canonical_name}</b><div className="note">{c.region} · {c.aliases.filter((a: string) => a !== c.canonical_name).join(", ")}</div></td>
                   <td className="r">{c.device_count}</td><td className="r">{c.report_count}</td><td className="num">{c.last_visit || "—"}</td></tr>
               ))}
@@ -50,6 +52,18 @@ export default function Records() {
                 </tbody></table></div>
                 {master.data?.device_events?.length > 0 && (
                   <div className="note">장비 이전·교체·폐기: {master.data.device_events.map((e: any) => `${e.event_date} ${e.serial_no} ${e.event_type}`).join(" · ")}</div>
+                )}
+                {sales.data?.total_count > 0 && (
+                  <>
+                    <h3>매출 품목 <span className="muted" style={{ fontWeight: 400, fontSize: 13 }}>참고 자료 · 검증·승인 대상 아님 · {sales.data.summary.from} ~ {sales.data.summary.to} · {sales.data.total_count}건 · 공급가액 {Number(sales.data.summary.supply_amount || 0).toLocaleString()}원</span></h3>
+                    <div className="tbl"><table><thead><tr><th>매출일</th><th>제품명</th><th>규격</th><th className="r">수량</th><th className="r">공급가액</th><th>제조번호</th><th>구분(추정)</th></tr></thead><tbody>
+                      {sales.data.items.map((s: any, i: number) => (
+                        <tr key={i}><td className="num">{s.sale_date}</td><td>{s.product_name}</td><td className="note">{s.spec}</td><td className="r">{s.quantity}</td>
+                          <td className="r">{s.supply_amount != null ? Number(s.supply_amount).toLocaleString() : "—"}</td><td className="mono note">{s.lot_no || ""}</td><td className="note">{s.category}</td></tr>
+                      ))}
+                    </tbody></table></div>
+                    <Pager page={sales.data.page} pages={sales.data.pages} total={sales.data.total_count} onPage={setSp} />
+                  </>
                 )}
                 <h3>업무 타임라인</h3>
                 {d.timeline.length === 0 ? <div className="state">승인된 서비스 이력이 없습니다.</div> : (
