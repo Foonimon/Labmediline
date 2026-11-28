@@ -6,6 +6,7 @@ name: labmediline
 services:
   db:
     image: postgres:16-alpine
+    restart: unless-stopped   # PC 재부팅 후 Docker Desktop 이 켜지면 자동 재시작
     environment:
       POSTGRES_DB: ${POSTGRES_DB:-labmediline}
       POSTGRES_USER: ${POSTGRES_USER:-labmediline}
@@ -32,6 +33,7 @@ services:
       DATA_IMPORT_DIR: /data/import
     command: >
       sh -c "alembic upgrade head && uvicorn app.main:app --host 0.0.0.0 --port 8000"
+    restart: unless-stopped
     ports:
       - "127.0.0.1:8000:8000"
     volumes:
@@ -62,6 +64,7 @@ services:
         API_INTERNAL_URL: http://api:8000
     environment:
       API_INTERNAL_URL: http://api:8000
+    restart: unless-stopped
     ports:
       - "127.0.0.1:3000:3000"
     depends_on:

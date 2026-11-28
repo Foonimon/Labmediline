@@ -9,6 +9,8 @@
 **1~4단계: 완료(합성 데이터·로컬 환경 기준).** 릴리스 차단 테스트 6개 항목 실측 PASS(`docs/qa/release_gate.json`), E2E 24/24, pytest 45/45(연속 2회), 실제 kill -9 복구 PASS.
 예외·한계: Docker Compose 전체 스택·임시 터널은 **BLOCKED**(사용자 PC 필요). 실제 스캔본 전량 DB화는 자료 제공·회사 승인 전이라 **미수행**(수입 시스템·표본 테스트까지 완료 — v2.2 §02). 모의 AI 응답은 모두 DEMO 표시, 5~7단계는 `09_후속계획_5-7단계.md`.
 
+> 2026-11-28 Owner 시연: `docs/qa/OWNER_DEMO_REPORT.md` (시연 16/16, 로컬 실행 `deploy/local/start_local.ps1` · 접속 http://localhost:3000)
+
 ## 1. 단계별 판정
 | 단계·영역 | 판정 | 근거 |
 |---|---|---|

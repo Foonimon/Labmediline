@@ -31,6 +31,9 @@ docker compose exec api python -m scripts.seed --reset
 ```
 → http://localhost:3000 . 중지: `docker compose stop` · ⚠ `docker compose down -v` 는 DB·원본 볼륨을 **삭제**합니다(초기화 금지 경고).
 
+## Owner PC 실행 (Windows, 권장)
+`deploy\local\start_local.ps1 -Build` → http://localhost:3000 (관리자 admin@demo.local · 기술부 staff.a@demo.local · 학술부 staff.b@demo.local / Demo!2026) · 종료 `deploy\local\stop_local.ps1` · 상세 `docs/qa/OWNER_DEMO_REPORT.md` §3
+
 ## 테스트·운영 도구
 | 명령 (backend 기준) | 내용 |
 |---|---|
