@@ -332,7 +332,9 @@ def test_work_record_staging_to_memory_delivery(staff_a, staff_b, admin):
     assert pre["candidate_status"] == "NEEDS_INPUT" and any(i["code"] == "EXT-01" for i in pre["items"])   # 필수 누락 → 차단
     import random
 
-    day = (datetime(2026, 1, 1) + timedelta(days=random.randint(0, 300))).date().isoformat()     # 반복 실행 시 중복(DUP-01) 회피
+    used = {d for d in _db().scalars(select(ServiceReport.occurred_at))}                             # 반복 실행 누적 시 날짜 충돌(DUP-01) 방지:
+    days = [(datetime(2020, 1, 1) + timedelta(days=k)).date() for k in range(2400)]                   # 아직 쓰이지 않은 날짜 중에서 선택
+    day = random.choice([d for d in days if d not in used]).isoformat()
     staff_a.patch(f"/api/sessions/{sid_a}/work-record", json={"edits": {"occurred_at": day}})       # 직원 확인·수정
     sub = staff_a.post(f"/api/sessions/{sid_a}/work-record/submit").json()
     assert sub["candidate_status"] == "VERIFIED", sub["items"]

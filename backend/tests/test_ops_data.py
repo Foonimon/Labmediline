@@ -80,41 +80,91 @@ def test_ops_load_refuses_demo_db():
         db.close()
 
 
-def test_test_ai_only_for_allowed_account(staff_a, staff_b, monkeypatch):
-    """외부 AI 시험(EXAONE·Gemini): 키가 설정된 제공자만, 허용 계정만 사용. 그 외는 DEMO 강제. 외부 호출은 모의."""
+def _test_ai_setup(monkeypatch, primary):
+    """외부 호출 없이 Gemini 응답을 대체. primary: 'ok' | 'http503' | 'timeout' | 'http401'."""
+    import httpx
+
     from app.config import get_settings
     from app.providers import test_ai
 
     s = get_settings()
     monkeypatch.setattr(s, "test_ai_enabled", True)
-    monkeypatch.setattr(s, "test_ai_exaone_api_key", "exaone-test-key-not-real")
-    monkeypatch.setattr(s, "test_ai_gemini_api_key", "")
+    monkeypatch.setattr(s, "test_ai_gemini_api_key", "gemini-test-key-not-real")
     monkeypatch.setattr(s, "test_ai_api_key", "")
     monkeypatch.setattr(s, "test_ai_users", "staff.a@demo.local")
-    seen = {}
+    seen = {"stream": [], "post": []}
+
+    class Stream:
+        def __init__(self, url, json):
+            self.url, self.body = url, json
+            self.status_code = {"http503": 503, "http401": 401}.get(primary, 200)
+            self.text = "err"
+
+        def __enter__(self):
+            if primary == "timeout":
+                raise httpx.ReadTimeout("no first byte")
+            return self
+
+        def __exit__(self, *a):
+            return False
+
+        def read(self):
+            return b""
+
+        def iter_lines(self):
+            yield 'data: {"choices":[{"delta":{"content":"가람내과의원 장비는 "}}]}'
+            yield 'data: {"choices":[{"delta":{"content":"근거 패널에 있습니다."}}],"usage":{"prompt_tokens":10,"completion_tokens":5}}'
+            yield "data: [DONE]"
+
+    def fake_stream(method, url, headers=None, json=None, timeout=None):
+        seen["stream"].append(json["model"])
+        assert timeout.read == 10  # 첫 응답 대기 상한 10초
+        return Stream(url, json)
 
     class R:
         status_code = 200
         text = ""
 
         def json(self):
-            return {"model": "k-exaone_v2.5", "choices": [{"message": {"content": "\n\n가람내과의원 장비 목록은 근거 패널에 있습니다."}}], "usage": {"prompt_tokens": 10, "completion_tokens": 5}}
+            return {"choices": [{"message": {"content": "대체 모델 응답입니다."}}], "usage": {"prompt_tokens": 10, "completion_tokens": 4}}
 
     def fake_post(url, headers=None, json=None, timeout=None):
-        seen.update(url=url, body=json, has_evidence="EVIDENCE" in json["messages"][-1]["content"])
+        seen["post"].append(json["model"])
+        assert json["reasoning_effort"] == "low" and json["max_tokens"] >= 2000
         return R()
 
+    monkeypatch.setattr(test_ai.httpx, "stream", fake_stream)
     monkeypatch.setattr(test_ai.httpx, "post", fake_post)
-    assert [x["provider"] for x in staff_a.get("/api/auth/me").json()["test_ai"]] == ["test_exaone"]  # 키 없는 Gemini 는 미표시
+    return seen
+
+
+def _last(c, sid):
+    return [m for m in c.get(f"/api/sessions/{sid}/messages").json()["items"] if m["role"] == "assistant"][-1]
+
+
+def test_test_ai_gemini_primary_and_account_gate(staff_a, staff_b, monkeypatch):
+    seen = _test_ai_setup(monkeypatch, "ok")
+    assert staff_a.get("/api/auth/me").json()["test_ai"] == [{"provider": "test_gemini", "label": "Google Gemini", "model": "gemini-3.8-flash", "fallback": "gemini-3.6-flash"}]
     assert staff_b.get("/api/auth/me").json()["test_ai"] == []
-    sid, run = run_chat(staff_a, "가람내과의원 장비 알려줘", provider="test_exaone")
-    assert run["status"] == "COMPLETED" and run["provider"] == "test_exaone"
-    assert seen["url"] == "https://api.exaone.ai/v1/chat/completions" and seen["has_evidence"]
-    assert seen["body"]["model"] == "k-exaone_v2.5" and seen["body"]["reasoning_effort"] == "low"
-    last = [m for m in staff_a.get(f"/api/sessions/{sid}/messages").json()["items"] if m["role"] == "assistant"][-1]
-    assert last["content_blocks"]["provider"] == "test_exaone" and last["content"].startswith("가람")
-    seen.clear()
-    _, run = run_chat(staff_a, "가람내과의원 장비 알려줘", provider="test_gemini")  # 키 없는 제공자 → DEMO
-    assert run["provider"] == "fixture" and not seen
-    _, run = run_chat(staff_b, "가람내과의원 장비 알려줘", provider="test_exaone")  # 허용되지 않은 계정 → DEMO
-    assert run["provider"] == "fixture" and not seen
+    sid, run = run_chat(staff_a, "가람내과의원 장비 알려줘", provider="test_gemini")
+    assert run["status"] == "COMPLETED" and run["provider"] == "test_gemini" and run["model_id"] == "gemini-3.8-flash"
+    assert seen["stream"] == ["gemini-3.8-flash"] and seen["post"] == []
+    assert _last(staff_a, sid)["content"].startswith("가람내과의원 장비는")
+    _, run = run_chat(staff_b, "가람내과의원 장비 알려줘", provider="test_gemini")  # 허용되지 않은 계정 → DEMO
+    assert run["provider"] == "fixture" and len(seen["stream"]) == 1
+    assert staff_a.post("/api/v1/agent/runs", json={"session_id": sid, "text": "x", "request_id": "req-exaone-1", "provider": "test_exaone"}).status_code == 422  # EXAONE 폐기
+
+
+@pytest.mark.parametrize("primary", ["http503", "timeout"])
+def test_test_ai_falls_back_to_36(staff_a, monkeypatch, primary):
+    seen = _test_ai_setup(monkeypatch, primary)
+    sid, run = run_chat(staff_a, "가람내과의원 장비 알려줘", provider="test_gemini")
+    assert run["status"] == "COMPLETED" and run["model_id"] == "gemini-3.6-flash"
+    assert seen["stream"] == ["gemini-3.8-flash"] and seen["post"] == ["gemini-3.6-flash"]
+    assert _last(staff_a, sid)["content_blocks"]["model_id"] == "gemini-3.6-flash"
+
+
+def test_test_ai_auth_error_no_fallback(staff_a, monkeypatch):
+    seen = _test_ai_setup(monkeypatch, "http401")
+    _, run = run_chat(staff_a, "가람내과의원 장비 알려줘", provider="test_gemini")
+    assert run["status"] == "FAILED" and seen["post"] == []  # 키 오류는 대체 모델로 넘기지 않음

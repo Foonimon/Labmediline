@@ -62,7 +62,7 @@
 | R-DEV-01 | 개발 세션 문서 체계 + Hook 자동화 | 확정 | A9 6.2 | §3 매핑, `.claude/settings.json` SessionStart·PreCompact Hook | IMPLEMENTED | Hook 스크립트 수동 실행 확인 / 실제 압축 시점 동작 NOT TESTED | — | — |
 | R-MASTER-01 | Master(거래처·장비)는 Owner 초안 — 직원이 채팅 세션으로 잘못된 정보 정정·추가, 미연결은 보류 유지 후 추가·수정 | 확정 | A10 | `app/master_changes.py`, `api/master_changes.py`, 채팅 카드 `components/MasterChange.tsx`, `/changes`, 거래처·장비 이력 정정 버튼, migration 0008 | IMPLEMENTED | VERIFIED(pytest `test_master_changes.py` 3, 브라우저 시연 19~24) | 없음 | 정정 문장 해석은 규칙 기반(rules-mc-1.0) — 5단계 AI 로 교체 시 동일 카드·승인 경로 사용 |
 | R-OPS-01 | 운영용 DB 에 고객사 Excel 2개(Master·매출명세) 적재 후 실제 거래처로 시연 | 확정 | A11 | `scripts/ops_load.py`, `app/names.py`, `app/sales_import.py`(migration 0009), `deploy/local/start_operational.ps1`, 거래처 프로필 도구 `get_customer_profile` | IMPLEMENTED | VERIFIED(클라우드 세션 운영 DB 실적재·브라우저 시연, pytest `test_ops_data.py`) / PC Windows 실행 NOT TESTED(구문 검사만) | 없음 | 결과 집계 `docs/handoff/11` |
-| R-TESTAI-01 | 무료 AI 키를 별도 테스트 계정에서만 임시 사용 | 확정(임시) | A11 | `providers/test_ai.py`, `scripts/test_account.py`, `-EnableTestAI` | IMPLEMENTED | VERIFIED(pytest: 허용 계정만·그 외 DEMO, 외부 호출은 모의) / 실제 키 호출 PENDING(키 미수령) | 없음 | 실자료 외부 전송 — 약관 확인 |
+| R-TESTAI-01 | 무료 AI 키(Google Gemini 3.8 Flash, 10초 무응답·과부하 시 3.6 Flash 전환; EXAONE 폐기)를 별도 테스트 계정에서만 임시 사용 | 확정(임시) | A11·A12 | `providers/test_ai.py`, `scripts/test_account.py`, `-EnableTestAI` | IMPLEMENTED | VERIFIED(pytest: 허용 계정만·그 외 DEMO, 외부 호출은 모의) / 실제 키 호출 PENDING(키 미수령) | 없음 | 실자료 외부 전송 — 약관 확인 |
 | R-ROAD-01 | 7단계 로드맵, 현재 승인 1~4단계, 유료 API·외부 배포·실데이터 금지 유지 | 확정 | v2.2, A9 2.7·8 | — | 준수 | — | 없음 | 7단계 표현: v2.2 "GPT Live 유사 음성" = A9 "GPT Live 수준 목표" — 동일 취지 |
 
 ## 3. 문서 역할 매핑 (A9 6.2 — 중복 생성하지 않고 기존 문서 재사용)

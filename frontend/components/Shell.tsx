@@ -6,7 +6,7 @@ import { createPortal } from "react-dom";
 import { api } from "@/lib/api";
 import { Loading, ToastProvider } from "./ui";
 
-export type Me = { user_id: string; email: string; name: string; role: "ADMIN" | "STAFF"; department: string; org_name: string; agent_id: string; policy_version: string; test_ai?: { provider: string; label: string; model: string }[] };
+export type Me = { user_id: string; email: string; name: string; role: "ADMIN" | "STAFF"; department: string; org_name: string; agent_id: string; policy_version: string; test_ai?: { provider: string; label: string; model: string; fallback?: string }[] };
 const MeCtx = createContext<Me | null>(null);
 export const useMe = () => useContext(MeCtx) as Me;
 

@@ -59,14 +59,12 @@ class Settings(BaseSettings):
     allow_paid_api: bool = False
     # 임시 외부 AI 시험(Owner 2026-11-28): 무료 키 1개를 지정 테스트 계정에서만 사용. 기본 비활성. 키는 .env/환경변수에만.
     test_ai_enabled: bool = False
-    test_ai_api_key: str = ""  # (이전 단일 키 — 호환용) 제공자별 키 사용 권장
-    test_ai_exaone_api_key: str = ""
     test_ai_gemini_api_key: str = ""
-    test_ai_exaone_model: str = ""  # 비우면 k-exaone_v2.5
-    test_ai_gemini_model: str = ""  # 비우면 gemini-3.8-flash
-    test_ai_provider: str = ""  # exaone | gemini (키 접두어로 자동 인식되지 않는 제공자)
-    test_ai_base_url: str = ""  # OpenAI 호환 엔드포인트(…/chat/completions 앞까지). 비우면 키 접두어로 추정
-    test_ai_model: str = ""
+    test_ai_gemini_model: str = ""  # 비우면 gemini-3.8-flash (Owner 지정)
+    test_ai_gemini_fallback_model: str = ""  # 비우면 gemini-3.6-flash — 기본 모델이 첫 응답 지연·과부하일 때 자동 전환
+    test_ai_primary_first_response_s: int = 10  # 기본 모델 첫 응답 대기 상한(초, Owner 지정)
+    test_ai_api_key: str = ""  # (이전 단일 키 — 호환용, Gemini 로 간주)
+    test_ai_provider: str = ""
     test_ai_users: str = ""  # 허용 계정 이메일(쉼표 구분)
     test_ai_max_calls_per_day: int = 200
 
