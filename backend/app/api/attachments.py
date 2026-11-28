@@ -24,17 +24,28 @@ CHAT_TYPES = ("SERVICE_REPORT", "QC_CAL", "CONSULTATION", "MANUAL")
 LABEL = {k: DATA_TYPES[k]["label"] for k in CHAT_TYPES}
 
 
-def guess_type(name: str) -> str:
-    n = (name or "").lower()
-    if re.search(r"qc|cal|정도관리|보정|교정|캘리", n):
-        return "QC_CAL"
-    if re.search(r"상담|통화|consult", n):
-        return "CONSULTATION"
-    if re.search(r"매뉴얼|manual|sop|설명서", n):
-        return "MANUAL"
-    if n.endswith((".xlsx", ".xls")):
-        return "QC_CAL"
-    return "SERVICE_REPORT"  # 사진·PDF 기본: 서비스리포트
+TYPE_RULES = [  # (유형, 메시지·파일명 단서) — 앞에서부터 우선
+    ("QC_CAL", r"\bcal\b|cal\s*결과|calibration|캘리|켈리|보정|교정|\bqc\b|큐씨|정도\s*관리|control"),
+    ("CONSULTATION", r"상담|통화|문의\s*내용|consult"),
+    ("MANUAL", r"매뉴얼|manual|\bsop\b|설명서|사용법\s*문서"),
+    ("SERVICE_REPORT", r"서비스\s*리포트|서비스\s*보고|리포트|보고서|점검|수리|방문|as\b|a/s|출장"),
+]
+
+
+def type_from_text(text: str | None) -> str | None:
+    t = (text or "").lower()
+    for dt, rx in TYPE_RULES:
+        if re.search(rx, t, re.I):
+            return dt
+    return None
+
+
+def guess_type(name: str, hint: str | None = None) -> str:
+    """유형 자동 판별: 함께 보낸 메시지 → 파일 이름 → 형식(엑셀=QC·Cal, 사진·PDF=서비스리포트) 순."""
+    dt = type_from_text(hint) or type_from_text(name)
+    if dt:
+        return dt
+    return "QC_CAL" if (name or "").lower().endswith((".xlsx", ".xls")) else "SERVICE_REPORT"
 
 
 def _status(db: Session, doc: Document) -> dict:
@@ -46,7 +57,7 @@ def _status(db: Session, doc: Document) -> dict:
 
 
 @router.post("/api/sessions/{session_id}/attachments")
-async def attach(session_id: str, files: list[UploadFile] = File(...), data_type: str = Form("AUTO"),
+async def attach(session_id: str, files: list[UploadFile] = File(...), data_type: str = Form("AUTO"), hint: str = Form(""),
                  user: User = Depends(current_user), db: Session = Depends(get_db)):
     s = _own_session(db, user, session_id)
     if data_type != "AUTO" and data_type not in CHAT_TYPES:
@@ -63,7 +74,7 @@ async def attach(session_id: str, files: list[UploadFile] = File(...), data_type
             out.append({"filename": f.filename, "outcome": "REJECTED", "detail": "파일 크기 초과(50MB)"})
             continue
         name = f.filename or "첨부"
-        dt = guess_type(name) if data_type == "AUTO" else data_type
+        dt = guess_type(name, hint) if data_type == "AUTO" else data_type
         r = register_file(db, user, batch, name, data, dt, origin="UPLOAD", origin_path=f"chat/S-{s.session_no:03d}")
         r["data_type"] = dt
         out.append(r)
@@ -87,3 +98,108 @@ def attachment_status(session_id: str, document_id: str, user: User = Depends(cu
     if not doc or doc.org_id != user.org_id or not linked:
         raise err(404, "NOT_FOUND", "첨부 없음")
     return _status(db, doc)
+
+
+def session_attachments_evidence(db: Session, session_id, limit: int = 5) -> list[dict]:
+    """세션의 최근 첨부 처리 결과 — AI 근거(ATTACHMENTS). OCR 로 읽힌 필드·QC/Cal 행 수·검증 문제·처리 상태."""
+    from ..models import CandidateQcRow, ExtractedField, FailureItem, ValidationCase
+
+    msgs = db.scalars(select(Message).where(Message.session_id == session_id, Message.content_blocks["kind"].astext == "attachment")
+                      .order_by(Message.seq.desc()).limit(limit)).all()
+    out = []
+    for m in msgs:
+        doc = db.get(Document, uuid_of(m.content_blocks.get("document_id")))
+        if not doc:
+            continue
+        st = _status(db, doc)
+        cands = db.scalars(select(RecordCandidate).where(RecordCandidate.document_id == doc.document_id, RecordCandidate.status != "SUPERSEDED")
+                           .order_by(RecordCandidate.row_no).limit(5)).all()
+        items = []
+        for c in cands:
+            fields = {f.field_name: f.normalized_value for f in db.scalars(select(ExtractedField).where(ExtractedField.candidate_id == c.candidate_id)) if f.normalized_value}
+            rows = db.scalar(select(func.count()).select_from(CandidateQcRow).where(CandidateQcRow.candidate_id == c.candidate_id)) or 0
+            case = db.scalar(select(ValidationCase).where(ValidationCase.candidate_id == c.candidate_id).order_by(ValidationCase.case_no.desc()).limit(1))
+            problems = [f"{i.code} {i.message}"[:120] for i in db.scalars(select(FailureItem).where(FailureItem.case_id == case.case_id))][:5] if case else []
+            items.append({"record_type": c.record_type, "status": c.status, "fields": fields, "qc_cal_rows": rows, "problems": problems})
+        out.append({"filename": st["filename"], "type": st["data_type_label"], "processing": st["status"], "candidates": st["candidates"],
+                    "records": items, "note": "서버가 OCR 로 읽어 후보로 만든 것. 정본(DB) 반영은 관리자 '원본 비교 검수' 승인 후"})
+    return out
+
+
+def uuid_of(v):
+    import uuid as _u
+
+    try:
+        return _u.UUID(str(v))
+    except (ValueError, TypeError):
+        return None
+
+
+from pydantic import BaseModel  # noqa: E402
+
+
+class RetypeIn(BaseModel):
+    data_type: str
+
+
+@router.post("/api/sessions/{session_id}/attachments/{document_id}/retype")
+def retype(session_id: str, document_id: str, body: RetypeIn, user: User = Depends(current_user), db: Session = Depends(get_db)):
+    """잘못 분류된 첨부(예: CAL 사진이 서비스리포트로)를 다른 유형으로 다시 처리. OCR 한 페이지는 재사용, 미승인 후보는 반려(사유 기록)."""
+    from .. import candidates as svc
+    from ..audit import audit
+    from ..models import SourceRow
+
+    s = _own_session(db, user, session_id)
+    if body.data_type not in CHAT_TYPES:
+        raise err(422, "INVALID", "첨부 유형 오류")
+    doc = db.get(Document, parse_uuid(document_id, "문서"))
+    linked = doc and db.scalar(select(Message.message_id).where(Message.session_id == s.session_id,
+                                                               Message.content_blocks["document_id"].astext == str(doc.document_id)).limit(1))
+    if not doc or doc.org_id != user.org_id or not linked:
+        raise err(404, "NOT_FOUND", "첨부 없음")
+    return _retype(db, user, s, doc, body.data_type)
+
+
+def _retype(db: Session, user: User, s, doc: Document, data_type: str, auto: bool = False) -> dict:
+    from .. import candidates as svc
+    from ..audit import audit
+    from ..models import SourceRow
+
+    if doc.status in ("QUEUED", "PROCESSING"):
+        raise err(409, "BUSY", "처리 중입니다 — 끝난 뒤 바꿔 주세요")
+    if db.scalar(select(RecordCandidate).where(RecordCandidate.document_id == doc.document_id, RecordCandidate.status == "APPROVED").limit(1)):
+        raise err(409, "APPROVED", "이미 승인된 후보가 있어 유형을 바꿀 수 없습니다")
+    if db.scalar(select(SourceRow).where(SourceRow.document_id == doc.document_id).limit(1)):
+        raise err(409, "TABLE_DONE", "이미 표로 처리된 파일이라 유형을 바꿀 수 없습니다 — 관리자 '원본 비교 검수'에서 정정하세요")
+    for c in db.scalars(select(RecordCandidate).where(RecordCandidate.document_id == doc.document_id,
+                                                      RecordCandidate.status.in_(("VERIFIED", "NEEDS_INPUT", "FAILED", "VALIDATING")))).all():
+        svc.reject(db, c, user=user, reason=f"첨부 유형 변경 → {LABEL[data_type]}")
+    old = doc.data_type
+    doc.data_type, doc.status, doc.attempts, doc.lease_until, doc.locked_by, doc.last_error = data_type, "QUEUED", 0, None, None, None
+    seq = (db.scalar(select(func.max(Message.seq)).where(Message.session_id == s.session_id)) or 0) + 1
+    db.add(Message(session_id=s.session_id, seq=seq, role="system", content=f"📎 {doc.filename} · {LABEL[data_type]}(으)로 {'자동 ' if auto else ''}다시 처리",
+                   content_blocks={"kind": "attachment", "document_id": str(doc.document_id), "filename": doc.filename, "data_type": data_type, "outcome": "RETYPED"}))
+    audit(db, org_id=user.org_id, actor_id=user.user_id, action="attachment.retype", target_type="document", target_id=doc.document_id,
+          detail={"from": old, "to": data_type, "auto": auto})
+    db.commit()
+    return _status(db, doc)
+
+
+def auto_retype_from_message(db: Session, user: User, s, text: str) -> str | None:
+    """메시지가 첨부 유형을 말하면(예: 'CAL 결과야') 최근 첨부 중 다른 유형으로 처리된 것을 자동으로 다시 처리."""
+    dt = type_from_text(text)
+    if not dt:
+        return None
+    m = db.scalar(select(Message).where(Message.session_id == s.session_id, Message.content_blocks["kind"].astext == "attachment")
+                  .order_by(Message.seq.desc()).limit(1))
+    if not m:
+        return None
+    doc = db.get(Document, uuid_of(m.content_blocks.get("document_id")))
+    if not doc or doc.data_type == dt:
+        return None
+    try:
+        _retype(db, user, s, doc, dt, auto=True)
+        return dt
+    except Exception:  # 처리 중·승인됨·표 처리됨 등은 그대로 둔다
+        db.rollback()
+        return None

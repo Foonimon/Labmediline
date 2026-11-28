@@ -854,6 +854,20 @@ class AgentMemory(Base):
     created_at: Mapped[datetime] = created()
 
 
+class CustomerNote(Base):
+    """거래처 특이사항(공용): 채팅 “기억해: …” 또는 화면에서 직원이 남긴 메모. 정본(검증 데이터)이 아닌 직원 기록 — 작성자·일시 표시, 삭제는 비활성화."""
+
+    __tablename__ = "customer_notes"
+    note_id: Mapped[uuid.UUID] = pk()
+    org_id: Mapped[uuid.UUID] = fk("orgs.org_id")
+    customer_id: Mapped[uuid.UUID] = fk("customers.customer_id")
+    content: Mapped[str] = mapped_column(Text, nullable=False)
+    created_by: Mapped[uuid.UUID] = fk("users.user_id")
+    source_message_id: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True))
+    active: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
+    created_at: Mapped[datetime] = created()
+
+
 class WebSearchRequest(Base):
     """외부 웹 검색 실행 이력. 원문 질의는 저장하지 않고 민감정보 제거된 질의와 제거 요약만 저장한다."""
 

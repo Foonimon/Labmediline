@@ -22,6 +22,7 @@ export default function Records() {
   const det = useApi<any>(cid ? `/api/customers/${cid}` : null);
   const master = useApi<any>(cid ? `/api/integration/master/customers/${cid}` : null);
   const [sp, setSp] = useState(1);
+  const [note, setNote] = useState("");
   const sales = useApi<any>(cid ? `/api/customers/${cid}/sales?page_size=15&page=${sp}` : null);
   const toast = useToast();
   const admin = useMe()?.role === "ADMIN";
@@ -70,6 +71,12 @@ export default function Records() {
                   })}
                   {d.devices.length === 0 && <tr><td colSpan={7} className="muted">등록 장비 없음</td></tr>}
                 </tbody></table></div>
+                <h3>특이사항 <span className="muted" style={{ fontWeight: 400, fontSize: 13 }}>공용 · 직원 기록(검증 정본 아님) · 채팅 “기억해: ○○병원은 …” 로도 저장</span></h3>
+                {(d.notes || []).map((n: any) => (
+                  <div key={n.note_id} className="row" style={{ justifyContent: "space-between" }}><span>· {n.content} <span className="note">— {n.author} · {n.created_at.slice(0, 10)}</span></span>
+                    {(n.mine || admin) && <button className="btn sm" onClick={() => api.del(`/api/customers/${cid}/notes/${n.note_id}`).then(() => det.reload()).catch((e) => toast(errMsg(e), true))}>삭제</button>}</div>))}
+                <div className="row"><input className="input" style={{ flex: 1 }} aria-label="특이사항 추가" placeholder="특이사항 추가 (예: 오전 방문 선호, 주차는 지하 2층)" value={note} onChange={(e) => setNote(e.target.value)} />
+                  <button className="btn sm" disabled={!note.trim()} onClick={() => api.post(`/api/customers/${cid}/notes`, { content: note }).then(() => { setNote(""); det.reload(); }).catch((e) => toast(errMsg(e), true))}>추가</button></div>
                 {master.data?.device_events?.length > 0 && (
                   <div className="note">장비 이전·교체·폐기: {master.data.device_events.map((e: any) => `${e.event_date} ${e.serial_no} ${e.event_type}`).join(" · ")}</div>
                 )}

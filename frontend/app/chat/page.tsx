@@ -33,7 +33,7 @@ export default function ChatPage() {
   const sidRef = useRef<string | null>(null);      // 현재 보고 있는 세션(다른 세션으로 이동해도 실행 추적이 꼬이지 않게)
   const esRef = useRef<EventSource | null>(null);  // 현재 따라가는 실행 스트림
   const fileRef = useRef<HTMLInputElement>(null);
-  const [attType, setAttType] = useState("AUTO");
+  const [staged, setStaged] = useState<File[]>([]);  // 붙여넣기·첨부한 파일 — 보내기 때 메시지 내용으로 유형을 자동 판별해 함께 올림
   const [liveText, setLiveText] = useState("");  // 생성 중인 답변(실시간)
   const [uploading, setUploading] = useState(false);
   const [drag, setDrag] = useState(false);
@@ -127,11 +127,12 @@ export default function ChatPage() {
   }, [loadMessages]);
 
   // 첨부(📎·붙여넣기·끌어놓기) → 바로 업로드 → OCR·추출 → 검수 대기
-  const uploadFiles = async (files: File[]) => {
+  const uploadFiles = async (files: File[], hint = "") => {
     if (!sid || !files.length) return;
     const fd = new FormData();
     files.slice(0, 10).forEach((f, i) => fd.append("files", f, f.name && f.name !== "image.png" ? f.name : `clipboard-${Date.now()}-${i}.png`));
-    fd.append("data_type", attType);
+    fd.append("data_type", "AUTO");
+    fd.append("hint", hint);
     setUploading(true);
     try {
       const r = await api.form(`/api/sessions/${sid}/attachments`, fd);
@@ -140,13 +141,21 @@ export default function ChatPage() {
       await loadMessages(sid);
     } catch (e) { toast(errMsg(e), true); } finally { setUploading(false); }
   };
+  const stage = (files: File[]) => setStaged((s) => [...s, ...files.map((f, i) => (f.name && f.name !== "image.png" ? f : new File([f], `clipboard-${Date.now()}-${i}.png`, { type: f.type || "image/png" })))].slice(0, 10));
   const onPaste = (e: React.ClipboardEvent) => {
     const files = Array.from(e.clipboardData?.files || []);
-    if (files.length) { e.preventDefault(); uploadFiles(files); }
+    if (files.length) { e.preventDefault(); stage(files); }
   };
 
   const send = async (msg: string, choice?: any) => {
-    if (!sid || !msg.trim()) return;
+    if (!sid) return;
+    if (staged.length) {  // 첨부 먼저 올리고(메시지로 유형 판별) 이어서 메시지 실행 → AI 가 첨부 처리 결과를 근거로 답함
+      const files = staged;
+      setStaged([]);
+      await uploadFiles(files, msg);
+      if (!msg.trim()) return;
+    }
+    if (!msg.trim()) return;
     try {
       const r = await api.post("/api/v1/agent/runs", { session_id: sid, text: msg, request_id: newRequestId(), choice, provider });
       setText("");
@@ -192,7 +201,7 @@ export default function ChatPage() {
     "7180 장비 누수 문제가 반복되는데 타병원은 보통 어떻게 처리했어?",
     "A병원 DPH20-1001 QC가 또 이상하대. 시약 교체했고 정상이라고 연락 받았어.",
     "가람내과의원 최근 서비스 이력 알려줘",
-    "기억해: 다온병원은 오전 방문 선호",
+    "기억해: 다온의원은 오전 방문 선호",
   ];
 
   return (
@@ -264,18 +273,18 @@ export default function ChatPage() {
               </div>
               <form className={`composer${drag ? " drop" : ""}`} onSubmit={(e) => { e.preventDefault(); send(text); }}
                 onDragOver={(e) => { e.preventDefault(); setDrag(true); }} onDragLeave={() => setDrag(false)}
-                onDrop={(e) => { e.preventDefault(); setDrag(false); uploadFiles(Array.from(e.dataTransfer.files || [])); }}>
-                {(drag || uploading) && <div className="note">{uploading ? "첨부 올리는 중…" : "여기에 놓으면 바로 올립니다(사진·PDF·Excel)"}</div>}
-                <label htmlFor="q" className="sr-only">메시지 (검색 명령 없이 자연스럽게 입력 · “기억해: …” 는 개인 메모)</label>
-                <textarea id="q" ref={taRef} rows={1} onPaste={onPaste} placeholder="메시지 입력 · “기억해: …” 는 개인 메모" value={text}
+                onDrop={(e) => { e.preventDefault(); setDrag(false); stage(Array.from(e.dataTransfer.files || [])); }}>
+                {(drag || uploading) && <div className="note">{uploading ? "첨부 올리는 중…" : "여기에 놓으세요(사진·PDF·Excel)"}</div>}
+                {staged.length > 0 && <div className="row" style={{ flexWrap: "wrap", gap: 6 }}>
+                  {staged.map((f, i) => <span key={i} className="chip">📎 {f.name} <button type="button" className="btn sm ghost" aria-label="첨부 빼기" onClick={() => setStaged((s) => s.filter((_, j) => j !== i))}>×</button></span>)}
+                  <span className="note">무엇인지 한 줄 적고 보내면(예: “○○병원 CAL 결과야”) 유형을 알아서 판별해 OCR·DB 등록 절차로 넘깁니다</span></div>}
+                <label htmlFor="q" className="sr-only">메시지 (검색 명령 없이 자연스럽게 입력 · “기억해: ○○병원은 …” 은 병원 특이사항(공용))</label>
+                <textarea id="q" ref={taRef} rows={1} onPaste={onPaste} placeholder="메시지 입력 · “기억해: ○○병원은 …” 은 병원 특이사항(공용)" value={text}
                   onChange={(e) => { setText(e.target.value); const t = e.target; t.style.height = "auto"; t.style.height = t.scrollHeight + "px"; }}
                   onKeyDown={(e) => { if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing && !matchMedia("(pointer:coarse)").matches) { e.preventDefault(); send(text); } }} disabled={!!busy} />
                 <div className="bar">
-                  <input ref={fileRef} type="file" multiple hidden accept="image/*,.pdf,.xlsx,.xls" onChange={(e) => { uploadFiles(Array.from(e.target.files || [])); e.target.value = ""; }} />
+                  <input ref={fileRef} type="file" multiple hidden accept="image/*,.pdf,.xlsx,.xls" onChange={(e) => { stage(Array.from(e.target.files || [])); e.target.value = ""; }} />
                   <button type="button" className="icon-btn" aria-label="파일·사진 첨부" title="파일·사진 첨부 (붙여넣기·끌어놓기도 가능)" disabled={uploading || !sid} onClick={() => fileRef.current?.click()}>📎</button>
-                  <select aria-label="첨부 유형" value={attType} onChange={(e) => setAttType(e.target.value)} title="첨부 자료 유형">
-                    <option value="AUTO">첨부: 자동</option><option value="SERVICE_REPORT">서비스리포트</option><option value="QC_CAL">QC·Cal</option><option value="CONSULTATION">상담</option><option value="MANUAL">매뉴얼</option>
-                  </select>
                   <select aria-label="검색 범위" value={st.search_mode || "AUTO"} onChange={(e) => patchSettings({ search_mode: e.target.value })}>
                     <option value="AUTO">자동(내부+웹)</option><option value="INTERNAL_ONLY">내부 DB 전용</option>
                   </select>
@@ -283,7 +292,7 @@ export default function ChatPage() {
                   <select aria-label="응답 방식" value={provider} onChange={(e) => setProvider(e.target.value)}>
                     <option value="fixture">DEMO 모의 응답</option><option value="manual">수동 Claude 교환</option>{me?.test_ai?.map((x) => <option key={x.provider} value={x.provider}>외부 AI 시험 · {x.label}</option>)}
                   </select>
-                  <button className="send" type="submit" aria-label={busy ? "처리 중" : "보내기"} disabled={!!busy || !text.trim()}>
+                  <button className="send" type="submit" aria-label={busy ? "처리 중" : "보내기"} disabled={!!busy || (!text.trim() && !staged.length)}>
                     <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M12 19V5M5 12l7-7 7 7" /></svg>
                   </button>
                 </div>
@@ -318,7 +327,7 @@ const TABS: [string, string][] = [["wr", "업무 기록 (Staging)"], ["ev", "근
 function Bubble({ m, selected, onSelect, onOpen, onChoice }: { m: Msg; selected: boolean; onSelect: () => void; onOpen: (k: string) => void; onChoice: (c: any, label: string) => void }) {
   const b = m.content_blocks || {};
   if (m.role === "user" && b.kind === "work_record_confirmation") return <div className="msg c"><div className="meta"><Pill kind="p-info">업무 기록 확인 제출</Pill> 원본 보존용 직원 확인 메시지</div>{m.content}</div>;
-  if (m.role === "user" && b.kind === "attachment") return <AttachmentCard m={m} />;
+  if (b.kind === "attachment") return <AttachmentCard m={m} />;
   if (m.role === "user") return <div className="msg u">{m.content}</div>;
   const v = b.verification;
   return (
@@ -388,6 +397,11 @@ function AttachmentCard({ m }: { m: Msg }) {
         : st.status === "FAILED" ? <div className="note">처리 실패: {st.error || "원인 미상"} — 관리자 확인 필요</div>
         : <div className="note">처리 완료 — 후보 {st.total}건{c.APPROVED ? ` · 승인 ${c.APPROVED}` : ""}{c.VERIFIED ? ` · 검증 통과 ${c.VERIFIED}` : ""}{c.NEEDS_INPUT ? ` · 보완 필요 ${c.NEEDS_INPUT}` : ""}{c.FAILED ? ` · 실패 ${c.FAILED}` : ""}
             {me.role === "ADMIN" ? <> · <a href={`/review?doc=${st.document_id}`}>원본 비교 검수 →</a></> : " · 관리자 검수 후 정본에 반영됩니다"}</div>}
+      {st && !["QUEUED", "PROCESSING"].includes(st.status) && !c.APPROVED && (
+        <div className="row" style={{ gap: 4 }}><span className="note">유형이 틀렸으면:</span>
+          {[["SERVICE_REPORT", "서비스리포트"], ["QC_CAL", "QC·Cal"], ["CONSULTATION", "상담"], ["MANUAL", "매뉴얼"]].filter(([k]) => k !== st.data_type).map(([k, l]) => (
+            <button key={k} className="btn sm" onClick={async () => { try { setSt(await api.post(`/api/sessions/${new URLSearchParams(location.search).get("s")}/attachments/${b.document_id}/retype`, { data_type: k })); } catch (e: any) { alert(e?.message || e); } }}>{l}(으)로 다시</button>))}
+        </div>)}
     </div>
   );
 }

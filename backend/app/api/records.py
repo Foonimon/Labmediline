@@ -5,7 +5,8 @@ import csv
 import io
 from datetime import date
 
-from fastapi import APIRouter, Depends, Query
+from fastapi import APIRouter, Depends, HTTPException, Query
+from pydantic import BaseModel, Field
 from fastapi.responses import StreamingResponse
 from sqlalchemy import func, or_, select
 from sqlalchemy.orm import Session
@@ -121,8 +122,46 @@ def customer_detail(customer_id: str, user: User = Depends(current_user), db: Se
                                                                                          "category": (d.attributes or {}).get("category"),
             "qc_count": db.scalar(select(func.count()).select_from(QcResult).where(QcResult.device_id == d.device_id)),
             "cal_count": db.scalar(select(func.count()).select_from(CalEvent).where(CalEvent.device_id == d.device_id))})
+    from ..models import CustomerNote
+
+    notes = [{"note_id": str(n.note_id), "content": n.content, "created_at": n.created_at.isoformat(), "author": (db.get(User, n.created_by).name if n.created_by else ""),
+              "mine": n.created_by == user.user_id}
+             for n in db.scalars(select(CustomerNote).where(CustomerNote.customer_id == c.customer_id, CustomerNote.active.is_(True)).order_by(CustomerNote.created_at.desc()))]
     return {"customer": row(c, "customer_id", "canonical_name", "region") | {"aliases": aliases}, "devices": devs,
-            "timeline": [_report_dict(db, r) for r in reports]}
+            "timeline": [_report_dict(db, r) for r in reports], "notes": notes}
+
+
+class NoteIn(BaseModel):
+    content: str = Field(min_length=1, max_length=1000)
+
+
+@router.post("/api/customers/{customer_id}/notes")
+def add_note(customer_id: str, body: NoteIn, user: User = Depends(current_user), db: Session = Depends(get_db)):
+    from ..models import CustomerNote
+
+    c = _check_customer(db, user, parse_uuid(customer_id))
+    n = CustomerNote(org_id=user.org_id, customer_id=c.customer_id, content=body.content.strip(), created_by=user.user_id)
+    db.add(n)
+    db.flush()
+    audit(db, org_id=user.org_id, actor_id=user.user_id, action="customer_note.create", target_type="customer", target_id=c.customer_id)
+    db.commit()
+    return {"note_id": str(n.note_id)}
+
+
+@router.delete("/api/customers/{customer_id}/notes/{note_id}")
+def del_note(customer_id: str, note_id: str, user: User = Depends(current_user), db: Session = Depends(get_db)):
+    from ..models import CustomerNote
+
+    c = _check_customer(db, user, parse_uuid(customer_id))
+    n = db.get(CustomerNote, parse_uuid(note_id))
+    if not n or n.customer_id != c.customer_id:
+        raise HTTPException(404, "NOT_FOUND")
+    if n.created_by != user.user_id and user.role != "ADMIN":
+        raise HTTPException(403, "작성자 또는 관리자만 삭제할 수 있습니다")
+    n.active = False  # 이력 보존(비활성화)
+    audit(db, org_id=user.org_id, actor_id=user.user_id, action="customer_note.deactivate", target_type="customer", target_id=c.customer_id)
+    db.commit()
+    return {"ok": True}
 
 
 @router.get("/api/devices")

@@ -227,8 +227,13 @@ def get_customer_profile(ctx: ToolContext, a: CustomerProfileIn):
     sales = {"total_count": s_total, "is_reference": True,
              "recent": [jsonable({"sale_date": s.sale_date, "product_name": s.product_name}) for s in recent]}
     attrs = {k: v for k, v in (c.attributes or {}).items() if k in ("account_manager", "note", "check_flag") and v}
-    status = "OK" if (recs or s_total) else "EMPTY"
-    return _out(status, ctx, records=recs, total=len(devs), scope={"customer_id": str(a.customer_id), "shown": len(recs)}, customer_attributes=attrs, sales=sales)
+    from ..models import CustomerNote
+
+    notes = [{"date": n.created_at.date().isoformat(), "note": n.content} for n in ctx.db.scalars(
+        select(CustomerNote).where(CustomerNote.customer_id == a.customer_id, CustomerNote.active.is_(True)).order_by(CustomerNote.created_at.desc()).limit(10))]
+    status = "OK" if (recs or s_total or notes) else "EMPTY"
+    return _out(status, ctx, records=recs, total=len(devs), scope={"customer_id": str(a.customer_id), "shown": len(recs)}, customer_attributes=attrs, sales=sales,
+                staff_notes=notes)
 
 
 class OrgSummaryIn(BaseModel):

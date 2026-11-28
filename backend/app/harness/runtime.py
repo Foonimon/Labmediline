@@ -177,13 +177,36 @@ def execute_run(run_id) -> None:
         settings = session_settings(sess)
         findings: list[Finding] = []
 
-        # 개인 메모리 명령
+        # “기억해: …” → 해당 거래처 공용 특이사항(customer_notes). 병원을 못 정하면 저장하지 않고 병원명을 묻는다.
         mem = planner.memory_command(text)
         if mem:
-            if not db.scalar(select(AgentMemory).where(AgentMemory.source_message_id == umsg.message_id)):  # 재시도 시 중복 저장 방지
-                db.add(AgentMemory(agent_id=agent.agent_id, content=mem, source_message_id=umsg.message_id))
-            _assistant(db, run, sess, f"개인 메모에 저장했습니다: “{mem}”\n(개인 메모는 본인 에이전트에서만 사용되며 공용 지식에 반영되지 않습니다.)",
-                       {"provider": "system", "is_demo": False, "kind": "memory_saved"})
+            from ..models import CustomerNote
+
+            mp = planner.plan(db, user.org_id, allowed, text, sess.context, choice)
+            note = db.scalar(select(CustomerNote).where(CustomerNote.source_message_id == umsg.message_id))
+            if mp["status"] in ("OK", "NEEDS_DEVICE", "AMBIGUOUS_DEVICE") and mp.get("customer") or (note is not None):
+                if note is None:  # 재시도 시 중복 저장 방지
+                    note = CustomerNote(org_id=user.org_id, customer_id=uuid.UUID(mp["customer"]["customer_id"]), content=mem,
+                                        created_by=user.user_id, source_message_id=umsg.message_id)
+                    db.add(note)
+                    db.flush()
+                    audit(db, org_id=user.org_id, actor_id=user.user_id, action="customer_note.create", target_type="customer", target_id=note.customer_id)
+                    sess.context = {"customer_id": str(note.customer_id)}
+                from ..models import Customer as _C
+
+                cname = db.get(_C, note.customer_id).canonical_name
+                _assistant(db, run, sess, f"‘{cname}’ 특이사항(공용)에 기록했습니다: “{mem}”\n"
+                           "권한 있는 모든 직원의 채팅·거래처 화면에 작성자·일시와 함께 보입니다. 틀리면 거래처·장비 이력 화면에서 삭제할 수 있습니다.",
+                           {"provider": "system", "is_demo": False, "kind": "customer_note", "customer_id": str(note.customer_id)})
+            elif mp["status"] == "AMBIGUOUS":
+                _assistant(db, run, sess, "같은 이름의 거래처가 여러 곳이라 저장하지 않았습니다. 지역을 넣어 다시 말해 주세요: "
+                           + ", ".join(o["label"] for o in mp.get("options", [])),
+                           {"provider": "system", "is_demo": False, "kind": "customer_note"})
+            elif mp["status"] == "DENIED":
+                _assistant(db, run, sess, "권한 범위 밖 거래처라 저장하지 않았습니다.", {"provider": "system", "is_demo": False, "kind": "customer_note"})
+            else:
+                _assistant(db, run, sess, "어느 병원의 특이사항인지 알 수 없어 저장하지 않았습니다. 병원명을 넣어 다시 말해 주세요. 예: “기억해: 다온의원은 오전 방문 선호”",
+                           {"provider": "system", "is_demo": False, "kind": "customer_note"})
             run.finished_at = datetime.now(timezone.utc)
             _status(db, run, "COMPLETED")
             return
@@ -236,6 +259,13 @@ def execute_run(run_id) -> None:
         _status(db, run, "RETRIEVING")
         ctx = tools.ToolContext(db=db, user=user, allowed=allowed, trace_id=run.trace_id)
         evidence: dict = {"context": {}, "qc_history": [], "cal_history": []}
+        from ..api.attachments import auto_retype_from_message, session_attachments_evidence
+
+        if auto_retype_from_message(db, user, sess, text):  # 'CAL 결과야' 등 → 직전 첨부를 그 유형으로 자동 재처리
+            run = db.get(AgentRun, run.run_id)
+        atts = session_attachments_evidence(db, sess.session_id)
+        if atts:  # 이 세션 첨부(사진·파일)의 OCR·추출 결과 → AI 가 '못 읽는다' 하지 않고 읽힌 내용·누락·상태를 설명
+            evidence["attachments"] = atts
         if p["status"] == "NO_CONTEXT" and re.search(r"몇|개수|갯수|수는|총|전체|현황|얼마나|등록|통계|몇\s*대|몇\s*곳", text):  # 거래처 언급 없는 현황 질문 → 권한 범위 전체 집계
             evidence["org_summary"] = tools.execute(ctx, "get_org_summary", {})
         if p.get("customer"):
