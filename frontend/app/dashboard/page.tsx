@@ -32,7 +32,7 @@ export default function Dashboard() {
   const [roster, setRoster] = useState("");
   const [showRoster, setShowRoster] = useState(false);
   const [overDay, setOverDay] = useState<string | null>(null);
-  const blank = { title: "", kind: "VISIT", note: "", start_time: "", assignee_ids: [] as string[] };
+  const blank = { title: "", customer_id: "", kind: "VISIT", note: "", start_time: "", assignee_ids: [] as string[] };
   const [form, setForm] = useState(blank);
 
   const days = useMemo(() => {
@@ -63,7 +63,7 @@ export default function Dashboard() {
     catch (e) { toast(errMsg(e), true); load(); }
   };
   const create = async () => {
-    if (!form.title.trim()) return toast("제목을 입력하세요", true);
+    if (!form.customer_id) return toast("병원을 목록에서 선택하세요", true);
     try {
       const r = await api.post("/api/team/events", { ...form, start_date: null });
       setEvents((xs) => [...xs, r]);
@@ -149,8 +149,7 @@ export default function Dashboard() {
 
         <aside className="panel">
           <header><h2>일정 만들기</h2></header>
-          <input className="input" aria-label="제목" placeholder="제목 (예: 노송병원 AU480 설치 점검)" value={form.title} onChange={(e) => setForm({ ...form, title: e.target.value })}
-            onKeyDown={(e) => { if (e.key === "Enter" && !e.nativeEvent.isComposing) create(); }} />
+          <HospitalPicker value={form.customer_id ? form.title : ""} onPick={(id, name) => setForm({ ...form, customer_id: id, title: name })} onEnterPicked={create} />
           <div className="row" style={{ flexWrap: "wrap" }}>
             {Object.entries(KINDS).map(([k, l]) => <button key={k} className={"btn sm" + (form.kind === k ? " pri" : "")} onClick={() => setForm({ ...form, kind: k })}>{l}</button>)}
           </div>
@@ -195,7 +194,7 @@ function EventEditor({ ev, members, onClose, onSave, onDelete }: { ev: Ev; membe
       extra={<div className="row"><button className="btn" onClick={() => { if (confirm("이 일정을 삭제할까요?")) onDelete(); }}>삭제</button>
         <button className="btn pri" onClick={() => onSave({ ...f, start_date: f.start_date || null, end_date: f.end_date || null })}>저장</button></div>}>
       <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
-        <input className="input" aria-label="제목" value={f.title} onChange={(e) => setF({ ...f, title: e.target.value })} />
+        <HospitalPicker value={f.title} onPick={(id, name) => setF({ ...f, title: name || f.title, ...(id ? { customer_id: id } : {}) } as any)} />
         <fieldset className="mem-pick"><legend className="note">담당자</legend>
           {members.map((m) => {
             const on = f.assignee_ids.includes(m.member_id);
@@ -212,5 +211,63 @@ function EventEditor({ ev, members, onClose, onSave, onDelete }: { ev: Ev; membe
         <label className="row"><input type="checkbox" checked={f.status === "DONE"} onChange={(e) => setF({ ...f, status: e.target.checked ? "DONE" : "TODO" })} /> 완료</label>
       </div>
     </Modal>
+  );
+}
+
+// 병원명 자동완성: 입력 즉시 앞부분 일치 > 이름 포함 > 별칭 포함 > 초성 순으로 나열, ↑↓·Enter 선택. 목록에 있는 거래처만 선택 가능.
+const CHO = "ㄱㄲㄴㄷㄸㄹㅁㅂㅃㅅㅆㅇㅈㅉㅊㅋㅌㅍㅎ";
+const cho = (s: string) => Array.from(s).map((c) => { const o = c.charCodeAt(0) - 0xac00; return o >= 0 && o < 11172 ? CHO[Math.floor(o / 588)] : c; }).join("");
+const nk = (s: string) => (s || "").toLowerCase().replace(/[\s()\[\]*·.,_\-]/g, "");
+let _custCache: any[] | null = null;
+
+function HospitalPicker({ value, onPick, onEnterPicked }: { value: string; onPick: (id: string, name: string) => void; onEnterPicked?: () => void }) {
+  const [q, setQ] = useState(value);
+  const [items, setItems] = useState<any[]>(_custCache || []);
+  const [open, setOpen] = useState(false);
+  const [hi, setHi] = useState(0);
+  useEffect(() => { setQ(value); }, [value]);
+  useEffect(() => { if (!_custCache) api.get("/api/customers").then((d) => { _custCache = d.items; setItems(d.items); }).catch(() => {}); }, []);
+  const hits = useMemo(() => {
+    const k = nk(q);
+    if (!k) return [];
+    const isCho = /^[ㄱ-ㅎ]+$/.test(k);
+    const scored: [number, any][] = [];
+    for (const c of items) {
+      const name = nk(c.canonical_name);
+      const names = [name, ...(c.aliases || []).map(nk)];
+      let s = -1;
+      if (isCho) { if (names.some((n) => cho(n).includes(k))) s = 5; }
+      else if (names.some((n) => n.replace(/^[a-z0-9]+/, "").startsWith(k) || n.startsWith(k))) s = 0;
+      else if (name.includes(k)) s = 1;
+      else if (names.some((n) => n.includes(k))) s = 2;
+      else if (names.some((n) => cho(n).includes(cho(k)))) s = 4;
+      if (s >= 0) scored.push([s * 1000 + name.length, c]);
+    }
+    return scored.sort((a, b) => a[0] - b[0]).slice(0, 12).map((x) => x[1]);
+  }, [q, items]);
+  const pick = (c: any) => { onPick(c.customer_id, c.canonical_name); setQ(c.canonical_name); setOpen(false); };
+  return (
+    <div className="hp">
+      <input className="input" style={{ width: "100%" }} aria-label="병원명" placeholder="병원명 입력 (예: 노송, ㄴㅅ) — 목록에서 선택" value={q} autoComplete="off"
+        onChange={(e) => { setQ(e.target.value); setOpen(true); setHi(0); if (value) onPick("", ""); }}
+        onFocus={() => setOpen(true)} onBlur={() => setTimeout(() => setOpen(false), 150)}
+        onKeyDown={(e) => {
+          if (e.nativeEvent.isComposing) return;
+          if (e.key === "ArrowDown") { e.preventDefault(); setHi((h) => Math.min(h + 1, hits.length - 1)); }
+          else if (e.key === "ArrowUp") { e.preventDefault(); setHi((h) => Math.max(h - 1, 0)); }
+          else if (e.key === "Enter") { e.preventDefault(); if (open && hits[hi]) pick(hits[hi]); else if (value) onEnterPicked?.(); }
+          else if (e.key === "Escape") setOpen(false);
+        }} />
+      {open && q && !value && (
+        <div className="hp-list" role="listbox">
+          {hits.map((c, i) => (
+            <button type="button" key={c.customer_id} role="option" aria-selected={i === hi} className={"hp-opt" + (i === hi ? " on" : "")}
+              onMouseDown={(e) => { e.preventDefault(); pick(c); }} onMouseEnter={() => setHi(i)}>
+              <b>{c.canonical_name}</b>{c.region && <span className="note"> · {c.region}</span>}<span className="note"> · 장비 {c.device_count}</span>
+            </button>))}
+          {hits.length === 0 && <div className="note" style={{ padding: 8 }}>일치하는 병원이 없습니다 — 등록되지 않은 병원은 거래처·장비 이력에서 거래처 추가 요청</div>}
+        </div>)}
+      {value && <div className="note">선택됨: <b>{value}</b> · 다시 입력하면 변경</div>}
+    </div>
   );
 }

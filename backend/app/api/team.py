@@ -140,6 +140,13 @@ def _apply(db: Session, user: User, e: TeamEvent, body: EventIn) -> None:
         d["assignee_ids"] = [a for a in dict.fromkeys(d["assignee_ids"] or []) if a in ok]
     if "customer_id" in d:
         d["customer_id"] = parse_uuid(d["customer_id"]) if d["customer_id"] else None
+        if d["customer_id"]:  # 제목 = 선택한 거래처명(병원명만), 권한 범위 확인
+            from ..security import allowed_customer_ids
+
+            c = db.get(Customer, d["customer_id"])
+            if not c or c.org_id != user.org_id or c.customer_id not in allowed_customer_ids(db, user):
+                raise err(400, "BAD_CUSTOMER", "선택할 수 없는 거래처입니다")
+            d["title"] = c.canonical_name
     for k, v in d.items():
         setattr(e, k, v if v is not None or k in ("start_date", "end_date", "customer_id") else getattr(e, k))
     if e.end_date and e.start_date and e.end_date < e.start_date:
@@ -150,9 +157,9 @@ def _apply(db: Session, user: User, e: TeamEvent, body: EventIn) -> None:
 
 @router.post("/api/team/events")
 def create_event(body: EventIn, user: User = Depends(current_user), db: Session = Depends(get_db)):
-    if not (body.title or "").strip():
-        raise err(400, "TITLE_REQUIRED", "제목을 입력하세요")
-    e = TeamEvent(org_id=user.org_id, title=body.title.strip(), created_by=user.user_id, assignee_ids=[])
+    if not body.customer_id and not (body.title or "").strip():
+        raise err(400, "CUSTOMER_REQUIRED", "병원을 선택하세요")
+    e = TeamEvent(org_id=user.org_id, title=(body.title or "").strip() or "-", created_by=user.user_id, assignee_ids=[])
     _apply(db, user, e, body)
     db.add(e)
     db.flush()

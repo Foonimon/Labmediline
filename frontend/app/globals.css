@@ -286,3 +286,7 @@ pre.code{background:var(--sunk);border-radius:10px;padding:12px;font-family:var(
 .mem-ck:has(input:checked){background:var(--ink-soft)}
 .mem-pick{border:0;padding:0;margin:0;display:flex;flex-wrap:wrap;gap:6px}
 .mem-pick legend{width:100%;margin-bottom:4px}
+.hp{position:relative}
+.hp-list{position:absolute;z-index:20;left:0;right:0;top:calc(100% + 2px);background:var(--surface);box-shadow:var(--ring),var(--whisper);border-radius:8px;max-height:320px;overflow:auto;display:flex;flex-direction:column}
+.hp-opt{all:unset;cursor:pointer;padding:7px 10px;font-size:.88rem;border-bottom:1px solid var(--line)}
+.hp-opt.on,.hp-opt:hover{background:var(--ink-soft)}
