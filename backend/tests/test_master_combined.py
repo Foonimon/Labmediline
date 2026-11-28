@@ -1,5 +1,6 @@
 """고객사 통합 Master(거래처 시트 + 장비 시트, 한 파일) 수입 — 실제 원본 구조를 본뜬 '합성' 복제본으로 검증.
 원본 특성: 제목 행, 지역 열 없음, 거래처명 빈 행, S/N 누락·날짜/소수로 손상, 년월 소수 표기(2023.1), 표준 목록에 없는 모델, 목록에 없는 병원, 추가 열."""
+import pytest
 import io
 import time
 import uuid
@@ -92,3 +93,50 @@ def test_master_combined_workbook(admin):
     assert "ENT-08" in flat          # S/N 날짜·소수 손상 의심
     assert "EXT-01" in flat          # S/N 누락(필수)
     assert flat & {"ENT-01", "ENT-04", "ENT-05", "ENT-06"} or any("ENT" in x for x in flat)   # 목록에 없는 병원 → 미연결
+
+
+def test_force_all_mode_and_bulk_reject(admin):
+    """전량 승인 모드(Owner A16): 미등록 설치처는 장비 시트 병원명으로 거래처 등록, S/N 없음은 임시 번호, 손상 의심은 관리자 승인 — 보류 0.
+    일괄 반려 후 같은 파일 재업로드는 거부(수정 파일을 올리도록 안내)."""
+    from app import ops_bootstrap
+    from app.models import Customer, Device, User
+
+    tag = uuid.uuid4().hex[:5].upper()
+    data, names = _book(tag)
+    db = SessionLocal()
+    try:
+        admin_id = db.scalar(select(User.user_id).where(User.email == "admin@demo.local"))
+    finally:
+        db.close()
+    rep = ops_bootstrap.run(admin_id, f"합성정리본_{tag}.xlsx", data, force_all=True)
+    forced = rep["전량 승인 모드"]
+    assert forced.get("거래처 신규 등록(장비 시트 병원명)") == 1 and forced.get("S/N 임시 번호") == 1
+    db = SessionLocal()
+    try:
+        devs = db.scalars(select(Device).join(Customer, Customer.customer_id == Device.customer_id).where(Customer.canonical_name.like(f"%{tag}%"))).all()
+        assert len(devs) == 5  # 5행 모두 정본(보류 0)
+        nosn = [d for d in devs if d.serial_no.startswith("NOSN-")]
+        assert len(nosn) == 1 and nosn[0].attributes.get("ops_forced")
+        newc = db.scalar(select(Customer).where(Customer.canonical_name == f"목록에없는병원{tag}"))
+        assert newc and newc.attributes["check_flag"] == "확인 필요"
+        doc = db.scalar(select(RecordCandidate.document_id).where(RecordCandidate.sheet_name == "RAW DATA", RecordCandidate.row_no == 2,
+                                                                RecordCandidate.status == "APPROVED").order_by(RecordCandidate.created_at.desc()).limit(1))
+    finally:
+        db.close()
+    # 일괄 반려: 문서 단위 · 전체는 확인 문구 필요
+    assert admin.post("/api/ops/reject-pending", json={"confirm": ""}).status_code == 422
+    tag2 = uuid.uuid4().hex[:5].upper()
+    data2, _ = _book(tag2)
+    r = admin.post("/api/imports", data={"data_type": "MASTER_COMBINED", "attested": "true"},
+                   files=[("files", (f"합성원본_{tag2}.xlsx", data2, "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"))])
+    doc2 = r.json()["results"][0]["document_id"]
+    _wait(admin, doc2)
+    res = admin.post("/api/ops/reject-pending", json={"document_id": doc2, "reason": "QA 일괄 반려"}).json()
+    assert res["rejected"] >= 9
+    db = SessionLocal()
+    try:
+        assert not db.scalar(select(RecordCandidate).where(RecordCandidate.document_id == uuid.UUID(doc2), RecordCandidate.status.in_(ops_bootstrap.PENDING)))
+    finally:
+        db.close()
+    with pytest.raises(ValueError):
+        ops_bootstrap.run(admin_id, f"합성원본_{tag2}.xlsx", data2)

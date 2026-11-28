@@ -139,7 +139,8 @@ def _drain(doc_id, timeout_s: int = 3600):
     raise TimeoutError("Master 처리 시간 초과")
 
 
-def run(admin_id, master_name: str, master_bytes: bytes, sales_name: str | None = None, sales_bytes: bytes | None = None, progress=None) -> dict:
+def run(admin_id, master_name: str, master_bytes: bytes, sales_name: str | None = None, sales_bytes: bytes | None = None, progress=None,
+        force_all: bool = False) -> dict:
     from .api import integration as integ_api
     from .api.imports import finish_batch, register_file
 
@@ -159,6 +160,13 @@ def run(admin_id, master_name: str, master_bytes: bytes, sales_name: str | None 
         if res["outcome"] == "REJECTED":
             raise ValueError(f"Master 파일 거부: {res.get('detail')}")
         doc_id = res["document_id"]
+        if res["outcome"] == "DUPLICATE":
+            import uuid as _u
+
+            live = db.scalar(select(func.count()).select_from(RecordCandidate).where(RecordCandidate.document_id == _u.UUID(doc_id),
+                                                                                    RecordCandidate.status != "REJECTED", RecordCandidate.status != "SUPERSEDED"))
+            if not live:
+                raise ValueError("이미 올렸다가 전부 반려한 같은 파일입니다 — 수정한 파일(예: 업로드용 정리본)을 올리세요")
         report["Master 등록"] = "신규" if res["outcome"] == "REGISTERED" else "이미 등록된 파일(재사용)"
         step("Master 처리(시트 판별·검증) — 수 분 소요")
         import uuid as _uuid
@@ -174,6 +182,9 @@ def run(admin_id, master_name: str, master_bytes: bytes, sales_name: str | None 
         integ_api.revalidate_file(doc_id, user=admin, db=db)
         a2 = integ_api.approve_verified(doc_id, user=admin, db=db)
         report["2차 승인(장비)"] = {"승인": a2["approved"], "차단": len(a2["blocked"])}
+        if force_all:
+            step("전량 승인 모드 — 보류 장비 보완·승인")
+            report["전량 승인 모드"] = force_finalize(db, admin, doc_id)
         if sales_bytes:
             step("매출명세 참고 적재")
             with tempfile.TemporaryDirectory() as td:
@@ -201,19 +212,19 @@ _state_lock = threading.Lock()
 STATE: dict = {"status": "IDLE"}
 
 
-def start_background(admin_id, master_name, master_bytes, sales_name=None, sales_bytes=None) -> bool:
+def start_background(admin_id, master_name, master_bytes, sales_name=None, sales_bytes=None, force_all: bool = False) -> bool:
     with _state_lock:
         if STATE.get("status") == "RUNNING":
             return False
         STATE.clear()
-        STATE.update(status="RUNNING", step="시작", started_at=datetime.now(timezone.utc).isoformat(), master=master_name, sales=sales_name)
+        STATE.update(status="RUNNING", step="시작", started_at=datetime.now(timezone.utc).isoformat(), master=master_name, sales=sales_name, force_all=force_all)
 
     def prog(s):
         STATE["step"] = s
 
     def work():
         try:
-            rep = run(admin_id, master_name, master_bytes, sales_name, sales_bytes, progress=prog)
+            rep = run(admin_id, master_name, master_bytes, sales_name, sales_bytes, progress=prog, force_all=force_all)
             STATE.update(status="DONE", step="완료", report=rep, finished_at=datetime.now(timezone.utc).isoformat())
         except Exception as e:  # 실패는 그대로 표시(성공으로 표시 금지)
             STATE.update(status="FAILED", error=f"{type(e).__name__}: {str(e)[:300]}", trace=traceback.format_exc()[-1500:],
@@ -221,3 +232,121 @@ def start_background(admin_id, master_name, master_bytes, sales_name=None, sales
 
     threading.Thread(target=work, name="ops-load", daemon=True).start()
     return True
+
+
+# ---------------------------------------------------------------- 전량 승인 모드 (Owner 2026-11-28 A16: "누락된 정보가 있어도 바로 승인")
+PENDING = ("VERIFIED", "NEEDS_INPUT", "FAILED", "VALIDATING")
+
+
+def force_finalize(db, admin, doc_id) -> dict:
+    """보류된 장비 후보를 규칙으로 보완해 승인한다. 보완 내용은 정정 기록(새 후보 버전)·장비 속성(ops_forced)·감사 로그에 남긴다.
+    - 설치처 미식별: 장비 시트 병원명과 정확히 같은(정규화) 거래처가 있으면 연결, 없으면 그 병원명으로 거래처 등록(고객사 자료의 병원명, '병원리스트 미등록·확인 필요')
+    - S/N 없음: 'NOSN-문서번호-행' 임시 번호
+    - S/N 중복: 같은 병원·같은 S/N 의 승인 장비가 이미 있으면 같은 장비로 보고 건너뜀(반려 사유 기록), 아니면 'S/N#2' 처럼 접미사(원본 S/N 보존)
+    - 모델명 없음: '미상(원본 누락)'
+    - 그 밖의 차단(S/N 손상 의심 등): 값은 원본 그대로 두고 관리자 일괄 승인(사유 기록)
+    """
+    import uuid as _uuid
+
+    from . import candidates as svc
+    from . import integration as integ
+    from .names import normalize_name
+
+    out = collections.Counter()
+    doc = db.get(Document, _uuid.UUID(str(doc_id)))
+    by_norm = collections.defaultdict(set)
+    for c in db.scalars(select(Customer).where(Customer.org_id == admin.org_id)):
+        by_norm[normalize_name(c.canonical_name)].add(c.customer_id)
+    for a in db.scalars(select(CustomerAlias).where(CustomerAlias.org_id == admin.org_id)):
+        by_norm[normalize_name(a.alias)].add(a.customer_id)
+    used_serials = {s for s in db.scalars(select(Device.serial_no).where(Device.org_id == admin.org_id))}
+    cands = db.scalars(select(RecordCandidate).where(RecordCandidate.document_id == doc.document_id, RecordCandidate.record_type == "EQUIPMENT",
+                                                     RecordCandidate.status.in_(("NEEDS_INPUT", "FAILED"))).order_by(RecordCandidate.row_no)).all()
+    for cand in cands:
+        v = integ.norm_values(db, cand)
+        notes, edits = [], {}
+        cust_id = cand.customer_id
+        raw_h = (v.get("customer_name") or "").strip()
+        if not cust_id:
+            if not raw_h:
+                out["설치처 이름 없음(보류 유지)"] += 1
+                continue
+            hits = by_norm.get(normalize_name(raw_h), set())
+            if len(hits) == 1:
+                cust_id = next(iter(hits))
+                notes.append("설치처 표기로 기존 거래처 연결")
+            else:
+                c = Customer(org_id=admin.org_id, canonical_name=raw_h, region="",
+                             attributes={"source": "장비 시트 병원명(병원리스트 미등록)", "check_flag": "확인 필요", "ops_forced": True})
+                db.add(c)
+                db.flush()
+                db.add(CustomerAlias(org_id=admin.org_id, customer_id=c.customer_id, alias=raw_h, normalized=norm_key(raw_h)))
+                by_norm[normalize_name(raw_h)] = {c.customer_id}
+                cust_id = c.customer_id
+                out["거래처 신규 등록(장비 시트 병원명)"] += 1
+                notes.append("병원리스트 미등록 병원 — 장비 시트 병원명으로 거래처 등록")
+        serial = (v.get("serial_no") or "").strip()
+        if not serial:
+            serial = f"NOSN-{doc.doc_no:04d}-{cand.row_no}"
+            edits["serial_no"] = {"value": serial}
+            notes.append("S/N 없음 → 임시 번호")
+            out["S/N 임시 번호"] += 1
+        elif serial in used_serials:
+            same = db.scalar(select(Device).where(Device.org_id == admin.org_id, Device.serial_no == serial, Device.customer_id == cust_id))
+            if same:
+                svc.reject(db, cand, user=admin, reason=f"전량 승인 모드: 같은 병원·같은 S/N 장비가 이미 정본에 있음(EQ-{same.device_code:06d})")
+                out["기존 정본과 동일 — 건너뜀"] += 1
+                continue
+            k = 2
+            while f"{serial}#{k}" in used_serials:
+                k += 1
+            edits["serial_no"] = {"value": f"{serial}#{k}"}
+            notes.append(f"S/N 중복 → '{serial}#{k}'(원본 {serial})")
+            out["S/N 중복 접미사"] += 1
+            serial = f"{serial}#{k}"
+        if not (v.get("model") or "").strip():
+            edits["model"] = {"value": "미상(원본 누락)"}
+            notes.append("모델명 없음")
+        new = svc.revise(db, cand, user=admin, field_edits=edits, row_edits=[], reason="운영 적재 전량 승인(Owner 지시): " + "; ".join(notes or ["차단 항목 관리자 승인"]),
+                         customer_id=str(cust_id))
+        db.flush()
+        if new.status == "VERIFIED":
+            try:
+                svc.approve(db, new.candidate_id, user=admin)
+                out["보완 후 정상 승인"] += 1
+            except svc.CandidateError:
+                new.status = "NEEDS_INPUT"
+        if new.status != "APPROVED":
+            case = svc.latest_case(db, new)
+            codes = sorted({i.code for i in db.scalars(select(FailureItem).where(FailureItem.case_id == case.case_id))}) if case else []
+            res = integ.approve_record(db, new, admin)
+            new.status = "APPROVED"
+            audit(db, org_id=admin.org_id, actor_id=admin.user_id, action="candidate.force_approve", target_type="equipment", target_id=new.candidate_id,
+                  detail={"codes": codes, "notes": notes, "device_id": res.get("device_id")})
+            out["차단 항목 관리자 일괄 승인"] += 1
+            notes.append("검증 차단 " + ",".join(codes) + " 상태로 승인")
+        dev = db.get(Device, new.device_id) if new.device_id else None
+        if dev is not None:
+            dev.attributes = {**(dev.attributes or {}), "ops_forced": notes, **({"raw_serial": v.get("serial_no")} if edits.get("serial_no") else {})}
+        used_serials.add(serial)
+        db.commit()
+    integ.refresh_document_status(db, doc.document_id)
+    db.commit()
+    return dict(out)
+
+
+def reject_pending(db, admin, document_id=None, reason: str = "") -> dict:
+    """미승인 후보 일괄 반려(정본·원본은 건드리지 않음). document_id 가 없으면 조직 전체."""
+    import uuid as _uuid
+
+    from . import candidates as svc
+
+    q = select(RecordCandidate).where(RecordCandidate.org_id == admin.org_id, RecordCandidate.status.in_(PENDING))
+    if document_id:
+        q = q.where(RecordCandidate.document_id == _uuid.UUID(str(document_id)))
+    n = 0
+    for cand in db.scalars(q).all():
+        svc.reject(db, cand, user=admin, reason=reason or "관리자 일괄 반려")
+        n += 1
+    db.commit()
+    return {"rejected": n}
