@@ -40,8 +40,8 @@ from .models import (
 )
 from .names import normalize_name
 
-NAME_HEADERS = ("병원명", "설치처", "거래처명", "설치 병원")
-SERIAL_HEADERS = ("S/N", "시리얼", "일련번호", "SN")
+NAME_HEADERS = ("병원명", "설치처", "거래처명", "설치 병원", "설치 거래처명")
+SERIAL_HEADERS = ("S/N", "시리얼", "일련번호", "SN", "시리얼번호")
 
 
 def equipment_site_names(data: bytes) -> set[str]:
