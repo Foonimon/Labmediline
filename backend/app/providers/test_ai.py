@@ -20,6 +20,10 @@ KNOWN = [  # 키 접두어 → (기본 URL, 기본 모델)
     ("gsk_", "https://api.groq.com/openai/v1", "llama-3.3-70b-versatile"),
     ("sk-or-", "https://openrouter.ai/api/v1", "openrouter/auto"),
 ]
+PRESETS = {  # TEST_AI_PROVIDER 로 지정(키 접두어로 알 수 없는 제공자)
+    "exaone": ("https://api.exaone.ai/v1", "k-exaone_v2.5"),  # LG AI연구원 EXAONE API Platform (docs.exaone.ai, 2026-11-28 확인)
+    "gemini": ("https://generativelanguage.googleapis.com/v1beta/openai", "gemini-2.5-flash"),
+}
 _lock = threading.Lock()
 _count = {"day": None, "n": 0}
 
@@ -27,6 +31,9 @@ _count = {"day": None, "n": 0}
 def endpoint() -> tuple[str, str]:
     s = get_settings()
     base, model = s.test_ai_base_url.rstrip("/"), s.test_ai_model
+    if s.test_ai_provider in PRESETS:
+        b, m = PRESETS[s.test_ai_provider]
+        base, model = base or b, model or m
     for pre, b, m in KNOWN:
         if s.test_ai_api_key.startswith(pre):
             base, model = base or b, model or m
@@ -56,6 +63,13 @@ class TestAIProvider:
             return False, "TEST_AI_BASE_URL/TEST_AI_MODEL 미설정(키 종류 자동 인식 실패)"
         return True, "enabled"
 
+    @staticmethod
+    def _body(base: str, model: str, msgs: list) -> dict:
+        body = {"model": model, "messages": msgs, "max_tokens": 1200, "stream": False}
+        if "exaone.ai" in base:  # 항상 추론 후 답변 — max_tokens 는 추론 포함, 기본 강도 max 는 느림 → 업무 채팅은 low
+            body.update(max_tokens=6000, reasoning_effort="low")
+        return body
+
     def generate(self, req: ModelRequest) -> ModelResponse:
         ok, why = self.enabled()
         base, model = endpoint()
@@ -81,7 +95,7 @@ class TestAIProvider:
         msgs += conv
         try:
             r = httpx.post(f"{base}/chat/completions", headers={"Authorization": f"Bearer {s.test_ai_api_key}"},
-                           json={"model": model, "messages": msgs, "max_tokens": 1200}, timeout=60)
+                           json=self._body(base, model, msgs), timeout=120)
         except httpx.HTTPError as e:
             return ModelResponse(status="ERROR", provider=self.name, model_id=model, error_code="NETWORK", error=type(e).__name__)
         if r.status_code != 200:
