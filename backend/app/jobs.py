@@ -163,6 +163,7 @@ def _fail(job_id, err: str, retryable: bool) -> str:
 def _dispatch(db: Session, j: WorkJob) -> None:
     if j.kind == "AGENT_RUN":
         from .harness import runtime
+        db.rollback()  # 실행 동안 큐 쪽 DB 연결을 풀에 반환(실행기가 자체 세션 사용) — 동시 실행 시 연결 고갈 방지
         runtime.execute_run(j.ref_id)
     elif j.kind == "OUTBOX_SWEEP":
         from .memory_delivery import sweep

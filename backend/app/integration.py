@@ -13,7 +13,7 @@ import uuid
 from datetime import date, datetime, timezone
 from decimal import Decimal
 
-from sqlalchemy import and_, func, select
+from sqlalchemy import text, and_, func, select
 from sqlalchemy.orm import Session
 
 from .audit import audit
@@ -428,6 +428,9 @@ def apply_mapping(db: Session, mapping: ImportMapping, user) -> int:
         cand = create_row_candidate(db, doc, mapping, r, rt, source_type)
         svc.validate(db, cand)
         n += 1
+        if n % 100 == 0 and doc.status == "PROCESSING":  # worker 처리 중: 작업 점유(lease) 갱신 — 긴 Excel 처리 중 다른 worker 의 중복 회수 방지
+            db.execute(text("UPDATE documents SET lease_until = now() + interval '5 minutes' WHERE document_id = :d"), {"d": doc.document_id})
+            db.commit()
     mapping.status = "APPLIED"
     mapping.missing_required = [f for f in required_fields(rt) if f not in mapping.mapping]
     doc.status = "NEEDS_REVIEW"
@@ -514,14 +517,21 @@ def record_findings(db: Session, cand: RecordCandidate, sources: dict) -> list[F
                                            RecordCandidate.status.not_in(FINAL), RecordCandidate.lineage_id != cand.lineage_id)
 
     def in_batch_dup(keys: list[str]):
+        """같은 키의 다른 승인 대기 후보 — SQL 1회(키별 조인)로 조회. 이전 구현은 후보마다 전체 대기 후보·필드를 읽어 행 수의 제곱으로 느려졌다(2,000행 실측)."""
+        from sqlalchemy.orm import aliased
+
         vals = [v.get(k) for k in keys]
         if not all(vals):
             return
-        for o in db.scalars(others):
-            ov = norm_values(db, o)
-            if all((ov.get(k) or "").upper() == (x or "").upper() for k, x in zip(keys, vals)):
-                F.append(Finding("DUP-03", "MAJOR", f"동일 키의 다른 승인 대기 후보 존재 ({o.sheet_name or ''}!{o.row_no or ''})", target="record"))
-                return
+        q = select(RecordCandidate.sheet_name, RecordCandidate.row_no).where(
+            RecordCandidate.org_id == cand.org_id, RecordCandidate.record_type == rt, RecordCandidate.status.not_in(FINAL),
+            RecordCandidate.lineage_id != cand.lineage_id)
+        for k, x in zip(keys, vals):
+            ef = aliased(ExtractedField)
+            q = q.join(ef, (ef.candidate_id == RecordCandidate.candidate_id) & (ef.field_name == k) & (func.upper(ef.normalized_value) == str(x).upper()))
+        o = db.execute(q.limit(1)).first()
+        if o:
+            F.append(Finding("DUP-03", "MAJOR", f"동일 키의 다른 승인 대기 후보 존재 ({o.sheet_name or ''}!{o.row_no or ''})", target="record"))
 
     if rt == "CUSTOMER":
         c = ident.get("customer") or {}

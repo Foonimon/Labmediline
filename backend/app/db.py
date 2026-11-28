@@ -7,7 +7,8 @@ from .config import get_settings
 
 _settings = get_settings()
 # 연결 풀 상한 (기획서 v2.2 운영 요구: DB 연결 풀 상한)
-engine = create_engine(_settings.db_url(), pool_size=5, max_overflow=5, pool_pre_ping=True, future=True)
+engine = create_engine(_settings.db_url(), pool_size=_settings.db_pool_size, max_overflow=_settings.db_max_overflow,
+                       pool_timeout=_settings.db_pool_timeout, pool_pre_ping=True, future=True)
 SessionLocal = sessionmaker(bind=engine, autoflush=False, expire_on_commit=False)
 
 

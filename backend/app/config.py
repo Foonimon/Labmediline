@@ -28,6 +28,10 @@ class Settings(BaseSettings):
     # 임시 공개 검수(터널) 모드: 로그인 화면 데모 계정 안내 숨김. 비밀번호는 scripts.demo_passwords 로 무작위화
     public_demo: bool = False
     # 영속 업무 큐 (jobs-0.1.0)
+    # DB 연결 풀(프로세스당). 동시 10명 실측에서 5+5 고갈 확인(2026-11-28) → 10+20. PostgreSQL 기본 max_connections=100 범위 내
+    db_pool_size: int = 10
+    db_max_overflow: int = 20
+    db_pool_timeout: int = 30
     job_loop_in_api: bool = True       # API 프로세스 안에서 job loop 실행(별도 worker 없이도 재시작 복구)
     job_max_attempts: int = 3
     job_timeout_seconds: int = 300
