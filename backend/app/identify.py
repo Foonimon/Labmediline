@@ -3,6 +3,7 @@
 반환 status: OK | AMBIGUOUS | EMPTY | DENIED
 """
 import difflib
+import re
 import uuid
 
 from sqlalchemy import select
@@ -79,10 +80,22 @@ def find_customer_mentions(db: Session, org_id, text: str) -> list[dict]:
             found.setdefault(a.normalized, [])
             if c not in found[a.normalized]:
                 found[a.normalized].append(c)
+    if not found:  # 부분 이름: 등록명 'JS노송병원*' 을 직원은 '노송병원'으로 부름 → 기관명 토큰이 별칭 안에 들어 있으면 후보(여러 곳이면 planner 가 되묻는다)
+        for tok in dict.fromkeys(norm_key(m) for m in PART_RE.findall(text)):
+            if len(tok) < 4:
+                continue
+            for a, c in rows:
+                if a.normalized and tok in a.normalized and tok != a.normalized:
+                    found.setdefault(tok, [])
+                    if c not in found[tok]:
+                        found[tok].append(c)
     out = []
     for alias, cs in found.items():
         out.append({"alias": alias, "customers": cs})
     return out
+
+
+PART_RE = re.compile(r"[가-힣A-Za-z0-9]{2,}?(?:요양병원|병원|의원|내과|외과|소아과|이비인후과|산부인과|정형외과|의료원|센터|클리닉|검진원)")
 
 
 def devices_for(db: Session, customer_id) -> list[Device]:
