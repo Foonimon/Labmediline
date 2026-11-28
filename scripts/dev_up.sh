@@ -4,7 +4,13 @@
 set -u
 cd "$(dirname "$0")/.."
 if ! docker info >/dev/null 2>&1; then
-  pgrep -x dockerd >/dev/null || { rm -f /var/run/docker.pid; (dockerd >/tmp/dockerd.log 2>&1 &); }
+  if ! pgrep -x dockerd >/dev/null; then
+    # 컨테이너 재시작 후 남은 pid 파일 정리(해당 프로세스가 살아 있지 않을 때만)
+    for f in /var/run/docker.pid /var/run/docker/containerd/containerd.pid; do
+      [ -f "$f" ] && ! kill -0 "$(cat "$f" 2>/dev/null)" 2>/dev/null && rm -f "$f"
+    done
+    (dockerd >/tmp/dockerd.log 2>&1 &)
+  fi
   for i in $(seq 1 40); do docker info >/dev/null 2>&1 && break; sleep 1; done
 fi
 docker compose up -d db >/dev/null 2>&1

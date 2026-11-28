@@ -13,7 +13,7 @@ from app.ingest import ocr
 from app.ingest.extract import FIELDS, extract, norm_key
 from app.ingest.storage import detect_mime
 
-GT = REPO_DIR / "fixtures" / "synthetic" / "ground_truth.json"
+GT = get_settings().fixtures_dir / "ground_truth.json"
 
 
 def _norm(name, v):
@@ -34,7 +34,7 @@ def main():
     failures = []
     per_doc = []
     for r in truth:
-        path = REPO_DIR / "fixtures" / "synthetic" / "scans" / r["file"]
+        path = get_settings().fixtures_dir / "scans" / r["file"]
         data = path.read_bytes()
         mime = detect_mime(path.name, data)
         with tempfile.TemporaryDirectory() as td:

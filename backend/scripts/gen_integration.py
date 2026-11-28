@@ -15,10 +15,10 @@ from reportlab.pdfbase import pdfmetrics
 from reportlab.pdfbase.ttfonts import TTFont
 from reportlab.pdfgen import canvas
 
-from app.config import REPO_DIR
+from app.config import REPO_DIR, get_settings  # noqa: F401
 from scripts.fixture_data import CUSTOMERS, DEVICES
 
-OUT = REPO_DIR / "fixtures" / "synthetic" / "integration"
+OUT = get_settings().fixtures_dir / "integration"
 FONT = "/usr/share/fonts/truetype/nanum/NanumGothic.ttf"
 EXPECTED = []
 

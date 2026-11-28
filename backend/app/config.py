@@ -21,6 +21,7 @@ class Settings(BaseSettings):
     storage_dir: Path = REPO_DIR / "storage"
     storage_backend: str = "local"  # local | supabase(배포 승인 후)
     data_import_dir: Path = REPO_DIR / "data_import"
+    fixtures_dir: Path = REPO_DIR / "fixtures" / "synthetic"  # 합성 fixture 생성 위치(컨테이너에서는 FIXTURES_DIR 로 지정)
     secret_key: str = ""
     token_ttl_minutes: int = 60 * 12
     cookie_secure: bool = False  # 로컬 http 개발용. 운영(HTTPS)에서는 true

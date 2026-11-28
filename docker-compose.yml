@@ -27,12 +27,16 @@ services:
     environment:
       DATABASE_URL: postgresql+psycopg://${POSTGRES_USER:-labmediline}:${POSTGRES_PASSWORD}@db:5432/${POSTGRES_DB:-labmediline}
       STORAGE_DIR: /data/storage
+      # 컨테이너 안에는 저장소 구조(backend/·fixtures/)가 없으므로 경로를 명시
+      FIXTURES_DIR: /data/fixtures
+      DATA_IMPORT_DIR: /data/import
     command: >
       sh -c "alembic upgrade head && uvicorn app.main:app --host 0.0.0.0 --port 8000"
     ports:
       - "127.0.0.1:8000:8000"
     volumes:
       - originals:/data/storage
+      - ./data_import:/data/import   # 원본 투입 폴더(호스트, Git 제외) — 합성 seed 도 여기로 복사
     depends_on:
       db:
         condition: service_healthy

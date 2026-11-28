@@ -13,7 +13,7 @@ from sqlalchemy import select, text
 
 from app import candidates as svc
 from app import integration as integ
-from app.config import REPO_DIR, get_settings
+from app.config import BACKEND_DIR, REPO_DIR, get_settings
 from app.datatypes import DATA_TYPES
 from app.db import SessionLocal, engine
 from app.ingest import worker
@@ -22,7 +22,7 @@ from app.security import hash_password
 from scripts import gen_integration, gen_synthetic
 from scripts.fixture_data import DEMO_PASSWORD, ORG_NAME, USERS
 
-FIX = REPO_DIR / "fixtures" / "synthetic"
+FIX = get_settings().fixtures_dir
 LIVE_DEMO_FILE = "SR-2026-012_가람_DPH20_재발.png"  # 브라우저 시연에서 직접 업로드할 파일 (폴더에 넣지 않음)
 
 
@@ -38,7 +38,7 @@ def reset():
         c.execute(text("DROP SCHEMA public CASCADE; CREATE SCHEMA public;"))
     import subprocess
 
-    subprocess.run([sys.executable, "-m", "alembic", "upgrade", "head"], check=True, cwd=REPO_DIR / "backend")
+    subprocess.run([sys.executable, "-m", "alembic", "upgrade", "head"], check=True, cwd=BACKEND_DIR)  # 저장소 구조와 무관(컨테이너 /app)
     store = s.storage_dir
     if store.exists():
         for p in store.rglob("*"):

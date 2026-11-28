@@ -12,10 +12,10 @@ from pathlib import Path
 
 from PIL import Image, ImageDraw, ImageFilter, ImageFont
 
-from app.config import REPO_DIR
+from app.config import REPO_DIR, get_settings  # noqa: F401
 from scripts.fixture_data import FIELD_LABELS, REPORTS, SPECIAL_FILES
 
-OUT = REPO_DIR / "fixtures" / "synthetic"
+OUT = get_settings().fixtures_dir
 SCANS = OUT / "scans"
 FONT = "/usr/share/fonts/truetype/nanum/NanumGothic.ttf"
 FONT_B = "/usr/share/fonts/truetype/nanum/NanumGothicBold.ttf"
