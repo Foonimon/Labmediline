@@ -14,6 +14,21 @@ function Set-EnvValue([string]$key, [string]$value) {
 }
 function New-Secret([int]$bytes) { $b = New-Object byte[] $bytes; [Security.Cryptography.RandomNumberGenerator]::Create().GetBytes($b); -join ($b | ForEach-Object { '{0:x2}' -f $_ }) }
 
+# 0) Docker 사전 점검 — 설치·엔진 실행 여부를 먼저 확인해 원인을 바로 안내
+if (-not (Get-Command docker -ErrorAction SilentlyContinue)) {
+  Write-Host "Docker 명령을 찾을 수 없습니다." -ForegroundColor Red
+  Write-Host " - Docker Desktop 을 설치(WSL 2 사용)하고 실행한 뒤, PowerShell 창을 새로 열어 다시 실행하세요."
+  Write-Host " - 설치 직후라면 기존 PowerShell 창에는 경로가 반영되지 않습니다(새 창 필요)."
+  exit 1
+}
+docker info *> $null
+if ($LASTEXITCODE -ne 0) {
+  Write-Host "Docker 엔진이 실행 중이 아닙니다." -ForegroundColor Red
+  Write-Host " - Docker Desktop 을 실행하고 왼쪽 아래가 'Engine running' 이 될 때까지 기다린 뒤 다시 실행하세요."
+  Write-Host " - 'WSL 2 installation is incomplete' 가 보이면 관리자 PowerShell 에서 'wsl --install' 후 재부팅."
+  exit 1
+}
+
 if (-not (Test-Path .env)) {
   Copy-Item .env.example .env
   Set-EnvValue "POSTGRES_PASSWORD" (New-Secret 16)
