@@ -66,14 +66,21 @@ def plan(db: Session, org_id, allowed: set, text: str, session_ctx: dict | None,
         if cid not in allowed:
             p["status"] = "DENIED"
             return p
-        ctx = {"customer_id": str(cid)}
+        ctx = {"customer_id": str(cid), "chosen": True}
     mentions = find_customer_mentions(db, org_id, text) if not (choice and choice.get("customer_id")) else []
-    if not mentions and not (choice and choice.get("customer_id")) and not ctx.get("customer_id"):
-        from ..identify import fuzzy_customer_mentions  # 대략 찾기: 맥락 병원이 없을 때만(대화 중 우연한 단어로 병원이 바뀌지 않게)
+    if not mentions and not (choice and choice.get("customer_id")):
+        from ..identify import fuzzy_customer_mentions  # 대략 찾기(부분 이름·초성·오타)
 
-        mentions = fuzzy_customer_mentions(db, org_id, text)
-        if mentions:
-            p["fuzzy"] = {"alias": mentions[0]["alias"], "method": mentions[0]["method"]}
+        fm = fuzzy_customer_mentions(db, org_id, text)
+        if fm:
+            hit_ids = {str(c.customer_id) for c in fm[0]["customers"]}
+            cur = ctx.get("customer_id")
+            # 대화 중 병원이 후보에 있고, 후보가 그 하나뿐이거나 직원이 이미 골랐던 병원이면 그대로 유지. 아니면 후보로 사용(여러 곳이면 되묻기)
+            if cur and cur in hit_ids and (len(hit_ids) == 1 or ctx.get("chosen")):
+                pass
+            elif not cur or len(fm[0]["alias"]) >= 3:
+                mentions = fm
+                p["fuzzy"] = {"alias": fm[0]["alias"], "method": fm[0]["method"]}
     if mentions:
         cands = []
         for m in mentions:
@@ -95,7 +102,13 @@ def plan(db: Session, org_id, allowed: set, text: str, session_ctx: dict | None,
             p["status"] = "AMBIGUOUS"
             p["question"] = (f"‘{p['fuzzy']['alias']}’ 와 비슷한 거래처가 여러 곳입니다. 어느 병원인가요? (고르시면 다음부터 이 이름으로 바로 찾습니다)"
                              if p.get("fuzzy") else "같은 이름의 거래처가 여러 곳입니다. 어느 병원인가요?")
-            p["options"] = [{"customer_id": str(c.customer_id), "label": c.canonical_name + (f" ({c.region})" if c.region else "")} for c in visible]
+            from sqlalchemy import func, select as _sel
+            from ..models import Device as _Dv
+
+            cnt = dict(db.execute(_sel(_Dv.customer_id, func.count()).where(_Dv.customer_id.in_([c.customer_id for c in visible])).group_by(_Dv.customer_id)).all())
+            visible.sort(key=lambda c: -cnt.get(c.customer_id, 0))  # 장비 많은 곳 먼저
+            p["options"] = [{"customer_id": str(c.customer_id), "label": c.canonical_name + (f" ({c.region})" if c.region else "") + f" · 장비 {cnt.get(c.customer_id, 0)}대"}
+                            for c in visible]
             return p
         cust = visible[0]
         if ctx.get("customer_id") != str(cust.customer_id):

@@ -20,15 +20,24 @@ def normalize_name(s: str | None) -> str:
     return re.sub(r"\s+", "", s).lower()
 
 
+INST = re.compile(r"(병원|의원|센터|클리닉|검진원|의료원|내과|외과|소아과|이비인후과|산부인과|정형외과)$")
+
+
 def display_forms(name: str) -> list[str]:
-    """채팅·검색에서 직원이 실제로 부를 이름 후보: 표시(연도 접두어·괄호 표시·밑줄 앞 회사 표시·끝 *)를 뗀 이름,
-    재단·법인명 뒤에 병원명이 붙은 경우 마지막 병원명(…병원/의원/센터/클리닉)."""
+    """채팅·검색에서 직원이 실제로 부를 이름 후보: 표시(연도 접두어·괄호 표시·밑줄 회사/용도 표시·끝 *)를 뗀 이름,
+    재단·법인명 뒤에 병원명이 붙은 경우 마지막 병원명, 앞 영문 약칭을 뗀 병원명(JS노송병원 → 노송병원)."""
     s = re.sub(r"\*+$", "", str(name or "").strip()).strip()
     s = _TAG.sub("", _PREFIX.sub("", s)).strip()
-    if "_" in s:  # '서진메디칼_지씨쎌_○○병원' 처럼 회사·계약 표시가 밑줄로 앞에 붙은 경우 마지막 부분
-        s = s.rsplit("_", 1)[1].strip() or s
+    if "_" in s:  # '회사_○○병원'(앞 회사 표시) 또는 '○○병원_시약'(뒤 용도 표시): 기관명으로 끝나는 부분을 쓴다
+        parts = [x.strip() for x in s.split("_") if x.strip()]
+        inst = [x for x in parts if INST.search(x)]
+        s = (inst[-1] if inst else parts[-1]) if parts else s
     out = [s] if s else []
     parts = s.split()
-    if len(parts) >= 2 and re.search(r"(병원|의원|센터|클리닉|검진원)$", parts[-1]) and len(parts[-1]) >= 4:
+    if len(parts) >= 2 and INST.search(parts[-1]) and len(parts[-1]) >= 4:
         out.append(parts[-1])
-    return out
+    last = out[-1] if out else ""
+    m = re.match(r"^[A-Za-z]{1,4}\s*([가-힣].+)$", last)
+    if m and INST.search(m.group(1)) and len(m.group(1)) >= 4:
+        out.append(m.group(1))
+    return list(dict.fromkeys(out))

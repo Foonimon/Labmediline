@@ -69,17 +69,23 @@ def resolve_customer(db: Session, org_id, name: str | None, region: str | None =
 
 def find_customer_mentions(db: Session, org_id, text: str) -> list[dict]:
     """자유 대화문에서 별칭 언급을 찾는다 (긴 별칭 우선). 같은 별칭이 여러 거래처면 모두 반환."""
+    from .names import display_forms
+
     t = norm_key(text)
     rows = _alias_rows(db, org_id)
+    # 저장된 별칭 + 거래처명에서 바로 계산한 부르는 이름(재적재 없이 규칙 개선 반영: '…병원_시약*' → '…병원')
+    keys: list[tuple[str, Customer]] = [(a.normalized, c) for a, c in rows]
+    for c in {c.customer_id: c for _, c in rows}.values():
+        keys.extend((norm_key(f), c) for f in display_forms(c.canonical_name))
     found: dict[str, list[Customer]] = {}
-    for a, c in sorted(rows, key=lambda r: -len(r[0].normalized)):
-        if a.normalized and a.normalized in t:
+    for k0, c in sorted(keys, key=lambda r: -len(r[0])):
+        if len(k0) >= 3 and k0 in t:
             # 더 긴 별칭에 이미 포함된 짧은 별칭은 무시
-            if any(a.normalized in k and a.normalized != k for k in found):
+            if any(k0 in k and k0 != k for k in found):
                 continue
-            found.setdefault(a.normalized, [])
-            if c not in found[a.normalized]:
-                found[a.normalized].append(c)
+            found.setdefault(k0, [])
+            if c not in found[k0]:
+                found[k0].append(c)
     if not found:  # 부분 이름: 등록명 'JS노송병원*' 을 직원은 '노송병원'으로 부름 → 기관명 토큰이 별칭 안에 들어 있으면 후보(여러 곳이면 planner 가 되묻는다)
         for tok in dict.fromkeys(norm_key(m) for m in PART_RE.findall(text)):
             if len(tok) < 4:
