@@ -63,7 +63,7 @@ class Settings(BaseSettings):
     test_ai_exaone_api_key: str = ""
     test_ai_gemini_api_key: str = ""
     test_ai_exaone_model: str = ""  # 비우면 k-exaone_v2.5
-    test_ai_gemini_model: str = ""  # 비우면 gemini-2.5-flash
+    test_ai_gemini_model: str = ""  # 비우면 gemini-3.8-flash
     test_ai_provider: str = ""  # exaone | gemini (키 접두어로 자동 인식되지 않는 제공자)
     test_ai_base_url: str = ""  # OpenAI 호환 엔드포인트(…/chat/completions 앞까지). 비우면 키 접두어로 추정
     test_ai_model: str = ""

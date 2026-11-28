@@ -9,6 +9,7 @@
 """
 import json
 import threading
+import time
 from dataclasses import dataclass
 from datetime import date
 
@@ -30,10 +31,11 @@ PRESETS = {
     # LG AI연구원 EXAONE API Platform (docs.exaone.ai, 2026-11-28 확인): POST /v1/chat/completions, 항상 추론 후 답변
     "test_exaone": Preset("exaone", "LG EXAONE", "https://api.exaone.ai/v1", "k-exaone_v2.5"),
     # Google Gemini OpenAI 호환 엔드포인트
-    "test_gemini": Preset("gemini", "Google Gemini", "https://generativelanguage.googleapis.com/v1beta/openai", "gemini-2.5-flash"),
+    "test_gemini": Preset("gemini", "Google Gemini", "https://generativelanguage.googleapis.com/v1beta/openai", "gemini-3.8-flash"),  # Owner 지정(2026-11-28)
 }
 _lock = threading.Lock()
 _count: dict = {"day": None}
+RETRY_WAITS = [3, 8]  # 초 (PROPOSED)
 
 
 def api_key(name: str) -> str:
@@ -107,10 +109,21 @@ class TestAIProvider:
             conv[-1] = {"role": "user", "content": f"EVIDENCE(서버 SQL 조회 결과, JSON):\n{evidence}\n\n질문:\n{conv[-1]['content']}"}
         msgs += conv
         key = api_key(self.name)
-        try:
-            r = httpx.post(f"{self.preset.base_url}/chat/completions", headers={"Authorization": f"Bearer {key}"}, json=self._body(msgs), timeout=120)
-        except httpx.HTTPError as e:
-            return ModelResponse(status="ERROR", provider=self.name, model_id=model, error_code="NETWORK", error=type(e).__name__)
+        r = None
+        for attempt, wait in enumerate(RETRY_WAITS + [None]):  # 일시 과부하(429·503)·시간 초과만 짧게 재시도
+            try:
+                r = httpx.post(f"{self.preset.base_url}/chat/completions", headers={"Authorization": f"Bearer {key}"}, json=self._body(msgs), timeout=90)
+            except httpx.HTTPError as e:
+                r = None
+                if wait is None:
+                    return ModelResponse(status="ERROR", provider=self.name, model_id=model, error_code="NETWORK", error=type(e).__name__)
+            if r is not None and r.status_code not in (429, 500, 502, 503, 504):
+                break
+            if wait is not None:
+                time.sleep(wait)
+        if r.status_code == 403:
+            return ModelResponse(status="ERROR", provider=self.name, model_id=model, error_code="HTTP_403",
+                                 error="접근 거부 — 키 권한 또는 접속 지역(해외 서버 차단 가능성) 확인 필요")
         if r.status_code != 200:
             return ModelResponse(status="ERROR", provider=self.name, model_id=model, error_code=f"HTTP_{r.status_code}", error=r.text[:200].replace(key, "***"))
         d = r.json()
