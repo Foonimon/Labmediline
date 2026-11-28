@@ -19,7 +19,7 @@ from ..security import current_user, require_admin
 from .common import err, parse_uuid
 
 router = APIRouter(tags=["team"])
-KINDS = {"VISIT", "TASK", "MEETING", "LEAVE", "ETC"}
+KINDS = {"VISIT", "CONTACT", "ETC", "TASK", "MEETING", "LEAVE"}  # 화면 선택지: 방문·연락·기타 (나머지는 이전 데이터 호환)
 PALETTE = ["#d97757", "#4f7cac", "#5a9e6f", "#b07cc6", "#c9a227", "#3aa3a3", "#c65d7b", "#7a8a99", "#8c6d4f", "#5e60ce"]
 TITLES = ("부장", "차장", "과장", "대리", "주임", "사원", "팀장", "실장", "이사", "상무", "전무", "대표", "본부장", "매니저", "선임", "책임", "수석")
 
@@ -144,7 +144,7 @@ def _apply(db: Session, user: User, e: TeamEvent, body: EventIn) -> None:
         setattr(e, k, v if v is not None or k in ("start_date", "end_date", "customer_id") else getattr(e, k))
     if e.end_date and e.start_date and e.end_date < e.start_date:
         e.end_date = None
-    if not e.start_date:
+    if not e.start_date or e.kind == "VISIT":  # 방문은 당일 일정
         e.end_date = None
 
 

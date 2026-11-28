@@ -280,3 +280,8 @@ pre.code{background:var(--sunk);border-radius:10px;padding:12px;font-family:var(
 .undated .cal-ev{white-space:normal;font-size:.8rem;padding:5px 8px}
 .btn.mem.on{background:var(--ink-soft)}
 @media (max-width:640px){.cal-day{min-height:64px}.cal-ev{font-size:.62rem}}
+.mem-filter{padding:6px 0;gap:6px}
+.mem-ck{display:inline-flex;align-items:center;gap:5px;font-size:.82rem;padding:3px 8px 3px 6px;border-radius:6px;box-shadow:var(--ring);background:var(--surface);cursor:pointer;user-select:none}
+.mem-ck:has(input:checked){background:var(--ink-soft)}
+.mem-pick{border:0;padding:0;margin:0;display:flex;flex-wrap:wrap;gap:6px}
+.mem-pick legend{width:100%;margin-bottom:4px}
