@@ -1,0 +1,24 @@
+{
+  "version": "retrieval-answer-set-0.1.0",
+  "rule_source": "v2.2 §08·§15, 실행 프롬프트 4단계: 병원 식별→승인 서비스 이력 필수 / 병원+장비 특정+QC·이상 신호→QC 필수 / Cal·QC·이상 신호+장비 특정→Cal / 모호→추가 확인 / 권한 밖→차단",
+  "cases": [
+    {"id": "R01", "user": "staff_a", "text": "A병원 DPH20-1001 QC가 또 이상하대.", "status": "OK", "customer": "가람내과의원",
+     "required": [["search_service_history", null], ["get_qc_history", "DPH20-1001"], ["get_cal_history", "DPH20-1001"]]},
+    {"id": "R02", "user": "staff_a", "text": "가람내과 DPH20-1002 Cal 언제 했는지 확인해줘", "status": "OK", "customer": "가람내과의원",
+     "required": [["search_service_history", null], ["get_cal_history", "DPH20-1002"]]},
+    {"id": "R03", "user": "staff_a", "text": "가람내과의원 최근 서비스 이력 알려줘", "status": "OK", "customer": "가람내과의원",
+     "required": [["search_service_history", null]]},
+    {"id": "R04", "user": "staff_a", "text": "다온의원 DPH20 QC 수치가 기준을 벗어났대", "status": "OK", "customer": "다온의원",
+     "required": [["search_service_history", null], ["get_qc_history", "DPH20-1004"]]},
+    {"id": "R05", "user": "staff_a", "text": "수원 나래병원 AF6-2003 QC 이상", "status": "OK", "customer": "나래병원",
+     "required": [["search_service_history", null], ["get_qc_history", "AF6-2003"]]},
+    {"id": "R06", "user": "staff_a", "text": "C병원 상담 이력 좀 보여줘", "status": "OK", "customer": "다온의원",
+     "required": [["search_service_history", null], ["search_consultations", null]]},
+    {"id": "R07", "user": "staff_a", "text": "나래병원 장비 부팅이 느리대", "status": "AMBIGUOUS", "customer": null, "required": []},
+    {"id": "R08", "user": "staff_b", "text": "미르병원 장비 QC 이상", "status": "DENIED", "customer": null, "required": []},
+    {"id": "R09", "user": "staff_b", "text": "가람내과의원 DPH20-1001 QC 확인", "status": "OK", "customer": "가람내과의원",
+     "required": [["search_service_history", null], ["get_qc_history", "DPH20-1001"]]},
+    {"id": "R10", "user": "staff_a", "text": "E병원 LX-7180 누수 문제 생겼어", "status": "OK", "customer": "미르병원",
+     "required": [["search_service_history", null], ["get_qc_history", "LX7180-04"]]}
+  ]
+}

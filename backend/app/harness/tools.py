@@ -98,19 +98,20 @@ def get_qc_history(ctx: ToolContext, a: QcHistoryIn):
     today = datetime.now(timezone.utc).date()
     dfrom = a.date_from or (today - timedelta(days=s.retrieval_days))
     dto = a.date_to or today
-    base = select(QcResult, ServiceReport.report_no).join(ServiceReport, ServiceReport.report_id == QcResult.report_id).where(
+    base = select(QcResult, ServiceReport.report_no).outerjoin(ServiceReport, ServiceReport.report_id == QcResult.report_id).where(
         QcResult.device_id == d.device_id, QcResult.measured_at >= dfrom, QcResult.measured_at <= dto)
     if a.analyte:
         base = base.where(QcResult.analyte == a.analyte)
     total = ctx.db.scalar(select(func.count()).select_from(base.subquery()))
     off = a.cursor or 0
-    rows = ctx.db.execute(base.order_by(QcResult.measured_at.desc(), QcResult.analyte, QcResult.level, QcResult.source_row).offset(off).limit(a.limit)).all()
+    rows = ctx.db.execute(base.order_by(QcResult.measured_at.desc(), QcResult.analyte, QcResult.level, QcResult.source_row, QcResult.qc_id).offset(off).limit(a.limit)).all()
     recs = [jsonable({"qc_id": q.qc_id, "measured_at": q.measured_at, "analyte": q.analyte, "level": q.level, "lot": q.lot, "value": q.value,
                       "value_raw": q.value_raw, "unit": q.unit, "reference_low": q.reference_low, "reference_high": q.reference_high,
-                      "report_code": f"SR-{rn:04d}", "report_id": q.report_id, "source_document_id": q.source_document_id, "page_no": q.page_no}) for q, rn in rows]
+                      "report_code": f"SR-{rn:04d}" if rn else None, "report_id": q.report_id, "source_document_id": q.source_document_id, "page_no": q.page_no,
+                      "source_sheet": q.source_sheet, "source_row": q.source_row}) for q, rn in rows]
     nxt = off + len(recs) if off + len(recs) < total else None
     label = f"{d.model} {d.serial_no} · {dfrom.isoformat()}~{dto.isoformat()} · 최대 {a.limit}건"
-    return _out("OK" if recs else "EMPTY", ctx, records=recs, total=total, next_cursor=nxt, source_ids=sorted({r["report_id"] for r in recs}),
+    return _out("OK" if recs else "EMPTY", ctx, records=recs, total=total, next_cursor=nxt, source_ids=sorted({r["report_id"] for r in recs if r["report_id"]}),
                 scope={"device_id": str(d.device_id), "from": dfrom.isoformat(), "to": dto.isoformat(), "limit": a.limit, "label": label})
 
 
@@ -124,10 +125,11 @@ def get_cal_history(ctx: ToolContext, a: CalHistoryIn):
     today = datetime.now(timezone.utc).date()
     dfrom = a.date_from or (today - timedelta(days=s.retrieval_days))
     dto = a.date_to or today
-    rows = ctx.db.execute(select(CalEvent, ServiceReport.report_no).join(ServiceReport, ServiceReport.report_id == CalEvent.report_id).where(
+    rows = ctx.db.execute(select(CalEvent, ServiceReport.report_no).outerjoin(ServiceReport, ServiceReport.report_id == CalEvent.report_id).where(
         CalEvent.device_id == d.device_id, CalEvent.performed_at >= dfrom, CalEvent.performed_at <= dto).order_by(CalEvent.performed_at.desc())).all()
     recs = [jsonable({"cal_id": c.cal_id, "performed_at": c.performed_at, "analyte": c.analyte, "lot": c.lot, "result": c.result,
-                      "report_code": f"SR-{rn:04d}", "report_id": c.report_id, "source_document_id": c.source_document_id, "page_no": c.page_no}) for c, rn in rows]
+                      "report_code": f"SR-{rn:04d}" if rn else None, "report_id": c.report_id, "source_document_id": c.source_document_id, "page_no": c.page_no,
+                      "source_sheet": c.source_sheet, "source_row": c.source_row}) for c, rn in rows]
     return _out("OK" if recs else "EMPTY", ctx, records=recs, total=len(recs), scope={"device_id": str(d.device_id), "from": dfrom.isoformat(), "to": dto.isoformat(),
                                                                                   "label": f"{d.model} {d.serial_no} · {dfrom.isoformat()}~{dto.isoformat()}"})
 

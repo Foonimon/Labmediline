@@ -1,0 +1,104 @@
+{
+ "at": "2026-11-28T00:04:12.967875+00:00",
+ "basis": "합성 데이터·로컬 환경",
+ "items": {
+  "원본 수입": {
+   "result": "PASS",
+   "등록 건수": 26,
+   "상태별": {
+    "FAILED": 1,
+    "NEEDS_REVIEW": 17,
+    "APPROVED": 8
+   },
+   "상태 합계 대사": "26/26",
+   "동일 해시 중복": 0,
+   "OCR 완료 페이지": 25,
+   "출처(엔진·텍스트 출처) 없는 페이지": 0,
+   "사유 없는 실패": 0,
+   "근거": "pytest test_duplicate_upload_blocked·test_worker_resume_after_interruption·test_corrupt_pdf_failed_not_fabricated, E13~E16"
+  },
+  "DB 정본": {
+   "result": "PASS",
+   "QC 수치·단위·날짜 = 후보·원문": "59/59 (100.0%)",
+   "불일치 예시": [],
+   "API 표시값 = DB": "59/59",
+   "전체 조회 순회(누락·중복)": {
+    "service_reports": {
+     "total_count": 19,
+     "traversed": 19,
+     "unique": 19,
+     "duplicates": 0,
+     "missing": 0
+    },
+    "qc": {
+     "total_count": 59,
+     "traversed": 59,
+     "unique": 59,
+     "duplicates": 0,
+     "missing": 0
+    },
+    "cal": {
+     "total_count": 6,
+     "traversed": 6,
+     "unique": 6,
+     "duplicates": 0,
+     "missing": 0
+    }
+   },
+   "서비스리포트 SQL 건수": 19,
+   "기록 없음 표시": "EMPTY",
+   "근거": "pytest test_rag_topk_vs_sql_total·test_auto_retrieval_and_empty_vs_ambiguous, E06·E09"
+  },
+  "검증 평가": {
+   "result": "PASS",
+   "차단 사유가 있는데 승인된 후보": 0,
+   "미승인 후보의 정본 노출(서비스리포트/QC)": "0/0",
+   "보존된 실패·보완 후보": 27,
+   "근거": "pytest test_numeric_mismatch_blocks_approval·test_unapproved_not_in_public_search·test_case_revision_preserves_original"
+  },
+  "개인 에이전트": {
+   "result": "PASS",
+   "계정": "직원 2명(staff.a·staff.b) + 관리자 1명",
+   "타 직원 세션 직접 접근": 404,
+   "타 직원 세션 목록 노출": false,
+   "필수 검색 정답셋": "10건 중 누락 0건",
+   "근거": "pytest test_session_isolation_and_restore, E11·E12"
+  },
+  "웹 시연": {
+   "result": "PASS",
+   "E2E": "24/24",
+   "실행 시각": "2026-11-28T00:03:38.535Z",
+   "근거": "e2e/run_e2e.cjs — 대시보드→수입→원본 검수→정본 검색→개인 채팅→평가 상세, 새로고침·재로그인 후 상태 유지(E24)"
+  },
+  "복원/보안": {
+   "result": "PASS",
+   "백업·복원": {
+    "status": "PASS",
+    "tables": 62,
+    "rows": 5807,
+    "originals": 26,
+    "hash_mismatch": [],
+    "count_diff": {}
+   },
+   "Git 금지 파일(.env·storage·backups·data_import)": [],
+   "비밀값 패턴 검출 파일": [],
+   "DEMO 표시 없는 모의 응답": 0,
+   "모의 응답 수": 79,
+   "유료 API 완료 실행": 0,
+   "실제 고객 데이터": "사용하지 않음(합성 데이터만)"
+  },
+  "Docker Compose 전체 스택": {
+   "result": "BLOCKED",
+   "사유": "작업 환경에서 이미지 빌드 시 네트워크 제한·컨테이너 재시작 — 사용자 PC(Docker Desktop) 확인 필요"
+  }
+ },
+ "summary": {
+  "원본 수입": "PASS",
+  "DB 정본": "PASS",
+  "검증 평가": "PASS",
+  "개인 에이전트": "PASS",
+  "웹 시연": "PASS",
+  "복원/보안": "PASS",
+  "Docker Compose 전체 스택": "BLOCKED"
+ }
+}

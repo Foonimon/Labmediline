@@ -19,14 +19,14 @@
 - 에이전트 구조: 직원별 개인 에이전트 1 + 총괄 1. 모델은 DB 직접 접근·임의 SQL 금지.
 - Owner 미승인 운영 기준은 PROPOSED. 커밋 메시지에 모델 ID 금지. 실행 확인 없이 PASS 금지.
 
-## 실행 (로컬, 컨테이너 재시작 시)
+## 실행 (로컬, 컨테이너 재시작 시) — 빠른 복구: `./scripts/dev_up.sh`
 ```bash
 (dockerd >/tmp/dockerd.log 2>&1 &) ; docker compose up -d db
 cd backend && .venv/bin/alembic upgrade head && .venv/bin/python -m scripts.seed --reset
 .venv/bin/uvicorn app.main:app --port 8000 &  .venv/bin/python -m app.ingest.worker &
 cd ../frontend && npm run dev   # http://127.0.0.1:3000  · 계정 admin@demo.local / staff.a@demo.local / staff.b@demo.local · Demo!2026
 ```
-검증: `cd backend && .venv/bin/python -m pytest tests -q`(43) · `python -m scripts.qa_kill_recovery` · `node e2e/run_e2e.cjs`(seed 직후) · `cd frontend && npx tsc --noEmit`
+검증: `cd backend && .venv/bin/python -m pytest tests -q`(45) · `python -m scripts.release_gate`(§15) · `python -m scripts.qa_kill_recovery` · `node e2e/run_e2e.cjs`(seed 직후) · `cd frontend && npx tsc --noEmit`
 
 ## 세션 Hook
 `.claude/settings.json`: SessionStart(시작·재개·압축 후)가 재참조 순서·현재 상태를 출력, PreCompact 가 `.claude/state/precompact.md` 에 압축 직전 상태 저장. 코드 수정 후에는 개발 API(uvicorn)를 재기동해야 반영된다.

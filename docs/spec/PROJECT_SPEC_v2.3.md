@@ -40,6 +40,8 @@
 | 2 | PostgreSQL 통합 DB·기준 데이터 | MVP 구현·검증 |
 | 3 | 데이터 검증·관리자 평가 | MVP 구현·검증 |
 | 4 | 개별 업무 에이전트 구조·웹 MVP (+업무 연속성 기반) | MVP 구현·검증(모의 모델) |
+
+**1~4단계 완료 판정(2026-11-28)**: §15 릴리스 차단 테스트 6/6 실측 PASS(`docs/qa/release_gate.json`), Docker 전체 스택만 BLOCKED. 실제 스캔본 전량 DB화는 자료·승인 전이라 미수행. 5~7단계 계획: `docs/handoff/09_후속계획_5-7단계.md`.
 | 5 | Claude API·실시간 웹 검색·토큰 실계수·AI 압축 | 승인 대기(인터페이스만) |
 | 6 | 총괄 오케스트레이터 자동화·통합 메모리 운영 | 승인 대기(규칙 엔진으로 계약 구현) |
 | 7 | GPT Live 수준 목표 실시간 음성(WebRTC·스트리밍 STT/TTS·끼어들기) | 계획 유지 |
@@ -110,7 +112,7 @@
 httpOnly JWT + CSRF 헤더, 직원별 세션 격리(타 직원 세션 404), 거래처 범위 제한, 로그인 실패 제한(이메일·접속지 10분 5회), 임시 공개 모드(계정 안내 숨김·HTTPS 쿠키·데모 비밀번호 무작위화), 웹 질의 민감정보 제거·인젝션 차단, 재개 시 권한 재확인, 감사 로그. `.env`·원본·백업은 Git 제외.
 
 ## 13. QA 계획과 현재 결과
-`docs/qa/QA_REPORT.md` — pytest 43(연속 2회), 브라우저 E2E 22, 실제 kill -9 복구 시험, OCR 정답셋, 백업·복원. 결과 구분: PASS / FAIL / BLOCKED / NOT TESTED.
+`docs/qa/QA_REPORT.md` — pytest 45(연속 2회), 브라우저 E2E 24, §15 릴리스 게이트 6/6, 실제 kill -9 복구 시험, OCR 정답셋, 백업·복원. 결과 구분: PASS / FAIL / BLOCKED / NOT TESTED.
 
 ## 14. 미해결 사항
 1. Docker Compose 전체 스택·임시 터널 실행 — 사용자 PC 필요(NOT TESTED).

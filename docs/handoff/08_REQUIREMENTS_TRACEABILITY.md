@@ -74,6 +74,9 @@
 | OPEN_ISSUES.md | `04` §5 + 이 표의 PENDING/CONFLICT | 별도 파일 만들지 않음 |
 | QA_REPORT.md | `docs/qa/QA_REPORT.md` | |
 
+## 4-2. 2026-11-28 1~4단계 완료 판정
+v2.2 §15 릴리스 차단 테스트 6개 실측 PASS(`docs/qa/release_gate.json`). 게이트로 발견한 결함 2건 수정: Excel 수입 QC·Cal 조회 누락(R-DATA-01·R-CHAT-01 영향), 업무 기록 검증 결과 새로고침 후 소실(R-CHAT-04). §16 산출물: OpenAPI(`docs/openapi.json`)·5~7단계 계획(`09`) 추가. 잔여: Docker BLOCKED.
+
 ## 4-1. 2026-11-27 갱신(PHASE 3~8 구현 후)
 신규 요구(A9) R-CTX-01~07·R-MON-01·R-HAR-01·R-QUAL-02·R-SPEC-01·R-DEV-01 구현. 남은 PENDING: R-QUAL-03(5단계), R-CHAT-02 Web Fetch(5단계), R-QUAL-04 유형 필터, R-ARCH-01 실제 모델 확인(5단계). CONFLICT: 없음(R-CHAT-04 는 Owner 결정으로 해소).
 

@@ -178,7 +178,7 @@ def report_detail(report_id: str, user: User = Depends(current_user), db: Sessio
 
 def _qc_query(user, allowed, device_id, customer_id, analyte, date_from, date_to):
     base = (select(QcResult, Device, Customer, ServiceReport.report_no).join(Device, Device.device_id == QcResult.device_id)
-            .join(Customer, Customer.customer_id == Device.customer_id).join(ServiceReport, ServiceReport.report_id == QcResult.report_id)
+            .join(Customer, Customer.customer_id == Device.customer_id).outerjoin(ServiceReport, ServiceReport.report_id == QcResult.report_id)
             .where(QcResult.org_id == user.org_id, Device.customer_id.in_(allowed)))
     if device_id:
         base = base.where(QcResult.device_id == parse_uuid(device_id))
@@ -196,7 +196,7 @@ def _qc_query(user, allowed, device_id, customer_id, analyte, date_from, date_to
 def _qc_row(q, d, c, rn) -> dict:
     return row(q, "qc_id", "measured_at", "analyte", "level", "lot", "value", "value_raw", "unit", "reference_low", "reference_high",
                "source_document_id", "page_no", "source_row", "report_id") | {"device_model": d.model, "serial_no": d.serial_no, "device_id": str(d.device_id),
-                                                                             "customer_name": c.canonical_name, "customer_region": c.region, "report_code": f"SR-{rn:04d}"}
+                                                                             "customer_name": c.canonical_name, "customer_region": c.region, "report_code": f"SR-{rn:04d}" if rn else None}
 
 
 @router.get("/api/qc")
@@ -219,7 +219,7 @@ def qc_csv(device_id: str | None = None, customer_id: str | None = None, analyte
     w = csv.writer(buf)
     w.writerow(["qc_id", "measured_at", "customer", "region", "model", "serial_no", "analyte", "level", "lot", "value", "unit", "report", "page_no"])
     for q, d, c, rn in rows_:
-        w.writerow([q.qc_id, q.measured_at, c.canonical_name, c.region, d.model, d.serial_no, q.analyte, q.level, q.lot, q.value_raw, q.unit, f"SR-{rn:04d}", q.page_no])
+        w.writerow([q.qc_id, q.measured_at, c.canonical_name, c.region, d.model, d.serial_no, q.analyte, q.level, q.lot, q.value_raw, q.unit, f"SR-{rn:04d}" if rn else f"Excel {q.source_sheet or ''} R{q.source_row}", q.page_no])
     audit(db, org_id=user.org_id, actor_id=user.user_id, action="records.qc_export", detail={"rows": len(rows_)})
     db.commit()
     return StreamingResponse(iter(["﻿" + buf.getvalue()]), media_type="text/csv; charset=utf-8",
@@ -231,7 +231,7 @@ def cal(device_id: str | None = None, customer_id: str | None = None, date_from:
         paging: Paging = Depends(), user: User = Depends(current_user), db: Session = Depends(get_db)):
     allowed = allowed_customer_ids(db, user)
     base = (select(CalEvent, Device, Customer, ServiceReport.report_no).join(Device, Device.device_id == CalEvent.device_id)
-            .join(Customer, Customer.customer_id == Device.customer_id).join(ServiceReport, ServiceReport.report_id == CalEvent.report_id)
+            .join(Customer, Customer.customer_id == Device.customer_id).outerjoin(ServiceReport, ServiceReport.report_id == CalEvent.report_id)
             .where(CalEvent.org_id == user.org_id, Device.customer_id.in_(allowed)))
     if device_id:
         base = base.where(CalEvent.device_id == parse_uuid(device_id))
@@ -244,5 +244,5 @@ def cal(device_id: str | None = None, customer_id: str | None = None, date_from:
     total = db.scalar(select(func.count()).select_from(base.subquery()))
     rows_ = db.execute(base.order_by(CalEvent.performed_at.desc(), CalEvent.cal_id).offset(paging.offset).limit(paging.page_size)).all()
     items = [row(x, "cal_id", "performed_at", "analyte", "lot", "result", "source_document_id", "page_no", "report_id")
-             | {"device_model": d.model, "serial_no": d.serial_no, "customer_name": c.canonical_name, "report_code": f"SR-{rn:04d}"} for x, d, c, rn in rows_]
+             | {"device_model": d.model, "serial_no": d.serial_no, "customer_name": c.canonical_name, "report_code": f"SR-{rn:04d}" if rn else None} for x, d, c, rn in rows_]
     return paging.wrap(items, total)

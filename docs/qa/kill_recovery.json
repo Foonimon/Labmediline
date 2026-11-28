@@ -3,7 +3,7 @@
  "after_kill": {
   "run_status": "MODEL",
   "job_status": "RUNNING",
-  "job_locked_by": "vm:6798",
+  "job_locked_by": "vm:6612",
   "assistant_messages": 0
  },
  "after_restart": {

@@ -1,6 +1,6 @@
 {
   "base": "http://127.0.0.1:3000",
-  "at": "2026-11-27T14:41:11.122Z",
+  "at": "2026-11-28T00:03:38.535Z",
   "results": [
     {
       "id": "E01",
@@ -30,7 +30,7 @@
       "id": "E05",
       "name": "모의 응답 DEMO 표시",
       "result": "PASS",
-      "detail": "DEMO 모의 응답 · 실제 AI 아님검색: INTERNAL통과2026-11-27-23:40[DEMO 모의 응답 · 실제 AI 아님]\n승인된 L"
+      "detail": "DEMO 모의 응답 · 실제 AI 아님검색: INTERNAL통과2026-11-28-09:03[DEMO 모의 응답 · 실제 AI 아님]\n승인된 L"
     },
     {
       "id": "E06",
@@ -54,7 +54,7 @@
       "id": "E22",
       "name": "장시간 대화: 같은 채팅창 자동 맥락 압축·원문 보존 표시(MOCK 토큰)",
       "result": "PASS",
-      "detail": "DEMO 모의 응답 · 실제 AI 아님검색: HYBRIDMOCK · 실제 웹 검색 아님맥락 자동 압축 CK-5 · 원문 보존 · MOCK 토큰통과2026-11-27-23:40"
+      "detail": "DEMO 모의 응답 · 실제 AI 아님검색: HYBRIDMOCK · 실제 웹 검색 아님맥락 자동 압축 CK-4 · 원문 보존 · MOCK 토큰통과2026-11-28-09:03"
     },
     {
       "id": "E09",
@@ -67,6 +67,12 @@
       "name": "장애 분석 대시보드 SQL 집계",
       "result": "PASS",
       "detail": ""
+    },
+    {
+      "id": "E24",
+      "name": "새로고침·재로그인 후 대화·업무 기록 상태 유지",
+      "result": "PASS",
+      "detail": "메시지 3→새로고침 3→재로그인 3 · 검증 번호 유지 true"
     },
     {
       "id": "E11",
@@ -90,7 +96,7 @@
       "id": "E14",
       "name": "worker 실제 OCR 처리",
       "result": "PASS",
-      "detail": "24624a0a-9b0f-419a-b10b-b0c786b0ca8b"
+      "detail": "0229e3e5-c6b9-465f-a78c-b1bc8977a499"
     },
     {
       "id": "E15",
@@ -143,8 +149,8 @@
   ],
   "consoleErrors": [
     "http://127.0.0.1:3000/login?next=%2F :: Failed to load resource: the server responded with a status of 401 (Unauthorized)",
-    "http://127.0.0.1:3000/chat?s=413453a4-accb-4288-a695-631474bd03ee :: Failed to load resource: the server responded with a status of 404 (Not Found)",
-    "http://127.0.0.1:3000/chat?s=413453a4-accb-4288-a695-631474bd03ee :: Failed to load resource: the server responded with a status of 404 (Not Found)",
-    "http://127.0.0.1:3000/chat?s=413453a4-accb-4288-a695-631474bd03ee :: Failed to load resource: the server responded with a status of 404 (Not Found)"
+    "http://127.0.0.1:3000/chat?s=bc422bf7-1a8c-47eb-8ca7-3fa5f7bffd99 :: Failed to load resource: the server responded with a status of 404 (Not Found)",
+    "http://127.0.0.1:3000/chat?s=bc422bf7-1a8c-47eb-8ca7-3fa5f7bffd99 :: Failed to load resource: the server responded with a status of 404 (Not Found)",
+    "http://127.0.0.1:3000/chat?s=bc422bf7-1a8c-47eb-8ca7-3fa5f7bffd99 :: Failed to load resource: the server responded with a status of 404 (Not Found)"
   ]
 }

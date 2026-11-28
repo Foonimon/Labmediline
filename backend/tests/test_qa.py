@@ -131,7 +131,8 @@ def test_worker_resume_after_interruption():
     db.add(doc)
     db.flush()
     p1 = ocr.process_page(storage.original_path(key), doc.mime, 1, storage.derived_dir(str(doc.document_id)))
-    db.add(Page(document_id=doc.document_id, page_no=1, status="DONE", text_source=p1.text_source, ocr_text=p1.text, words=p1.words, width=p1.width, height=p1.height))
+    db.add(Page(document_id=doc.document_id, page_no=1, status="DONE", text_source=p1.text_source, ocr_text=p1.text, words=p1.words, width=p1.width, height=p1.height,
+                ocr_engine=p1.engine, engine_version=p1.engine_version))  # worker 가 기록하는 출처 필드와 동일하게(중단 전 처리 완료 페이지)
     db.add(Page(document_id=doc.document_id, page_no=2, status="PENDING"))
     db.commit()
     doc_id = doc.document_id

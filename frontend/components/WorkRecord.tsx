@@ -62,13 +62,13 @@ export function WorkRecordPanel({ sessionId, version }: { sessionId: string; ver
           <span className="note">제출 → 규칙 검증 → 관리자 승인 후에만 정본·통합 메모리 반영</span>
         </div>
       ) : <div className="note">{rec.status === "APPROVED" ? "승인되어 정본에 반영되었습니다. 다음 대화부터 새 기록이 시작됩니다." : "제출된 기록입니다. 관리자 검토 중이며 다음 대화부터 새 기록이 시작됩니다."}</div>}
-      {result && (
-        <div className="src" style={{ borderColor: result.candidate_status === "VERIFIED" ? "var(--ok)" : "var(--warn)" }}>
-          <div className="row"><b>검증 {result.case_code}</b><St s={result.candidate_status} /></div>
-          {result.items.map((i: any, n: number) => <div key={n} className="note"><Pill kind={i.severity === "CRITICAL" ? "p-bad" : i.severity === "MAJOR" ? "p-warn" : "p-gray"}>{i.code}</Pill> {i.message}</div>)}
-          {result.items.length === 0 && <div className="note">차단 항목 없음 — 관리자 승인 대기</div>}
+      {(result || rec.validation) && ((v) => (
+        <div className="src" style={{ borderColor: v.candidate_status === "VERIFIED" || v.candidate_status === "APPROVED" ? "var(--ok)" : "var(--warn)" }}>
+          <div className="row"><b>검증 {v.case_code}</b><St s={v.candidate_status} /></div>
+          {v.items.map((i: any, n: number) => <div key={n} className="note"><Pill kind={i.severity === "CRITICAL" ? "p-bad" : i.severity === "MAJOR" ? "p-warn" : "p-gray"}>{i.code}</Pill> {i.message}</div>)}
+          {v.items.length === 0 && <div className="note">차단 항목 없음 — {v.candidate_status === "APPROVED" ? "승인 완료" : "관리자 승인 대기"}</div>}
         </div>
-      )}
+      ))(result || rec.validation)}
       {rec.revisions.length > 0 && (
         <details><summary className="note">갱신 이력</summary>
           {rec.revisions.map((r: any) => <div key={r.version} className="note">v{r.version} · {r.actor} · {(r.changed_fields || []).join(", ") || "—"} · {kst(r.created_at)}</div>)}

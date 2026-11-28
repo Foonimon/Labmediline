@@ -119,6 +119,19 @@ async function newChat(page) {
     await page.waitForSelector(".kpi");
     await shot(page, "08_analytics");
     rec("E10", "장애 분석 대시보드 SQL 집계", (await page.textContent("main")).includes("고유 장애 사례"), "");
+    // §15 웹 시연: 새로고침·재로그인 후 상태 유지 (대화·업무 기록 검증 번호)
+    const countMsgs = async () => { await page.waitForSelector(".msg"); await page.waitForTimeout(500); return page.$$eval(".msg", (e) => e.length); };
+    await page.goto(sessUrl);
+    const n0 = await countMsgs();
+    await page.reload();
+    const n1 = await countMsgs();
+    await logout(page);
+    await login(page, "staff.a@demo.local");
+    await page.goto(sessUrl);
+    const n2 = await countMsgs();
+    await page.click("role=tab[name='업무 기록 (Staging)']");
+    const vfKept = await page.waitForSelector("text=/검증 VF-/", { timeout: 15000 }).then(() => true).catch(() => false);
+    rec("E24", "새로고침·재로그인 후 대화·업무 기록 상태 유지", n0 > 0 && n0 === n1 && n1 === n2 && vfKept, `메시지 ${n0}→새로고침 ${n1}→재로그인 ${n2} · 검증 번호 유지 ${vfKept}`);
     await logout(page);
 
     // ---------- 직원 B: 세션 격리 / 범위 제한

@@ -34,8 +34,11 @@ docker compose exec api python -m scripts.seed --reset
 ## 테스트·운영 도구
 | 명령 (backend 기준) | 내용 |
 |---|---|
-| `.venv/bin/python -m pytest tests -q` | API·도메인 QA 32건 |
-| `node ../e2e/run_e2e.cjs` | 실제 브라우저 E2E 20건 + 캡처 (seed 직후 권장) |
+| `.venv/bin/python -m pytest tests -q` | API·도메인·업무 연속성 QA 45건 |
+| `node ../e2e/run_e2e.cjs` | 실제 브라우저 E2E 24건 + 캡처 (seed 직후 권장) |
+| `.venv/bin/python -m scripts.release_gate` | **v2.2 §15 릴리스 차단 테스트 실측** → `docs/qa/release_gate.json` (API 실행 중, E2E 후 권장) |
+| `.venv/bin/python -m scripts.qa_kill_recovery` | API 실제 강제 종료(kill -9) → 재기동 업무 복구 시험 |
+| `../scripts/dev_up.sh` | (Linux) 컨테이너 재시작 후 DB·API·worker·웹 재기동(데이터 유지) |
 | `.venv/bin/python -m scripts.eval_ocr` | 합성 정답셋 OCR·추출 정확도 |
 | `.venv/bin/python -m scripts.backup_restore roundtrip` | DB 덤프 + 원본 manifest 백업 → 임시 DB 복원 대사 |
-| `.venv/bin/python -m scripts.gen_docs` | ERD·API 문서 재생성 |
+| `.venv/bin/python -m scripts.gen_docs` | ERD·API 문서 재생성 (OpenAPI 원본: `docs/openapi.json`) |

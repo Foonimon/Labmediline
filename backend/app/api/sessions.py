@@ -197,11 +197,25 @@ def manual_result(run_id: str, body: ManualIn, user: User = Depends(current_user
 
 
 # ------------------------------------------------------------------ 업무 기록 Staging
+def _validation(db, rec) -> dict | None:
+    """제출된 기록의 최신 검증 결과 — 새로고침·재로그인 후에도 같은 상태를 보여 주기 위해 조회 응답에 포함."""
+    if not rec.candidate_id:
+        return None
+    from ..candidates import latest_case
+    from ..models import FailureItem, RecordCandidate
+
+    cand = db.get(RecordCandidate, rec.candidate_id)
+    lc = latest_case(db, cand) if cand else None
+    items = [row(i, "code", "severity", "message") for i in db.scalars(select(FailureItem).where(FailureItem.case_id == lc.case_id))] if lc else []
+    return {"candidate_id": str(rec.candidate_id), "candidate_status": cand.status if cand else None,
+            "case_code": f"VF-{lc.case_no:03d}" if lc else None, "items": items}
+
+
 def _wr_dict(db, rec) -> dict:
     revs = db.scalars(select(SessionWorkRecordRevision).where(SessionWorkRecordRevision.work_record_id == rec.work_record_id).order_by(SessionWorkRecordRevision.version)).all()
     return row(rec, "work_record_id", "session_id", "seq", "version", "schema_version", "data", "extractor", "extractor_is_mock", "status", "candidate_id", "updated_at") | {
         "field_labels": work_records.FIELD_LABELS, "field_order": [k for k, _ in work_records.FIELDS],
-        "revisions": [row(r, "version", "actor", "changed_fields", "note", "created_at", "run_id") for r in revs]}
+        "revisions": [row(r, "version", "actor", "changed_fields", "note", "created_at", "run_id") for r in revs], "validation": _validation(db, rec)}
 
 
 @router.get("/api/sessions/{session_id}/work-record")
