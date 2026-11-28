@@ -234,3 +234,54 @@ def test_qc_cal_accepts_images():
     from app.datatypes import DATA_TYPES
 
     assert {"png", "jpg"} <= set(DATA_TYPES["QC_CAL"]["formats"])
+
+
+def test_staff_registers_device_via_chat_then_admin_approves(staff_a, admin):
+    """일반 팀원(STAFF)이 웹 채팅으로 장비 등록 요청 → 카드 제출 → 관리자 승인 → 정본 반영."""
+    sn = "STF" + uuid.uuid4().hex[:7].upper()
+    sid, run = run_chat(staff_a, f"가람내과의원에 DPH20 장비 새로 설치됐어 등록해줘 S/N {sn}")
+    assert run["status"] == "COMPLETED"
+    blk = [m for m in staff_a.get(f"/api/sessions/{sid}/messages").json()["items"] if m["role"] == "assistant"][-1]["content_blocks"]
+    assert blk["kind"] == "master_change"
+    req = staff_a.get(f"/api/master-changes/{blk['request_id']}").json()
+    assert req["kind"] == "CREATE" and req["changes"]["serial_no"]["new"] == sn and req["changes"]["model"]["new"] == "DPH20"
+    assert staff_a.post(f"/api/master-changes/{req['request_id']}/submit").status_code == 200
+    assert staff_a.post(f"/api/master-changes/{req['request_id']}/approve", json={}).status_code == 403  # 직원은 승인 불가
+    r = admin.post(f"/api/master-changes/{req['request_id']}/approve", json={"note": "현장 확인"})
+    assert r.status_code == 200 and r.json()["status"] == "APPLIED"
+    garam = next(c for c in staff_a.get("/api/customers").json()["items"] if c["canonical_name"] == "가람내과의원")
+    assert sn in [d["serial_no"] for d in staff_a.get(f"/api/customers/{garam['customer_id']}").json()["devices"]]
+
+
+def test_admin_user_management_ai_flag_and_password(admin, staff_a, monkeypatch):
+    from fastapi.testclient import TestClient
+
+    from app.config import get_settings
+    from app.main import app
+
+    email = f"member{uuid.uuid4().hex[:6]}@example.com"
+    assert staff_a.post("/api/admin/users", json={"email": email, "name": "팀원"}).status_code == 403
+    r = admin.post("/api/admin/users", json={"email": email, "name": "팀원", "department": "기술부", "ai_test_enabled": True})
+    assert r.status_code == 200
+    tmp = r.json()["temp_password"]
+    assert admin.post("/api/admin/users", json={"email": email, "name": "중복"}).status_code == 409
+    c = TestClient(app)
+    c.headers.update({"X-Requested-With": "labmediline"})
+    assert c.post("/api/auth/login", json={"email": email, "password": tmp}).status_code == 200
+    me = c.get("/api/auth/me").json()
+    assert me["must_change_password"] is True and me["role"] == "STAFF"
+    s = get_settings()  # 서버 AI 켜짐 + 관리자 허용 계정 → Gemini 표시 (TEST_AI_USERS 에 없어도)
+    monkeypatch.setattr(s, "test_ai_enabled", True)
+    monkeypatch.setattr(s, "test_ai_gemini_api_key", "gemini-test-key-not-real")
+    monkeypatch.setattr(s, "test_ai_users", "")
+    assert [x["provider"] for x in c.get("/api/auth/me").json()["test_ai"]] == ["test_gemini"]
+    uid = me["user_id"]
+    admin.patch(f"/api/admin/users/{uid}", json={"ai_test_enabled": False})
+    assert c.get("/api/auth/me").json()["test_ai"] == []
+    assert c.post("/api/auth/password", json={"current": "wrong-password", "new": "NewPassw0rd!"}).status_code == 403
+    assert c.post("/api/auth/password", json={"current": tmp, "new": "NewPassw0rd!"}).status_code == 200
+    assert c.get("/api/auth/me").json()["must_change_password"] is False
+    admin.patch(f"/api/admin/users/{uid}", json={"active": False})
+    assert c.get("/api/auth/me").status_code == 401  # 비활성화 즉시 차단
+    me_admin = admin.get("/api/auth/me").json()
+    assert admin.patch(f"/api/admin/users/{me_admin['user_id']}", json={"active": False}).status_code == 409  # 본인 비활성화 금지

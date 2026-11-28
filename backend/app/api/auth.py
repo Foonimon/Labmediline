@@ -27,13 +27,13 @@ def me_dict(db: Session, u: User) -> dict:
     org = db.get(Org, u.org_id)
     return {"user_id": str(u.user_id), "email": u.email, "name": u.name, "role": u.role, "department": u.department,
             "org_id": str(u.org_id), "org_name": org.name, "agent_id": str(agent.agent_id) if agent else None,
-            "policy_version": agent.policy_version if agent else None, "test_ai": _test_ai(u)}
+            "policy_version": agent.policy_version if agent else None, "test_ai": _test_ai(u), "must_change_password": u.must_change_password}
 
 
 def _test_ai(u: User) -> list[dict]:
     from ..providers.test_ai import available_for
 
-    return available_for(u.email)
+    return available_for(u)
 
 
 # 로그인 실패 제한 (프로세스 메모리 — 임시 공개 검수용 최소 방어. 다중 프로세스 운영 시 DB/Redis 로 교체)

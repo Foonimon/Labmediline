@@ -26,7 +26,7 @@ cd backend && .venv/bin/alembic upgrade head && .venv/bin/python -m scripts.seed
 .venv/bin/uvicorn app.main:app --port 8000 &  .venv/bin/python -m app.ingest.worker &
 cd ../frontend && npm run dev   # http://127.0.0.1:3000  · 계정 admin@demo.local / staff.a@demo.local / staff.b@demo.local · Demo!2026
 ```
-검증: `cd backend && .venv/bin/python -m pytest tests -q`(69) · 시연 `node e2e/demo_walkthrough.cjs <pdf> <xlsx>` · `python -m scripts.release_gate`(§15) · `python -m scripts.qa_kill_recovery` · `node e2e/run_e2e.cjs`(seed 직후) · `cd frontend && npx tsc --noEmit`
+검증: `cd backend && .venv/bin/python -m pytest tests -q`(71) · 시연 `node e2e/demo_walkthrough.cjs <pdf> <xlsx>` · `python -m scripts.release_gate`(§15) · `python -m scripts.qa_kill_recovery` · `node e2e/run_e2e.cjs`(seed 직후) · `cd frontend && npx tsc --noEmit`
 
 ## 세션 Hook
 `.claude/settings.json`: SessionStart(시작·재개·압축 후)가 재참조 순서·현재 상태를 출력, PreCompact 가 `.claude/state/precompact.md` 에 압축 직전 상태 저장. 코드 수정 후에는 개발 API(uvicorn)를 재기동해야 반영된다.

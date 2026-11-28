@@ -63,6 +63,8 @@ class User(Base):
     department: Mapped[str] = mapped_column(String(100), nullable=False, default="")
     password_hash: Mapped[str] = mapped_column(String(200), nullable=False)
     active: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
+    ai_test_enabled: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False, server_default="false")  # 임시 외부 AI 시험 허용(관리자 지정)
+    must_change_password: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False, server_default="false")  # 임시 비밀번호 발급 후 첫 로그인
     created_at: Mapped[datetime] = created()
 
 

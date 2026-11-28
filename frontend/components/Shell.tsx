@@ -6,7 +6,7 @@ import { createPortal } from "react-dom";
 import { api } from "@/lib/api";
 import { Loading, ToastProvider } from "./ui";
 
-export type Me = { user_id: string; email: string; name: string; role: "ADMIN" | "STAFF"; department: string; org_name: string; agent_id: string; policy_version: string; test_ai?: { provider: string; label: string; model: string; fallback?: string }[] };
+export type Me = { user_id: string; email: string; name: string; role: "ADMIN" | "STAFF"; department: string; org_name: string; agent_id: string; policy_version: string; must_change_password?: boolean; test_ai?: { provider: string; label: string; model: string; fallback?: string }[] };
 const MeCtx = createContext<Me | null>(null);
 export const useMe = () => useContext(MeCtx) as Me;
 
@@ -31,6 +31,8 @@ const NAV: { href: string; label: string; icon: string; admin?: boolean; group?:
   { href: "/review", label: "원본 비교 검수", icon: "M3 12s3-7 9-7 9 7 9 7-3 7-9 7-9-7-9-7zm9 3a3 3 0 1 0 0-6 3 3 0 0 0 0 6z", admin: true },
   { href: "/quality", label: "품질 평가", icon: "M5 12l4 4 10-10", admin: true },
   { href: "/monitor", label: "운영 모니터링", icon: "M3 12h4l3-8 4 16 3-8h4", admin: true },
+  { href: "/users", label: "직원 계정", icon: "M16 11a4 4 0 1 0-8 0M4 20c0-3 4-5 8-5s8 2 8 5", admin: true },
+  { href: "/account", label: "내 계정", icon: "M12 12a4 4 0 1 0 0-8 4 4 0 0 0 0 8zM5 20c0-3.5 3-6 7-6s7 2.5 7 6" },
   { href: "/settings", label: "설정", icon: "M12 15a3 3 0 1 0 0-6 3 3 0 0 0 0 6zM4 12h2m12 0h2M12 4v2m0 12v2" },
 ];
 export const Ico = ({ d, size = 18 }: { d: string; size?: number }) => (
@@ -95,7 +97,9 @@ export function Shell({ children }: { children: ReactNode }) {
               <button className="btn sm ghost" onClick={logout}>로그아웃</button>
             </div>
           </nav>
-          <main id="main" className={path.startsWith("/chat") ? "main chatmain" : "main"}>{children}</main>
+          <main id="main" className={path.startsWith("/chat") ? "main chatmain" : "main"}>
+            {me.must_change_password && !path.startsWith("/account") && <div className="note mc-banner" style={{ margin: "8px 0" }}>임시 비밀번호로 로그인했습니다. <Link href="/account"><b>내 계정에서 비밀번호를 바꿔 주세요 →</b></Link></div>}
+            {children}</main>
         </div>
       </ToastProvider>
     </MeCtx.Provider>

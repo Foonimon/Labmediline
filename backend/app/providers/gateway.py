@@ -40,10 +40,10 @@ def generate(provider: str, req: ModelRequest) -> ModelResponse:
     return res
 
 
-def provider_for_user(provider: str | None, email: str | None) -> str:
-    """요청 provider 를 사용자 권한에 맞게 확정. test_ai 는 허용 테스트 계정만(그 외 DEMO)."""
+def provider_for_user(provider: str | None, user) -> str:
+    """요청 provider 를 사용자 권한에 맞게 확정. 외부 AI 시험은 허용 계정만(그 외 DEMO)."""
     if provider in TEST_AI_PRESETS:
-        return provider if user_allowed(email, provider) else "fixture"
+        return provider if user_allowed(user, provider) else "fixture"
     return provider if provider in PROVIDERS else default_provider()
 
 

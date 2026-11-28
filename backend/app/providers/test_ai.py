@@ -55,15 +55,23 @@ def allowed_users() -> set[str]:
     return {e.strip().lower() for e in get_settings().test_ai_users.split(",") if e.strip()}
 
 
-def user_allowed(email: str | None, name: str | None = None) -> bool:
+def user_allowed(user, name: str | None = None) -> bool:
+    """허용: TEST_AI_ENABLED·키 설정 + (관리자가 '직원 계정'에서 AI 허용한 계정 | TEST_AI_USERS 이메일 | TEST_AI_USERS='*' 전체).
+    user 는 User 객체(권장) 또는 이메일 문자열."""
     s = get_settings()
-    if not (s.test_ai_enabled and email and email.lower() in allowed_users()):
+    if not s.test_ai_enabled or not api_key(name or "test_gemini"):
         return False
-    return bool(api_key(name or "test_gemini"))
+    email = getattr(user, "email", user)
+    if not email:
+        return False
+    if getattr(user, "ai_test_enabled", False):
+        return True
+    allowed = allowed_users()
+    return "*" in allowed or email.lower() in allowed
 
 
-def available_for(email: str | None) -> list[dict]:
-    return [{"provider": n, "label": p.label, "model": model_for(n), "fallback": fallback_for(n)} for n, p in PRESETS.items() if user_allowed(email, n)]
+def available_for(user) -> list[dict]:
+    return [{"provider": n, "label": p.label, "model": model_for(n), "fallback": fallback_for(n)} for n, p in PRESETS.items() if user_allowed(user, n)]
 
 
 class _Fail(Exception):
