@@ -12,6 +12,7 @@ type Ev = { event_id: string; title: string; note: string; kind: string; start_d
 const KINDS: Record<string, string> = { VISIT: "방문", CONTACT: "연락", ETC: "기타" };
 const KIND_LABEL: Record<string, string> = { ...KINDS, TASK: "할 일", MEETING: "회의", LEAVE: "휴가·부재" };  // 이전 데이터 표시용
 const WD = ["일", "월", "화", "수", "목", "금", "토"];
+const WEEKS = 3;  // 이번 주 기준 3주
 const pad = (n: number) => String(n).padStart(2, "0");
 const ymd = (d: Date) => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
 const parse = (s: string) => { const [y, m, d] = s.split("-").map(Number); return new Date(y, m - 1, d); };
@@ -22,7 +23,8 @@ export default function Dashboard() {
   const me = useMe();
   const toast = useToast();
   const admin = me?.role === "ADMIN";
-  const [month, setMonth] = useState(() => { const d = new Date(); return new Date(d.getFullYear(), d.getMonth(), 1); });
+  const weekStart = (d: Date) => { const x = new Date(d.getFullYear(), d.getMonth(), d.getDate()); x.setDate(x.getDate() - x.getDay()); return x; };
+  const [month, setMonth] = useState(() => weekStart(new Date()));  // 표시 시작 주(일요일) — 이번 주부터 WEEKS 주
   const [members, setMembers] = useState<Member[]>([]);
   const [events, setEvents] = useState<Ev[]>([]);
   const [filter, setFilter] = useState<string[]>([]);
@@ -35,12 +37,11 @@ export default function Dashboard() {
 
   const days = useMemo(() => {
     const first = new Date(month);
-    first.setDate(1 - first.getDay());
-    return Array.from({ length: 42 }, (_, i) => { const d = new Date(first); d.setDate(first.getDate() + i); return ymd(d); });
+    return Array.from({ length: WEEKS * 7 }, (_, i) => { const d = new Date(first); d.setDate(first.getDate() + i); return ymd(d); });
   }, [month]);
   const load = useCallback(async () => {
     try {
-      const [m, e] = await Promise.all([api.get("/api/team/members"), api.get("/api/team/events" + qs({ start: days[0], end: days[41] }))]);
+      const [m, e] = await Promise.all([api.get("/api/team/members"), api.get("/api/team/events" + qs({ start: days[0], end: days[days.length - 1] }))]);
       setMembers(m.items);
       setEvents(e.items);
     } catch (e) { toast(errMsg(e), true); }
@@ -112,10 +113,10 @@ export default function Dashboard() {
         <section className="panel">
           <header>
             <div className="row">
-              <button className="btn sm" aria-label="이전 달" onClick={() => setMonth(new Date(month.getFullYear(), month.getMonth() - 1, 1))}>◀</button>
-              <h2 style={{ margin: 0, minWidth: 120, textAlign: "center" }}>{month.getFullYear()}년 {month.getMonth() + 1}월</h2>
-              <button className="btn sm" aria-label="다음 달" onClick={() => setMonth(new Date(month.getFullYear(), month.getMonth() + 1, 1))}>▶</button>
-              <button className="btn sm" onClick={() => { const d = new Date(); setMonth(new Date(d.getFullYear(), d.getMonth(), 1)); }}>오늘</button>
+              <button className="btn sm" aria-label="이전 주" onClick={() => setMonth(new Date(month.getFullYear(), month.getMonth(), month.getDate() - 7))}>◀</button>
+              <h2 style={{ margin: 0, minWidth: 200, textAlign: "center", fontSize: "1.1rem" }}>{days[0].slice(5).replace("-", "/")} ~ {days[days.length - 1].slice(5).replace("-", "/")} <span className="note">({WEEKS}주)</span></h2>
+              <button className="btn sm" aria-label="다음 주" onClick={() => setMonth(new Date(month.getFullYear(), month.getMonth(), month.getDate() + 7))}>▶</button>
+              <button className="btn sm" onClick={() => setMonth(weekStart(new Date()))}>이번 주</button>
             </div>
           </header>
           <div className="row mem-filter" role="group" aria-label="팀원별 일정 보기">
@@ -132,15 +133,14 @@ export default function Dashboard() {
             {WD.map((w, i) => <div key={w} className={"cal-wd" + (i === 0 ? " sun" : i === 6 ? " sat" : "")}>{w}</div>)}
             {days.map((d) => {
               const dd = parse(d);
-              const out = dd.getMonth() !== month.getMonth();
+              const out = d < today;  // 지난 날짜는 흐리게
               const list = onDay(d);
               return (
                 <div key={d} className={"cal-day" + (out ? " out" : "") + (d === today ? " today" : "") + (overDay === d ? " over" : "")}
                   onDragOver={(x) => { x.preventDefault(); setOverDay(d); }} onDragLeave={() => setOverDay((o) => (o === d ? null : o))}
                   onDrop={(x) => { x.preventDefault(); dropDay(d, x.dataTransfer); }}>
-                  <div className={"cal-n" + (dd.getDay() === 0 ? " sun" : dd.getDay() === 6 ? " sat" : "")}>{dd.getDate()}</div>
-                  {list.slice(0, 4).map((e) => <Chip key={e.event_id} e={e} compact />)}
-                  {list.length > 4 && <div className="note">+{list.length - 4}건</div>}
+                  <div className={"cal-n" + (dd.getDay() === 0 ? " sun" : dd.getDay() === 6 ? " sat" : "")}>{dd.getDate() === 1 || d === days[0] ? `${dd.getMonth() + 1}/${dd.getDate()}` : dd.getDate()}</div>
+                  <div className="cal-list">{list.map((e) => <Chip key={e.event_id} e={e} />)}</div>
                 </div>
               );
             })}

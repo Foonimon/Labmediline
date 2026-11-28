@@ -142,3 +142,72 @@ def resolve_device(db: Session, org_id, customer_id, model: str | None, serial: 
         return {"status": "EMPTY", "candidates": [], "method": "MODEL", "reason": "no_device_for_model"}
     # 일련번호 없이 모델만으로는 확정하지 않는다 (동일 모델 복수 장비 가능). 후보만 제시.
     return {"status": "AMBIGUOUS" if len(devs) > 1 else "NEEDS_CONFIRM", "candidates": [_dev_dict(d) for d in devs], "method": "MODEL"}
+
+
+# ---- 대략적인 거래처 찾기(정확·기관명 부분 일치로 못 찾았을 때만): 부분 이름 · 초성 · 오타 1글자 ----
+_CHO = "ㄱㄲㄴㄷㄸㄹㅁㅂㅃㅅㅆㅇㅈㅉㅊㅋㅌㅍㅎ"
+_PARTICLE = re.compile(r"(?:에서는|에서|으로|에게|한테|이랑|하고|까지|부터|은|는|이|가|을|를|에|의|도|로|랑|야|요)$")
+_STOP = {"지금", "그럼", "그리고", "장비", "이름", "뭐지", "뭐야", "알려줘", "확인", "혹시", "어디", "무슨", "어떤", "모델", "시리얼", "제조사", "병원", "의원",
+         "센터", "거래처", "기억해", "오늘", "내일", "어제", "이번", "다음", "결과", "리포트", "서비스", "점검", "수리", "방문", "교체", "설치", "생화학", "혈액학",
+         "면역", "소변", "검사", "분석기", "장비는", "몇대", "어떻게", "있어", "없어", "해줘", "줘", "우리", "회사"}
+
+
+def choseong(s: str) -> str:
+    out = []
+    for ch in s:
+        o = ord(ch) - 0xAC00
+        out.append(_CHO[o // 588] if 0 <= o < 11172 else ch)
+    return "".join(out)
+
+
+def _tokens(text: str) -> list[str]:
+    toks = []
+    for w in re.findall(r"[가-힣ㄱ-ㅎA-Za-z0-9]+", text):
+        w = norm_key(w)
+        for _ in range(2):
+            w2 = _PARTICLE.sub("", w)
+            if len(w2) >= 2:
+                w = w2
+        if len(w) >= 2 and w not in _STOP and not w.isdigit():
+            toks.append(w)
+    return sorted(dict.fromkeys(toks), key=len, reverse=True)
+
+
+def fuzzy_customer_mentions(db: Session, org_id, text: str, limit: int = 5) -> list[dict]:
+    """반환: [{"alias": 입력 토큰, "customers": [...], "method": PARTIAL|CHOSEONG|TYPO}] — 가장 그럴듯한 토큰 1개만."""
+    from .names import display_forms
+
+    rows = _alias_rows(db, org_id)
+    forms: list[tuple[str, Customer]] = []
+    for a, c in rows:
+        forms.append((a.normalized, c))
+        forms.extend((norm_key(f), c) for f in display_forms(c.canonical_name))
+    for tok in _tokens(text):
+        method = "CHOSEONG" if re.fullmatch(r"[ㄱ-ㅎ]+", tok) else "PARTIAL"
+        hit: list[Customer] = []
+        for f, c in forms:
+            key = choseong(f) if method == "CHOSEONG" else f
+            if f and tok in key and c not in hit:
+                hit.append(c)
+        if not hit and method == "PARTIAL" and len(tok) >= 3 and re.search(r"[가-힣]", tok):  # 오타 1글자 정도
+            n = len(tok)
+            for f, c in forms:
+                if c in hit or len(f) < n:
+                    continue
+                if any(difflib.SequenceMatcher(None, tok, f[i:i + n]).ratio() >= (0.75 if n >= 4 else 0.66) for i in range(len(f) - n + 1)):
+                    hit.append(c)
+            method = "TYPO"
+        if hit and len(hit) <= (3 if len(tok) == 2 else limit):
+            return [{"alias": tok, "customers": hit, "method": method}]
+    return []
+
+
+def learn_alias(db: Session, org_id, customer_id, alias: str) -> bool:
+    """직원이 되묻기에서 고른 거래처에 그때 쓴 이름을 별칭으로 저장(다음부터 바로 찾음). 이미 있으면 무시."""
+    k = norm_key(alias)
+    if len(k) < 2 or re.fullmatch(r"[ㄱ-ㅎ]+", k):
+        return False
+    if db.scalar(select(CustomerAlias).where(CustomerAlias.customer_id == customer_id, CustomerAlias.normalized == k)):
+        return False
+    db.add(CustomerAlias(org_id=org_id, customer_id=customer_id, alias=alias.strip()[:200], normalized=k))
+    return True

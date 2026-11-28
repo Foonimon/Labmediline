@@ -265,13 +265,22 @@ def execute_run(run_id) -> None:
             audit(db, org_id=user.org_id, actor_id=user.user_id, action="agent.retrieval", target_type="run", target_id=run.run_id, status="DENIED", trace_id=run.trace_id)
             _finish(db, run, sess, findings, t0)
             return
+        pending_alias = (sess.context or {}).get("pending_alias")
         if p["status"] == "AMBIGUOUS":
+            if p.get("fuzzy"):  # 고른 결과를 별칭으로 학습하기 위해 보관
+                sess.context = {**(sess.context or {}), "pending_alias": p["fuzzy"]["alias"]}
             _assistant(db, run, sess, p["question"], {"provider": "system", "is_demo": False, "needs_input": True, "options": p["options"]}, status="NEEDS_INPUT")
             run.finished_at = datetime.now(timezone.utc)
             _status(db, run, "NEEDS_INPUT")
             return
         if p.get("session_context"):
             sess.context = p["session_context"]
+        if pending_alias and choice and choice.get("customer_id") and p.get("customer"):
+            from ..identify import learn_alias
+
+            if learn_alias(db, user.org_id, uuid.UUID(p["customer"]["customer_id"]), pending_alias):
+                audit(db, org_id=user.org_id, actor_id=user.user_id, action="customer_alias.learn", target_type="customer",
+                      target_id=p["customer"]["customer_id"], detail={"alias": pending_alias})
 
         # 검색 (내부 DB / 외부 웹 / 복합 자동 선택)
         _status(db, run, "RETRIEVING")

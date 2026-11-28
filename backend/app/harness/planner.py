@@ -68,6 +68,12 @@ def plan(db: Session, org_id, allowed: set, text: str, session_ctx: dict | None,
             return p
         ctx = {"customer_id": str(cid)}
     mentions = find_customer_mentions(db, org_id, text) if not (choice and choice.get("customer_id")) else []
+    if not mentions and not (choice and choice.get("customer_id")) and not ctx.get("customer_id"):
+        from ..identify import fuzzy_customer_mentions  # 대략 찾기: 맥락 병원이 없을 때만(대화 중 우연한 단어로 병원이 바뀌지 않게)
+
+        mentions = fuzzy_customer_mentions(db, org_id, text)
+        if mentions:
+            p["fuzzy"] = {"alias": mentions[0]["alias"], "method": mentions[0]["method"]}
     if mentions:
         cands = []
         for m in mentions:
@@ -87,7 +93,8 @@ def plan(db: Session, org_id, allowed: set, text: str, session_ctx: dict | None,
             return p
         if len(visible) > 1:
             p["status"] = "AMBIGUOUS"
-            p["question"] = "같은 이름의 거래처가 여러 곳입니다. 어느 병원인가요?"
+            p["question"] = (f"‘{p['fuzzy']['alias']}’ 와 비슷한 거래처가 여러 곳입니다. 어느 병원인가요? (고르시면 다음부터 이 이름으로 바로 찾습니다)"
+                             if p.get("fuzzy") else "같은 이름의 거래처가 여러 곳입니다. 어느 병원인가요?")
             p["options"] = [{"customer_id": str(c.customer_id), "label": c.canonical_name + (f" ({c.region})" if c.region else "")} for c in visible]
             return p
         cust = visible[0]

@@ -268,18 +268,19 @@ pre.code{background:var(--sunk);border-radius:10px;padding:12px;font-family:var(
 @media (max-width:1000px){.dash{grid-template-columns:minmax(0,1fr)}}
 .cal{display:grid;grid-template-columns:repeat(7,minmax(0,1fr));border-top:1px solid var(--line);border-left:1px solid var(--line)}
 .cal-wd{font-size:.75rem;color:var(--muted);text-align:center;padding:4px 0;border-right:1px solid var(--line);border-bottom:1px solid var(--line);background:var(--sunk)}
-.cal-day{min-height:104px;padding:4px;border-right:1px solid var(--line);border-bottom:1px solid var(--line);display:flex;flex-direction:column;gap:2px;min-width:0}
+.cal-day{height:max(160px,calc((100vh - 290px) / 3));padding:4px;border-right:1px solid var(--line);border-bottom:1px solid var(--line);display:flex;flex-direction:column;gap:2px;min-width:0}
 .cal-day.out{background:var(--sunk);opacity:.6}
 .cal-day.today .cal-n{background:var(--ink);color:var(--on-ink);border-radius:999px;width:22px;text-align:center}
 .cal-day.over{outline:2px dashed var(--ink);outline-offset:-2px;background:var(--ink-soft)}
 .cal-n{font-size:.75rem;font-weight:600}
 .sun{color:#c0392b}.sat{color:#2e6fb7}
-.cal-ev{font-size:.72rem;line-height:1.35;padding:2px 5px;border-left:4px solid var(--line-2);background:var(--surface);box-shadow:var(--ring);border-radius:4px;cursor:grab;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.cal-ev{font-size:.8rem;line-height:1.35;padding:4px 6px;border-left:4px solid var(--line-2);background:var(--surface);box-shadow:var(--ring);border-radius:4px;cursor:grab;overflow-wrap:anywhere;white-space:normal}
+.cal-list{display:flex;flex-direction:column;gap:3px;overflow:auto;min-height:0;flex:1}
 .cal-ev.done{text-decoration:line-through;opacity:.55}
 .undated{display:flex;flex-direction:column;gap:4px;max-height:30vh;overflow:auto}
 .undated .cal-ev{white-space:normal;font-size:.8rem;padding:5px 8px}
 .btn.mem.on{background:var(--ink-soft)}
-@media (max-width:640px){.cal-day{min-height:64px}.cal-ev{font-size:.62rem}}
+@media (max-width:640px){.cal-day{height:150px}.cal-ev{font-size:.68rem}}
 .mem-filter{padding:6px 0;gap:6px}
 .mem-ck{display:inline-flex;align-items:center;gap:5px;font-size:.82rem;padding:3px 8px 3px 6px;border-radius:6px;box-shadow:var(--ring);background:var(--surface);cursor:pointer;user-select:none}
 .mem-ck:has(input:checked){background:var(--ink-soft)}
