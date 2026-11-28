@@ -30,12 +30,10 @@ def me_dict(db: Session, u: User) -> dict:
             "policy_version": agent.policy_version if agent else None, "test_ai": _test_ai(u)}
 
 
-def _test_ai(u: User) -> dict | None:
-    from ..providers.test_ai import endpoint, user_allowed
+def _test_ai(u: User) -> list[dict]:
+    from ..providers.test_ai import available_for
 
-    if not user_allowed(u.email):
-        return None
-    return {"model": endpoint()[1]}
+    return available_for(u.email)
 
 
 # 로그인 실패 제한 (프로세스 메모리 — 임시 공개 검수용 최소 방어. 다중 프로세스 운영 시 DB/Redis 로 교체)

@@ -1,13 +1,15 @@
-"""임시 외부 AI 시험 provider (Owner 2026-11-28 요청, PROPOSED·임시).
+"""임시 외부 AI 시험 provider (Owner 2026-11-28 요청, PROPOSED·임시) — LG EXAONE·Google Gemini 두 가지.
 
-- 무료 API 키 1개를 TEST_AI_USERS 에 지정한 테스트 계정에서만 사용한다. 다른 계정의 요청은 gateway·runtime 에서 DEMO 로 강제.
-- OpenAI 호환 Chat Completions REST(POST {base}/chat/completions, Bearer 키)로 호출한다. 도구 호출 없이,
+- 무료 API 키를 TEST_AI_USERS 에 지정한 테스트 계정에서만 사용한다. 다른 계정의 요청은 gateway·runtime 에서 DEMO 로 강제.
+- 제공자별 키: TEST_AI_EXAONE_API_KEY, TEST_AI_GEMINI_API_KEY (설정된 것만 채팅 '응답 방식'에 표시).
+- OpenAI 호환 Chat Completions REST(POST {base}/chat/completions, Bearer 키). 도구 호출 없이,
   서버가 미리 조회한 EVIDENCE(권한 범위 SQL 결과)와 대화만 전달한다. 모델은 DB 에 접근하지 않는다.
 - 응답은 기존 verifier(근거 없는 수치·기록 ID 차단)를 그대로 거친다. 키는 로그·응답·감사 기록에 남기지 않는다.
 - 주의: EVIDENCE 에는 거래처·장비 정보가 들어 있어 외부 제공자에게 전송된다(무료 등급은 학습 활용 가능성 — 제공자 약관 확인).
 """
 import json
 import threading
+from dataclasses import dataclass
 from datetime import date
 
 import httpx
@@ -15,74 +17,85 @@ import httpx
 from ..config import get_settings
 from .base import ModelRequest, ModelResponse
 
-KNOWN = [  # 키 접두어 → (기본 URL, 기본 모델)
-    ("AIza", "https://generativelanguage.googleapis.com/v1beta/openai", "gemini-2.5-flash"),
-    ("gsk_", "https://api.groq.com/openai/v1", "llama-3.3-70b-versatile"),
-    ("sk-or-", "https://openrouter.ai/api/v1", "openrouter/auto"),
-]
-PRESETS = {  # TEST_AI_PROVIDER 로 지정(키 접두어로 알 수 없는 제공자)
-    "exaone": ("https://api.exaone.ai/v1", "k-exaone_v2.5"),  # LG AI연구원 EXAONE API Platform (docs.exaone.ai, 2026-11-28 확인)
-    "gemini": ("https://generativelanguage.googleapis.com/v1beta/openai", "gemini-2.5-flash"),
+
+@dataclass(frozen=True)
+class Preset:
+    key: str
+    label: str
+    base_url: str
+    model: str
+
+
+PRESETS = {
+    # LG AI연구원 EXAONE API Platform (docs.exaone.ai, 2026-11-28 확인): POST /v1/chat/completions, 항상 추론 후 답변
+    "test_exaone": Preset("exaone", "LG EXAONE", "https://api.exaone.ai/v1", "k-exaone_v2.5"),
+    # Google Gemini OpenAI 호환 엔드포인트
+    "test_gemini": Preset("gemini", "Google Gemini", "https://generativelanguage.googleapis.com/v1beta/openai", "gemini-2.5-flash"),
 }
 _lock = threading.Lock()
-_count = {"day": None, "n": 0}
+_count: dict = {"day": None}
 
 
-def endpoint() -> tuple[str, str]:
+def api_key(name: str) -> str:
     s = get_settings()
-    base, model = s.test_ai_base_url.rstrip("/"), s.test_ai_model
-    if s.test_ai_provider in PRESETS:
-        b, m = PRESETS[s.test_ai_provider]
-        base, model = base or b, model or m
-    for pre, b, m in KNOWN:
-        if s.test_ai_api_key.startswith(pre):
-            base, model = base or b, model or m
-    return base, model
+    k = {"test_exaone": s.test_ai_exaone_api_key, "test_gemini": s.test_ai_gemini_api_key}.get(name, "")
+    if not k and s.test_ai_api_key and PRESETS[name].key == (s.test_ai_provider or ("gemini" if s.test_ai_api_key.startswith("AIza") else "")):
+        k = s.test_ai_api_key  # 이전 단일 키 설정 호환
+    return k
+
+
+def model_for(name: str) -> str:
+    s = get_settings()
+    return {"test_exaone": s.test_ai_exaone_model, "test_gemini": s.test_ai_gemini_model}.get(name) or PRESETS[name].model
 
 
 def allowed_users() -> set[str]:
     return {e.strip().lower() for e in get_settings().test_ai_users.split(",") if e.strip()}
 
 
-def user_allowed(email: str | None) -> bool:
+def user_allowed(email: str | None, name: str | None = None) -> bool:
     s = get_settings()
-    return bool(s.test_ai_enabled and s.test_ai_api_key and email and email.lower() in allowed_users())
+    if not (s.test_ai_enabled and email and email.lower() in allowed_users()):
+        return False
+    return bool(api_key(name)) if name else any(api_key(n) for n in PRESETS)
+
+
+def available_for(email: str | None) -> list[dict]:
+    return [{"provider": n, "label": p.label, "model": model_for(n)} for n, p in PRESETS.items() if user_allowed(email, n)]
 
 
 class TestAIProvider:
-    name = "test_ai"
+    def __init__(self, name: str):
+        self.name = name
+        self.preset = PRESETS[name]
 
     def enabled(self) -> tuple[bool, str]:
-        s = get_settings()
-        if not s.test_ai_enabled:
+        if not get_settings().test_ai_enabled:
             return False, "TEST_AI_ENABLED=false"
-        if not s.test_ai_api_key:
-            return False, "TEST_AI_API_KEY 미설정"
-        base, model = endpoint()
-        if not base or not model:
-            return False, "TEST_AI_BASE_URL/TEST_AI_MODEL 미설정(키 종류 자동 인식 실패)"
+        if not api_key(self.name):
+            return False, f"{self.preset.label} 키 미설정"
         return True, "enabled"
 
-    @staticmethod
-    def _body(base: str, model: str, msgs: list) -> dict:
-        body = {"model": model, "messages": msgs, "max_tokens": 1200, "stream": False}
-        if "exaone.ai" in base:  # 항상 추론 후 답변 — max_tokens 는 추론 포함, 기본 강도 max 는 느림 → 업무 채팅은 low
+    def _body(self, msgs: list) -> dict:
+        body = {"model": model_for(self.name), "messages": msgs, "max_tokens": 1200, "stream": False}
+        if self.preset.key == "exaone":  # 항상 추론 후 답변 — max_tokens 는 추론 포함, 기본 강도 max 는 느림 → 업무 채팅은 low
             body.update(max_tokens=6000, reasoning_effort="low")
         return body
 
     def generate(self, req: ModelRequest) -> ModelResponse:
         ok, why = self.enabled()
-        base, model = endpoint()
+        model = model_for(self.name)
         if not ok:
-            return ModelResponse(status="DISABLED", provider=self.name, model_id=model or None, error_code="PROVIDER_DISABLED", error=why)
+            return ModelResponse(status="DISABLED", provider=self.name, model_id=model, error_code="PROVIDER_DISABLED", error=why)
         s = get_settings()
         with _lock:
             today = date.today().isoformat()
             if _count["day"] != today:
-                _count.update(day=today, n=0)
-            if _count["n"] >= s.test_ai_max_calls_per_day:
+                _count.clear()
+                _count["day"] = today
+            if _count.get(self.name, 0) >= s.test_ai_max_calls_per_day:
                 return ModelResponse(status="ERROR", provider=self.name, model_id=model, error_code="DAILY_LIMIT", error="일일 시험 호출 상한 도달")
-            _count["n"] += 1
+            _count[self.name] = _count.get(self.name, 0) + 1
         evidence = json.dumps(req.evidence, ensure_ascii=False, default=str)[:24000]
         system = (req.system + "\n- 한국어로 간결하게 답한다. EVIDENCE 의 장비·S/N·이력만 근거로 말하고, 없으면 '자료 없음'이라고 한다."
                   "\n- 매출명세는 참고 자료이며 확정 사실처럼 말하지 않는다.")
@@ -93,18 +106,18 @@ class TestAIProvider:
         if conv and conv[-1]["role"] == "user":
             conv[-1] = {"role": "user", "content": f"EVIDENCE(서버 SQL 조회 결과, JSON):\n{evidence}\n\n질문:\n{conv[-1]['content']}"}
         msgs += conv
+        key = api_key(self.name)
         try:
-            r = httpx.post(f"{base}/chat/completions", headers={"Authorization": f"Bearer {s.test_ai_api_key}"},
-                           json=self._body(base, model, msgs), timeout=120)
+            r = httpx.post(f"{self.preset.base_url}/chat/completions", headers={"Authorization": f"Bearer {key}"}, json=self._body(msgs), timeout=120)
         except httpx.HTTPError as e:
             return ModelResponse(status="ERROR", provider=self.name, model_id=model, error_code="NETWORK", error=type(e).__name__)
         if r.status_code != 200:
-            detail = r.text[:200].replace(s.test_ai_api_key, "***")
-            return ModelResponse(status="ERROR", provider=self.name, model_id=model, error_code=f"HTTP_{r.status_code}", error=detail)
+            return ModelResponse(status="ERROR", provider=self.name, model_id=model, error_code=f"HTTP_{r.status_code}", error=r.text[:200].replace(key, "***"))
         d = r.json()
         text = ((d.get("choices") or [{}])[0].get("message") or {}).get("content") or ""
         if not text.strip():
             return ModelResponse(status="ERROR", provider=self.name, model_id=model, error_code="EMPTY", error="빈 응답")
         u = d.get("usage") or {}
         return ModelResponse(status="COMPLETED", text=text.strip(), provider=self.name, model_id=d.get("model") or model, is_demo=False,
-                             usage={"input_tokens": u.get("prompt_tokens"), "output_tokens": u.get("completion_tokens"), "external_test": True})
+                             usage={"input_tokens": u.get("prompt_tokens"), "output_tokens": u.get("completion_tokens"),
+                                    "reasoning_tokens": u.get("reasoning_tokens"), "external_test": True})

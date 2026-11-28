@@ -3,10 +3,10 @@
 #   -Build        : git pull 후 이미지 재빌드
 #   -Load         : data_import_ops 폴더의 Master·매출명세 Excel 을 운영 DB 에 적재(처음 1회, 재실행해도 중복 적재 안 됨)
 #   -EnableTestAI : 임시 외부 AI 시험(무료 키) 켜기 — 키 입력, 테스트 계정 생성. 테스트 계정에서만 동작
-#   -TestAIProvider exaone|gemini : 시험 AI 제공자(기본 exaone = LG EXAONE API, 모델 k-exaone_v2.5)
+#     (LG EXAONE k-exaone_v2.5 · Google Gemini gemini-2.5-flash — 각각 키 입력, 빈 칸이면 해당 제공자 사용 안 함)
 # 시연 모드(start_local.ps1, 합성 데이터)와 DB·원본 저장소가 완전히 분리된다(Docker 프로젝트 labmediline-ops, .env.ops).
 # 합성 데이터는 만들지 않는다. 데모 계정·데모 비밀번호 없음. 외부 공개(터널) 하지 않음.
-param([switch]$Build, [switch]$Load, [switch]$EnableTestAI, [string]$TestAIProvider = "exaone")
+param([switch]$Build, [switch]$Load, [switch]$EnableTestAI)
 $ErrorActionPreference = "Continue"
 Set-Location (Resolve-Path "$PSScriptRoot\..\..")
 $P = @("-p", "labmediline-ops", "--env-file", ".env.ops")
@@ -39,9 +39,12 @@ Set-OpsValue "WEB_SEARCH_PROVIDER" "mock"
 New-Item -ItemType Directory -Force data_import_ops | Out-Null
 
 if ($EnableTestAI) {
-  Write-Host "임시 외부 AI 시험($TestAIProvider): 무료 API 키를 입력하세요(화면에 표시되지 않음, .env.ops 에만 저장)."
-  $key = Read-Plain "API 키"
-  if ($key) { Set-OpsValue "TEST_AI_PROVIDER" $TestAIProvider; Set-OpsValue "TEST_AI_API_KEY" $key; Set-OpsValue "TEST_AI_ENABLED" "true"; Set-OpsValue "TEST_AI_USERS" "test.ai@labmediline.local" }
+  Write-Host "임시 외부 AI 시험: 제공자별 무료 API 키를 입력하세요(화면에 표시되지 않음, .env.ops 에만 저장, 빈 칸 = 사용 안 함)."
+  $ex = Read-Plain "LG EXAONE API 키"
+  $ge = Read-Plain "Google Gemini API 키"
+  if ($ex) { Set-OpsValue "TEST_AI_EXAONE_API_KEY" $ex }
+  if ($ge) { Set-OpsValue "TEST_AI_GEMINI_API_KEY" $ge }
+  if ($ex -or $ge) { Set-OpsValue "TEST_AI_ENABLED" "true"; Set-OpsValue "TEST_AI_USERS" "test.ai@labmediline.local" }
 }
 
 Write-Host "[2/5] 시연 모드 스택 정지(포트 공유) → 운영 스택 기동"
@@ -57,7 +60,15 @@ if (-not $ok) { docker compose @P logs --tail 50 api; Write-Host "API 가 응답
 if ($Load) {
   $master = Get-ChildItem data_import_ops -Filter *.xlsx | Where-Object { $_.Name -notmatch "매출" } | Select-Object -First 1
   $sales = Get-ChildItem data_import_ops -Filter *.xlsx | Where-Object { $_.Name -match "매출" } | Select-Object -First 1
-  if (-not $master) { Write-Host "data_import_ops 폴더에 거래처·장비 Master Excel 을 넣으세요(매출명세 파일은 이름에 '매출' 포함)." -ForegroundColor Red; exit 1 }
+  if (-not $master) {
+    $dir = (Resolve-Path data_import_ops).Path
+    Write-Host "다음 폴더에 Excel 2개(.xlsx)를 넣고 같은 명령을 다시 실행하세요: $dir" -ForegroundColor Yellow
+    Write-Host "  - 거래처·장비 Master 파일 (파일 이름에 '매출' 없이)"
+    Write-Host "  - 매출명세서 파일 (파일 이름에 '매출' 포함, 선택)"
+    Start-Process explorer.exe $dir
+    exit 1
+  }
+  Write-Host "적재 파일: Master = $($master.Name)$(if ($sales) { ' / 매출명세 = ' + $sales.Name } else { ' / 매출명세 없음' })"
   $users = (docker compose @P exec -T db sh -c 'psql -U "$POSTGRES_USER" -d "$POSTGRES_DB" -Atc "select count(*) from users"' 2>$null)
   if (-not $users -or [int]$users -eq 0) {
     $env:OPS_ADMIN_EMAIL = Read-Host "[4/5] 운영 관리자 이메일(로그인 아이디)"

@@ -160,7 +160,7 @@ export default function ChatPage() {
           <div className="convo-head">
             <h1 className="t">{data?.session ? data.session.title : "AI 업무 채팅"}</h1>
             {data?.session && <span className="tag">{data.session.code}</span>}
-            <Pill kind={provider === "fixture" ? "p-demo" : "p-warn"} title="Claude API 미연결(5단계)">{provider === "fixture" ? "DEMO" : provider === "test_ai" ? "외부 AI 시험" : "수동 교환"}</Pill>
+            <Pill kind={provider === "fixture" ? "p-demo" : "p-warn"} title="Claude API 미연결(5단계)">{provider === "fixture" ? "DEMO" : provider.startsWith("test_") ? "외부 AI 시험" : "수동 교환"}</Pill>
           </div>
           {!sid ? <div className="msgs"><div className="state">새 대화를 시작하세요.</div></div> : (
             <div className="msgs">
@@ -218,7 +218,7 @@ export default function ChatPage() {
                   </select>
                   <label className="tg" htmlFor="webon"><input id="webon" type="checkbox" checked={st.web_enabled ?? true} disabled={st.search_mode === "INTERNAL_ONLY"} onChange={(e) => patchSettings({ web_enabled: e.target.checked })} />웹(MOCK)</label>
                   <select aria-label="응답 방식" value={provider} onChange={(e) => setProvider(e.target.value)}>
-                    <option value="fixture">DEMO 모의 응답</option><option value="manual">수동 Claude 교환</option>{me?.test_ai && <option value="test_ai">외부 AI 시험({me.test_ai.model})</option>}
+                    <option value="fixture">DEMO 모의 응답</option><option value="manual">수동 Claude 교환</option>{me?.test_ai?.map((x) => <option key={x.provider} value={x.provider}>외부 AI 시험 · {x.label}</option>)}
                   </select>
                   <button className="send" type="submit" aria-label={busy ? "처리 중" : "보내기"} disabled={!!busy || !text.trim()}>
                     <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M12 19V5M5 12l7-7 7 7" /></svg>
@@ -260,7 +260,7 @@ function Bubble({ m, selected, onSelect, onOpen, onChoice }: { m: Msg; selected:
   return (
     <div className={`msg a${selected ? " sel" : ""}`} onClick={onSelect}>
       <div className="meta">
-        {b.provider === "fixture" ? <DemoBadge /> : b.provider === "manual" ? <Pill kind="p-warn">수동 Claude 응답 (본인 세션)</Pill> : b.provider === "test_ai" ? <Pill kind="p-warn" title="임시 시험용 외부 AI — 테스트 계정 전용, 근거 검증 적용">외부 AI 시험 · {b.model_id}</Pill> : <RuleBadge />}
+        {b.provider === "fixture" ? <DemoBadge /> : b.provider === "manual" ? <Pill kind="p-warn">수동 Claude 응답 (본인 세션)</Pill> : b.provider?.startsWith("test_") ? <Pill kind="p-warn" title="임시 시험용 외부 AI — 테스트 계정 전용, 근거 검증 적용">외부 AI 시험 · {b.model_id}</Pill> : <RuleBadge />}
         {b.search_mode?.selected && <Pill kind="p-ink">검색: {b.search_mode.selected}</Pill>}
         {b.evidence?.web?.is_mock && <MockBadge />}
         {b.evidence?.context_window?.compacted && <Pill kind="p-info" title={b.evidence.context_window.checkpoint_summary || ""}>맥락 자동 압축 CK-{b.evidence.context_window.checkpoint_no} · 원문 보존{b.evidence.context_window.is_mock ? " · MOCK 토큰" : ""}</Pill>}
@@ -269,7 +269,7 @@ function Bubble({ m, selected, onSelect, onOpen, onChoice }: { m: Msg; selected:
         {m.status === "NEEDS_INPUT" && <St s="AMBIGUOUS" />}
         <span>{kst(m.created_at)}</span>
       </div>
-      <div className={b.provider === "fixture" || b.provider === "manual" || b.provider === "test_ai" ? "ai" : ""}>{m.content}</div>
+      <div className={b.provider === "fixture" || b.provider === "manual" || b.provider?.startsWith("test_") ? "ai" : ""}>{m.content}</div>
       {b.kind === "master_change" && b.request_id && <MasterChangeCard id={b.request_id} />}
       {v?.blocked_sentences?.length > 0 && <div className="note">검증 차단 {v.blocked_sentences.length}문장 — 근거 없는 수치 {v.unknown_numbers.join(", ") || "-"} / 기록 ID {v.unknown_citations.join(", ") || "-"}</div>}
       {b.options && (

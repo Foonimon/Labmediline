@@ -81,13 +81,15 @@ def test_ops_load_refuses_demo_db():
 
 
 def test_test_ai_only_for_allowed_account(staff_a, staff_b, monkeypatch):
-    """외부 AI 시험 provider: 허용 계정만 사용, 그 외는 DEMO 강제. 실제 외부 호출 없이 응답을 대체해 시험."""
+    """외부 AI 시험(EXAONE·Gemini): 키가 설정된 제공자만, 허용 계정만 사용. 그 외는 DEMO 강제. 외부 호출은 모의."""
     from app.config import get_settings
     from app.providers import test_ai
 
     s = get_settings()
     monkeypatch.setattr(s, "test_ai_enabled", True)
-    monkeypatch.setattr(s, "test_ai_api_key", "AIza-test-key-not-real")
+    monkeypatch.setattr(s, "test_ai_exaone_api_key", "exaone-test-key-not-real")
+    monkeypatch.setattr(s, "test_ai_gemini_api_key", "")
+    monkeypatch.setattr(s, "test_ai_api_key", "")
     monkeypatch.setattr(s, "test_ai_users", "staff.a@demo.local")
     seen = {}
 
@@ -96,20 +98,23 @@ def test_test_ai_only_for_allowed_account(staff_a, staff_b, monkeypatch):
         text = ""
 
         def json(self):
-            return {"model": "gemini-test", "choices": [{"message": {"content": "가람내과의원 장비 목록은 근거 패널에 있습니다."}}], "usage": {"prompt_tokens": 10, "completion_tokens": 5}}
+            return {"model": "k-exaone_v2.5", "choices": [{"message": {"content": "\n\n가람내과의원 장비 목록은 근거 패널에 있습니다."}}], "usage": {"prompt_tokens": 10, "completion_tokens": 5}}
 
     def fake_post(url, headers=None, json=None, timeout=None):
-        seen.update(url=url, auth=headers.get("Authorization"), has_evidence="EVIDENCE" in json["messages"][-1]["content"])
+        seen.update(url=url, body=json, has_evidence="EVIDENCE" in json["messages"][-1]["content"])
         return R()
 
     monkeypatch.setattr(test_ai.httpx, "post", fake_post)
-    assert staff_a.get("/api/auth/me").json()["test_ai"]["model"] == "gemini-2.5-flash"
-    assert staff_b.get("/api/auth/me").json()["test_ai"] is None
-    sid, run = run_chat(staff_a, "가람내과의원 장비 알려줘", provider="test_ai")
-    assert run["status"] == "COMPLETED" and run["provider"] == "test_ai"
-    assert seen["url"].startswith("https://generativelanguage.googleapis.com/") and seen["has_evidence"]
+    assert [x["provider"] for x in staff_a.get("/api/auth/me").json()["test_ai"]] == ["test_exaone"]  # 키 없는 Gemini 는 미표시
+    assert staff_b.get("/api/auth/me").json()["test_ai"] == []
+    sid, run = run_chat(staff_a, "가람내과의원 장비 알려줘", provider="test_exaone")
+    assert run["status"] == "COMPLETED" and run["provider"] == "test_exaone"
+    assert seen["url"] == "https://api.exaone.ai/v1/chat/completions" and seen["has_evidence"]
+    assert seen["body"]["model"] == "k-exaone_v2.5" and seen["body"]["reasoning_effort"] == "low"
     last = [m for m in staff_a.get(f"/api/sessions/{sid}/messages").json()["items"] if m["role"] == "assistant"][-1]
-    assert last["content_blocks"]["provider"] == "test_ai" and last["content_blocks"]["is_demo"] is False
+    assert last["content_blocks"]["provider"] == "test_exaone" and last["content"].startswith("가람")
     seen.clear()
-    sid, run = run_chat(staff_b, "가람내과의원 장비 알려줘", provider="test_ai")  # 허용되지 않은 계정 → DEMO
+    _, run = run_chat(staff_a, "가람내과의원 장비 알려줘", provider="test_gemini")  # 키 없는 제공자 → DEMO
+    assert run["provider"] == "fixture" and not seen
+    _, run = run_chat(staff_b, "가람내과의원 장비 알려줘", provider="test_exaone")  # 허용되지 않은 계정 → DEMO
     assert run["provider"] == "fixture" and not seen
