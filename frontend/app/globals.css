@@ -257,3 +257,8 @@ pre.code{background:var(--sunk);border-radius:10px;padding:12px;font-family:var(
 .mc-opt:hover { background: var(--soft, #f2f4f7); }
 .mc-banner { margin-top: 6px; padding: 6px 8px; border-radius: 8px; background: var(--soft, #f2f4f7); }
 @media (max-width: 720px) { .mc-tbl thead { display: none; } .mc-tbl tr { display: grid; grid-template-columns: 1fr; padding: 6px 0; border-bottom: 1px solid var(--line, #eaecf0); } .mc-tbl td { border: 0; } }
+
+/* 채팅 첨부(📎·붙여넣기·끌어놓기) */
+.composer.drop { outline: 2px dashed var(--accent, #d9653b); outline-offset: 2px; }
+.msg.u.att { display: grid; gap: 4px; }
+.msg.u.att a { text-decoration: underline; }

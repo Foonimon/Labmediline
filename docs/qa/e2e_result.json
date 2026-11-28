@@ -1,6 +1,6 @@
 {
   "base": "http://127.0.0.1:3000",
-  "at": "2026-11-28T13:19:12.650Z",
+  "at": "2026-11-28T13:39:05.489Z",
   "results": [
     {
       "id": "E01",
@@ -18,7 +18,7 @@
       "id": "E03",
       "name": "대시보드 실제 DB 집계 표시",
       "result": "PASS",
-      "detail": "100 / 56 / 4274 / 979"
+      "detail": "113 / 58 / 4299 / 1004"
     },
     {
       "id": "E04",
@@ -30,7 +30,7 @@
       "id": "E05",
       "name": "모의 응답 DEMO 표시",
       "result": "PASS",
-      "detail": "DEMO 모의 응답 · 실제 AI 아님검색: INTERNAL통과2026-11-28-22:18[DEMO 모의 응답 · 실제 AI 아님]\n승인된 L"
+      "detail": "DEMO 모의 응답 · 실제 AI 아님검색: INTERNAL통과2026-11-28-22:38[DEMO 모의 응답 · 실제 AI 아님]\n승인된 L"
     },
     {
       "id": "E06",
@@ -54,13 +54,13 @@
       "id": "E08",
       "name": "업무 기록 제출 → Staging 후보·규칙 검증",
       "result": "PASS",
-      "detail": "검증 VF-7568"
+      "detail": "검증 VF-7822"
     },
     {
       "id": "E22",
       "name": "장시간 대화: 같은 채팅창 자동 맥락 압축·원문 보존 표시(MOCK 토큰)",
       "result": "PASS",
-      "detail": "DEMO 모의 응답 · 실제 AI 아님검색: HYBRIDMOCK · 실제 웹 검색 아님맥락 자동 압축 CK-654 · 원문 보존 · MOCK 토큰통과2026-11-28-22:18"
+      "detail": "DEMO 모의 응답 · 실제 AI 아님검색: HYBRIDMOCK · 실제 웹 검색 아님맥락 자동 압축 CK-684 · 원문 보존 · MOCK 토큰통과2026-11-28-22:38"
     },
     {
       "id": "E09",
@@ -155,8 +155,8 @@
   ],
   "consoleErrors": [
     "http://127.0.0.1:3000/login?next=%2F :: Failed to load resource: the server responded with a status of 401 (Unauthorized)",
-    "http://127.0.0.1:3000/chat?s=a9ccc48a-5afd-4f35-8514-b60dd60d6054 :: Failed to load resource: the server responded with a status of 404 (Not Found)",
-    "http://127.0.0.1:3000/chat?s=a9ccc48a-5afd-4f35-8514-b60dd60d6054 :: Failed to load resource: the server responded with a status of 404 (Not Found)",
-    "http://127.0.0.1:3000/chat?s=a9ccc48a-5afd-4f35-8514-b60dd60d6054 :: Failed to load resource: the server responded with a status of 404 (Not Found)"
+    "http://127.0.0.1:3000/chat?s=5ad102c8-0c8d-489d-b4b4-de09c227edcc :: Failed to load resource: the server responded with a status of 404 (Not Found)",
+    "http://127.0.0.1:3000/chat?s=5ad102c8-0c8d-489d-b4b4-de09c227edcc :: Failed to load resource: the server responded with a status of 404 (Not Found)",
+    "http://127.0.0.1:3000/chat?s=5ad102c8-0c8d-489d-b4b4-de09c227edcc :: Failed to load resource: the server responded with a status of 404 (Not Found)"
   ]
 }

@@ -11,10 +11,13 @@ import { DemoBadge, errMsg, MockBadge, Pill, RuleBadge, St, useToast } from "@/c
 type Msg = { message_id: string; seq: number; role: string; content: string; content_blocks: any; status: string; created_at: string; run_id?: string };
 const EV_LABEL: Record<string, string> = { status: "상태", plan: "식별·계획", retrieval: "SQL 조회", web: "웹 검색", work_record: "업무 기록 갱신", cbr: "사례 분석" };
 
+const TERMINAL = ["COMPLETED", "FAILED", "NEEDS_INPUT", "CANCELLED"];
+
 export default function ChatPage() {
   const toast = useToast();
   const [sessions, setSessions] = useState<any[]>([]);
   const [sid, setSid] = useState<string | null>(null);
+  const followRef = useRef<((runId: string, runSid: string) => void) | null>(null);
   const [data, setData] = useState<{ session: any; items: Msg[]; active_run: any } | null>(null);
   const [text, setText] = useState("");
   const [provider, setProvider] = useState("fixture");
@@ -27,6 +30,12 @@ export default function ChatPage() {
   const [sheet, setSheet] = useState(false);
   const [loadErr, setLoadErr] = useState<string | null>(null);
   const taRef = useRef<HTMLTextAreaElement>(null);
+  const sidRef = useRef<string | null>(null);      // 현재 보고 있는 세션(다른 세션으로 이동해도 실행 추적이 꼬이지 않게)
+  const esRef = useRef<EventSource | null>(null);  // 현재 따라가는 실행 스트림
+  const fileRef = useRef<HTMLInputElement>(null);
+  const [attType, setAttType] = useState("AUTO");
+  const [uploading, setUploading] = useState(false);
+  const [drag, setDrag] = useState(false);
   const me = useMe();
   useEffect(() => { if (me?.test_ai?.length) setProvider((p) => (p === "fixture" ? me.test_ai![0].provider : p)); }, [me?.test_ai]); // 외부 AI 시험 계정은 기본으로 AI 응답
   const newOnce = useRef(false);
@@ -39,8 +48,10 @@ export default function ChatPage() {
   }, []);
   const loadMessages = useCallback(async (id: string) => {
     const d = await api.get(`/api/sessions/${id}/messages`);
+    if (sidRef.current !== id) return;  // 응답이 오는 사이 다른 세션으로 이동함
     setData(d);
     if (d.active_run?.status === "WAITING_MANUAL") setRun(d.active_run);
+    else if (d.active_run && !TERMINAL.includes(d.active_run.status)) { setRun(d.active_run); followRef.current?.(d.active_run.run_id, id); } // 진행 중 답변 다시 이어받기
     setTimeout(() => endRef.current?.scrollIntoView({ block: "end" }), 50);
   }, []);
 
@@ -58,6 +69,8 @@ export default function ChatPage() {
   }, [loadSessions, toast]);
   useEffect(() => {
     if (!sid) return;
+    sidRef.current = sid;
+    esRef.current?.close(); esRef.current = null;  // 이전 세션 스트림 정리(서버의 답변 생성은 계속됨)
     history.replaceState(null, "", `/chat?s=${sid}`);
     setLoadErr(null); setData(null); setRun(null); setEvents([]); setSelMsg(null); // 이전 세션 내용이 남아 보이지 않도록 즉시 비움
     loadMessages(sid).catch((e) => { setLoadErr(errMsg(e)); toast(errMsg(e), true); });
@@ -74,22 +87,58 @@ export default function ChatPage() {
     return () => window.removeEventListener("lml:new-chat", h);
   }, [newSession, toast]);
 
-  const follow = (runId: string) => {
-    setEvents([]);
+  // 답변 따라가기: 탭 전환·연결 끊김·세션 이동에도 서버 실행은 계속되며, 화면은 다시 연결해 이어받는다
+  const follow = (runId: string, runSid: string) => {
+    esRef.current?.close();
+    if (sidRef.current !== runSid) return;
     const es = new EventSource(`/api/v1/agent/runs/${runId}/events`);
+    esRef.current = es;
     const push = (type: string) => (e: MessageEvent) => setEvents((x) => [...x, { type, data: JSON.parse(e.data) }]);
     ["status", "plan", "retrieval", "web", "work_record", "cbr"].forEach((t) => es.addEventListener(t, push(t) as EventListener));
+    let ended = false;
     const finish = async () => {
+      if (ended) return;
+      ended = true;
       es.close();
-      const r = await api.get(`/api/v1/agent/runs/${runId}`);
-      setRun(r.status === "WAITING_MANUAL" ? r : null);
-      if (sid) await loadMessages(sid);
+      if (esRef.current === es) esRef.current = null;
+      let r: any;
+      try { r = await api.get(`/api/v1/agent/runs/${runId}`); } catch { setTimeout(() => sidRef.current === runSid && follow(runId, runSid), 3000); return; } // 오프라인 → 재시도
+      if (!TERMINAL.includes(r.status) && r.status !== "WAITING_MANUAL") { setTimeout(() => sidRef.current === runSid && follow(runId, runSid), 1500); return; } // 아직 생성 중 → 재연결
       await loadSessions();
+      if (sidRef.current !== runSid) return;  // 다른 세션을 보고 있으면 목록만 갱신(돌아오면 결과 표시)
+      setRun(r.status === "WAITING_MANUAL" ? r : null);
+      await loadMessages(runSid);
       setWrVer((v) => v + 1);
       if (r.status === "FAILED") toast(`실행 실패: ${r.error_code || ""}`, true);
     };
     es.addEventListener("done", finish as EventListener);
-    es.onerror = () => { es.close(); setTimeout(finish, 800); };
+    es.onerror = () => { es.close(); setTimeout(finish, 1200); };
+  };
+  followRef.current = follow;
+  useEffect(() => {  // 다른 탭에서 돌아오거나 인터넷이 다시 연결되면 현재 세션을 새로 고쳐 진행 중 답변을 이어받는다
+    const refresh = () => { if (document.visibilityState === "visible" && sidRef.current) loadMessages(sidRef.current).catch(() => {}); };
+    document.addEventListener("visibilitychange", refresh);
+    window.addEventListener("online", refresh);
+    return () => { document.removeEventListener("visibilitychange", refresh); window.removeEventListener("online", refresh); };
+  }, [loadMessages]);
+
+  // 첨부(📎·붙여넣기·끌어놓기) → 바로 업로드 → OCR·추출 → 검수 대기
+  const uploadFiles = async (files: File[]) => {
+    if (!sid || !files.length) return;
+    const fd = new FormData();
+    files.slice(0, 10).forEach((f, i) => fd.append("files", f, f.name && f.name !== "image.png" ? f.name : `clipboard-${Date.now()}-${i}.png`));
+    fd.append("data_type", attType);
+    setUploading(true);
+    try {
+      const r = await api.form(`/api/sessions/${sid}/attachments`, fd);
+      const bad = r.items.filter((x: any) => x.outcome === "REJECTED");
+      if (bad.length) toast(`${bad.length}개 파일 거부: ${bad.map((x: any) => `${x.filename}(${x.detail})`).join(", ")}`, true);
+      await loadMessages(sid);
+    } catch (e) { toast(errMsg(e), true); } finally { setUploading(false); }
+  };
+  const onPaste = (e: React.ClipboardEvent) => {
+    const files = Array.from(e.clipboardData?.files || []);
+    if (files.length) { e.preventDefault(); uploadFiles(files); }
   };
 
   const send = async (msg: string, choice?: any) => {
@@ -100,7 +149,7 @@ export default function ChatPage() {
       if (taRef.current) taRef.current.style.height = "auto";
       setData((d) => d && { ...d, items: [...d.items, { message_id: "pending", seq: 1e9, role: "user", content: msg, content_blocks: null, status: "COMPLETE", created_at: new Date().toISOString() }] });
       setRun(r);
-      follow(r.run_id);
+      follow(r.run_id, sid);
     } catch (e) { toast(errMsg(e), true); }
   };
 
@@ -208,12 +257,20 @@ export default function ChatPage() {
               <div className="sheetbar" role="group" aria-label="패널 열기">
                 {TABS.map(([k, l]) => <button key={k} className="chip" onClick={() => openTab(k)}>{l}</button>)}
               </div>
-              <form className="composer" onSubmit={(e) => { e.preventDefault(); send(text); }}>
+              <form className={`composer${drag ? " drop" : ""}`} onSubmit={(e) => { e.preventDefault(); send(text); }}
+                onDragOver={(e) => { e.preventDefault(); setDrag(true); }} onDragLeave={() => setDrag(false)}
+                onDrop={(e) => { e.preventDefault(); setDrag(false); uploadFiles(Array.from(e.dataTransfer.files || [])); }}>
+                {(drag || uploading) && <div className="note">{uploading ? "첨부 올리는 중…" : "여기에 놓으면 바로 올립니다(사진·PDF·Excel)"}</div>}
                 <label htmlFor="q" className="sr-only">메시지 (검색 명령 없이 자연스럽게 입력 · “기억해: …” 는 개인 메모)</label>
-                <textarea id="q" ref={taRef} rows={1} placeholder="메시지 입력 · “기억해: …” 는 개인 메모" value={text}
+                <textarea id="q" ref={taRef} rows={1} onPaste={onPaste} placeholder="메시지 입력 · “기억해: …” 는 개인 메모" value={text}
                   onChange={(e) => { setText(e.target.value); const t = e.target; t.style.height = "auto"; t.style.height = t.scrollHeight + "px"; }}
                   onKeyDown={(e) => { if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing && !matchMedia("(pointer:coarse)").matches) { e.preventDefault(); send(text); } }} disabled={!!busy} />
                 <div className="bar">
+                  <input ref={fileRef} type="file" multiple hidden accept="image/*,.pdf,.xlsx,.xls" onChange={(e) => { uploadFiles(Array.from(e.target.files || [])); e.target.value = ""; }} />
+                  <button type="button" className="icon-btn" aria-label="파일·사진 첨부" title="파일·사진 첨부 (붙여넣기·끌어놓기도 가능)" disabled={uploading || !sid} onClick={() => fileRef.current?.click()}>📎</button>
+                  <select aria-label="첨부 유형" value={attType} onChange={(e) => setAttType(e.target.value)} title="첨부 자료 유형">
+                    <option value="AUTO">첨부: 자동</option><option value="SERVICE_REPORT">서비스리포트</option><option value="QC_CAL">QC·Cal</option><option value="CONSULTATION">상담</option><option value="MANUAL">매뉴얼</option>
+                  </select>
                   <select aria-label="검색 범위" value={st.search_mode || "AUTO"} onChange={(e) => patchSettings({ search_mode: e.target.value })}>
                     <option value="AUTO">자동(내부+웹)</option><option value="INTERNAL_ONLY">내부 DB 전용</option>
                   </select>
@@ -256,6 +313,7 @@ const TABS: [string, string][] = [["wr", "업무 기록 (Staging)"], ["ev", "근
 function Bubble({ m, selected, onSelect, onOpen, onChoice }: { m: Msg; selected: boolean; onSelect: () => void; onOpen: (k: string) => void; onChoice: (c: any, label: string) => void }) {
   const b = m.content_blocks || {};
   if (m.role === "user" && b.kind === "work_record_confirmation") return <div className="msg c"><div className="meta"><Pill kind="p-info">업무 기록 확인 제출</Pill> 원본 보존용 직원 확인 메시지</div>{m.content}</div>;
+  if (m.role === "user" && b.kind === "attachment") return <AttachmentCard m={m} />;
   if (m.role === "user") return <div className="msg u">{m.content}</div>;
   const v = b.verification;
   return (
@@ -291,6 +349,39 @@ function Bubble({ m, selected, onSelect, onOpen, onChoice }: { m: Msg; selected:
           {b.evidence.context.device_options.map((o: any) => <button key={o.device_id} className="btn sm" onClick={(e) => { e.stopPropagation(); onChoice({ device_id: o.device_id }, `${o.label} 장비야`); }}>{o.label}</button>)}
         </div>
       )}
+    </div>
+  );
+}
+
+
+function AttachmentCard({ m }: { m: Msg }) {
+  const b = m.content_blocks || {};
+  const me = useMe();
+  const [st, setSt] = useState<any>(null);
+  useEffect(() => {
+    let alive = true;
+    let timer: any;
+    const sidm = new URLSearchParams(location.search).get("s");
+    const tick = async () => {
+      try {
+        const d = await api.get(`/api/sessions/${sidm}/attachments/${b.document_id}`);
+        if (!alive) return;
+        setSt(d);
+        if (["QUEUED", "PROCESSING"].includes(d.status)) timer = setTimeout(tick, 3000);
+      } catch { if (alive) timer = setTimeout(tick, 5000); }
+    };
+    tick();
+    return () => { alive = false; clearTimeout(timer); };
+  }, [b.document_id]);
+  const c = st?.candidates || {};
+  return (
+    <div className="msg u att">
+      <div>📎 <b>{b.filename}</b> <span className="note">· {st?.data_type_label || b.data_type}{st ? ` · ${st.code}` : ""}</span></div>
+      {!st ? <div className="note">상태 확인 중…</div>
+        : ["QUEUED", "PROCESSING"].includes(st.status) ? <div className="note">OCR·추출 처리 중… (다른 화면으로 가도 계속 처리됩니다)</div>
+        : st.status === "FAILED" ? <div className="note">처리 실패: {st.error || "원인 미상"} — 관리자 확인 필요</div>
+        : <div className="note">처리 완료 — 후보 {st.total}건{c.APPROVED ? ` · 승인 ${c.APPROVED}` : ""}{c.VERIFIED ? ` · 검증 통과 ${c.VERIFIED}` : ""}{c.NEEDS_INPUT ? ` · 보완 필요 ${c.NEEDS_INPUT}` : ""}{c.FAILED ? ` · 실패 ${c.FAILED}` : ""}
+            {me.role === "ADMIN" ? <> · <a href={`/review?doc=${st.document_id}`}>원본 비교 검수 →</a></> : " · 관리자 검수 후 정본에 반영됩니다"}</div>}
     </div>
   );
 }

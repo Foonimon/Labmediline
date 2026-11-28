@@ -22,6 +22,7 @@
 - **운영 모드·실자료 적재(A11)**: `docs/handoff/11_운영모드_실자료_적재.md`. 시연 DB 와 분리된 운영 DB 에 Master·매출명세 적재(장비 승인 1,224/1,771), 실제 거래처 채팅 시연. 업무 기록 rules-1.2(‘~해서 점검했어’ 증상/조치 분리, 리셋·재시작 조치어). 실자료형 장비명(‘분류, 모델’) 인식. 임시 외부 AI 시험(테스트 계정 전용). pytest 60.
 - **Railway 배포 준비(A13)**: `docs/handoff/12_Railway_배포.md`. 원본 장비구분·장비명 불일치 표시(SRC-CAT, 119대)·CSV, 거래처 목록 검색 우선·묶음 SQL, 괄호·회사 표시 거래처명 별칭(동명 거래처는 되묻기), AI 시험 계정 기본 Gemini. QC·Cal 이미지(png/jpg) 업로드 → OCR 표 → DB(합성 이미지 6행 중 4행 정확, 오독 2행은 검증 차단). pytest 69.
 - **직원 계정(A15)**: 관리자 '직원 계정' 화면(생성·임시 비밀번호 1회 표시·AI 허용·비활성화·재설정), '내 계정' 비밀번호 변경, 직원 채팅 장비 등록 요청→관리자 승인. migration 0010. pytest 71.
+- **채팅 이어받기·첨부(A16)**: 탭 전환·세션 이동·인터넷 끊김 후에도 진행 중 답변 자동 이어받기, 채팅 📎·붙여넣기·끌어놓기 첨부 → OCR·검수 대기. 운영 자료 적재 일괄 반려·전량 승인 모드. pytest 73.
 - API 키 구매 준비: `docs/handoff/10_API키_구매_준비.md`(PROPOSED). 키를 사도 실제 연동은 5단계 구현 전까지 동작하지 않음.
 
 ## 1. 단계별 판정
@@ -59,7 +60,7 @@ cd backend && uv venv -p 3.12 .venv && uv pip install -p .venv -r requirements.t
 # 에이전트 실행 업무 큐는 API 프로세스 안 job loop 가 처리(JOB_LOOP_IN_API=true 기본). 별도 실행: python -m app.jobs
 cd ../frontend && npm ci && npm run dev            # 터미널 3 → http://127.0.0.1:3000
 ```
-테스트: `cd backend && .venv/bin/python -m pytest tests -q`(71) · 강제 종료 복구: `python -m scripts.qa_kill_recovery` · E2E: `node e2e/run_e2e.cjs` (seed 직후 권장) · OCR 평가: `python -m scripts.eval_ocr` · 백업·복원: `python -m scripts.backup_restore roundtrip` · 문서 재생성: `python -m scripts.gen_docs`
+테스트: `cd backend && .venv/bin/python -m pytest tests -q`(73) · 강제 종료 복구: `python -m scripts.qa_kill_recovery` · E2E: `node e2e/run_e2e.cjs` (seed 직후 권장) · OCR 평가: `python -m scripts.eval_ocr` · 백업·복원: `python -m scripts.backup_restore roundtrip` · 문서 재생성: `python -m scripts.gen_docs`
 데모 계정(합성): `admin@demo.local` / `staff.a@demo.local` / `staff.b@demo.local`(가람·다온만 접근) · 비밀번호 `Demo!2026`
 
 ## 3. 시연 순서 (약 10분)

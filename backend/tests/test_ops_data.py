@@ -285,3 +285,35 @@ def test_admin_user_management_ai_flag_and_password(admin, staff_a, monkeypatch)
     assert c.get("/api/auth/me").status_code == 401  # 비활성화 즉시 차단
     me_admin = admin.get("/api/auth/me").json()
     assert admin.patch(f"/api/admin/users/{me_admin['user_id']}", json={"active": False}).status_code == 409  # 본인 비활성화 금지
+
+
+def test_chat_attachment_upload_goes_to_ocr_pipeline(staff_a):
+    """직원이 채팅에 사진(클립보드 붙여넣기 포함)을 올리면 세션 메시지로 남고, 원본 등록 → OCR·추출 → 검수 대기로 처리된다."""
+    import io
+    import time
+
+    from PIL import Image, ImageDraw
+
+    sid = staff_a.post("/api/sessions", json={}).json()["session_id"]
+    im = Image.new("RGB", (900, 300), "white")
+    ImageDraw.Draw(im).text((20, 20), f"SERVICE REPORT {uuid.uuid4().hex}", fill="black")
+    buf = io.BytesIO()
+    im.save(buf, "PNG")
+    r = staff_a.post(f"/api/sessions/{sid}/attachments", data={"data_type": "AUTO"},
+                     files=[("files", (f"clipboard-{uuid.uuid4().hex[:6]}.png", buf.getvalue(), "image/png"))])
+    assert r.status_code == 200, r.text
+    item = r.json()["items"][0]
+    assert item["outcome"] == "REGISTERED" and item["data_type"] == "SERVICE_REPORT"
+    msgs = staff_a.get(f"/api/sessions/{sid}/messages").json()["items"]
+    att = [m for m in msgs if (m["content_blocks"] or {}).get("kind") == "attachment"]
+    assert len(att) == 1 and att[0]["content_blocks"]["document_id"] == item["document_id"]
+    for _ in range(120):
+        st = staff_a.get(f"/api/sessions/{sid}/attachments/{item['document_id']}").json()
+        if st["status"] not in ("QUEUED", "PROCESSING"):
+            break
+        time.sleep(1)
+    assert st["status"] in ("NEEDS_REVIEW", "FAILED", "APPROVED")
+    other = staff_a.post("/api/sessions", json={}).json()["session_id"]
+    assert staff_a.get(f"/api/sessions/{other}/attachments/{item['document_id']}").status_code == 404  # 다른 세션에서 조회 불가
+    assert staff_a.post(f"/api/sessions/{sid}/attachments", data={"data_type": "PASSWORD"},
+                        files=[("files", ("a.png", buf.getvalue(), "image/png"))]).status_code == 422
