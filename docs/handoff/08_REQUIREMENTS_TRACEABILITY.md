@@ -65,7 +65,7 @@
 | R-TESTAI-01 | 무료 AI 키(Google Gemini 3.8 Flash, 10초 무응답·과부하 시 3.6 Flash 전환; EXAONE 폐기)를 별도 테스트 계정에서만 임시 사용 | 확정(임시) | A11·A12 | `providers/test_ai.py`, `scripts/test_account.py`, `-EnableTestAI` | IMPLEMENTED | VERIFIED(pytest: 허용 계정만·그 외 DEMO, 외부 호출은 모의) / 실제 키 호출 PENDING(키 미수령) | 없음 | 실자료 외부 전송 — 약관 확인 |
 | R-DEPLOY-01 | Railway 배포로 내부 직원에게 웹 주소 제공(실자료) | 확정 | A13 | `backend/start.sh`·`railway.json`, `scripts/ops_init.py`, `app/ops_bootstrap.py`, `/api/ops/load`·운영 자료 적재 화면, `docs/handoff/12` | IMPLEMENTED | VERIFIED(Railway 유사 로컬 실행·실자료 웹 적재 337초) / 실제 Railway 배포 PENDING(Owner 계정) | 없음 | 해외 리전 저장 고지 |
 | R-DATA-QA-01 | 원본 제조사·장비명 매칭 의심 점검, 거래처 검색 우선 목록 | 확정 | A13 | `app/device_check.py`(SRC-CAT)·`/api/devices/source-check.csv`, 거래처 목록 묶음 SQL·검색 즉시 필터(상위 30) | IMPLEMENTED | VERIFIED(pytest) | 없음 | 원본 수정은 Owner 확인·정정 요청 |
-| R-OCR-02 | 서비스리포트·QC·Cal 이미지 업로드 → OCR → 표 DB | 확정 | A13 | 서비스리포트 이미지 OCR 은 기존 구현(1단계) / QC·Cal 이미지는 미구현 | PENDING | NOT TESTED | 없음 | 실제 양식 이미지 표본 필요 |
+| R-OCR-02 | 서비스리포트·QC·Cal 이미지 업로드 → OCR → 표 DB | 확정 | A13 | 서비스리포트 이미지: 기존(1단계 OCR·필드 추출). QC·Cal: png/jpg 허용 → 페이지 OCR → 단어 위치로 표 행 복원 → 헤더 매핑(OCR 오독 시 날짜 열 값 기반 추정) → 검증 → 승인 | IMPLEMENTED | VERIFIED(합성 QC 표 이미지 6행 중 4행 정확·2행 항목 오독은 EXT-04 로 보완 필요 차단, pytest) | 없음 | **실제 회사 양식 이미지로 정확도 미측정** — 표본 필요 |
 | R-ROAD-01 | 7단계 로드맵, 현재 승인 1~4단계, 유료 API·외부 배포·실데이터 금지 유지 | 확정 | v2.2, A9 2.7·8 | — | 준수 | — | 없음 | 7단계 표현: v2.2 "GPT Live 유사 음성" = A9 "GPT Live 수준 목표" — 동일 취지 |
 
 ## 3. 문서 역할 매핑 (A9 6.2 — 중복 생성하지 않고 기존 문서 재사용)

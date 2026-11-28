@@ -218,3 +218,19 @@ def test_ops_init_creates_admin_only_on_empty_db(monkeypatch, capsys):
         assert not db.scalar(select(User).where(User.email == "never@example.invalid"))
     finally:
         db.close()
+
+
+def test_qc_image_date_column_inferred_from_values():
+    """OCR 헤더 오독(예: '측정일'→'Sag')으로 필수 날짜 열이 빠지면 값이 날짜인 열 1개를 제안 매핑."""
+    from app.integration import _infer_date_columns
+
+    sug = {"record_type": "QC", "mapping": {"serial_no": 0, "analyte": 2, "value": 3}, "missing_required": ["measured_at"]}
+    rows = [(i, ["DPH20-1003", f"2026-09-1{i}", "HbA1c", "5.1"]) for i in range(1, 5)]
+    _infer_date_columns(sug, ["시리얼번호", "Sag", "항목", "측정값"], rows)
+    assert sug["mapping"]["measured_at"] == 1 and sug["missing_required"] == []
+
+
+def test_qc_cal_accepts_images():
+    from app.datatypes import DATA_TYPES
+
+    assert {"png", "jpg"} <= set(DATA_TYPES["QC_CAL"]["formats"])

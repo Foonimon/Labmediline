@@ -116,6 +116,8 @@ def normalize(db: Session, org_id, record_type: str, field: str, raw: str | None
         return d.isoformat() if d else None
     if field in ("serial_no", "serial", "replaced_by_serial"):
         return v.upper().replace(" ", "")
+    if field == "level" and record_type == "QC":  # OCR 이 'L1' 을 'l1' 로 읽는 경우 — 수준 표기는 대문자로 통일
+        return v.upper().replace(" ", "")
     if field == "model":
         std, _, _ = standardize_model(db, org_id, v)
         return std or v
@@ -325,6 +327,27 @@ def _store_rows(db, doc, sheet, rows, page_no=None, header_idx=None):
         db.add(SourceRow(document_id=doc.document_id, sheet_name=sheet, row_no=row_no, page_no=page_no, cells=cells, is_header=(i == header_idx)))
 
 
+DATE_FIELDS = {"measured_at", "performed_at", "visit_date", "occurred_at", "event_date", "installed_at"}
+
+
+def _infer_date_columns(sug: dict, headers: list, data_rows: list) -> None:
+    """OCR 이 헤더 글자를 잘못 읽어(예: '측정일'→'Sag') 필수 날짜 열이 빠진 경우, 값의 70% 이상이 날짜인 미배정 열 1개를 그 필드로 제안.
+    (이미지·스캔 표 전용 보정, 제안일 뿐이며 관리자가 매핑 화면에서 확인·수정 후 적용)"""
+    used = set(sug["mapping"].values())
+    for f in [x for x in sug["missing_required"] if x in DATE_FIELDS]:
+        cands = []
+        for ci in range(len(headers)):
+            if ci in used:
+                continue
+            vals = [r[1][ci] for r in data_rows if ci < len(r[1]) and str(r[1][ci] or "").strip()]
+            if len(vals) >= 2 and sum(1 for v in vals if parse_date(str(v))) / len(vals) >= 0.7:
+                cands.append(ci)
+        if len(cands) == 1:
+            sug["mapping"][f] = cands[0]
+            used.add(cands[0])
+            sug["missing_required"] = [x for x in sug["missing_required"] if x != f]
+
+
 def _make_mapping(db, doc, sheet, rows, record_types) -> ImportMapping:
     hidx, _ = tabular.detect_header(rows, record_types)
     prev = db.scalar(select(func.max(ImportMapping.version)).where(ImportMapping.document_id == doc.document_id, ImportMapping.sheet_name == sheet)) or 0
@@ -334,6 +357,8 @@ def _make_mapping(db, doc, sheet, rows, record_types) -> ImportMapping:
     else:
         headers = rows[hidx][1]
         sug = tabular.suggest_mapping(headers, record_types)
+        if sug["missing_required"] and sug["record_type"]:
+            _infer_date_columns(sug, headers, rows[hidx + 1:])
         m = ImportMapping(document_id=doc.document_id, sheet_name=sheet, version=prev + 1, record_type=sug["record_type"], header_row=rows[hidx][0],
                           headers=headers, mapping=sug["mapping"], status="SUGGESTED" if not sug["missing_required"] else "INCOMPLETE",
                           missing_required=sug["missing_required"])
