@@ -106,3 +106,30 @@ export const useToast = () => useContext(ToastCtx);
 export function errMsg(e: unknown): string {
   return e instanceof ApiError ? e.message : String((e as Error)?.message || e);
 }
+
+/** 상세 팝업 — × 버튼·Esc·바깥 클릭으로 닫힘, 열리면 닫기 버튼에 포커스, 배경 스크롤 잠금 */
+export function Modal({ title, onClose, children, extra }: { title: ReactNode; onClose: () => void; children: ReactNode; extra?: ReactNode }) {
+  const closeRef = useRef<HTMLButtonElement>(null);
+  useEffect(() => {
+    const prev = document.activeElement as HTMLElement | null;
+    closeRef.current?.focus();
+    const onKey = (e: KeyboardEvent) => { if (e.key === "Escape") onClose(); };
+    window.addEventListener("keydown", onKey);
+    const ov = document.body.style.overflow;
+    document.body.style.overflow = "hidden";
+    return () => { window.removeEventListener("keydown", onKey); document.body.style.overflow = ov; prev?.focus?.(); };
+  }, [onClose]);
+  return (
+    <div className="modal-bg" onClick={onClose}>
+      <div className="modal" role="dialog" aria-modal="true" aria-label={typeof title === "string" ? title : "상세"} onClick={(e) => e.stopPropagation()}>
+        <header><h2>{title}</h2>{extra}
+          <button ref={closeRef} className="icon-btn" aria-label="닫기" onClick={onClose}>
+            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" aria-hidden="true"><path d="M6 6l12 12M18 6 6 18" /></svg>
+          </button>
+        </header>
+        <div className="mbody">{children}</div>
+        <div className="mfoot"><button className="btn" onClick={onClose}>닫기</button></div>
+      </div>
+    </div>
+  );
+}

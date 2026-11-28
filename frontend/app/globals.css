@@ -128,7 +128,7 @@ tr.click{cursor:pointer}tr.click:hover td{background:var(--side)}
 .main.chatmain{max-width:none;padding:0;gap:0;height:calc(100dvh - 52px)}
 @media (min-width:992px){.main.chatmain{height:100dvh}}
 .chat{display:grid;grid-template-columns:minmax(0,1fr);height:100%;min-height:0}
-@media (min-width:1200px){.chat{grid-template-columns:minmax(0,1fr) minmax(360px,30vw)}}
+@media (min-width:992px){.chat{grid-template-columns:minmax(0,1fr) clamp(320px,30vw,440px)}}
 .convo{display:flex;flex-direction:column;min-height:0;min-width:0}
 .convo-head{display:flex;align-items:center;gap:8px;padding:10px 16px;min-height:48px;flex-wrap:wrap}
 .convo-head .t{flex:1;min-width:0;font-family:var(--f-serif);font-size:.98rem;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
@@ -166,13 +166,12 @@ tr.click{cursor:pointer}tr.click:hover td{background:var(--side)}
 .foot-note{max-width:760px;margin:6px auto 0;text-align:center;font-size:.7rem;color:var(--faint)}
 .sheetbar{display:flex;gap:6px;overflow-x:auto;scrollbar-width:none;max-width:760px;margin:0 auto 8px}
 .sheetbar::-webkit-scrollbar{display:none}
-@media (min-width:1200px){.sheetbar,.sheet-close,.grabber{display:none!important}}
+@media (min-width:992px){.sheetbar,.sheet-close,.grabber,.sheet-scrim{display:none!important}}
 .sidepanel{background:var(--side);border-left:1px solid var(--line);display:flex;flex-direction:column;gap:12px;padding:14px;min-height:0;overflow-y:auto;min-width:0}
-@media (max-width:1199.98px){
+@media (max-width:991.98px){
   .sidepanel{position:fixed;left:0;top:0;bottom:0;z-index:45;width:min(440px,92vw);border-left:0;border-right:1px solid var(--line);border-radius:0 20px 20px 0;box-shadow:8px 0 30px rgba(20,20,19,.16);padding:calc(12px + env(safe-area-inset-top,0px)) 14px calc(16px + env(safe-area-inset-bottom,0px)) max(14px,env(safe-area-inset-left,0px));transform:translateX(-105%);transition:transform .25s ease;background:var(--bg)}
   .grabber{display:none}
   .sidepanel.open{transform:none}
-  .sheet-scrim{position:fixed;inset:0;z-index:44;background:rgba(20,20,19,.3)}
 }
 .grabber{width:40px;height:4px;border-radius:2px;background:var(--line-2);margin:4px auto 2px;flex:none}
 .sp-head{display:flex;align-items:center;gap:8px}
@@ -229,3 +228,20 @@ pre.code{background:var(--sunk);border-radius:10px;padding:12px;font-family:var(
 .timeline .ev .b{padding-bottom:12px;min-width:0}
 .sr-only{position:absolute;width:1px;height:1px;padding:0;margin:-1px;overflow:hidden;clip:rect(0,0,0,0);white-space:nowrap;border:0}
 @media (max-width:640px){.tbl table{min-width:600px}.chat .tbl table,.sidepanel .tbl table{min-width:520px}}
+
+/* 모바일 패널 뒤 어둡게 — 레이아웃 흐름에서 항상 제외(데스크톱에서 패널을 밀어내던 결함 수정) */
+.sheet-scrim{position:fixed;inset:0;z-index:44;background:rgba(20,20,19,.3)}
+/* 근거 목록(간략) + 상세 팝업 */
+.evlist{display:flex;flex-direction:column;gap:6px}
+.evitem{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:2px 10px;align-items:center;text-align:left;width:100%;border:0;box-shadow:var(--ring);background:var(--surface);border-radius:12px;padding:10px 12px;color:var(--fg);font:inherit;cursor:pointer}
+.evitem:hover{background:var(--sunk)}
+.evitem .t{font-weight:500;font-size:.9rem;display:flex;gap:6px;align-items:center;min-width:0}
+.evitem .d{grid-column:1;font-size:.78rem;color:var(--muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;min-width:0}
+.evitem .chev{grid-row:1/span 2;grid-column:2;color:var(--faint)}
+.modal-bg{position:fixed;inset:0;z-index:70;background:rgba(20,20,19,.45);display:grid;place-items:center;padding:16px}
+.modal{background:var(--bg);border-radius:18px;box-shadow:0 20px 60px rgba(0,0,0,.25);width:min(820px,100%);max-height:min(86dvh,900px);display:flex;flex-direction:column;overflow:hidden}
+.modal>header{display:flex;align-items:center;gap:10px;padding:14px 16px;border-bottom:1px solid var(--line)}
+.modal>header h2{flex:1;min-width:0;font-size:1.05rem}
+.modal .mbody{padding:14px 16px 18px;overflow:auto;display:flex;flex-direction:column;gap:10px}
+.modal .mfoot{padding:10px 16px;border-top:1px solid var(--line);display:flex;justify-content:flex-end}
+@media (max-width:640px){.modal-bg{padding:0;place-items:end stretch}.modal{border-radius:18px 18px 0 0;max-height:90dvh;width:100%}}

@@ -85,6 +85,20 @@ async function newChat(page) {
     const ev = await page.textContent("section[aria-label='업무 기록과 근거']");
     rec("E06", "병원·장비 자동 식별 + SQL 승인 이력 자동 조회", ev.includes("가람내과의원") && ev.includes("QC 원본") && ev.includes("SQL 실제 결과"), ev.slice(0, 120).replace(/\s+/g, " "));
     await shot(page, "04_chat_evidence");
+    // 데스크톱: '근거·출처 보기' 눌러도 우측 고정 유지, 근거는 목록 → 팝업(× · Esc · 바깥 클릭으로 닫힘)
+    const spBefore = await page.locator("section[aria-label='업무 기록과 근거']").boundingBox();
+    await page.click(".msg.a >> text=근거·출처 보기");
+    await page.waitForTimeout(400);
+    const spAfter = await page.locator("section[aria-label='업무 기록과 근거']").boundingBox();
+    const nItems = await page.locator(".evitem").count();
+    await page.click(".evitem >> text=QC 원본");
+    await page.waitForSelector("[role=dialog]");
+    const dlgHasTable = (await page.locator("[role=dialog] table").count()) > 0;
+    await shot(page, "04b_evidence_modal");
+    await page.keyboard.press("Escape");
+    const escClosed = (await page.locator("[role=dialog]").count()) === 0;
+    rec("E25", "데스크톱 근거 패널 우측 고정·목록→팝업 상세·Esc 닫기", spAfter.x === spBefore.x && spAfter.y === 0 && nItems >= 3 && dlgHasTable && escClosed,
+      `패널 x ${Math.round(spBefore.x)}→${Math.round(spAfter.x)}, y=${Math.round(spAfter.y)} · 목록 ${nItems}개 · 팝업 표 ${dlgHasTable} · Esc ${escClosed}`);
     await page.click("role=tab[name='업무 기록 (Staging)']");
     await page.waitForSelector("#wr-symptom");
     const sym = await page.inputValue("#wr-symptom");

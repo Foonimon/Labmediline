@@ -1,6 +1,7 @@
 "use client";
 import Link from "next/link";
-import { MockBadge, Pill, SqlBadge, St } from "./ui";
+import { useCallback, useState } from "react";
+import { MockBadge, Modal, Pill, SqlBadge, St } from "./ui";
 
 function ToolStatus({ r }: { r: any }) {
   if (!r) return null;
@@ -17,9 +18,67 @@ function ToolStatus({ r }: { r: any }) {
 const srcLink = (r: any) =>
   r.report_id ? <Link href={`/reports/${r.report_id}`} className="tag">{r.report_code || r.code}</Link> : r.source_document_id ? <span className="tag">DOC 출처</span> : null;
 
+type EvItem = { key: string; title: string; status?: string; count?: number | null; desc: string; body: React.ReactNode };
+
+const cut = (t: any, n = 40) => { const x = String(t ?? ""); return x.length > n ? x.slice(0, n) + "…" : x; };
+
+/** 근거·출처: 패널에는 한 줄 목록만, 누르면 상세 팝업(Owner 요청 2026-11-28) */
 export function EvidencePanel({ ev }: { ev: any }) {
+  const [open, setOpen] = useState<string | null>(null);
+  const close = useCallback(() => setOpen(null), []);
   if (!ev) return <div className="state">아직 조회된 근거가 없습니다. 병원·장비·증상을 말씀하면 승인 이력을 자동 조회합니다.</div>;
+  const items: EvItem[] = [];
   const sh = ev.service_history;
+  if (sh) {
+    const r0 = sh.records?.[0];
+    items.push({ key: "sh", title: "서비스 이력", status: sh.status, count: sh.total_count, desc: r0 ? `${r0.code} · ${r0.occurred_at} · ${cut(r0.symptom || "증상 미기재")}` : (sh.reason || ""),
+      body: (<><ToolStatus r={sh} />{sh.records?.length > 0 && (
+        <div className="tbl"><table><thead><tr><th>기록</th><th>일자</th><th>증상 / 조치 / 결과</th></tr></thead><tbody>
+          {sh.records.map((r: any) => (
+            <tr key={r.report_id}><td><Link className="tag" href={`/reports/${r.report_id}`}>{r.code}</Link><div className="note">{r.device_label || "장비 미확정"}</div></td><td className="num">{r.occurred_at}</td>
+              <td>{r.symptom || <span className="muted">미기재</span>}<div className="note">조치: {r.action || "미기재"} · 결과: {r.outcome || "미기재"} {r.outcome_verification === "STAFF_REPORTED" && <Pill kind="p-warn">직원 보고</Pill>}</div></td></tr>
+          ))}
+        </tbody></table></div>)}</>) });
+  }
+  (ev.qc_history || []).forEach((q: any, i: number) => {
+    const r0 = q.records?.[0];
+    items.push({ key: `qc${i}`, title: "QC 원본", status: q.status, count: q.total_count, desc: [q.scope?.label?.split(" · ")[0], r0 && `최근 ${r0.measured_at} ${r0.analyte} ${r0.value_raw}${r0.unit || ""}`].filter(Boolean).join(" · "),
+      body: (<><ToolStatus r={q} />{q.records?.length > 0 && (
+        <div className="tbl"><table><thead><tr><th>측정일</th><th>항목</th><th>Level</th><th>Lot</th><th className="r">측정값</th><th>단위</th><th>출처</th></tr></thead><tbody>
+          {q.records.map((r: any) => (
+            <tr key={r.qc_id}><td className="num">{r.measured_at}</td><td>{r.analyte}</td><td>{r.level || "—"}</td><td className="mono">{r.lot || "—"}</td><td className="r">{r.value_raw}</td><td>{r.unit || "—"}</td><td>{srcLink(r)}</td></tr>
+          ))}
+        </tbody></table></div>)}
+        {q.next_cursor != null && <div className="note">다음 페이지가 있습니다 — 전체는 서비스리포트·QC 화면에서 조회하세요.</div>}</>) });
+  });
+  (ev.cal_history || []).forEach((q: any, i: number) => {
+    const r0 = q.records?.[0];
+    items.push({ key: `cal${i}`, title: "Cal 기록", status: q.status, count: q.total_count ?? q.records?.length, desc: r0 ? `최근 ${r0.performed_at} ${r0.analyte} · ${cut(r0.result, 24)}` : (q.scope?.label || ""),
+      body: (<><ToolStatus r={q} />{q.records?.length > 0 && (
+        <div className="tbl"><table><thead><tr><th>수행일</th><th>항목</th><th>Lot</th><th>결과</th><th>출처</th></tr></thead><tbody>
+          {q.records.map((r: any) => <tr key={r.cal_id}><td className="num">{r.performed_at}</td><td>{r.analyte}</td><td className="mono">{r.lot || "—"}</td><td>{r.result}</td><td>{srcLink(r)}</td></tr>)}
+        </tbody></table></div>)}</>) });
+  });
+  if (ev.consultations) {
+    const c0 = ev.consultations.records?.[0];
+    items.push({ key: "cs", title: "상담·통화 이력", status: ev.consultations.status, count: ev.consultations.total_count, desc: c0 ? `${c0.code} · ${c0.occurred_at} · ${cut(c0.content)}` : "",
+      body: (<><ToolStatus r={ev.consultations} />{ev.consultations.records?.map((c: any) => <div key={c.consult_id} className="src"><span className="tag">{c.code}</span> {c.occurred_at} · {c.channel || "—"} · {c.content}<div className="note">{c.staff || ""} {c.source_sheet && `· ${c.source_sheet}!R${c.source_row}`}</div></div>)}</>) });
+  }
+  if (ev.manuals) {
+    const m0 = ev.manuals.records?.[0];
+    items.push({ key: "mn", title: "승인 매뉴얼·SOP", status: ev.manuals.status, count: ev.manuals.total_count, desc: m0 ? `${cut(m0.title, 30)} · p.${m0.page_no}` : "",
+      body: (<><ToolStatus r={ev.manuals} />{ev.manuals.records?.map((m: any, i: number) => <div key={i} className="src"><b>{m.title}</b> <span className="tag">p.{m.page_no}</span> {m.doc_version && <span className="tag">v{m.doc_version}</span>}<div className="note">{m.excerpt}</div></div>)}</>) });
+  }
+  if (ev.similar_cases) {
+    const r0 = ev.similar_cases.records?.[0];
+    items.push({ key: "sim", title: "타 거래처 유사 사례(분리 표시)", status: ev.similar_cases.status, count: ev.similar_cases.total_count, desc: r0 ? `${r0.code} · ${r0.customer_name} · ${cut(r0.symptom, 28)}` : "",
+      body: (<><ToolStatus r={ev.similar_cases} />{ev.similar_cases.records?.map((r: any) => <div key={r.report_id} className="src"><Link className="tag" href={`/reports/${r.report_id}`}>{r.code}</Link> {r.customer_name} · {r.occurred_at} · {r.symptom}<div className="note">조치: {r.action || "미기재"} · 결과: {r.outcome || "미기재"}</div></div>)}</>) });
+  }
+  if (ev.inbox) items.push({ key: "ib", title: "전달된 통합 메모리(승인 지식)", count: ev.inbox.length, desc: cut(ev.inbox[0]?.summary, 50),
+    body: <>{ev.inbox.map((i: any) => <div key={i.event_id} className="src">{i.summary}</div>)}</> });
+  if (ev.restored_context) items.push({ key: "rc", title: "이전 세션 맥락 복원", count: ev.restored_context.items.length, desc: ev.restored_context.note,
+    body: <>{ev.restored_context.items.map((c: any) => <div key={c.checkpoint_no} className="src"><span className="tag">CK-{c.checkpoint_no}</span><div className="note" style={{ whiteSpace: "pre-wrap" }}>{c.summary}</div></div>)}</> });
+  const cur = items.find((x) => x.key === open);
   return (
     <div className="col">
       <div className="row"><SqlBadge /><span className="note">승인 정본만 · 권한 범위 내 · 검색 방식: {ev.search_mode?.selected || "—"}</span></div>
@@ -30,66 +89,19 @@ export function EvidencePanel({ ev }: { ev: any }) {
           {ev.context.device_question && <div className="note">{ev.context.device_question}</div>}
         </div>
       )}
-      {sh && (
-        <section className="col">
-          <h3>서비스 이력</h3>
-          <ToolStatus r={sh} />
-          {sh.records?.length > 0 && (
-            <div className="tbl"><table><thead><tr><th>기록</th><th>일자</th><th>증상 / 조치 / 결과</th></tr></thead><tbody>
-              {sh.records.map((r: any) => (
-                <tr key={r.report_id}><td><Link className="tag" href={`/reports/${r.report_id}`}>{r.code}</Link><div className="note">{r.device_label || "장비 미확정"}</div></td><td className="num">{r.occurred_at}</td>
-                  <td>{r.symptom || <span className="muted">미기재</span>}<div className="note">조치: {r.action || "미기재"} · 결과: {r.outcome || "미기재"} {r.outcome_verification === "STAFF_REPORTED" && <Pill kind="p-warn">직원 보고</Pill>}</div></td></tr>
-              ))}
-            </tbody></table></div>
-          )}
-        </section>
+      {items.length === 0 ? <div className="state">이번 응답에는 조회된 근거가 없습니다.</div> : (
+        <div className="evlist" role="list">
+          {items.map((it) => (
+            <button key={it.key} role="listitem" className="evitem" onClick={() => setOpen(it.key)} aria-haspopup="dialog">
+              <span className="t">{it.title}{it.status && <St s={it.status} />}{it.count != null && <span className="note num">{it.count}건</span>}</span>
+              <span className="d">{it.desc || "—"}</span>
+              <span className="chev" aria-hidden="true">›</span>
+            </button>
+          ))}
+        </div>
       )}
-      {(ev.qc_history || []).map((q: any, i: number) => (
-        <section key={i} className="col">
-          <h3>QC 원본</h3>
-          <ToolStatus r={q} />
-          {q.records?.length > 0 && (
-            <div className="tbl"><table><thead><tr><th>측정일</th><th>항목</th><th>Level</th><th>Lot</th><th className="r">측정값</th><th>단위</th><th>출처</th></tr></thead><tbody>
-              {q.records.map((r: any) => (
-                <tr key={r.qc_id}><td className="num">{r.measured_at}</td><td>{r.analyte}</td><td>{r.level || "—"}</td><td className="mono">{r.lot || "—"}</td><td className="r">{r.value_raw}</td><td>{r.unit || "—"}</td><td>{srcLink(r)}</td></tr>
-              ))}
-            </tbody></table></div>
-          )}
-          {q.next_cursor != null && <div className="note">다음 페이지가 있습니다 — 전체는 서비스리포트·QC 화면에서 조회하세요.</div>}
-        </section>
-      ))}
-      {(ev.cal_history || []).map((q: any, i: number) => (
-        <section key={i} className="col">
-          <h3>Cal 기록</h3>
-          <ToolStatus r={q} />
-          {q.records?.length > 0 && (
-            <div className="tbl"><table><thead><tr><th>수행일</th><th>항목</th><th>Lot</th><th>결과</th><th>출처</th></tr></thead><tbody>
-              {q.records.map((r: any) => <tr key={r.cal_id}><td className="num">{r.performed_at}</td><td>{r.analyte}</td><td className="mono">{r.lot || "—"}</td><td>{r.result}</td><td>{srcLink(r)}</td></tr>)}
-            </tbody></table></div>
-          )}
-        </section>
-      ))}
-      {ev.consultations && (
-        <section className="col"><h3>상담·통화 이력</h3><ToolStatus r={ev.consultations} />
-          {ev.consultations.records?.map((c: any) => <div key={c.consult_id} className="src"><span className="tag">{c.code}</span> {c.occurred_at} · {c.channel || "—"} · {c.content}<div className="note">{c.staff || ""} {c.source_sheet && `· ${c.source_sheet}!R${c.source_row}`}</div></div>)}
-        </section>
-      )}
-      {ev.manuals && (
-        <section className="col"><h3>승인 매뉴얼·SOP</h3><ToolStatus r={ev.manuals} />
-          {ev.manuals.records?.map((m: any, i: number) => <div key={i} className="src"><b>{m.title}</b> <span className="tag">p.{m.page_no}</span> {m.doc_version && <span className="tag">v{m.doc_version}</span>}<div className="note">{m.excerpt}</div></div>)}
-        </section>
-      )}
-      {ev.similar_cases && (
-        <section className="col"><h3>타 거래처 유사 사례 (분리 표시)</h3><ToolStatus r={ev.similar_cases} />
-          {ev.similar_cases.records?.map((r: any) => <div key={r.report_id} className="src"><Link className="tag" href={`/reports/${r.report_id}`}>{r.code}</Link> {r.customer_name} · {r.occurred_at} · {r.symptom}<div className="note">조치: {r.action || "미기재"} · 결과: {r.outcome || "미기재"}</div></div>)}
-        </section>
-      )}
-      {ev.inbox && (
-        <section className="col"><h3>전달된 통합 메모리 (승인 지식)</h3>
-          {ev.inbox.map((i: any) => <div key={i.event_id} className="src">{i.summary}</div>)}
-        </section>
-      )}
-      <div className="note">EMPTY(자료 없음) · DENIED(권한 없음) · ERROR(조회 실패)는 서로 다르게 표시합니다. 수치는 DB 원본을 그대로 표시합니다.</div>
+      <div className="note">항목을 누르면 상세(원본 출처 포함)를 팝업으로 확인합니다. EMPTY(자료 없음)·DENIED(권한 없음)·ERROR(조회 실패)는 구분 표시되며 수치는 DB 원본 그대로입니다.</div>
+      {cur && <Modal title={cur.title} onClose={close} extra={<SqlBadge />}>{cur.body}</Modal>}
     </div>
   );
 }
