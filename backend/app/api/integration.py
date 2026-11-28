@@ -189,6 +189,8 @@ def approve_verified(document_id: str, user: User = Depends(require_admin), db: 
 
 # ------------------------------------------------------------------ 폴더 등록 (data_import/0X_*)
 def _folder(data_type: str) -> Path:
+    if not DATA_TYPES[data_type]["folder"]:
+        raise err(422, "NO_FOLDER", "이 유형은 폴더 등록을 지원하지 않습니다(웹 업로드 사용)")
     return get_settings().data_import_dir / DATA_TYPES[data_type]["folder"]
 
 
@@ -196,6 +198,8 @@ def _folder(data_type: str) -> Path:
 def folders(user: User = Depends(require_admin), db: Session = Depends(get_db)):
     out = []
     for dt_key, meta in sorted(DATA_TYPES.items(), key=lambda x: x[1]["order"]):
+        if not meta["folder"]:  # 통합 Master 는 업로드 전용(폴더 없음)
+            continue
         p = _folder(dt_key)
         files = []
         if p.exists():

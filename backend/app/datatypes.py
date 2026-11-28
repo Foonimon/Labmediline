@@ -11,16 +11,24 @@ DATA_TYPES = {
     "QC_CAL": {"order": 4, "label": "QC 및 Calibration 이력", "folder": "04_qc_calibration", "record_types": ["QC", "CAL"], "formats": ["xlsx", "xls", "pdf"]},
     "CONSULTATION": {"order": 5, "label": "상담·통화·기타 업무 이력", "folder": "05_consultations", "record_types": ["CONSULTATION"], "formats": ["xlsx", "xls", "pdf"]},
     "MANUAL": {"order": 6, "label": "기술 매뉴얼 및 SOP", "folder": "06_manuals", "record_types": ["MANUAL"], "formats": ["pdf"]},
+    # 한 통합 문서(Excel)에 거래처 시트와 장비 시트가 함께 있는 고객사 원본 — 시트별로 기록 유형을 판별한다.
+    # 거래처 후보가 먼저 승인되어야 장비가 연결된다(장비는 '기준 데이터 승인 대기' 로 보존 후 재검증).
+    "MASTER_COMBINED": {"order": 1, "label": "거래처+장비 통합 Master(한 파일)", "folder": None, "record_types": ["CUSTOMER", "EQUIPMENT", "EQUIPMENT_EVENT"], "formats": ["xlsx", "xls"]},
 }
 MASTER_TYPES = {"CUSTOMER", "EQUIPMENT", "EQUIPMENT_EVENT"}
 HISTORY_TYPES = {"SERVICE_REPORT", "QC", "CAL", "CONSULTATION"}
 
 # (field, 한글 라벨, 필수 여부)
 FIELD_SPECS = {
-    "CUSTOMER": [("customer_code", "거래처코드", False), ("name", "거래처명", True), ("region", "지역", True), ("aliases", "별칭", False),
-                 ("previous_name", "이전 명칭", False), ("name_changed_on", "명칭 변경일", False)],
+    # 지역은 선택(고객사 Master 에 지역 열이 없는 경우 — 2026-02-06 거래처 목록). 동명 거래처 보호(DUP-01/02)는 그대로 적용
+    "CUSTOMER": [("customer_code", "거래처코드", False), ("name", "거래처명", True), ("region", "지역", False), ("aliases", "별칭", False),
+                 ("previous_name", "이전 명칭", False), ("name_changed_on", "명칭 변경일", False),
+                 ("account_manager", "담당 직원", False), ("check_flag", "확인", False), ("note", "비고", False)],
     "EQUIPMENT": [("serial_no", "시리얼번호", True), ("model", "모델명", True), ("manufacturer", "제조사", False), ("customer_code", "거래처코드", False),
-                  ("customer_name", "설치 거래처명", False), ("customer_region", "설치 지역", False), ("installed_at", "설치일", False), ("status", "상태", False)],
+                  ("customer_name", "설치 거래처명", False), ("customer_region", "설치 지역", False), ("installed_at", "설치일", False), ("status", "상태", False),
+                  ("installed_ym", "설치(세팅) 년월", False), ("manufactured_ym", "제조 년월", False), ("category_major", "장비 대분류", False),
+                  ("category", "장비 구분", False), ("acquisition_type", "도입 형태", False), ("team", "담당 팀", False),
+                  ("account_manager", "담당 직원", False), ("note", "비고", False)],
     "EQUIPMENT_EVENT": [("serial_no", "시리얼번호", True), ("event_date", "일자", True), ("event_type", "유형", True), ("from_customer", "이전 거래처", False),
                         ("to_customer", "신규 거래처", False), ("replaced_by_serial", "교체 장비 시리얼", False), ("note", "비고", False)],
     "SERVICE_REPORT": [("visit_date", "방문일", True), ("customer_code", "거래처코드", False), ("hospital", "병원명", True), ("region", "지역", False),
@@ -48,7 +56,7 @@ SYNONYMS = {
     "serial_no": ["시리얼번호", "시리얼", "일련번호", "serial", "serialno", "s/n", "sn"],
     "serial": ["일련번호", "시리얼번호", "시리얼", "serial", "sn"],
     "model": ["모델명", "모델", "장비모델", "장비명", "model"],
-    "manufacturer": ["제조사", "제조원", "maker", "manufacturer", "브랜드"],
+    "manufacturer": ["제조사", "제조원", "maker", "manufacturer", "브랜드", "제조사(품명)", "제조사품명"],
     "customer_name": ["설치거래처명", "설치거래처", "거래처명", "병원명", "고객명", "설치처"],
     "customer_region": ["설치지역", "지역", "소재지"],
     "installed_at": ["설치일", "설치일자", "installdate", "installedat"],
@@ -58,7 +66,15 @@ SYNONYMS = {
     "from_customer": ["이전거래처", "기존거래처", "from"],
     "to_customer": ["신규거래처", "이전후거래처", "to"],
     "replaced_by_serial": ["교체장비시리얼", "신규시리얼", "교체시리얼"],
-    "note": ["비고", "메모", "note"],
+    "note": ["비고", "메모", "note", "특이사항"],
+    "installed_ym": ["세팅년월", "세팅연월", "설치년월", "설치연월"],
+    "manufactured_ym": ["제조년월", "제조연월"],
+    "category_major": ["장비대분류", "대분류"],
+    "category": ["장비구분", "장비분류", "장비종류"],
+    "acquisition_type": ["도입형태", "도입구분", "계약형태"],
+    "team": ["팀", "담당팀", "소속팀"],
+    "account_manager": ["담당자", "담당직원", "영업담당", "관리담당"],
+    "check_flag": ["확인", "확인여부", "체크"],
     "visit_date": ["방문일", "방문일자", "작업일", "서비스일"],
     "hospital": ["병원명", "거래처명", "고객명", "거래처"],
     "technician": ["담당자", "엔지니어", "작업자", "기술자"],

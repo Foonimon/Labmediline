@@ -84,6 +84,7 @@ class Customer(Base):
     source_candidate_id: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True))
     region: Mapped[str] = mapped_column(String(100), nullable=False, default="")
     active: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
+    attributes: Mapped[dict | None] = mapped_column(JSONB)  # 고객사 원본의 추가 열(담당 직원·확인·비고 등) 보존
     created_at: Mapped[datetime] = created()
     __table_args__ = (UniqueConstraint("org_id", "canonical_name", "region", name="uq_customer_name_region"),)
 
@@ -133,6 +134,7 @@ class Device(Base):
     model: Mapped[str] = mapped_column(String(100), nullable=False, index=True)
     serial_no: Mapped[str] = mapped_column(String(100), nullable=False)
     installed_at: Mapped[date | None] = mapped_column(Date)
+    attributes: Mapped[dict | None] = mapped_column(JSONB)  # 원본 추가 열(세팅·제조 년월·대분류·구분·도입 형태·팀·담당·비고) 보존
     status: Mapped[str] = mapped_column(String(30), nullable=False, default="ACTIVE")
     created_at: Mapped[datetime] = created()
     __table_args__ = (UniqueConstraint("org_id", "serial_no", name="uq_device_serial"),)
@@ -1129,3 +1131,7 @@ class RegressionRun(Base):
     status: Mapped[str] = mapped_column(String(20), nullable=False)  # PASS | FAIL
     run_by: Mapped[uuid.UUID | None] = fk("users.user_id", nullable=True)
     created_at: Mapped[datetime] = created()
+
+
+# 대량 Excel 파일 내 중복(DUP-03) 조회용 함수 인덱스 — migration 0006 (모델에 선언해 autogenerate 가 지우지 않게 함)
+Index("ix_extracted_fields_key", ExtractedField.field_name, func.upper(ExtractedField.normalized_value))

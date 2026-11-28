@@ -68,10 +68,49 @@ def standardize_model(db: Session, org_id, raw: str | None) -> tuple[str | None,
     return None, None, None
 
 
+YM_FIELDS = ("installed_ym", "manufactured_ym")
+SERIAL_DATE_RE = re.compile(r"^\d{4}-\d{2}-\d{2}(?:[ T]\d{2}:\d{2}(?::\d{2})?)?$")
+SERIAL_DECIMAL_RE = re.compile(r"^\d+\.\d+$|^\d+(?:\.\d+)?E[+-]?\d+$", re.I)
+
+
+def normalize_ym(v: str) -> str | None:
+    """년월 정규화 → 'YYYY-MM'. 해석이 모호하면 None(원문은 raw_value 에 보존, 임의 해석 금지).
+    허용: 2023-05, 2023.05, 2023/5, 202305, 23.05, 2023-05-01(일자 포함), 2023년 5월. 모호: 2023.1(1월?10월?) 같은 소수 한 자리."""
+    s = v.strip()
+    m = re.fullmatch(r"(\d{4})[-./년 ]\s*(\d{1,2})(?:월)?(?:[-./]\d{1,2})?(?:\s+\d{2}:\d{2}(?::\d{2})?)?", s)
+    if m and re.fullmatch(r"\d{4}\.\d", s):
+        return None  # 2023.1 — 소수 표기로 0 이 사라졌을 수 있음
+    if not m:
+        m = re.fullmatch(r"(\d{4})(\d{2})", s) or re.fullmatch(r"(\d{2})[-./](\d{1,2})", s)
+        if m and len(m.group(1)) == 2:
+            y = 2000 + int(m.group(1))
+            return f"{y:04d}-{int(m.group(2)):02d}" if 1 <= int(m.group(2)) <= 12 else None
+    if not m:
+        return None
+    y, mo = int(m.group(1)), int(m.group(2))
+    return f"{y:04d}-{mo:02d}" if 1990 <= y <= 2100 and 1 <= mo <= 12 else None
+
+
+def serial_corruption(raw: str | None) -> str | None:
+    """Excel 자동 변환으로 손상됐을 가능성이 높은 시리얼 형태(날짜·소수·지수 표기)."""
+    if not raw:
+        return None
+    s = str(raw).strip()
+    if SERIAL_DATE_RE.match(s):
+        return "날짜 형식(엑셀이 시리얼을 날짜로 변환했을 가능성)"
+    if SERIAL_DECIMAL_RE.match(s):
+        return "소수·지수 형식(엑셀이 숫자로 변환해 자릿수 손실 가능)"
+    if re.fullmatch(r"\d{11,}", s) and re.search(r"0{4,}$", s):
+        return "긴 숫자 끝자리가 0(엑셀 지수 표기 1.23E+11 등으로 자릿수가 잘렸을 가능성)"
+    return None
+
+
 def normalize(db: Session, org_id, record_type: str, field: str, raw: str | None):
     if raw is None or str(raw).strip() == "":
         return None
     v = str(raw).strip()
+    if field in YM_FIELDS:
+        return normalize_ym(v)
     if field in ("installed_at", "event_date", "visit_date", "measured_at", "performed_at", "occurred_at", "name_changed_on", "revised_on"):
         d = parse_date(v)
         return d.isoformat() if d else None
@@ -449,6 +488,8 @@ def record_findings(db: Session, cand: RecordCandidate, sources: dict) -> list[F
     rt = cand.record_type
     flds = _fields_dict(db, cand)
     v = {k: f.normalized_value for k, f in flds.items()}
+    fields_raw = {k: f.raw_value for k, f in flds.items()}
+    doc_type = db.get(Document, cand.document_id).data_type if cand.document_id else None
     ident = cand.identification or {}
     # EXT: 필수 누락 / 형식 오류
     for req in required_fields(rt):
@@ -458,7 +499,7 @@ def record_findings(db: Session, cand: RecordCandidate, sources: dict) -> list[F
         elif f.raw_value and not f.normalized_value:
             F.append(Finding("EXT-02", "MAJOR", f"형식 해석 불가: {req}", target=f"field:{req}", actual=f.raw_value))
     for k, f in flds.items():
-        if f.raw_value and not f.normalized_value and k not in required_fields(rt):
+        if f.raw_value and not f.normalized_value and k not in required_fields(rt) and k not in YM_FIELDS:  # 년월은 EXT-07(경고, 원문 보존)
             F.append(Finding("EXT-02", "MAJOR", f"형식 해석 불가: {k}", target=f"field:{k}", actual=f.raw_value))
     # SRC/HAL: 원본 셀·페이지 대조
     for k, f in flds.items():
@@ -552,8 +593,19 @@ def record_findings(db: Session, cand: RecordCandidate, sources: dict) -> list[F
     elif rt == "EQUIPMENT":
         cust_findings(ident.get("customer"), "설치 거래처")
         m = ident.get("model") or {}
+        master_upload = doc_type in ("EQUIPMENT", "MASTER_COMBINED")
         if v.get("model") and not m.get("standard"):
-            F.append(Finding("EXT-06", "MAJOR", f"표준 모델 목록에 없는 모델명: {v.get('model')} (자동 표준화 불가)", target="field:model"))
+            if master_upload:  # 장비 Master 원본이 모델 목록의 출처 — 원문 표기 그대로 신규 표준 모델로 등록(유사명 병합 없음)
+                F.append(Finding("EXT-06", "MINOR", f"표준 모델 목록에 없는 모델명: {v.get('model')} — 승인 시 원문 표기 그대로 신규 표준 모델로 등록", target="field:model"))
+            else:
+                F.append(Finding("EXT-06", "MAJOR", f"표준 모델 목록에 없는 모델명: {v.get('model')} (자동 표준화 불가)", target="field:model"))
+        raw_sn = (fields_raw.get("serial_no") or "")
+        bad = serial_corruption(raw_sn)
+        if bad:
+            F.append(Finding("ENT-08", "MAJOR", f"시리얼 형식 손상 의심 — {bad}. 원본(장비 명판·계약서)으로 확인 후 정정", target="field:serial_no", actual=raw_sn))
+        for ymf, label in (("installed_ym", "설치(세팅) 년월"), ("manufactured_ym", "제조 년월")):
+            if fields_raw.get(ymf) and not v.get(ymf):
+                F.append(Finding("EXT-07", "MINOR", f"{label} 해석 불가·모호 — 원문 보존: {fields_raw.get(ymf)}", target=f"field:{ymf}"))
         ex = ident.get("existing_device")
         if ex:
             if cand.customer_id and ex["customer_id"] != str(cand.customer_id):
@@ -648,6 +700,15 @@ def _memory(db, cand, user, subject_type, subject_id, summary, payload):
     deliver(db, ev)
 
 
+CUSTOMER_ATTRS = ("account_manager", "check_flag", "note")
+DEVICE_ATTRS = ("installed_ym", "manufactured_ym", "category_major", "category", "acquisition_type", "team", "account_manager", "note")
+
+
+def _attrs(v: dict, keys) -> dict:
+    """정본 열이 없는 원본 열을 추가 속성으로 보존(값이 있는 것만)."""
+    return {k: v[k] for k in keys if v.get(k)}
+
+
 def approve_record(db: Session, cand: RecordCandidate, user) -> dict:
     rt = cand.record_type
     v = norm_values(db, cand)
@@ -663,7 +724,8 @@ def approve_record(db: Session, cand: RecordCandidate, user) -> dict:
         if v.get("previous_name"):
             aliases.append(v["previous_name"])
         if target is None:
-            target = Customer(org_id=cand.org_id, canonical_name=v["name"], region=v["region"], source_candidate_id=cand.candidate_id)
+            target = Customer(org_id=cand.org_id, canonical_name=v["name"], region=v.get("region") or "", source_candidate_id=cand.candidate_id,
+                              attributes=_attrs(v, CUSTOMER_ATTRS) or None)
             db.add(target)
             db.flush()
             aliases.append(v["name"])
@@ -690,9 +752,18 @@ def approve_record(db: Session, cand: RecordCandidate, user) -> dict:
         _memory(db, cand, user, "CUSTOMER", target.customer_id, f"거래처 {target.canonical_name}({target.region}) {result['action']}", {"customer_id": str(target.customer_id)})
     elif rt == "EQUIPMENT":
         m = ident.get("model") or {}
+        if not m.get("standard") and v.get("model"):  # 장비 Master 원본의 원문 모델명을 신규 표준 모델로 등록(정규화 키가 같은 기존 모델이 있으면 재사용)
+            std, manu, mid = standardize_model(db, cand.org_id, v["model"])
+            if not std:
+                em = EquipmentModel(org_id=cand.org_id, manufacturer=v.get("manufacturer") or "미상", standard_name=v["model"], synonyms=[])
+                db.add(em)
+                db.flush()
+                std, manu, mid = em.standard_name, em.manufacturer, em.model_id
+            m = {"standard": std, "manufacturer": manu, "model_id": str(mid)}
         d = Device(org_id=cand.org_id, customer_id=cand.customer_id, model=m.get("standard") or v["model"], manufacturer=m.get("manufacturer") or v.get("manufacturer"),
                    model_id=uuid.UUID(m["model_id"]) if m.get("model_id") else None, serial_no=v["serial_no"],
-                   installed_at=parse_date(v.get("installed_at")), status="ACTIVE", source_candidate_id=cand.candidate_id)
+                   installed_at=parse_date(v.get("installed_at")), status="ACTIVE", source_candidate_id=cand.candidate_id,
+                   attributes=_attrs(v, DEVICE_ATTRS) or None)
         db.add(d)
         db.flush()
         if d.installed_at:
