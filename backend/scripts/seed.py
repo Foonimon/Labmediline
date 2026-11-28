@@ -41,10 +41,15 @@ def reset():
     subprocess.run([sys.executable, "-m", "alembic", "upgrade", "head"], check=True, cwd=BACKEND_DIR)  # 저장소 구조와 무관(컨테이너 /app)
     store = s.storage_dir
     if store.exists():
+        # 폴더 자체가 Docker 볼륨(마운트 지점)일 수 있으므로 폴더는 두고 내용만 비운다
         for p in store.rglob("*"):
             if p.is_file():
                 p.chmod(0o640)
-        shutil.rmtree(store)
+        for child in store.iterdir():
+            if child.is_dir() and not child.is_symlink():
+                shutil.rmtree(child)
+            else:
+                child.unlink()
 
 
 def base(db):
