@@ -21,5 +21,5 @@ pkill -f "uvicorn app.main:app --port 8000" 2>/dev/null; pkill -f "app.ingest.wo
 (nohup .venv/bin/uvicorn app.main:app --port 8000 >/tmp/api.log 2>&1 &)
 (nohup .venv/bin/python -m app.ingest.worker >/tmp/worker.log 2>&1 &)
 pgrep -f "next dev" >/dev/null || (cd ../frontend && nohup npm run dev >/tmp/web.log 2>&1 &)
-for i in $(seq 1 30); do curl -sf http://127.0.0.1:8000/api/health >/dev/null && break; sleep 1; done
-echo "api: $(curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:8000/api/health) · web: $(curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:3000/login)"
+for i in $(seq 1 30); do curl -sf -m 5 http://127.0.0.1:8000/api/health >/dev/null && break; sleep 1; done
+echo "api: $(curl -s -m 5 -o /dev/null -w '%{http_code}' http://127.0.0.1:8000/api/health) · web: $(curl -s -m 60 -o /dev/null -w '%{http_code}' http://127.0.0.1:3000/login)"

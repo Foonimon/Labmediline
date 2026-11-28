@@ -83,10 +83,21 @@ def _sentences(text: str) -> list[str]:
     return [s.strip() for s in re.split(r"(?<=[.!?。])\s+|\n", text) if s.strip()]
 
 
-class RulesExtractor:
-    """실제 규칙 기반 추출 (모의 AI 아님). 원문 문장을 그대로 값으로 사용하며 근거 메시지 ID 를 연결한다."""
+QUESTION_END = re.compile(r"(\?|어떻게|어땠|했어\?|할까|뭐야|뭔가요|알려\s*줘|보여\s*줘|찾아\s*줘|있어\?|인가요|나요|까요)\s*$")
+FACT_CLAUSE = re.compile(r"^(.+?(?:는데|인데|은데|던데|했는데))\s")
+ACT_THEN_OUT = re.compile(r"^(.+?(?:교체|세척|청소|보정|캘리브레이션|재측정|점검|업데이트|조치|재부팅)\S*?)\s*(?:하고|했고|한 뒤|한 후|후에|해서|하니)\s*(.+)$")
+OUTCOME_END = ("해결", "정상", "개선", "재현 안", "재발", "동일 증상", "그대로", "안 돼", "안돼", "안 됨", "멈췄", "사라졌")
 
-    name, is_mock = "rules-1.0", False
+
+def _is_question(s: str) -> bool:
+    return bool(QUESTION_END.search(s)) or any(w in s for w in ("타병원은", "다른 병원은", "보통 어떻게"))
+
+
+class RulesExtractor:
+    """실제 규칙 기반 추출 (모의 AI 아님). 원문 문장(또는 그 절)을 값으로 사용하며 근거 메시지 ID 를 연결한다.
+    rules-1.1(2026-11-28): 질문 문장은 사실 절만 증상으로 사용, '조치하고 결과' 문장은 조치·결과로 분리, 구어체 결과 표현 인식."""
+
+    name, is_mock = "rules-1.1", False
 
     def extract(self, messages: list[Message], ctx: dict) -> dict:
         out: dict[str, FieldValue] = {}
@@ -96,11 +107,23 @@ class RulesExtractor:
                 continue
             mid = str(m.message_id)
             for s in _sentences(m.content):
-                if any(w in s for w in ISSUE_WORDS) and not any(w in s for w in ("정상이라고", "해결됐", "해결되")) and "symptom" not in out:
+                q = _is_question(s)
+                if q:  # 질문 문장: '~는데' 앞의 사실 절만 증상 후보로 쓰고 조치·결과로는 쓰지 않는다
+                    fc = FACT_CLAUSE.match(s)
+                    if fc and any(w in fc.group(1) for w in ISSUE_WORDS + ["누수", "누액", "Leak", "leak"]) and "symptom" not in out:
+                        out["symptom"] = FieldValue(value=fc.group(1).strip(" ,"), status="CONFIRMED", source_message_ids=[mid], note="질문 문장 중 사실 절")
+                    continue
+                if any(w in s for w in ISSUE_WORDS + ["누수", "누액"]) and not any(w in s for w in ("정상이라고", "해결됐", "해결되", "해결했")) and "symptom" not in out:
                     out["symptom"] = FieldValue(value=s, status="CONFIRMED", source_message_ids=[mid])
+                ao = ACT_THEN_OUT.match(s)
+                if ao and any(w in ao.group(2) for w in OUTCOME_END):  # '조치하고 결과' → 분리
+                    out["action"] = FieldValue(value=ao.group(1).strip(" ,"), status="CONFIRMED", source_message_ids=[mid])
+                    out["outcome"] = FieldValue(value=ao.group(2).strip(" ,."), status="CONFIRMED", source_message_ids=[mid], note="직원 보고 — 시스템 검증 결과 아님")
+                    continue
                 if any(w in s for w in ACTION_WORDS) and any(d in s for d in DONE_MARKERS):
                     out["action"] = FieldValue(value=s, status="CONFIRMED", source_message_ids=[mid])
-                if any(w in s for w in OUTCOME_WORDS) and any(k in s for k in ("라고", "받았", "확인", "됐", "되었", "안 됨", "없음")):
+                if any(w in s for w in OUTCOME_WORDS + list(OUTCOME_END)) and (
+                        any(k in s for k in ("라고", "받았", "확인", "됐", "되었", "안 됨", "없음")) or re.search(r"(했어|했습니다|됐어|이야|입니다|이래|래|돼)\s*[.!]?$", s)):
                     out["outcome"] = FieldValue(value=s, status="CONFIRMED", source_message_ids=[mid], note="직원 보고 — 시스템 검증 결과 아님")
                 if any(w in s for w in FOLLOW_WORDS):
                     out["follow_up"] = FieldValue(value=s, status="CONFIRMED", source_message_ids=[mid])

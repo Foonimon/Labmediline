@@ -103,3 +103,28 @@ def test_work_record_status_follows_corrected_version(staff_a, admin):
         rec = staff_a.get(f"/api/sessions/{sid}/work-record").json()
         rec = rec.get("record", rec)
         assert rec["validation"]["candidate_id"] == v2["candidate_id"]
+
+
+def test_work_record_rules_11_question_split_outcome_and_device_link(staff_a):
+    """rules-1.1: 질문 문장은 사실 절만 증상, '조치하고 결과' 분리, 구어체 결과 인식, 앞선 모델 언급 + 나중 거래처 → 장비 1대면 연결."""
+    sid, _ = run_chat(staff_a, "7180 장비 누수 문제가 반복되는데 타병원은 보통 어떻게 처리했어?")
+    run_chat(staff_a, "펌프튜브교체하고 해결했어", session_id=sid)
+    run_chat(staff_a, "가람내과야", session_id=sid)
+    rec = staff_a.get(f"/api/sessions/{sid}/work-record").json()["record"]
+    d = rec["data"]
+    assert d["symptom"]["value"] == "7180 장비 누수 문제가 반복되는데"          # 질문 부분 제외
+    assert d["action"]["value"] == "펌프튜브교체" and d["outcome"]["value"] == "해결했어"
+    assert "직원 보고" in (d["outcome"]["note"] or "")
+    assert d["serial_no"]["value"] == "LX7180-01" and d["serial_no"]["status"] == "SYSTEM_IDENTIFIED"   # 가람내과의원 LX-7180 1대
+    assert rec["extractor"] == "rules-1.1"
+
+
+def test_quality_issue_type_filter(admin):
+    types = {x["key"]: x for x in admin.get("/api/quality/issue-types").json()["items"]}
+    assert set(types) == {"MISSED_SEARCH", "SEARCH_FAILURE", "BAD_SOURCE", "CONTRADICTION", "HALLUCINATION"}
+    for k, t in types.items():
+        r = admin.get(f"/api/quality/cases?issue={k}&page_size=200").json()
+        assert r["total_count"] == t["count"]
+        prefixes = t["codes"]
+        assert all(any(c.startswith(p) for c in it["codes"] for p in prefixes) for it in r["items"])
+    assert admin.get("/api/quality/cases?issue=NOPE").status_code == 422

@@ -32,10 +32,41 @@ def summary(user: User = Depends(require_admin), db: Session = Depends(get_db)):
             "ai_evaluation": "NOT_RUN (6단계 총괄 자동화 후속)", "by_type": by_type}
 
 
+# A3-12: 관리자 평가에서 검색 누락·잘못된 출처·모순·환각 사례를 유형별로 검토 (오류 코드 묶음)
+ISSUE_TYPES = {
+    "MISSED_SEARCH": ("검색 누락·조회 오류", ["RET-"]),
+    "SEARCH_FAILURE": ("웹 검색 실패", ["WEB-03"]),
+    "BAD_SOURCE": ("잘못된·확인 불가 출처", ["SRC-01", "WEB-02", "SEC-02"]),
+    "CONTRADICTION": ("내부·외부 정보 모순", ["CON-", "WEB-01"]),
+    "HALLUCINATION": ("환각(근거 없는 수치·기록 ID)", ["HAL-"]),
+}
+
+
+def _issue_filter(issue: str):
+    from sqlalchemy import or_
+
+    prefixes = ISSUE_TYPES[issue][1]
+    return select(FailureItem.case_id).where(or_(*[FailureItem.code.startswith(p) for p in prefixes]))
+
+
+@router.get("/issue-types")
+def issue_types(user: User = Depends(require_admin), db: Session = Depends(get_db)):
+    latest = ~ValidationCase.case_id.in_(select(ValidationCase.previous_case_id).where(ValidationCase.previous_case_id.is_not(None)))
+    out = []
+    for k, (label, prefixes) in ISSUE_TYPES.items():
+        n = db.scalar(select(func.count()).select_from(ValidationCase).where(ValidationCase.org_id == user.org_id, latest, ValidationCase.case_id.in_(_issue_filter(k))))
+        out.append({"key": k, "label": label, "codes": prefixes, "count": n})
+    return {"items": out}
+
+
 @router.get("/cases")
-def list_cases(outcome: str | None = None, code: str | None = None, case_type: str | None = None, latest_only: bool = True, paging: Paging = Depends(),
-               user: User = Depends(require_admin), db: Session = Depends(get_db)):
+def list_cases(outcome: str | None = None, code: str | None = None, case_type: str | None = None, latest_only: bool = True, issue: str | None = None,
+               paging: Paging = Depends(), user: User = Depends(require_admin), db: Session = Depends(get_db)):
     base = select(ValidationCase).where(ValidationCase.org_id == user.org_id)
+    if issue:
+        if issue not in ISSUE_TYPES:
+            raise err(422, "UNKNOWN_ISSUE", f"알 수 없는 유형: {issue}")
+        base = base.where(ValidationCase.case_id.in_(_issue_filter(issue)))
     if outcome:
         base = base.where(ValidationCase.outcome.in_(outcome.split(",")))
     if code:

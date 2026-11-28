@@ -8,6 +8,7 @@ export default function Quality() {
   const [page, setPage] = useState(1);
   const sum = useApi<any>("/api/quality/summary");
   const q = useApi<any>("/api/quality/cases" + qs({ ...f, page, page_size: 25 }));
+  const it = useApi<any>("/api/quality/issue-types");
   const set = (k: string, v: string) => { setF({ ...f, [k]: v }); setPage(1); };
   return (
     <>
@@ -24,6 +25,9 @@ export default function Quality() {
         <div className="row">
           <select className="input" aria-label="사례 유형" value={f.case_type || ""} onChange={(e) => set("case_type", e.target.value)}><option value="">전체 유형</option><option value="CANDIDATE">기록 후보</option><option value="AGENT_RUN">에이전트 실행 (검색·출처·모순·환각)</option><option value="CBR_ANALYSIS">사례 분석(CBR)</option></select>
           <select className="input" aria-label="판정" value={f.outcome || ""} onChange={(e) => set("outcome", e.target.value)}><option value="">전체 판정</option><option value="FAIL">실패</option><option value="NEEDS_INPUT">보완</option><option value="PASS">통과</option></select>
+          <select className="input" aria-label="문제 유형" value={f.issue || ""} onChange={(e) => set("issue", e.target.value)}>
+            <option value="">전체 문제 유형</option>{(it.data?.items || []).map((x: any) => <option key={x.key} value={x.key}>{x.label} ({x.count})</option>)}
+          </select>
           <select className="input" aria-label="코드" value={f.code || ""} onChange={(e) => set("code", e.target.value)}>
             <option value="">전체 코드</option>{["NUM", "HAL", "EXT", "SRC", "ENT", "CON", "DUP", "RET", "WEB", "SEC", "CBR", "SYS"].map((c) => <option key={c} value={c}>{c}</option>)}
           </select>

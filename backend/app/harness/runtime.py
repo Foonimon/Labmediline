@@ -296,6 +296,8 @@ def execute_run(run_id) -> None:
         # 업무 기록 구조화 (Staging) 갱신
         dev = p["devices"][0] if len(p.get("devices") or []) == 1 else None
         models = planner.detect_models(text)
+        if p.get("customer") and not dev:
+            dev = _device_from_session(db, user.org_id, sess.session_id, p["customer"]["customer_id"])
         rec = work_records.update_from_conversation(db, sess, {"customer": p.get("customer"), "device": dev,
                                                                 "model_only": models[0] if (models and not dev) else None,
                                                                 "model_msg": [str(umsg.message_id)]}, run_id=run.run_id)
@@ -373,6 +375,21 @@ def on_job_failure(run_id, outcome: str, err: str) -> None:
         db.commit()
     finally:
         db.close()
+
+
+def _device_from_session(db: Session, org_id, session_id, customer_id: str) -> dict | None:
+    """앞선 메시지에서 언급한 모델 + 나중에 식별된 거래처 → 그 거래처에 해당 모델 장비가 1대뿐이면 장비로 연결(서버 DB 기준).
+    여러 대·미등록이면 연결하지 않는다(임의 추론 금지)."""
+    texts = " ".join(m.content for m in db.scalars(select(Message).where(Message.session_id == session_id, Message.role == "user")))
+    found = cbr.resolve_equipment_model(db, org_id, texts).get("models") or []
+    names = {m["model"] for m in found}
+    if not names:
+        return None
+    devs = db.scalars(select(Device).where(Device.customer_id == uuid.UUID(customer_id), Device.model.in_(names))).all()
+    if len(devs) != 1:
+        return None
+    d = devs[0]
+    return {"device_id": str(d.device_id), "model": d.model, "serial_no": d.serial_no, "linked_by": "session_model_mention"}
 
 
 def _blocks(run, evidence, verification, provider, is_demo, rec) -> dict:
