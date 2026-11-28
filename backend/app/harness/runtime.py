@@ -88,6 +88,10 @@ def session_settings(sess: ChatSession) -> dict:
 
 
 # ------------------------------------------------------------------ start
+CROSS_RE = re.compile(r"다른\s*(?:병원|거래처|곳|데)|병원\s*(?:리스트|목록|명|이름|들)|거래처\s*(?:리스트|목록|명|들)|어디\s*(?:서|에서|에)?\s*(?:쓰|사용|있)"
+                      r"|(?:쓰고|사용\s*하고|사용\s*중인|쓰는|사용하는|있는|보유한?)\s*(?:있는\s*)?(?:병원|곳|거래처)|전체\s*(?:검색|조회|병원|거래처)|모든\s*(?:병원|거래처)|몇\s*곳")
+
+
 def start_run(db: Session, user: User, sess: ChatSession, text: str, request_id: str, choice: dict | None, provider: str | None) -> tuple[AgentRun, bool]:
     existing = db.scalar(select(AgentRun).where(AgentRun.user_id == user.user_id, AgentRun.session_id == sess.session_id, AgentRun.request_id == request_id))
     if existing:
@@ -275,6 +279,9 @@ def execute_run(run_id) -> None:
             return
         if p.get("session_context"):
             sess.context = p["session_context"]
+        _lm = planner.detect_models(text, [m for (m,) in db.execute(select(Device.model).where(Device.org_id == user.org_id).distinct())])[:5]
+        if _lm:  # 후속 “전체 검색해줘”가 앞 문장의 모델을 이어받게
+            sess.context = {**(sess.context or {}), "last_models": _lm}
         if pending_alias and choice and choice.get("customer_id") and p.get("customer"):
             from ..identify import learn_alias
 
@@ -293,6 +300,17 @@ def execute_run(run_id) -> None:
         atts = session_attachments_evidence(db, sess.session_id)
         if atts:  # 이 세션 첨부(사진·파일)의 OCR·추출 결과 → AI 가 '못 읽는다' 하지 않고 읽힌 내용·누락·상태를 설명
             evidence["attachments"] = atts
+        # 전체 거래처 대상 검색(대화의 현재 병원과 무관): “AU480 쓰는 다른 병원”, “전체 검색해줘”, “생화학 장비 있는 병원들”
+        if CROSS_RE.search(text):
+            from ..models import Device as _D
+
+            org_models = [m for (m,) in db.execute(select(_D.model).where(_D.org_id == user.org_id).distinct())]
+            ms = planner.detect_models(text, org_models)[:5] or list((sess.context or {}).get("last_models") or [])
+            catm = re.search(r"(생화학|혈액학|혈액응고|면역|소변|요화학|전해질|혈액가스|당화혈색소|원심분리|형광면역|CRP|HbA1c)", text, re.I)
+            if ms or catm:
+                excl = uuid.UUID(p["customer"]["customer_id"]) if p.get("customer") and re.search(r"다른|말고|제외", text) else None
+                evidence["org_device_search"] = tools.execute(ctx, "search_devices_org", {"models": ms, "category": None if ms else catm.group(1),
+                                                                                          "exclude_customer_id": str(excl) if excl else None})
         if p["status"] == "NO_CONTEXT" and re.search(r"몇|개수|갯수|수는|총|전체|현황|얼마나|등록|통계|몇\s*대|몇\s*곳", text):  # 거래처 언급 없는 현황 질문 → 권한 범위 전체 집계
             evidence["org_summary"] = tools.execute(ctx, "get_org_summary", {})
         if p.get("customer"):

@@ -16,6 +16,7 @@ from sqlalchemy.orm import Session
 from ..api.common import jsonable
 from ..config import get_settings
 from ..identify import resolve_customer as _resolve_customer
+from ..ingest.extract import norm_key
 from ..models import CalEvent, Consultation, Customer, Device, KnowledgeChunk, KnowledgeDocument, QcResult, SalesLine, ServiceReport, User
 
 
@@ -236,6 +237,40 @@ def get_customer_profile(ctx: ToolContext, a: CustomerProfileIn):
                 staff_notes=notes)
 
 
+class OrgDeviceSearchIn(BaseModel):
+    models: list[str] = Field(default_factory=list, max_length=5)
+    category: str | None = Field(default=None, max_length=50)
+    exclude_customer_id: uuid.UUID | None = None
+    limit: int = Field(default=50, ge=1, le=200)
+
+
+def search_devices_org(ctx: ToolContext, a: OrgDeviceSearchIn):
+    """권한 범위 전체 거래처에서 모델(또는 장비구분)로 장비 검색 → 거래처별 묶음(이름·지역·대수·S/N). 대화의 현재 병원과 무관하게 조회."""
+    from ..harness.planner import model_keys
+
+    al = [c for c in ctx.allowed if c != a.exclude_customer_id]
+    q = select(Device, Customer).join(Customer, Customer.customer_id == Device.customer_id).where(Device.customer_id.in_(al), Customer.active.is_(True))
+    rows = ctx.db.execute(q).all()
+    keys = [k for m in a.models for k in model_keys(m)] + [norm_key(m) for m in a.models]
+    cat = norm_key(a.category or "")
+    by: dict = {}
+    for d, c in rows:
+        dm = norm_key(d.model)
+        ok = (keys and any(k and (k in dm or dm in k) for k in keys)) or (cat and cat in norm_key((d.attributes or {}).get("category") or ""))
+        if not ok:
+            continue
+        e = by.setdefault(c.customer_id, {"customer": c.canonical_name, "region": c.region, "customer_id": str(c.customer_id), "devices": []})
+        e["devices"].append({"model": d.model, "serial_no": d.serial_no, **({"status": d.status} if d.status != "ACTIVE" else {})})
+    recs = sorted(by.values(), key=lambda x: (-len(x["devices"]), x["customer"]))
+    for r in recs:  # 근거 크기 제한: 거래처당 장비 5대까지 + 대수
+        r["device_count"] = len(r["devices"])
+        r["devices"] = r["devices"][:5]
+    # 결과 없음도 근거로 전달(“전체 거래처를 찾았지만 없음”을 AI 가 말할 수 있게) — EMPTY 는 모델 전달 시 생략되므로 NO_MATCH
+    return _out("OK" if recs else "NO_MATCH", ctx, records=recs[: a.limit], total=len(recs),
+                scope={"models": a.models, "category": a.category}, searched={"models": a.models, "category": a.category,
+                "searched_customers": len(al), "excluded_current_customer": bool(a.exclude_customer_id), "shown": min(len(recs), a.limit)})
+
+
 class OrgSummaryIn(BaseModel):
     pass
 
@@ -262,6 +297,7 @@ def get_org_summary(ctx: ToolContext, a: OrgSummaryIn):
 
 
 REGISTRY = {
+    "search_devices_org": (OrgDeviceSearchIn, search_devices_org, "권한 범위 전체 거래처에서 모델·장비구분으로 장비 보유 거래처 검색"),
     "get_org_summary": (OrgSummaryIn, get_org_summary, "권한 범위 전체 집계(거래처·장비·분류별 대수·검수 대기)"),
     "get_customer_profile": (CustomerProfileIn, get_customer_profile, "거래처 설치 장비 목록(세팅 년월·도입 형태·담당자 등)과 매출명세 참고 요약"),
     "search_consultations": (ConsultationsIn, search_consultations, "승인된 상담·통화 이력 (거래처 범위)"),
