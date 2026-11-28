@@ -164,9 +164,13 @@ def validate(db: Session, cand: RecordCandidate, actor_id=None) -> ValidationCas
 def _sync_work_record(db: Session, cand: RecordCandidate, status: str | None = None) -> None:
     from .models import SessionWorkRecord
 
-    rec = db.scalar(select(SessionWorkRecord).where(SessionWorkRecord.candidate_id == cand.candidate_id))
+    # 정정으로 새 버전(v2, v3…)이 생겨도 같은 계보(lineage)의 업무 기록을 찾아 최신 버전으로 맞춘다
+    # (이전에는 최초 제출 버전만 찾아, 정정 후 승인돼도 직원 화면이 '보완 필요'로 남았다 — 2026-11-28 시연 중 발견)
+    lineage = select(RecordCandidate.candidate_id).where(RecordCandidate.lineage_id == cand.lineage_id)
+    rec = db.scalar(select(SessionWorkRecord).where(SessionWorkRecord.candidate_id.in_(lineage)))
     if rec is None:
         return
+    rec.candidate_id = cand.candidate_id
     if status:
         rec.status = status
     elif cand.status in ("NEEDS_INPUT", "FAILED"):
@@ -280,6 +284,10 @@ def revise(db: Session, cand: RecordCandidate, *, user, field_edits: dict, row_e
             nf.raw_value, nf.normalized_value, nf.origin = v, v, "MANUAL"
             nf.manual_verified = bool(e.get("verified_against_original")) and is_admin
             nf.confidence = None
+        elif e is not None and is_admin and f.origin == "MANUAL" and bool(e.get("verified_against_original")) != bool(f.manual_verified):
+            # 값은 그대로 두고 '원본 확인'만 표시/해제 — 이전에는 값이 바뀔 때만 반영돼 확인 표시가 무시됐다(2026-11-28 시연 중 발견)
+            nf.manual_verified = bool(e.get("verified_against_original"))
+            corr(f"verify:field:{f.field_name}", str(bool(f.manual_verified)), str(nf.manual_verified))
         db.add(nf)
     edits_by_row = {int(r["row_no"]): r for r in row_edits or []}
     for r in rows_of(db, cand.candidate_id):
@@ -318,6 +326,9 @@ def revise(db: Session, cand: RecordCandidate, *, user, field_edits: dict, row_e
             if changed:
                 nr.origin = "MANUAL"
                 nr.manual_verified = bool(e.get("verified_against_original")) and is_admin
+            elif is_admin and r.origin == "MANUAL" and "verified_against_original" in e and bool(e["verified_against_original"]) != bool(r.manual_verified):
+                nr.manual_verified = bool(e["verified_against_original"])  # 값 변경 없이 '원본 확인'만 표시/해제
+                corr(f"verify:{r.kind.lower()}:{r.row_no}", str(bool(r.manual_verified)), str(nr.manual_verified))
         db.add(nr)
     ident = copy.deepcopy(new.identification or {})  # JSONB 제자리 수정 금지 (변경 감지 누락 방지)
     if customer_id is not None and str(cand.customer_id or "") != customer_id:

@@ -34,6 +34,7 @@ class Settings(BaseSettings):
     job_lease_seconds: int = 60
     job_retry_backoff_seconds: int = 2
     job_poll_seconds: float = 1.0
+    job_inline_grace_seconds: int = 2   # 요청을 받은 프로세스가 먼저 즉시 처리할 유예(그 안에 시작 안 되면 다른 worker 가 회수) — PROPOSED
     harness_version: str = "harness-0.2.0"  # 실행 시 harness_versions 의 ACTIVE 가 우선
     login_max_failures: int = 5      # 같은 이메일 또는 같은 접속지에서 연속 실패 허용 횟수
     login_lock_minutes: int = 10

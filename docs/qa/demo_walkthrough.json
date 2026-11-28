@@ -1,0 +1,176 @@
+{
+ "at": "2026-11-28T03:42:56.022Z",
+ "base": "http://127.0.0.1:3000",
+ "steps": [
+  {
+   "id": "D01",
+   "name": "직원 로그인(관리자·기술부·학술부)",
+   "kind": "REAL",
+   "result": "PASS",
+   "detail": "관리자: 관리자 김검수품질관리 · 관리자 · 가상의료기기(주) 기술부 / 기술부: 직원A 이기술기술부 · 직원 · 가상의료기기(주) 기술부 / 학술부: 직원B 박학술학술부 · 직원 · 가상의료기기(주) 기술부",
+   "shots": [
+    "01_login.png"
+   ]
+  },
+  {
+   "id": "D02",
+   "name": "관리자 대시보드(실제 DB 집계)",
+   "kind": "REAL",
+   "result": "PASS",
+   "detail": "등록 원본 파일28상태별 합계 대사 | 승인 서비스리포트17접근 권한 범위 내 | 검수·승인 대기31관리자 처리 필요 | 실패·보완32OCR 실패 + 검증 실패/보완",
+   "shots": [
+    "02_admin_dashboard.png"
+   ]
+  },
+  {
+   "id": "D03",
+   "name": "Excel·PDF 업로드(사용 승인 확인·해시·대사)",
+   "kind": "REAL",
+   "result": "PASS",
+   "detail": "PDF 시연_서비스리포트_b968.pdf · Excel 시연_QC이력_b968.xlsx 등록",
+   "shots": [
+    "03a_integration_before.png",
+    "03b_integration_uploaded.png"
+   ]
+  },
+  {
+   "id": "D04",
+   "name": "OCR(Tesseract) 및 필드 추출 → 원본 비교 검수",
+   "kind": "REAL",
+   "result": "PASS",
+   "detail": "PDF 상태 NEEDS_REVIEW · SERVICE_REPORT 검수 · 시연_서비스리포트_b968.pdfDOC-0029 · 후보 v1 · service-report-schema-1.0 · form-parser-1.0 · 2026-11-28-12:42보",
+   "shots": [
+    "04_review_ocr.png"
+   ]
+  },
+  {
+   "id": "D05",
+   "name": "중앙 DB(PostgreSQL) 정본 저장 — 스캔 승인·Excel 검증 통과 행 승인",
+   "kind": "REAL",
+   "result": "PASS",
+   "detail": "OCR 누락 정정(QC 행 1 → 5.5%, 원본 확인) → 재검증 → 스캔 → 정본 SR-0018 · Excel 통과 행 일괄 승인(단위 오류 행은 차단)",
+   "shots": [
+    "05a_review_approved.png",
+    "05b_excel_rows.png"
+   ]
+  },
+  {
+   "id": "D06",
+   "name": "거래처·장비 이력 / 과거 서비스리포트 조회(필터·총건수·원본 링크)",
+   "kind": "REAL",
+   "result": "PASS",
+   "detail": "목록 → 상세(원본 출처) 이동",
+   "shots": [
+    "06a_customers_devices.png",
+    "06b_reports_list.png",
+    "06c_report_detail.png"
+   ]
+  },
+  {
+   "id": "D07",
+   "name": "검증 실패 기록·평가(규칙 점수 · AI 평가 미실행 · 관리자 평가 분리)",
+   "kind": "REAL(규칙) / AI 평가 NOT_RUN",
+   "result": "PASS",
+   "detail": "실패 사례 상세: 실패 코드·원본·점수·관리자 평가 입력",
+   "shots": [
+    "07a_quality_list.png",
+    "07b_quality_case.png"
+   ]
+  },
+  {
+   "id": "D08",
+   "name": "총괄 업무·세션 상태·업무 큐·체크포인트·하네스 버전 관리 화면",
+   "kind": "REAL(실행 상태) / MOCK(토큰 추정)",
+   "result": "PASS",
+   "detail": "운영 모니터링 4개 탭",
+   "shots": [
+    "08a_monitor.png",
+    "08b_monitor_checkpoints.png",
+    "08c_monitor_harness.png"
+   ]
+  },
+  {
+   "id": "D09",
+   "name": "개별 채팅 세션 · 병원/장비 자동 식별 · SQL 자동 조회 · 근거 목록→팝업",
+   "kind": "REAL(식별·SQL) / DEMO(대화 문장)",
+   "result": "PASS",
+   "detail": "응답 문장은 DEMO 모의 응답 표시, 근거는 실제 SQL 결과",
+   "shots": [
+    "09a_chat_new.png",
+    "09b_chat_evidence_list.png",
+    "09c_chat_evidence_modal.png"
+   ]
+  },
+  {
+   "id": "D10",
+   "name": "업무기록 표 구조화(규칙 추출기) · 직원 수정 · 검증 요청",
+   "kind": "REAL(규칙 rules-1.0) / AI 추출은 5단계",
+   "result": "PASS",
+   "detail": "직원 수정(담당자) 저장 → 제출 → VF-282",
+   "shots": [
+    "10a_work_record.png",
+    "10b_work_record_submitted.png"
+   ]
+  },
+  {
+   "id": "D11",
+   "name": "과거 유사 장애 사례 분석(SQL 통계·규칙 우선순위·금지 조치 제외)",
+   "kind": "REAL(SQL·규칙 엔진) / 자연어 총괄은 6단계",
+   "result": "PASS",
+   "detail": "해결률 80% · 재발률 33.3% · 유사명 LX-7810 제외 · 접착제 밀봉 금지",
+   "shots": [
+    "11_cbr.png"
+   ]
+  },
+  {
+   "id": "D12",
+   "name": "세션 저장 및 복원(재로그인 후 대화·업무 기록·검증 번호 유지)",
+   "kind": "REAL",
+   "result": "PASS",
+   "detail": "메시지 3개 · 검증 번호 유지 true",
+   "shots": [
+    "12_session_restored.png"
+   ]
+  },
+  {
+   "id": "D13",
+   "name": "관리자 검수 대기 목록(업무 기록 제출분 포함) → 승인/보완/반려",
+   "kind": "REAL",
+   "result": "PASS",
+   "detail": "검수 대기 목록에서 원본·세션 근거 비교 후 승인(치명·중대 오류는 승인 불가)",
+   "shots": [
+    "13_review_queue.png"
+   ]
+  },
+  {
+   "id": "D14",
+   "name": "접근 권한(타 직원 세션 차단 · 학술부 거래처 범위 2곳 · 범위 밖 조회 차단)",
+   "kind": "REAL",
+   "result": "PASS",
+   "detail": "세션 차단 true · 거래처 가람내과의원, 다온의원 · 범위 밖 질의 차단 true",
+   "shots": [
+    "14a_access_denied_session.png",
+    "14b_access_denied_query.png"
+   ]
+  },
+  {
+   "id": "D15",
+   "name": "모바일 채팅·업무 기록(좌측 상단 펼침)",
+   "kind": "REAL",
+   "result": "PASS",
+   "detail": "iPhone 13 크기",
+   "shots": [
+    "15a_mobile_chat.png",
+    "15b_mobile_work_record.png"
+   ]
+  },
+  {
+   "id": "D00",
+   "name": "브라우저 페이지 오류",
+   "kind": "—",
+   "result": "PASS",
+   "detail": "0건",
+   "shots": []
+  }
+ ]
+}

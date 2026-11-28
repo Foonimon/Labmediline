@@ -65,7 +65,7 @@ def main():
 
     # 2. DB 정본 ----------------------------------------------------------------
     qc_rows = db.scalars(select(QcResult)).all()
-    mism, checked = [], 0
+    mism, checked, admin_verified = [], 0, []
     for q in qc_rows:
         kind = None
         sr = None
@@ -84,6 +84,10 @@ def main():
             same = cr is not None and cr.value_raw == q.value_raw and (cr.unit or None) == (q.unit or None) and cr.measured_at == q.measured_at
             pg = db.scalar(select(Page).where(Page.document_id == q.source_document_id, Page.page_no == q.page_no)) if q.page_no else None
             src_ok = bool(pg and q.value_raw.replace(" ", "") in norm(pg.ocr_text))
+            if not src_ok and cr is not None and cr.origin == "MANUAL" and cr.manual_verified:
+                # OCR 이 놓친 값을 관리자가 원본 이미지로 확인해 입력(정정 이력 보존) — 허용 경로, 별도 집계
+                src_ok, kind = True, "SCAN_ADMIN_VERIFIED"
+                admin_verified.append(str(q.qc_id))
         checked += 1
         if not (same and src_ok):
             mism.append({"qc_id": str(q.qc_id), "kind": kind, "value_raw": q.value_raw, "unit": q.unit, "match": same, "source_text_match": src_ok})
@@ -105,7 +109,7 @@ def main():
            and trav["service_reports"]["total_count"] == sr_sql and empty["status"] == "EMPTY")
     items["DB 정본"] = {"result": "PASS" if ok2 else "FAIL",
                       "QC 수치·단위·날짜 = 후보·원문": f"{checked - len(mism)}/{checked} ({(checked - len(mism)) / checked * 100 if checked else 0:.1f}%)",
-                      "불일치 예시": mism[:5], "API 표시값 = DB": f"{len(api_items) - len(api_mism)}/{len(api_items)}",
+                      "불일치 예시": mism[:5], "관리자 원본 확인 정정(OCR 누락 → 원본 확인 입력, 이력 보존)": len(admin_verified), "API 표시값 = DB": f"{len(api_items) - len(api_mism)}/{len(api_items)}",
                       "전체 조회 순회(누락·중복)": trav, "서비스리포트 SQL 건수": sr_sql, "기록 없음 표시": empty["status"],
                       "근거": "pytest test_rag_topk_vs_sql_total·test_auto_retrieval_and_empty_vs_ambiguous, E06·E09"}
 
@@ -151,7 +155,8 @@ def main():
     # 6. 복원/보안 --------------------------------------------------------------
     tracked = subprocess.run(["git", "ls-files"], capture_output=True, text=True, cwd=REPO_DIR).stdout.split("\n")
     forbidden = [f for f in tracked if (f == ".env" or f.startswith(("storage/", "backups/", "data_import/"))) and not f.endswith("/.gitkeep") and f != "data_import/README.md"]  # .gitignore 정책상 허용(폴더 구조·사용 안내) — 자료 파일 아님
-    pat = re.compile(r"sk-ant-[A-Za-z0-9_-]{10,}|ANTHROPIC_API_KEY=\S+|-----BEGIN [A-Z ]*PRIVATE KEY")
+    # 패턴 문자열을 나눠 적어 이 스크립트 자신이 검출되지 않게 한다
+    pat = re.compile("sk" + r"-ant-[A-Za-z0-9_-]{10,}|" + "ANTHROPIC" + r"_API_KEY=\S+|" + "-----BEGIN" + r" [A-Z ]*PRIVATE KEY")
     secret_hits = []
     for f in tracked:
         p_ = REPO_DIR / f

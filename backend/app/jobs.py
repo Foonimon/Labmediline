@@ -63,6 +63,7 @@ def enqueue(db: Session, *, org_id, kind: str, ref_id, key: str, user_id=None, s
         job_id=uuid.uuid4(), org_id=org_id, kind=kind, ref_id=ref_id, idempotency_key=key, user_id=user_id, session_id=session_id,
         harness_version=harness_version, status="QUEUED", attempts=0, max_attempts=max_attempts or s.job_max_attempts,
         timeout_seconds=timeout_seconds or s.job_timeout_seconds, needs_admin=False, history=[], checkpoint={"steps_done": []},
+        lease_until=datetime.now(timezone.utc) + timedelta(seconds=s.job_inline_grace_seconds),  # 요청 수신 프로세스 우선 처리 유예
     ).on_conflict_do_nothing(index_elements=["idempotency_key"]))
     return db.scalar(select(WorkJob).where(WorkJob.idempotency_key == key))
 
@@ -74,7 +75,7 @@ def claim(db: Session, job_id=None) -> uuid.UUID | None:
                lease_until=now() + make_interval(secs => :lease)
         WHERE job_id = (
             SELECT job_id FROM work_jobs
-            WHERE ((status='QUEUED' AND (lease_until IS NULL OR lease_until < now()))
+            WHERE ((status='QUEUED' AND (lease_until IS NULL OR lease_until < now() {"OR attempts = 0" if job_id else ""}))
                    OR (status='RUNNING' AND lease_until < now()))
               {"AND job_id = :jid" if job_id else ""}
             ORDER BY job_no FOR UPDATE SKIP LOCKED LIMIT 1)

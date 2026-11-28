@@ -1,6 +1,6 @@
 {
   "base": "http://127.0.0.1:3000",
-  "at": "2026-11-28T03:32:51.028Z",
+  "at": "2026-11-28T03:54:07.044Z",
   "results": [
     {
       "id": "E01",
@@ -18,7 +18,7 @@
       "id": "E03",
       "name": "대시보드 실제 DB 집계 표시",
       "result": "PASS",
-      "detail": "23 / 16 / 24 / 25"
+      "detail": "42 / 30 / 55 / 56"
     },
     {
       "id": "E04",
@@ -30,19 +30,19 @@
       "id": "E05",
       "name": "모의 응답 DEMO 표시",
       "result": "PASS",
-      "detail": "DEMO 모의 응답 · 실제 AI 아님검색: INTERNAL통과2026-11-28-12:32[DEMO 모의 응답 · 실제 AI 아님]\n승인된 L"
+      "detail": "DEMO 모의 응답 · 실제 AI 아님검색: INTERNAL통과2026-11-28-12:53[DEMO 모의 응답 · 실제 AI 아님]\n승인된 L"
     },
     {
       "id": "E06",
       "name": "병원·장비 자동 식별 + SQL 승인 이력 자동 조회",
       "result": "PASS",
-      "detail": "업무 기록 (Staging)근거·출처사례 분석외부 자료SQL 실제 결과승인 정본만 · 권한 범위 내 · 검색 방식: INTERNAL가람내과의원 (서울 강남) · DPH20 DPH20-1001서비스 이력OK1건SR-0"
+      "detail": "업무 기록 (Staging)근거·출처사례 분석외부 자료SQL 실제 결과승인 정본만 · 권한 범위 내 · 검색 방식: INTERNAL가람내과의원 (서울 강남) · DPH20 DPH20-1001서비스 이력OK3건SR-0"
     },
     {
       "id": "E25",
       "name": "데스크톱 근거 패널 우측 고정·목록→팝업 상세·Esc 닫기",
       "result": "PASS",
-      "detail": "패널 x 1008→1008, y=0 · 목록 6개 · 팝업 표 true · Esc true"
+      "detail": "패널 x 1008→1008, y=0 · 목록 7개 · 팝업 표 true · Esc true"
     },
     {
       "id": "E07",
@@ -54,13 +54,13 @@
       "id": "E08",
       "name": "업무 기록 제출 → Staging 후보·규칙 검증",
       "result": "PASS",
-      "detail": "검증 VF-251"
+      "detail": "검증 VF-583"
     },
     {
       "id": "E22",
       "name": "장시간 대화: 같은 채팅창 자동 맥락 압축·원문 보존 표시(MOCK 토큰)",
       "result": "PASS",
-      "detail": "DEMO 모의 응답 · 실제 AI 아님검색: HYBRIDMOCK · 실제 웹 검색 아님맥락 자동 압축 CK-4 · 원문 보존 · MOCK 토큰통과2026-11-28-12:32"
+      "detail": "DEMO 모의 응답 · 실제 AI 아님검색: HYBRIDMOCK · 실제 웹 검색 아님맥락 자동 압축 CK-188 · 원문 보존 · MOCK 토큰통과2026-11-28-12:53"
     },
     {
       "id": "E09",
@@ -96,7 +96,7 @@
       "id": "E13",
       "name": "웹 업로드 등록·대사",
       "result": "PASS",
-      "detail": "신규 등록"
+      "detail": "이미 등록된 파일 — 중복 차단 후 기존 문서로 진행"
     },
     {
       "id": "E14",
@@ -108,7 +108,7 @@
       "id": "E15",
       "name": "원본 비교 검수 → 승인(검증 통과 시)",
       "result": "PASS",
-      "detail": "승인 완료"
+      "detail": "상태: 승인VF-255대기열"
     },
     {
       "id": "E16",
@@ -155,8 +155,8 @@
   ],
   "consoleErrors": [
     "http://127.0.0.1:3000/login?next=%2F :: Failed to load resource: the server responded with a status of 401 (Unauthorized)",
-    "http://127.0.0.1:3000/chat?s=838d8e8d-a932-4393-900c-54fb1b81acc3 :: Failed to load resource: the server responded with a status of 404 (Not Found)",
-    "http://127.0.0.1:3000/chat?s=838d8e8d-a932-4393-900c-54fb1b81acc3 :: Failed to load resource: the server responded with a status of 404 (Not Found)",
-    "http://127.0.0.1:3000/chat?s=838d8e8d-a932-4393-900c-54fb1b81acc3 :: Failed to load resource: the server responded with a status of 404 (Not Found)"
+    "http://127.0.0.1:3000/chat?s=fcbe1efe-344d-4e8e-83df-f5e7452d7531 :: Failed to load resource: the server responded with a status of 404 (Not Found)",
+    "http://127.0.0.1:3000/chat?s=fcbe1efe-344d-4e8e-83df-f5e7452d7531 :: Failed to load resource: the server responded with a status of 404 (Not Found)",
+    "http://127.0.0.1:3000/chat?s=fcbe1efe-344d-4e8e-83df-f5e7452d7531 :: Failed to load resource: the server responded with a status of 404 (Not Found)"
   ]
 }

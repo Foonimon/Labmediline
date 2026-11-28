@@ -3,7 +3,7 @@
  "after_kill": {
   "run_status": "MODEL",
   "job_status": "RUNNING",
-  "job_locked_by": "vm:6612",
+  "job_locked_by": "vm:25039",
   "assistant_messages": 0
  },
  "after_restart": {
@@ -11,7 +11,7 @@
   "job_status": "SUCCEEDED",
   "attempts": 2,
   "assistant_messages": 1,
-  "recovery_seconds": 1.7,
+  "recovery_seconds": 1.2,
   "history": [
    "LEASE_RELEASED_DEAD_WORKER",
    "SUCCEEDED"

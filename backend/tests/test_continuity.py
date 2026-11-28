@@ -29,6 +29,19 @@ def _expire(job_id):
     db.close()
 
 
+def _wait_terminal(run_id, timeout=20.0):
+    import time as _t
+    end = _t.time() + timeout
+    while _t.time() < end:
+        db = _db()
+        st = db.get(AgentRun, run_id).status
+        db.close()
+        if st in ("COMPLETED", "FAILED", "CANCELLED", "NEEDS_INPUT"):
+            return st
+        _t.sleep(0.3)
+    return st
+
+
 def _assistant_count(db, run_id):
     return db.scalar(select(Message).where(Message.run_id == run_id, Message.role == "assistant").with_only_columns(text("count(*)")))
 
@@ -114,7 +127,8 @@ def test_crash_before_final_commit_recovers_without_duplicates(staff_a):
     finally:
         db.close()
     _expire(j.job_id)                                        # lease 만료(죽은 worker) → 회수
-    assert jobs.claim_and_process(j.job_id) == "SUCCEEDED"
+    assert jobs.claim_and_process(j.job_id) in ("SUCCEEDED", None)   # None = 같은 DB 의 다른 job loop 가 먼저 회수
+    _wait_terminal(uuid.UUID(run["run_id"]))
     db = _db()
     try:
         r = db.get(AgentRun, uuid.UUID(run["run_id"]))
@@ -211,6 +225,7 @@ def test_permission_change_blocks_resume(staff_a):
     db.close()
     _expire(j.job_id)
     jobs.claim_and_process(j.job_id)
+    _wait_terminal(uuid.UUID(run["run_id"]))   # 같은 DB 의 다른 job loop(개발 서버)가 먼저 가져갔을 수 있음 → 종료까지 대기
     db = _db()
     try:
         r = db.get(AgentRun, uuid.UUID(run["run_id"]))

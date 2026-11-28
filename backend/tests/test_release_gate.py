@@ -60,3 +60,46 @@ def test_retrieval_error_distinct_from_empty(staff_a, monkeypatch):
         assert "RET-02" in codes   # 조회 오류는 실패 사례로 추적
     finally:
         db.close()
+
+
+def test_verify_flag_without_value_change(admin):
+    """관리자가 먼저 값을 수기 입력한 뒤, 값 변경 없이 '원본 확인'만 표시해도 저장·반영돼야 한다(시연 중 발견 결함)."""
+    import uuid as _u
+
+    from app.models import ExtractedField, RecordCandidate
+    db = SessionLocal()
+    try:
+        c = db.scalar(select(RecordCandidate).where(RecordCandidate.status.in_(("NEEDS_INPUT", "VERIFIED")), RecordCandidate.record_type == "SERVICE_REPORT",
+                                                    RecordCandidate.document_id.is_not(None)).limit(1))
+        cid = str(c.candidate_id)
+    finally:
+        db.close()
+    v1 = admin.patch(f"/api/candidates/{cid}", json={"fields": {"technician": {"value": "QA검증자"}}, "reason": "QA: 수기 입력"}).json()
+    v2 = admin.patch(f"/api/candidates/{v1['candidate_id']}", json={"fields": {"technician": {"value": "QA검증자", "verified_against_original": True}},
+                                                                   "reason": "QA: 원본 확인만 표시"}).json()
+    db = SessionLocal()
+    try:
+        f = db.scalar(select(ExtractedField).where(ExtractedField.candidate_id == _u.UUID(v2["candidate_id"]), ExtractedField.field_name == "technician"))
+        assert f.normalized_value == "QA검증자" and f.origin == "MANUAL" and f.manual_verified is True
+    finally:
+        db.close()
+
+
+def test_work_record_status_follows_corrected_version(staff_a, admin):
+    """채팅 업무 기록 제출 → 관리자 정정(새 버전) → 승인 시 직원 화면의 업무 기록 상태도 승인으로 바뀌어야 한다."""
+    sid, _ = run_chat(staff_a, "A병원 DPH20-1001 QC가 또 이상하대. 시약 교체했고 정상이라고 연락 받았어.")
+    staff_a.patch(f"/api/sessions/{sid}/work-record", json={"edits": {"staff": "이기술", "occurred_at": "2026-11-28"}})
+    sub = staff_a.post(f"/api/sessions/{sid}/work-record/submit").json()
+    cid = sub["candidate_id"]
+    v2 = admin.patch(f"/api/candidates/{cid}", json={"fields": {"technician": {"value": "이기술(확인)", "verified_against_original": True}},
+                                                     "reason": "QA: 정정 후 승인"}).json()
+    if v2["status"] == "VERIFIED":
+        r = admin.post(f"/api/candidates/{v2['candidate_id']}/approve", json={"expected_version": v2["version"]})
+        assert r.status_code == 200, r.text
+        wr = staff_a.get(f"/api/sessions/{sid}/work-record").json()
+        rec = wr.get("record", wr)
+        assert rec["status"] == "APPROVED" and rec["validation"]["candidate_id"] == v2["candidate_id"]
+    else:   # 규칙상 보완 필요가 남는 경우에도 업무 기록은 최신 버전을 가리켜야 함
+        rec = staff_a.get(f"/api/sessions/{sid}/work-record").json()
+        rec = rec.get("record", rec)
+        assert rec["validation"]["candidate_id"] == v2["candidate_id"]

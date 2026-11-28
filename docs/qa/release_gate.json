@@ -1,39 +1,40 @@
 {
- "at": "2026-11-28T00:04:12.967875+00:00",
+ "at": "2026-11-28T03:54:33.185609+00:00",
  "basis": "합성 데이터·로컬 환경",
  "items": {
   "원본 수입": {
    "result": "PASS",
-   "등록 건수": 26,
+   "등록 건수": 42,
    "상태별": {
     "FAILED": 1,
-    "NEEDS_REVIEW": 17,
-    "APPROVED": 8
+    "NEEDS_REVIEW": 32,
+    "APPROVED": 9
    },
-   "상태 합계 대사": "26/26",
+   "상태 합계 대사": "42/42",
    "동일 해시 중복": 0,
-   "OCR 완료 페이지": 25,
+   "OCR 완료 페이지": 48,
    "출처(엔진·텍스트 출처) 없는 페이지": 0,
    "사유 없는 실패": 0,
    "근거": "pytest test_duplicate_upload_blocked·test_worker_resume_after_interruption·test_corrupt_pdf_failed_not_fabricated, E13~E16"
   },
   "DB 정본": {
    "result": "PASS",
-   "QC 수치·단위·날짜 = 후보·원문": "59/59 (100.0%)",
+   "QC 수치·단위·날짜 = 후보·원문": "67/67 (100.0%)",
    "불일치 예시": [],
-   "API 표시값 = DB": "59/59",
+   "관리자 원본 확인 정정(OCR 누락 → 원본 확인 입력, 이력 보존)": 1,
+   "API 표시값 = DB": "67/67",
    "전체 조회 순회(누락·중복)": {
     "service_reports": {
-     "total_count": 19,
-     "traversed": 19,
-     "unique": 19,
+     "total_count": 30,
+     "traversed": 30,
+     "unique": 30,
      "duplicates": 0,
      "missing": 0
     },
     "qc": {
-     "total_count": 59,
-     "traversed": 59,
-     "unique": 59,
+     "total_count": 67,
+     "traversed": 67,
+     "unique": 67,
      "duplicates": 0,
      "missing": 0
     },
@@ -45,7 +46,7 @@
      "missing": 0
     }
    },
-   "서비스리포트 SQL 건수": 19,
+   "서비스리포트 SQL 건수": 30,
    "기록 없음 표시": "EMPTY",
    "근거": "pytest test_rag_topk_vs_sql_total·test_auto_retrieval_and_empty_vs_ambiguous, E06·E09"
   },
@@ -53,7 +54,7 @@
    "result": "PASS",
    "차단 사유가 있는데 승인된 후보": 0,
    "미승인 후보의 정본 노출(서비스리포트/QC)": "0/0",
-   "보존된 실패·보완 후보": 27,
+   "보존된 실패·보완 후보": 56,
    "근거": "pytest test_numeric_mismatch_blocks_approval·test_unapproved_not_in_public_search·test_case_revision_preserves_original"
   },
   "개인 에이전트": {
@@ -66,8 +67,8 @@
   },
   "웹 시연": {
    "result": "PASS",
-   "E2E": "24/24",
-   "실행 시각": "2026-11-28T00:03:38.535Z",
+   "E2E": "25/25",
+   "실행 시각": "2026-11-28T03:54:07.044Z",
    "근거": "e2e/run_e2e.cjs — 대시보드→수입→원본 검수→정본 검색→개인 채팅→평가 상세, 새로고침·재로그인 후 상태 유지(E24)"
   },
   "복원/보안": {
@@ -75,15 +76,15 @@
    "백업·복원": {
     "status": "PASS",
     "tables": 62,
-    "rows": 5807,
-    "originals": 26,
+    "rows": 23394,
+    "originals": 42,
     "hash_mismatch": [],
     "count_diff": {}
    },
    "Git 금지 파일(.env·storage·backups·data_import)": [],
    "비밀값 패턴 검출 파일": [],
    "DEMO 표시 없는 모의 응답": 0,
-   "모의 응답 수": 79,
+   "모의 응답 수": 553,
    "유료 API 완료 실행": 0,
    "실제 고객 데이터": "사용하지 않음(합성 데이터만)"
   },
