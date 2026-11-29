@@ -256,6 +256,15 @@ def _finish_planner(db,run,sess,task,evidence,outcome,findings,t0,*,external=Fal
     blocks["source_scope"]=outcome.get("source_scope","AUTO")
     blocks["final_response_status"]=outcome.get("final_response_status","NOT_APPLICABLE")
     blocks["execution_route"]="AI_FIRST_TRIAL" if external else "DEMO_PLANNER"
+    # AI 쓰기 도구 결과는 채팅 카드로 사용자 확인을 받는다(정정 요청 카드·직접 등록 패널).
+    _mc=[x["request_id"] for r in outcome.get("results",[]) if r.get("tool")=="draft_master_change" and (r.get("result") or {}).get("status")=="OK"
+         for x in r["result"]["records"]]
+    if _mc:
+        blocks["master_change_ids"]=_mc
+    _rg=[x for r in outcome.get("results",[]) if r.get("tool")=="propose_record_registration" and (r.get("result") or {}).get("status")=="OK"
+         for x in r["result"]["records"]]
+    if _rg:
+        blocks["registration_proposals"]=[{k:x.get(k) for k in ("candidate_id","record_type","status","eligible","reason","document_id")} for x in _rg]
     from . import agent_calendar
     agent_calendar.decorate_outcome(db,sess,run,outcome,blocks)
     if blocks.get("calendar_proposal"):

@@ -391,6 +391,8 @@ def get_session_attachments(ctx,a):
     return _out("OK" if records else "EMPTY",ctx,records=records,total=len(records),
                 source_ids=[x["document_id"] for x in records],scope={"session_id":str(sess.session_id),"extraction_not_independent_review":True})
 
+from . import work_tools as _wt  # noqa: E402
+
 REGISTRY = {
     "get_session_attachments": (SessionAttachmentsIn,get_session_attachments,"현재 세션에 실제 첨부된 파일의 OCR 상태·추출값·후보·검증 결과. 처리 중 또는 실패는 분석 완료 아님."),
 
@@ -411,6 +413,8 @@ REGISTRY = {
     "get_qc_history": (QcHistoryIn, get_qc_history, "QC 원본 행·단위·날짜·건수·다음 페이지 (승인 정본)"),
     "get_cal_history": (CalHistoryIn, get_cal_history, "Cal 원본 기록 및 출처 (승인 정본)"),
     "search_service_history": (ServiceHistoryIn, search_service_history, "승인 서비스리포트 사례·조치·확정 여부·기록 ID"),
+    "draft_master_change": (_wt.DraftMasterChangeIn, _wt.draft_master_change, "장비·거래처 정정/교체/신규 장비의 요청 초안만 생성(정본 무변경, 직원 확인·관리자 승인 필요)"),
+    "propose_record_registration": (_wt.ProposeRegistrationIn, _wt.propose_record_registration, "첨부 추출 QC·Cal·서비스리포트 후보의 등록 가능 여부(저장은 직원 버튼)"),
 }
 
 

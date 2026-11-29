@@ -12,7 +12,9 @@ ALLOWED=frozenset({
  "get_session_attachments","get_team_members","get_schedule_event","get_schedule_recommendation",
  "propose_schedule","get_schedule","get_practical_tasks","search_devices_org","get_org_summary",
  "get_customer_profile","search_consultations","search_manuals","resolve_customer","list_devices",
- "get_qc_history","get_cal_history","search_service_history"
+ "get_qc_history","get_cal_history","search_service_history",
+ # A33 업무 쓰기 도구: 초안/제안만 생성(정본·업무 테이블 무변경), 사람 확인 후 반영
+ "draft_master_change","propose_record_registration"
 })
 class NativeError(ValueError):
     pass

@@ -333,3 +333,4 @@ A31 postdeploy dynamic six tables의 row count가 증가했으나 개별 기존 
 - A32(0017)+A33 T01/T02 를 GitHub wip/mvp-stage1-4 에 직접 Push → Railway 자동 배포. 운영 DB 0016→0017 은 api 기동 시 자동 적용(백업 없이, ADR-A33-DEPLOY-01 위험 수용).
 - 향후 총괄 AI 오케스트레이터를 통한 Owner DB 수정 요청 의도 기록: 05_DECISIONS OWNER-INTENT-A33-ORCH-01 (미구현).
 - 운영 AI-first 실제 Gemini 실행 경로 추가(ADR-A33-LIVE-01, 스위치 2개 기본 꺼짐). 시험: 신규 4 + 전체 281/281 PASS(격리 PG18, 네트워크는 MockTransport).
+- AI 업무 쓰기 도구 2종(A33-AI-03·A33-ROLE-05·R-DATA32-01): draft_master_change(장비·거래처 정정/교체/신규 장비 → 정정 요청 DRAFT, 정본 무변경, 채팅 카드 확인·관리자 승인), propose_record_registration(첨부 추출 QC·Cal·서비스리포트 후보 등록 가능 여부, 저장은 직원 'DB 직접 등록' 버튼). Native 허용 목록 19개로 갱신. 시험 신규 4 + 전체 285/285 PASS. 주의: 모의 모델(fixture-demo) 문맥 한도 12000 에 장시간 대화 시험이 근접 — 도구 추가 시 PLAN_CONTEXT_BUDGET 재발 가능.

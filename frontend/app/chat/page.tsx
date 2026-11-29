@@ -349,6 +349,11 @@ function Bubble({ m, selected, onSelect, onOpen, onChoice }: { m: Msg; selected:
       </div>
       <div className={b.provider === "fixture" || b.provider === "manual" || b.provider?.startsWith("test_") ? "ai" : ""}>{m.content}</div>
       {b.kind === "master_change" && (b.request_ids || (b.request_id ? [b.request_id] : [])).map((id: string) => <MasterChangeCard key={id} id={id} />)}
+      {/* AI 업무 실행이 만든 정정 요청 초안 — 직원이 확인·제출(관리자 승인 후 반영) */}
+      {Array.isArray(b.master_change_ids) && b.master_change_ids.map((id: string) => <MasterChangeCard key={id} id={id} />)}
+      {/* AI 가 확인한 QC·Cal·서비스리포트 등록 후보 — 'DB 직접 등록' 버튼으로 직원이 확정 */}
+      {Array.isArray(b.registration_proposals) && [...new Set(b.registration_proposals.map((x: any) => x.document_id || ""))].map((doc: any) =>
+        <DirectSourcePanel key={doc || "session"} sessionId={new URLSearchParams(location.search).get("s") || ""} documentId={doc || undefined} />)}
       {v?.claims_by_source && <div className="note">Claim 근거 구분: {Object.entries(v.claims_by_source).map(([k, counts]: [string, any]) => {
         const labels: Record<string,string> = {COMPANY_FACT:"회사 사실",GENERAL_TECHNICAL:"일반 설명",EXTERNAL_SOURCE:"외부 근거",AI_INFERENCE:"AI 추론",STAFF_REPORTED:"직원 보고"};
         const n = Number(counts.VERIFIED || 0) + Number(counts.UNVERIFIED || 0) + Number(counts.NOT_APPLICABLE || 0) + Number(counts.CONTRADICTED || 0);

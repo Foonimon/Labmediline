@@ -77,6 +77,8 @@ TOOL_SOURCE_CLASS = {
     "get_schedule_recommendation": "COMPANY_DB",
     "get_practical_tasks": "COMPANY_DB",
     "propose_schedule": "COMPANY_DB_PROPOSAL",
+    "draft_master_change": "COMPANY_DB_PROPOSAL",
+    "propose_record_registration": "COMPANY_DB_PROPOSAL",
     "get_session_attachments": "ATTACHMENT_OCR",
 }
 
