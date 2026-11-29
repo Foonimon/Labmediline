@@ -162,3 +162,15 @@ Owner 확정: QC/CAL/SERVICE_REPORT 관리자 사전 승인만 SUPERSEDED. Maste
 - 대체 범위: A28~A33 의 private local DAG + 비식별 release 후보 절차, '실제 PG18 백업/복원 gate 전 Push 금지' 를 'migration 포함 Push 전 Owner 의 Railway 백업 확보' 로 대체.
 - 유지: force push 금지, 민감정보 검사, 증분 migration, 시험 통과 후 Push, 운영 데이터 보호, 비용·자격 증명 제한.
 - 첫 적용: A32(0017)+A33 T01/T02 를 b9a33be 위 fast-forward 커밋으로 반영. 추가 줄 민감정보 검사 후 실병원명 1건·보호 경로·Railway 프로젝트명/배포 ID 를 비식별 문구로 치환.
+
+
+## ADR-A33-DEPLOY-01 — 0017 운영 적용을 백업 없이 진행 (Owner 2026-11-29)
+- 배경: Railway 무료 등급은 신규 백업 생성 불가(Pro 전용). 운영 Postgres 는 외부 접속(TCP Proxy) 꺼짐 상태라 PC pg_dump 도 불가.
+- 결정(Owner 원문 요지): "백업없이 바로 푸쉬 진행해. 다시 적재하거나 필요한 부분은 내가 ai로 편집하면 되니까."
+- 위험 수용: migration 0017 은 추가형(신규 record_registrations 테이블, service_reports.approved_by/approved_at NULL 허용)이며 기존 행 수정·삭제 없음. 문제 발생 시 되돌릴 운영 백업 없음 — 복구는 Owner 재적재·AI 편집으로 한다.
+- 이후: migration 이 포함된 Push 는 계속 사전 확인한다(백업 수단이 생기면 백업 우선).
+
+## OWNER-INTENT-A33-ORCH-01 — 향후 총괄 AI 오케스트레이터를 통한 DB 수정 요청 (기록, 미구현)
+- Owner 원문 요지(2026-11-29): 현재는 직원별 개별 에이전트에 Gemini API 가 붙어 있다. 총괄 AI 오케스트레이터 API 구현이 가능해지면 Owner 가 총괄 AI 에게 전체적으로 DB 수정 요청을 진행할 예정. "알아볼 수 있게 기록만 남겨줘".
+- 상태: PROPOSED/미구현. 현재 코드·권한 변경 없음.
+- 기존 정책과의 관계(구현 시 Owner 확정 필요): A33 §7.2·§14 는 총괄 AI 독립 검수 게이트를 '업무 데이터 읽기 전용'(자동 수정·재작업 지시·승인 대행 금지)으로 정했다. 이 의도는 'AI 가 스스로 고치는 것'이 아니라 'Owner 가 요청한 수정을 총괄 AI 가 수행'하는 것으로 해석되며, 구현 시 ① 요청자(Owner/권한자) 명시 요청, ② 변경 전/후 값 미리보기와 확인, ③ 감사 기록·이전 값 보존(기존 Master 정정 이력 구조 재사용), ④ 검수 게이트(읽기 전용)와 실행 경로 분리 를 조건으로 별도 결정(§7.2 일부 SUPERSEDE 여부)이 필요하다.

@@ -327,3 +327,8 @@ A31 postdeploy dynamic six tables의 row count가 증가했으나 개별 기존 
 - 한계: 의미 검증은 구조화 필드·라벨·값·숫자/코드 결속 검사이며 임의 자연어 함의 증명이 아님. 실제 모델이 이 계약(claims/segments)을 얼마나 지키는지 = 대체 응답 비율은 실제 모델 시험 전까지 NOT_TESTED(모의 스크립트로는 측정 불가). 실제 Gemini 무료 등급 사용은 데이터 약관 결정 전 BLOCKED 유지.
 - 커밋(세션 로컬): 7aeb492(결함 수정), 3214778(T02 보완·시험), 문서 커밋. Owner PC 반영은 format-patch 로 전달. Push/Railway 없음.
 - 다음: Owner 확인 후 WP01 잔여(영속 업무 맥락 일반화, CBR/Web 도구 계약). T02 에서 후속 태스크 자동 진행 안 함.
+
+
+## 2026-11-29 배포 전환 기록
+- A32(0017)+A33 T01/T02 를 GitHub wip/mvp-stage1-4 에 직접 Push → Railway 자동 배포. 운영 DB 0016→0017 은 api 기동 시 자동 적용(백업 없이, ADR-A33-DEPLOY-01 위험 수용).
+- 향후 총괄 AI 오케스트레이터를 통한 Owner DB 수정 요청 의도 기록: 05_DECISIONS OWNER-INTENT-A33-ORCH-01 (미구현).
