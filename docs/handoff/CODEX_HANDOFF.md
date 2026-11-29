@@ -31,3 +31,20 @@
   권장 순서: ① planner_contract 축소(도구 스키마·calendar_state·current_state 중복 제거, 매 라운드 GET models·countTokens 캐시) ② 라운드 수 줄이기(첫 라운드에 필요한 조회를 2개까지 한 번에) ③ 작업 lease(60초) 연장 또는 계획 중 lease 갱신 후 LIVE_SECONDS 상향 ④ 그래도 느리면 운영 기본 모델을 3.5-flash-lite 로 두고 형식 보정 강화.
 - 재현 방법: 격리 DB + JOB_LOOP_IN_API=true + LLM_PLANNER_GEMINI_ENABLED/LIVE_ENABLED=true + TEST_AI_ENABLED=true + TEST_AI_USERS=staff.a@demo.local + TEST_AI_GEMINI_API_KEY(키는 Owner 제공, 커밋 금지)로 /api/v1/agent/runs 에 provider=test_gemini 요청. 샌드박스에 HTTPS 프록시가 있으면 gemini_plan 클라이언트(trust_env=False)가 연결 못 함(PLAN_NETWORK_REMOTE_UNKNOWN) — 시험 스크립트에서만 trust_env/CA 패치.
 - 로그인 안내 팝업(components/LoginNotice.tsx): 이미지 파일 frontend/public/demo-status.png 가 아직 없음(Owner 가 이미지 제공 예정). 파일이 없으면 팝업이 뜨지 않음.
+
+
+## ★ 최우선 설계 과제 — 하네스 결합형 실행 구조 (Owner 2026-11-29 22:40 지시 요지)
+Owner 원문 요지: "규칙 엔진은 다 AI 에이전트를 만들기 위한 하네스인데 규칙 엔진과 AI 가 따로 논다. Sonnet 이 규칙 엔진에 근거해서 움직이듯 Gemini 도 규칙 엔진에 근거해서 응답해야 한다. 지금은 서로 분리되어 있다. Gemini 응답이 너무 느리다."
+
+문제(현재): 'AI-first 계획 루프(매 왕복 대형 계약 재전송, 2~3 왕복, 무료 Gemini 10~50초/회)' 또는 '실패 시 규칙 엔진 단독 응답'의 양자택일. 일정 처리기(schedule_runtime.handle)·특이사항·정정 등은 Gemini 를 거치지 않고 규칙 엔진이 최종 답을 낸다.
+
+목표 구조:
+1. 하네스 선처리(결정적·빠름): 권한, 거래처/장비/직원 식별(identify·planner), 날짜·기간·범위 해석(schedule_runtime 파서), 직전 대화 맥락(calendar_state·task·entities) 복원, 질문 유형별 필수 조회 실행(기존 tools 함수). 결과를 'harness_context'(식별 결과·조회 결과 ref·모호점·해석 근거)로 구성. 최종 답은 만들지 않는다.
+2. AI 판단·응답 1회: Gemini 에 harness_context + 대화 + 짧은 도구 목록을 보내 판단·답 작성. 하네스 해석이 틀렸거나 부족할 때만 추가 도구 요청(최대 1 라운드). 응답은 T02 final_response 계약(또는 대화형 + verifier).
+3. 하네스 후처리: final_response 검증(T02), 쓰기는 draft_master_change/propose_schedule/propose_record_registration 카드, 감사 기록. 검증 실패 시 하네스 조회 결과를 [제한 모드]로 표시.
+- 규칙 엔진은 '해석 초안·근거·안전장치'이며 최종 판단자가 아니다(A33 §3 AI-first 와 정합: AI 가 하네스 결과를 보고 판단·수정).
+- 인사·일반 질문은 하네스 조회 없이 Gemini 1회(현 GENERAL 경로) — 계획 루프에 넣지 말 것(캡처: 'gemini 대답해봐'가 REQUIRED_READ_NOT_COMPLETED 로 실패).
+- 성능 목표: 일반 업무 질문 1 Gemini 호출, 3.6-flash 약 10초 / 3.5-flash-lite 2~3초. 매 라운드 GET models·countTokens 반복 제거(캐시), 계약에서 미사용 도구 스키마 제외.
+- 재사용: llm_planner.run_loop(rule_plan·initial 인자가 이미 존재 — A31 에서 의도적으로 비워 둔 것을 하네스 결과로 채우는 방향), test_ai 대화 경로, schedule_runtime 파서(최종 응답 생성부만 분리), final_response 검증기.
+- 완료 기준: 캡처 시나리오(다음주 전체 직원 일정 → '삼성탑내과와 신우내과는 누구 스케줄?' 같은 후속)에서 Gemini 가 직전 결과를 근거로 담당자를 답하고, 실행 경로 배지가 'Gemini(하네스 근거)'로 표시되며, 평균 응답 15초 이내(3.6-flash).
+- 임시 운영: 느리면 Owner 가 LLM_PLANNER_LIVE_ENABLED=false 로 기존 Gemini 대화 경로(빠름) 사용 가능 — 단 일정 처리기는 여전히 Gemini 미경유.
