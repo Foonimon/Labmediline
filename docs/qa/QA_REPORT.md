@@ -319,3 +319,12 @@ A19 §12 신규 필수 QA는 추적표 §5 및 개발 정본 §17.8로 등록, �
 
 
 - a29-full9-backend.log: 전체 206/206 PASS, 127.21초, 1 existing Starlette warning, exit 0. Isolated fresh labmediline_qa_full9, 0001~0016, synthetic fixture seed, dedicated QA worker. 기존203+신규3, H01 allowlist 추가 외 기존 기대값 변경 없음.
+
+
+## A31 first slice QA
+- a31-phase1-first.log: existing38/38 PASS, 27.53s. a31-owner-qa-first.log: 13 new PASS, 13.59s (scripted DEMO + native Gemini MockTransport; no external API). OQA01 prior restricted SELF failure reproduced; scripted model chooses actual registered dept/roster and fresh SQL. OQA02 all shared accessible; OQA03/05 historical query scope survives intervening general turn; OQA04 model clarification/other/forged/stale guards, not full batch implementation; OQA06 scripted customer/member/create/other guard. Five preemptive route texts (notes/master/create/same-model/CBR) reach mocked HTTP before any legacy write/retrieval. Test labels not evidence of actual language intelligence.
+- a31-full10-backend.log: fresh isolated full10, worker, 219/219 PASS, 106.14s, exit0; existing 206+13. Existing expectation changes: none; H01 isolated allowlist full10 only. TypeScript noEmit and Next build exit0.
+- Actual Chrome first run failed obsolete placeholder selector after synthetic event creation; retry uses #q and actual send button, same synthetic ID (no product weakening). a31-browser-result.json: 5/5, actual reloaded session history, pending no mutation, click confirms same event/time, stale approval blocked, pageerror/HTTP5xx zero. QA fixture adapter is scripted, no external traffic; scripts retained for audit. Browser QA runs only on synthetic loopback.
+- Actual Railway flags-only SSH: LLM_PLANNER_GEMINI_ENABLED false, LLM_PLANNER_DEMO_ENABLED false, TEST_AI_ENABLED true (existing), ALLOW_PAID_API false, PERSONAL_AGENT_SCHEDULER_ENABLED false. No cloud setting changes. Live inference NOT_TESTED/BLOCKED; actual OQA natural language success not established. Existing backend final read renderer is deterministic, not full model final prose. Existing direct offline route remains; no production activation of new plan mode.
+
+A30 previous release 2d20d87 successfully deployed API/Web; actual PostgreSQL0016; actual DB/volume backup, restore and postdeploy data preservation verified. A31 first slice current candidate retains existing activation restrictions. No private backup artifacts included.

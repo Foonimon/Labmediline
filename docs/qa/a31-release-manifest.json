@@ -1,0 +1,16 @@
+{
+  "source_checkpoint": "487e4e2a1ac9845345399edacae56d8b438c49bc",
+  "source_previous": "049d438cd1346d66adf383a79c1f40f424258657",
+  "release_parent": "2d20d876510b96e4eeaef802dcee4e4f0db08c96",
+  "backend_tree": "fc5d0eaebf38274fecca9cbab0811000c48f0b49",
+  "frontend_tree": "8d99e2a072f4b5dbb3646b4d8e7d2a4bc8e73976",
+  "test_results": {
+    "backend": "219/219 PASS",
+    "chrome": "5/5 scripted DEMO PASS",
+    "tsc": "PASS",
+    "next_build": "PASS"
+  },
+  "actual_external_model": "BLOCKED",
+  "production_planner_flags": "unchanged false",
+  "new_migrations": false
+}

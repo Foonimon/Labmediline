@@ -334,6 +334,9 @@ function Bubble({ m, selected, onSelect, onOpen, onChoice }: { m: Msg; selected:
     <div className={`msg a${selected ? " sel" : ""}`} onClick={onSelect}>
       <div className="meta">
         {b.planner_transport === "MOCK_HTTP" ? <Pill kind="p-warn">Gemini 모의 HTTP · 실제 AI 아님</Pill> : b.planner_transport === "BLOCKED" ? <Pill kind="p-warn">Gemini 요청 차단 · 외부 미호출</Pill> : b.planner_transport === "LIVE_FREE_TRIAL" ? <Pill kind="p-warn">Gemini 무료 시험 · {b.model_id}</Pill> : b.provider === "fixture" ? <DemoBadge /> : b.provider === "manual" ? <Pill kind="p-warn">수동 Claude 응답 (본인 세션)</Pill> : b.provider?.startsWith("test_") ? <Pill kind="p-warn" title="임시 시험용 외부 AI — 테스트 계정 전용, 근거 검증 적용">외부 AI 시험 · {b.model_id}</Pill> : <RuleBadge />}
+        {b.execution_route === "RESTRICTED_LEGACY" && <Pill kind="p-warn" title="모델 주도 도구 계획이 아닌 기존 제한 처리 경로">제한 모드 · AI-first 미실행</Pill>}
+        {b.execution_route === "DEMO_PLANNER" && <Pill kind="p-warn">모의 Planner · 실제 AI 아님</Pill>}
+        {b.execution_route === "EXPLICIT_SERVER_CONFIRM" && <Pill kind="p-info">사용자 확정 · 서버 실행</Pill>}
         {b.search_mode?.selected && <Pill kind="p-ink">검색 경로: {b.search_mode.selected}</Pill>}
         {b.search_mode?.web_execution && <Pill kind="p-info">실행: {b.search_mode.web_execution}</Pill>}
         {b.evidence?.web?.is_mock && <MockBadge />}
@@ -352,6 +355,10 @@ function Bubble({ m, selected, onSelect, onOpen, onChoice }: { m: Msg; selected:
       }).join(" · ")} — PASS는 자동 차단 검사 결과이며 모든 자연어 사실의 검증을 뜻하지 않습니다.</div>}
       {v?.general_numbers?.length > 0 && <div className="note">일반 지식 수치(회사 DB 근거 아님): {v.general_numbers.join(", ")}</div>}
       {v?.blocked_sentences?.length > 0 && <div className="note">검증 차단 {v.blocked_sentences.length}문장 — 근거 없는 수치 {v.unknown_numbers.join(", ") || "-"} / 기록 ID {v.unknown_citations.join(", ") || "-"}</div>}
+      {b.calendar_proposal && <div className="acts">
+        <button className="btn sm pri" onClick={e => { e.stopPropagation(); onChoice({schedule_confirm_id:b.calendar_proposal.proposal_id}, "일정 제안 확정"); }}>이 일정 제안 확정</button>
+        <span className="note">제안은 실행되지 않았습니다. 확정 시 최신 권한·일정 조건을 다시 검증합니다.</span>
+      </div>}
       {b.options && (
         <div className="row" style={{ marginTop: 6 }}>
           {b.options.map((o: any) => <button key={o.customer_id} className="btn sm" onClick={(e) => { e.stopPropagation(); onChoice({ customer_id: o.customer_id, ...(b.task?.task_id ? { task_id: b.task.task_id } : {}) }, `${o.label} 입니다`); }}>{o.label}</button>)}

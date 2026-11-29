@@ -24,6 +24,7 @@ class ScheduleQueryIn(BaseModel):
     scope:Literal["SELF","TEAM"]="SELF"
     member_id:uuid.UUID|None=None
     customer_id:uuid.UUID|None=None
+    departments:list[str]=Field(default_factory=list,max_length=10)
 
 def fingerprint(e):
     fields={k:getattr(e,k) for k in ("event_id","org_id","title","note","kind","start_date","end_date",
@@ -42,10 +43,18 @@ def query(db,user,a,now=None):
     rng=contract.period_range(a.period,now=now,start=a.start,end=a.end,daypart=a.daypart)
     scope=own_scope(user,db)
     if a.customer_id and a.customer_id not in scope:raise ValueError("CUSTOMER_DENIED")
+    from .agent_calendar import roster, normalized_department
+    people=roster(db,user,a.scope)
+    if a.departments:
+        wanted={normalized_department(x) for x in a.departments}
+        if "" in wanted or not wanted<={normalized_department(x["department"]) for x in people if x["department"]}:
+            raise ValueError("DEPARTMENT_NOT_REGISTERED")
+        people=[x for x in people if normalized_department(x["department"]) in wanted]
     if a.member_id:
         m=db.get(TeamMember,a.member_id)
         if not m or m.org_id!=user.org_id or not m.active or (a.scope=="SELF" and m.user_id!=user.user_id):
             raise ValueError("MEMBER_DENIED")
+    if a.member_id and str(a.member_id) not in {p["member_id"] for p in people}:raise ValueError("MEMBER_DEPARTMENT_MISMATCH" if a.departments else "MEMBER_DENIED")
     q=select(TeamEvent).where(TeamEvent.org_id==user.org_id,TeamEvent.active.is_(True),
         TeamEvent.start_date<=rng.end,func.coalesce(TeamEvent.end_date,TeamEvent.start_date)>=rng.start,
         or_(TeamEvent.customer_id.is_(None),TeamEvent.customer_id.in_(scope)))
@@ -56,21 +65,40 @@ def query(db,user,a,now=None):
         rows=[e for e in rows if members.intersection(e.assignee_ids or []) or
               (not e.assignee_ids and e.created_by==user.user_id)]
     if a.member_id:rows=[e for e in rows if str(a.member_id) in (e.assignee_ids or [])]
+    if a.departments:
+        selected={x["member_id"] for x in people}
+        rows=[e for e in rows if selected.intersection(e.assignee_ids or [])]
     def fits(e):
         if not rng.time_from and not rng.time_to:return True
         try:t=time.fromisoformat(e.start_time)
         except (ValueError,TypeError):return False
         return (not rng.time_from or t>=rng.time_from) and (not rng.time_to or t<rng.time_to)
     rows=[e for e in rows if fits(e)]
-    return [practical.event_dict(db,e,user)|{"fingerprint":fingerprint(e),"assignee_ids":e.assignee_ids or []}
+    people_by_id={x["member_id"]:x for x in roster(db,user,"TEAM")}
+    return [practical.event_dict(db,e,user)|{"fingerprint":fingerprint(e),"assignee_ids":e.assignee_ids or [],
+             "assignees":[people_by_id[i] for i in e.assignee_ids or [] if i in people_by_id],
+             "customer_name":db.get(Customer,e.customer_id).canonical_name if e.customer_id and db.get(Customer,e.customer_id) else None}
             for e in rows],rng
 
 def result(ctx,a):
     from .tools import _out
     try:rows,rng=query(ctx.db,ctx.user,a)
     except ValueError as e:return _out("DENIED" if "DENIED" in str(e) else "ERROR",ctx,error=str(e))
+    from .agent_calendar import roster, normalized_department
+    people=roster(ctx.db,ctx.user,a.scope)
+    if a.departments:
+        wanted={normalized_department(x) for x in a.departments}
+        people=[x for x in people if normalized_department(x["department"]) in wanted]
+    if a.member_id:people=[x for x in people if x["member_id"]==str(a.member_id)]
+    for p in people:
+        n=sum(p["member_id"] in r["assignee_ids"] for r in rows)
+        p["visible_event_count"]=n
+        p["visibility"]="VISIBLE_EVENTS" if n else "NO_VISIBLE_EVENTS_NOT_AVAILABILITY"
     return _out("OK" if rows else "EMPTY",ctx,records=rows,source_ids=[r["event_id"] for r in rows],
-        total=len(rows),scope={"start":rng.start.isoformat(),"end":rng.end.isoformat(),"scope":a.scope,"daypart":a.daypart})
+        total=len(rows),scope={"start":rng.start.isoformat(),"end":rng.end.isoformat(),"scope":a.scope,"daypart":a.daypart,
+                               "departments":a.departments,"member_id":str(a.member_id) if a.member_id else None,
+                               "customer_id":str(a.customer_id) if a.customer_id else None,"members":people,
+                               "visibility_note":"Only currently accessible shared events; no visible event does not establish availability."})
 
 SCHEDULE=re.compile(r"일정|스케[줄쥴]|캘린더|달력")
 READ=re.compile(r"알려|보여|조회|확인|뭐|어떻|있[어나니]|목록")
@@ -243,7 +271,7 @@ def confirm(db,user,sess,proposal):
     detail={"proposal_id":proposal["proposal_id"],"before":before,"after":after,
             "requested_by":str(user.user_id),"approved_by":str(user.user_id),
             "reason":"EXPLICIT_USER_REQUEST","task_id":task_id,"constraint_refs":constraints,
-            "ai_recommended":False,"executed_at":e.updated_at.isoformat()}
+            "ai_recommended":bool(proposal.get("ai_recommended")),"executed_at":e.updated_at.isoformat()}
     audit(db,org_id=user.org_id,actor_id=user.user_id,action="team_event.chat_"+proposal["operation"].lower(),
           target_type="team_event",target_id=e.event_id,detail=detail)
     return finish("team_event","COMPLETED",f"{e.title} 일정을 {'취소' if not e.active else '변경'}했습니다. "
@@ -320,6 +348,8 @@ def handle(db,user,sess,umsg,text,choice=None):
                   source="POSTGRESQL_TEAM_EVENTS")
 
 def historical_visible(db,user,b):
+    from .agent_calendar import history_visible
+    if not history_visible(db,user,(b.get("evidence") or {}).get("llm_plan")):return False
     if b.get("kind")=="schedule_recommendation":
         rec=b.get("recommendation") or {}
         if not rec.get("customer_id") or uuid.UUID(rec["customer_id"]) not in allowed_customer_ids(db,user):return False

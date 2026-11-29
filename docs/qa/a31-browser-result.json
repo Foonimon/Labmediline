@@ -1,0 +1,31 @@
+{
+  "results": [
+    {
+      "id": "A31-B01",
+      "status": "PASS",
+      "detail": "model-scripted query shows real SQL and DEMO label"
+    },
+    {
+      "id": "A31-B02",
+      "status": "PASS",
+      "detail": "reloaded session restores prior query, proposal does not mutate"
+    },
+    {
+      "id": "A31-B03",
+      "status": "PASS",
+      "detail": "explicit UI confirmation applies same event exactly once"
+    },
+    {
+      "id": "A31-B04",
+      "status": "PASS",
+      "detail": "old approval button replay rejected"
+    },
+    {
+      "id": "A31-B05",
+      "status": "PASS",
+      "detail": "no page exceptions or HTTP 5xx"
+    }
+  ],
+  "errors": [],
+  "bad": []
+}

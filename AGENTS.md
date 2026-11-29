@@ -4,3 +4,6 @@ CLAUDE.md 및 docs/handoff/03_Owner_추가요구사항_원문.md의 최신 Owner
 
 
 A29: 원본 private dev DAG를 release/remote에 merge하지 않는다. 비식별 release parent·source checkpoint·tree·SHA 대응과 전체 전송 이력 보안 검사를 유지한다. 실제 PG18 DB/원본 volume 보호 gate 미입증 시 배포만 BLOCKED.
+
+
+A31: activated model planner precedes natural-language rule paths; model may only use typed tools, no self-approval/SQL/authority bypass. Offline restricted clearly labeled. Preserve actual source, safety, pending and scope; do not claim Mock as real inference. Remaining A31/A21~A30 obligations retained.

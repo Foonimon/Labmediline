@@ -135,6 +135,9 @@ def _cancelled(db: Session, run: AgentRun) -> bool:
 
 
 def _assistant(db: Session, run: AgentRun, sess: ChatSession, text: str, blocks: dict, status="COMPLETE") -> Message:
+    blocks={**blocks}
+    if "execution_route" not in blocks:
+        blocks["execution_route"]=(run.plan or {}).get("execution_route") or "RESTRICTED_LEGACY"
     m = Message(session_id=sess.session_id, seq=_next_seq(db, sess.session_id), role="assistant", content=text, content_blocks=blocks, run_id=run.run_id, status=status)
     db.add(m)
     db.flush()
@@ -166,10 +169,13 @@ def _finish_planner(db,run,sess,task,evidence,outcome,findings,t0,*,external=Fal
         outcome={k:v for k,v in outcome.items() if k!="scope_ids"}
     if external and outcome["reason"] in ("SCOPE_CHANGED","PLAN_EXECUTION_REVOKED","PLAN_LEASE_LOST"):
         outcome={**outcome,"results":[],"decisions":[]}
+    from . import agent_calendar
+    u=db.get(User,run.user_id,populate_existing=True)
+    if not u or not u.active or not agent_calendar.history_visible(db,u,outcome):
+        outcome={**outcome,"status":"FAILED","reason":"SCOPE_CHANGED","results":[],"decisions":[]}
     evidence["llm_plan"]=outcome
     run.plan={**run.plan,"llm_plan":{k:v for k,v in outcome.items() if k!="results"}}
-    if outcome["status"]=="GENERAL" and not external:
-        return False
+    # No fallback to the preemptive legacy route after a planning decision.
     task={**task,"intent":"GENERAL" if outcome["status"]=="GENERAL" else "READ",
           "status":"COMPLETED" if outcome["status"]=="GENERAL" else outcome["status"],
           "planner_version":outcome["version"],"result_refs":outcome.get("answer_refs",[])}
@@ -199,14 +205,19 @@ def _finish_planner(db,run,sess,task,evidence,outcome,findings,t0,*,external=Fal
         if external:
             answer=verifier.verify(answer,{},conversational=True)["text"]
     elif outcome["status"]=="GENERAL":
-        answer=outcome["answer"]
-        run.verification={**outcome["verification"],"task_status":"COMPLETED"}
+        answer=outcome.get("answer") or "[DEMO 제한 모드] 모의 Planner가 일반 응답을 선택했습니다. 실제 모델 추론은 실행되지 않았습니다."
+        run.verification={**outcome.get("verification",{"status":"NOT_VERIFIED"}),"task_status":"COMPLETED"}
     else:
         answer=llm_planner.render_read(outcome)
     mode=outcome["mode"]
     run.model_id=next((x["model_id"] for x in reversed(outcome.get("model_receipts",[])) if x.get("model_id")),None)
     blocks=_blocks(run,evidence,run.verification,"test_gemini" if external else "fixture",outcome["is_demo"],None)
     blocks["planner_transport"]=mode
+    blocks["execution_route"]="AI_FIRST_TRIAL" if external else "DEMO_PLANNER"
+    from . import agent_calendar
+    agent_calendar.decorate_outcome(db,sess,run,outcome,blocks)
+    if blocks.get("calendar_proposal"):
+        answer=agent_calendar.proposal_message(blocks["calendar_proposal"])
     if options:
         blocks["options"]=options
     _assistant(db,run,sess,answer,blocks,status="NEEDS_INPUT" if outcome["status"]=="NEEDS_INPUT" else "COMPLETE")
@@ -283,6 +294,35 @@ def execute_run(run_id) -> None:
         run.plan = {**(run.plan or {}), "task": task}
         if not choice and not resumed and (sess.context or {}).get("pending_task"):
             h01.put_task(sess, task)  # explicit new request supersedes the old choice
+
+        # A31: an opted-in model planning route owns the whole natural-language
+        # request. No regex handler, speculative SQL, or legacy write may run first.
+        # The default fixture and unapproved legacy provider remain restricted modes.
+        from . import agent_calendar
+        explicit=agent_calendar.confirm_pending(db,user,sess,run,umsg,text,choice)
+        if explicit is not None:
+            run.plan={**run.plan,"execution_route":"EXPLICIT_SERVER_CONFIRM"}
+            run.retrieval={"calendar":explicit["blocks"]}
+            run.verification={"status":"PASS" if explicit["status"]=="COMPLETED" else "NOT_VERIFIED",
+                              "mode":"schedule_server","task_status":explicit["status"]}
+            _assistant(db,run,sess,explicit["message"],explicit["blocks"],
+                       status="NEEDS_INPUT" if explicit["status"]=="NEEDS_INPUT" else "COMPLETE")
+            _finish(db,run,sess,findings,t0,status=explicit["status"])
+            return
+        external=get_settings().llm_planner_gemini_enabled and run.provider=="test_gemini"
+        demo=get_settings().llm_planner_demo_enabled and run.provider=="fixture"
+        if external or demo:
+            from . import llm_planner
+            h01.put_task(sess,task)
+            run.plan={**run.plan,"execution_route":"AI_FIRST_TRIAL" if external else "DEMO_PLANNER"}
+            _status(db,run,"MODEL")
+            # Identification and retrieval are now model-selected tools. The prior
+            # rule plan is intentionally empty, not a hidden intent classifier.
+            outcome=llm_planner.run_loop(db,user,sess,run,task,{},allowed,[],
+                on_event=lambda data:_event(db,run,"plan",data),provider=run.provider)
+            _finish_planner(db,run,sess,task,{},outcome,findings,t0,external=external)
+            return
+        run.plan={**run.plan,"execution_route":"RESTRICTED_LEGACY"}
 
         # “기억해: …” → 해당 거래처 공용 특이사항(customer_notes). 병원을 못 정하면 저장하지 않고 병원명을 묻는다.
         mem = planner.memory_command(text)
@@ -438,7 +478,7 @@ def execute_run(run_id) -> None:
 
         # 계획: 병원/장비 식별 + 필수 조회
         p = planner.plan(db, user.org_id, allowed, text, sess.context, choice)
-        run.plan = {**p, "choice": choice, "task": task}
+        run.plan = {**p, "choice": choice, "task": task, "execution_route":"RESTRICTED_LEGACY"}
         _event(db, run, "plan", {"status": p["status"], "customer": p.get("customer"), "devices": p.get("devices"), "retrievals": [r["reason"] for r in p.get("retrievals", [])],
                                  "context_reused": p.get("context_reused")})
         db.commit()
@@ -500,17 +540,6 @@ def execute_run(run_id) -> None:
         task = {**task, "customer_id": (p.get("customer") or {}).get("customer_id"), "status": "UNVERIFIED"}
         h01.put_task(sess, task)
         run.plan = {**run.plan, "task": task}
-
-        # External planner trial: model selects registered reads, no legacy
-        # speculative retrieval or external search before its decision.
-        if (get_settings().llm_planner_gemini_enabled and run.provider=="test_gemini"
-                and not work_records.has_report(umsg)):
-            from . import llm_planner
-            _status(db,run,"MODEL")
-            outcome=llm_planner.run_loop(db,user,sess,run,task,p,allowed,[],
-                on_event=lambda data:_event(db,run,"plan",data),provider="test_gemini")
-            _finish_planner(db,run,sess,task,{},outcome,findings,t0,external=True)
-            return
 
         # 검색 (내부 DB / 외부 웹 / 복합 자동 선택)
         _status(db, run, "RETRIEVING")
@@ -642,18 +671,6 @@ def execute_run(run_id) -> None:
         if _cancelled(db, run):
             return
 
-        # Opt-in DEMO planner slice; existing H01 and approval/write paths stay intact.
-        # No new external model calls; the server executes only registry read tools.
-        if (get_settings().llm_planner_demo_enabled and run.provider=="fixture"
-                and not work_records.has_report(umsg)):
-            from . import llm_planner
-            initial=[{"ref":f"initial:{i+1}","tool":name,"args":args,
-                      "result":evidence[key] if index is None else evidence[key][index]}
-                     for i,(key,name,args,index,reason) in enumerate(read_calls)]
-            outcome=llm_planner.run_loop(db,user,sess,run,task,p,allowed,initial,
-                on_event=lambda data:_event(db,run,"plan",data))
-            if _finish_planner(db,run,sess,task,evidence,outcome,findings,t0):
-                return
         # 업무 기록 구조화 (Staging) 갱신
         dev = p["devices"][0] if len(p.get("devices") or []) == 1 else None
         models = planner.detect_models(text)

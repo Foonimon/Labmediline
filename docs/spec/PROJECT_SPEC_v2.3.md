@@ -209,3 +209,7 @@ A21 확장으로 R-SCHED-A27-01~07 등록. Owner 요구사항은 03 원문 기�
 
 ### A29 배포 계승 및 대시보드 계획 조건
 A28 자동 배포 유지. 실제 Railway DB18 백업/복원 및 원본 volume 보호 gate; 미입증 시 해당 배포만 보류. 비식별 후보는 원본 DAG와 분리하고 각 소스 checkpoint와 release parent/tree/SHA 대응, 전송 객체 검사 필수. 일정 등록 시 명시적 EventPlanning을 동일 transaction으로 저장, 기존 조건은 본인 전용 GET/PUT 및 화면의 updated_at 대조, 연결된 PracticalTask의 ID/긴급도/기한/장비 읽기 전용. 미입력 조건 추정 금지. 기존 권한 정책/미완료 업무 상태 보존.
+
+
+### A31 AI-first phase1/2 slice
+A31 Owner directive extends A21~A30. Runtime activated planning route precedes all natural-language legacy handlers; existing rule path restricted and labeled. Model chooses typed Registry tools, backend executes/validates. New calendar roster/dept/current-event/recommendation/proposal, historical query scope/date/ref from persisted AgentRun, current permission and freshness; explicit server confirmation only, no model approval, current DB revalidate, actual receipt. Team shared calendar read policy unchanged, no team lead/write expansion. Remaining full registry, batch, general final answer, team timeline, proactive Dot UI/jobs and live model QA tracked. No actual external/scheduler activation without existing gates.

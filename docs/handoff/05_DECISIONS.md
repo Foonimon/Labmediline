@@ -129,3 +129,7 @@ A28 preflight: 누적 원본 로컬 history의 실제 거래처 식별 사례가
 
 ### A29 — Owner 확정: 비식별 release 이력 관리 및 실제 DB 안전 gate
 A28 승인 유지. 원본 private dev DAG와 비식별 release DAG 분리, 기존 remote history 보존. 이후 release는 마지막 검증된 비식별 후보/실제 remote를 부모로 코드 스냅샷/필요한 변경만 반영; 원본 DAG 직접 merge/push 금지. 매 후보 전체 전송 객체 검사, 검증된 backend/frontend 트리 일치, source checkpoint/후보/remote/실배포 SHA 대응. DB18 backup/restore 및 API 원본 volume 보존/검증 전 실제 Push 차단. 별도 enchanting-success는 현 설정 보존. 기존 명시적 일정 metadata 입력만, 미입력은 미확인/보호; 신규 일정+metadata 단일 transaction, 기존 metadata 독립 명시 저장, 연결 업무 정보는 기존 공통 업무를 읽기 전용 재사용. 타인/공동담당 권한 확대 없음.
+
+
+### A31 첫 구현 단위
+AI-first trial 및 opt-in DEMO route는 기존 memory/schedule/master/H01/CBR/report 등 선점 전에 진입, 기존 제한 경로 별도 표시. 이번 범위는 등록 read tools + single schedule proposal/explicit server confirmation; unsupported write 기능은 아직 모델 tool 미연결. 새 일정 제안의 확정은 서버 보존된 run/session/user/proposal 일치·만료·최신 scope/DB 검사. 600초 TTL PROPOSED. 공유 일정/조직 roster는 기존 dashboard 공유 범위만 사용, 개인 task/metadata/타인 mutation 권한 확대 없음. 새로운 agent/table 없음. 기존 기능의 실제 모델 활성화 승인 아님.

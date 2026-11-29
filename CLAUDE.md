@@ -45,3 +45,7 @@ cd ../frontend && npm run dev   # http://127.0.0.1:3000  · 계정 admin@demo.lo
 
 ## A29 배포 이력 계승
 원본 local/f09-stabilization-20261129을 remote에 직접 push/merge하지 않는다. 마지막 비식별 release (A28 v2 58151d7) 또는 실제 원격 SHA를 부모로 다음 안전 후보를 만들고, backend/frontend tree와 검증된 소스 checkpoint 일치/신규 전송 전체 history 검사/민감정보 제거/manifest 보존. 기존 remote fast-forward만 안전 확인 후 수행. 실제 PG18 DB backup/restore/revision 및 원본 volume gate 유지. A28 첫 release 별도 보존, 이후 코드 변경은 새 후보로 관리. DB 공개 설정/새 서비스/결제/직원 권한 임의 변경 금지.
+
+
+## A31
+AI-first enabled route before natural-language rule handlers, no hidden legacy fallback. Rule engine as server tools/validators; existing offline restricted mode distinct. All actual writes require appropriate server authorization, proposal not completion, current DB/permissions and audit. Existing A30 release/data gates; no external activation or team privilege change. A31 remaining tracked in STATUS/TRACE/QA; mock is not live AI.

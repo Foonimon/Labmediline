@@ -361,6 +361,7 @@ def get_org_summary(ctx: ToolContext, a: OrgSummaryIn):
 
 
 from .schedule_runtime import ScheduleQueryIn, result as get_schedule
+from .agent_calendar import RosterIn, get_members, EventIn as ScheduleEventIn, get_event, RecommendIn, get_recommendation, ProposalIn, propose
 
 
 class PracticalTasksIn(BaseModel):
@@ -376,6 +377,11 @@ def get_practical_tasks(ctx, a):
 
 
 REGISTRY = {
+    "get_team_members": (RosterIn,get_members,"공유 일정 명단/등록 부서 식별. 미등록 부서는 추정하지 않음."),
+    "get_schedule_event": (ScheduleEventIn,get_event,"공유 일정 상세와 현재 fingerprint. 본인만 변경 제안 가능."),
+    "get_schedule_recommendation": (RecommendIn,get_recommendation,"승인 방문 조건과 본인 일정으로 후보 조회. 확정/이동 없음."),
+    "propose_schedule": (ProposalIn,propose,"일정 등록/변경/취소의 검증된 제안만 생성. 실제 쓰기 권한 없음. 사용자의 후속 확정 필요."),
+
     "get_schedule": (ScheduleQueryIn,get_schedule,"기존 팀 일정에서 기간/본인/팀원/거래처 조건으로 조회. 쓰기 없음."),
     "get_practical_tasks": (PracticalTasksIn,get_practical_tasks,"본인 실무 업무 및 미완료 상태 조회. 쓰기 없음."),
     "search_devices_org": (OrgDeviceSearchIn, search_devices_org, "권한 범위 전체 거래처에서 모델·장비구분으로 장비 보유 거래처 검색"),

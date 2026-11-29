@@ -65,3 +65,7 @@
 
 ## A29 — EventPlanning dashboard
 선택적 신규 일정 계획 조건 원자 저장, 기존 본인 일정의 계획 조건/연결 업무 읽기, 최신 timestamp 비교 편집, 실제 task 긴급도/기한/장비 재사용. 206 backend PASS, tsc/build PASS, 5 new Chrome PASS. 실DB 백업/복원 미검증으로 배포만 차단.
+
+
+## A31 first slice
+Activated Planner before legacy dispatch, explicit restricted labels, model-selected roster/department/calendar detail/recommend/single proposal, prior query state from persistent run, server-only confirmation and fresh validation, UI confirmation. 219 backend + 5 Chrome, tsc/build. Real external blocked, remaining A31 and prior work tracked.

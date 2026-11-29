@@ -223,6 +223,11 @@ def _related_messages(db, sess, msgs, allowed, run_id=None):
             continue
         if did and devs and did not in devs:
             continue
+        if m.role=="assistant":
+            from .schedule_runtime import historical_visible
+            from ..models import User
+            u=db.get(User,sess.user_id,populate_existing=True)
+            if not u or not historical_visible(db,u,m.content_blocks or {}):continue
         if not rcid and m.role == "assistant":
             # Unbound historical assistant evidence can contain other customers.
             ev = r.retrieval or {}

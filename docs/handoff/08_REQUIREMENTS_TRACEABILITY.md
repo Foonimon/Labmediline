@@ -267,3 +267,17 @@ R-DEPLOY-A28-04: 원본 history 차단, 비식별 별도 local v2 58151d7d0dad4b
 | R-DEPLOY-A29-02 | PostgreSQL 18 및 원본 볼륨 backup/restore/revision | BLOCKED: account tools disabled, TCP 없음, authenticated CLI 없음 |
 | R-DEPLOY-A29-03 | 비식별 release history 대응/Push/실배포 QA | 대응 기록 유지; 실제 배포 BLOCKED |
 | R-SCHED-A29-01 | EventPlanning 생성/편집 대시보드 및 공통 업무 정보 | 신규 API/Chrome 검증 PASS (상세 QA); 범용 재배치 등 A27 잔여 유지 |
+
+
+### A31
+| ID | 요구사항 | 상태 |
+|---|---|---|
+| F-A31-01 / R-AI31-01 | 자연어 AI-first 선점 방지 | opt-in route local MOCK/DEMO PASS; live BLOCKED; legacy restricted |
+| R-AI31-02 | 전체 기존 기능 typed Tool Registry, AI 결과 기반 final prose | PARTIAL: 기존 read tools+4 calendar tools, 나머지 writes/CBR/web/draft/final prose pending |
+| R-AI31-03 | 영속 목표/ID/scope/period/approval/recovery | PARTIAL: persisted prior calendar run, fresh refs, pending proposal; general multi-task recovery pending |
+| R-AI31-04 | OQA01~06 | synthetic scripted cases PASS; OQA04 batch execution pending, live inference BLOCKED |
+| R-AI31-05 | calendar write authorization/actual DB/duplicate | single proposal/create/update/cancel contract + explicit approval; tested create/update/stale/other/replay, cancel and batch residual |
+| R-AI31-06 | team timeline UI | NOT_TESTED/미구현 |
+| R-AI31-07 | Dot UI/actual proactive jobs | PARTIAL existing A21~A30, A31 new pending |
+| R-AI31-08 | integrated regression + live independent QA | 219/219, 5 Chrome local, tsc/build PASS; live + independent pending |
+기존 A21~A30/F05~F12/N01~N10 의무 유지.

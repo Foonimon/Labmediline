@@ -218,3 +218,8 @@ EventPlanning 신규 일정 optional atomic 등록, 본인 전용 planning view/
 
 
 A29 final full regression: 206/206 PASS, 127.21초, isolated full9 fresh seed; code build PASS; Chrome P01~P05 PASS. A28 first release candidate preserved; new A29 source commit to be mapped separately. No deployment.
+
+
+## A31 첫 검증 단위: AI-first routing + single calendar proposal
+기존 source 049d438/actual release 2d20d87, actual DB0016. 현재 opt-in native Gemini Planner/DEMO Planner 선점 방지; 모든 텍스트가 활성 route에서 먼저 Planner에 도달하며 불가능한 기존 기능은 제한 경로 또는 명확한 미지원/확인, 임의 fallback 없음. 새로운 get_team_members/get_schedule_event/get_schedule_recommendation/propose_schedule + get_schedule dept filter 및 실제 담당/거래처 표시, 조회된 일정 refs와 과거 scope/기간을 run 기록에서 복원, current access 확인. 단일 CREATE/UPDATE/CANCEL proposal + explicit UI/user confirmation, actual transaction/audit/receipt, no model-supplied approval. Existing legacy remains available and labeled; 실제 Gemini flags off, TEST_AI_ENABLED true existing trial config, paid/scheduler false (actual SSH flags-only read). No changes to cloud settings/external call.
+QA 38 existing focused, 13 new, total219/219 PASS (106.14s fresh isolated full10); tsc/build PASS; actual local Chrome5/5 PASS (scripted fixture). First Chrome failed obsolete selector; retry corrected actual chat controls and reused same synthetic record, expectations unchanged. Old offline OQA01 failure reproduced (SELF); fixed in model-selected structured path, production off means not yet real NLP fix. OQA04 multiple clarifies only, existing batch API not yet planner-linked. Remaining generic write/CBR/working context/state and final prose, team timeline, Dot proactive and F/N QA. Live external still BLOCKED; no claim inference. Source safe candidate/deployment separate.
