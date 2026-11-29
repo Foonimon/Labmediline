@@ -45,7 +45,7 @@ from .validation.rules import ALLOWED_UNITS, Finding
 
 INTEGRATION_VERSION = "integration-0.1.0"
 SCHEMA_VERSION = "integration-schema-1.0"
-FINAL = ("APPROVED", "REJECTED", "SUPERSEDED")
+FINAL = ("APPROVED", "REGISTERED", "REJECTED", "SUPERSEDED")
 
 
 def col_letter(i: int) -> str:
@@ -866,8 +866,10 @@ def refresh_document_status(db: Session, document_id) -> None:
     pending = db.scalar(select(func.count()).select_from(RecordCandidate).where(RecordCandidate.document_id == document_id, RecordCandidate.status.not_in(FINAL)))
     approved = db.scalar(select(func.count()).select_from(RecordCandidate).where(RecordCandidate.document_id == document_id, RecordCandidate.status == "APPROVED"))
     incomplete = db.scalar(select(func.count()).select_from(ImportMapping).where(ImportMapping.document_id == document_id, ImportMapping.status == "INCOMPLETE"))
+    registered = db.scalar(select(func.count()).select_from(RecordCandidate).where(
+        RecordCandidate.document_id == document_id, RecordCandidate.status == "REGISTERED"))
     if pending == 0 and incomplete == 0 and doc.status in ("NEEDS_REVIEW",):
-        doc.status = "APPROVED" if approved else "REJECTED"
+        doc.status = "REGISTERED" if registered else ("APPROVED" if approved else "REJECTED")
 
 
 # ------------------------------------------------------------------ statistics
@@ -893,7 +895,8 @@ def overview(db: Session, org_id) -> dict:
     dev = db.scalar(select(func.count()).select_from(Device).where(Device.org_id == org_id))
     from .models import ServiceReport
 
-    reports = db.scalar(select(func.count()).select_from(ServiceReport).where(ServiceReport.org_id == org_id))
+    from .direct_records import trusted
+    reports = db.scalar(select(func.count()).select_from(ServiceReport).where(trusted(ServiceReport),ServiceReport.org_id == org_id))
     hist = select(RecordCandidate).where(RecordCandidate.org_id == org_id, RecordCandidate.record_type.in_(HISTORY_TYPES), RecordCandidate.status.not_in(["SUPERSEDED", "REJECTED"]))
     hist_total = db.scalar(select(func.count()).select_from(hist.subquery()))
     linked = db.scalar(select(func.count()).select_from(hist.where(

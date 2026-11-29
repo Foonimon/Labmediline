@@ -72,6 +72,7 @@ class Settings(BaseSettings):
     llm_planner_demo_enabled: bool = False
     # This flag selects the trial route; it does NOT authorize any external request.
     llm_planner_gemini_enabled: bool = False
+    llm_planner_native_enabled: bool = False  # T01 mock-only opt-in; not a live permit
     personal_agent_scheduler_enabled: bool = False  # code approved; activation separate
 
     # 하네스 정책 (제안값, policy_version 으로 버전 관리)

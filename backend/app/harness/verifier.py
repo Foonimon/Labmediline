@@ -118,7 +118,7 @@ def verify(text: str, evidence: dict, extra_allowed: set | None = None, conversa
             raw=sent.strip()[len("[CLAIM]"):].strip()
             try:
                 obj=json.loads(raw)
-                if set(obj)!={"kind","claim"} or obj["kind"] not in ("QC","CAL","STATISTICS","DEVICE","EXTERNAL_QUOTE"):
+                if set(obj)!={"kind","claim"} or obj["kind"] not in ("QC","CAL","STATISTICS","DEVICE","SERVICE_REPORT","EXTERNAL_QUOTE"):
                     raise ValueError("unsupported claim")
                 checked=verify_typed_claim(obj["kind"],obj["claim"],evidence)
             except (ValueError,TypeError,KeyError):

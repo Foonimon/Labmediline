@@ -171,10 +171,12 @@ def error_code_of(text: str | None) -> str | None:
 
 
 # ------------------------------------------------------------------ 사례 구축 (장비 단위 재생성)
+from .direct_records import trusted
+
 def _last_checked(db: Session, device_id) -> date | None:
-    ds = [db.scalar(select(func.max(ServiceReport.occurred_at)).where(ServiceReport.device_id == device_id)),
-          db.scalar(select(func.max(QcResult.measured_at)).where(QcResult.device_id == device_id)),
-          db.scalar(select(func.max(CalEvent.performed_at)).where(CalEvent.device_id == device_id)),
+    ds = [db.scalar(select(func.max(ServiceReport.occurred_at)).where(trusted(ServiceReport), ServiceReport.device_id == device_id)),
+          db.scalar(select(func.max(QcResult.measured_at)).where(trusted(QcResult), QcResult.device_id == device_id)),
+          db.scalar(select(func.max(CalEvent.performed_at)).where(trusted(CalEvent), CalEvent.device_id == device_id)),
           db.scalar(select(func.max(Consultation.occurred_at)).where(Consultation.device_id == device_id))]
     ds = [d for d in ds if d]
     return max(ds) if ds else None
@@ -194,7 +196,7 @@ def rebuild_device(db: Session, device_id) -> int:
         db.query(FailureCase).filter(FailureCase.prev_case_id.in_(old)).update({FailureCase.prev_case_id: None}, synchronize_session=False)
         db.query(FailureCase).filter(FailureCase.failure_case_id.in_(old)).delete(synchronize_session=False)
         db.flush()
-    reports = list(db.scalars(select(ServiceReport).where(ServiceReport.device_id == device_id).order_by(ServiceReport.occurred_at, ServiceReport.report_no)))
+    reports = list(db.scalars(select(ServiceReport).where(trusted(ServiceReport), ServiceReport.device_id == device_id).order_by(ServiceReport.occurred_at, ServiceReport.report_no)))
     model = db.get(EquipmentModel, dev.model_id) if dev.model_id else None
     open_cases: dict[str, FailureCase] = {}     # symptom_code → 최근 사례
     last_visit: dict[uuid.UUID, date] = {}
@@ -273,7 +275,7 @@ def _recompute_recurrence(db: Session, device_id, p: dict) -> None:
 
 
 def rebuild_all(db: Session, org_id) -> int:
-    ids = list(db.scalars(select(ServiceReport.device_id).where(ServiceReport.org_id == org_id, ServiceReport.device_id.is_not(None)).distinct()))
+    ids = list(db.scalars(select(ServiceReport.device_id).where(trusted(ServiceReport), ServiceReport.org_id == org_id, ServiceReport.device_id.is_not(None)).distinct()))
     return sum(rebuild_device(db, d) for d in ids)
 
 

@@ -131,5 +131,34 @@ A28 preflight: 누적 원본 로컬 history의 실제 거래처 식별 사례가
 A28 승인 유지. 원본 private dev DAG와 비식별 release DAG 분리, 기존 remote history 보존. 이후 release는 마지막 검증된 비식별 후보/실제 remote를 부모로 코드 스냅샷/필요한 변경만 반영; 원본 DAG 직접 merge/push 금지. 매 후보 전체 전송 객체 검사, 검증된 backend/frontend 트리 일치, source checkpoint/후보/remote/실배포 SHA 대응. DB18 backup/restore 및 API 원본 volume 보존/검증 전 실제 Push 차단. 별도 enchanting-success는 현 설정 보존. 기존 명시적 일정 metadata 입력만, 미입력은 미확인/보호; 신규 일정+metadata 단일 transaction, 기존 metadata 독립 명시 저장, 연결 업무 정보는 기존 공통 업무를 읽기 전용 재사용. 타인/공동담당 권한 확대 없음.
 
 
+### A30 SSH 및 최초 실배포
+Owner 전용 개인 SSH 공개키 등록 승인, 기존 A28/A29 deployment policy 유지. 개인키는 repo 밖 현재 사용자 제한 ACL, 개인 계정 범위(프로젝트 단위 제한 아님), intended PG/API만 접속. 비대화형 백업 위해 passphrase 없는 전용 키를 선택했으며 디스크 암호화 검증은 하지 않음. 공개 지문/등록일/폐기 및 실제 백업 증거는 보호 로컬 a30-deployment-private-evidence.json에 보존. 자격증명/원본/실제 dump 및 fingerprint table data를 Git에 넣지 않음. 최초 승인 release 2d20d876510b96e4eeaef802dcee4e4f0db08c96만 원격에 FF Push; original private DAG merge 금지. 신규 deployment는 최신 실제 원격을 부모로 안전 후보 생성. 새 기능 실직원 활성/무료 시험 경계 기존 유지. 실제 예약 서버 비활성 유지.
+
+
 ### A31 첫 구현 단위
 AI-first trial 및 opt-in DEMO route는 기존 memory/schedule/master/H01/CBR/report 등 선점 전에 진입, 기존 제한 경로 별도 표시. 이번 범위는 등록 read tools + single schedule proposal/explicit server confirmation; unsupported write 기능은 아직 모델 tool 미연결. 새 일정 제안의 확정은 서버 보존된 run/session/user/proposal 일치·만료·최신 scope/DB 검사. 600초 TTL PROPOSED. 공유 일정/조직 roster는 기존 dashboard 공유 범위만 사용, 개인 task/metadata/타인 mutation 권한 확대 없음. 새로운 agent/table 없음. 기존 기능의 실제 모델 활성화 승인 아님.
+
+
+## A32 — 직접 등록과 독립 검수
+Owner 확정: QC/CAL/SERVICE_REPORT 관리자 사전 승인만 SUPERSEDED. Master/공용 메모리/삭제 및 나머지 A21~A31 정책 유지. 구현 1차: 실제 업무 테이블 + RecordRegistration(0017), 후보 REGISTERED, 기본 검증 통과와 PENDING_AI/NOT_RUN 별도; 승인자/승인시각 위조 금지. 직원 명시 유형 업로드는 검증된 행 자동 저장, 채팅 AUTO는 후보 확인 및 직접 등록 UI, 서비스 업무기록 submit?direct=true. 기존 API 기본 제출 경로 유지(호환성, 완전한 AI 자동 연결 아직 PARTIAL). 기존 승인 대기 데이터 소급 전환 없음. RECORD_REVIEW 버전별 WorkJob 큐는 실제 독립 검수기 준비 전 claim 금지. 미검수 자료 승인 전용 통계/근거 제외, 별도 권한 조회. 신규 상태명/직접등록 UI는 구현 결정; 검수 정책 완성 아님. 실제 AI 미호출. 이전 A31 데이터 보존 검증 미해결 및 실제 0017 백업/복원 검증 미완료로 자동 배포 gate 유지.
+
+## A33 — Owner 확정 결정 (2026-11-29)
+
+다음은 Owner 원문에 명시된 결정이며 개발자 제안과 구분한다.
+
+1. **통합 에이전트 유지:** 직원별 통합 AI 에이전트와 총괄 오케스트레이터를 재사용한다. 기능별 독립 AI 에이전트를 추가하지 않는다.
+2. **신규 Master 직접 등록:** 직원은 신규 거래처·장비를 기본 검증 후 직접 등록할 수 있다. 기존 Master 정정·병합·소속 변경·삭제는 기존 보호/승인 정책을 유지한다. SUPERSEDED 범위는 신규 Master 생성의 사전 관리자 승인에 한정한다.
+3. **역할 분리:** 시스템 관리자와 실무 팀장은 별도 역할이다. 실무 팀장에게 ADMIN 권한을 자동 부여하지 않는다. 실제 팀장 계정 및 TeamMember 매핑은 읽기 전용으로 정확히 식별하고 추정하지 않는다.
+4. **공용 메모리 승인:** 공용 메모리 승인 권한은 실무 팀장으로 이전한다. 개인 메모리와 공용 메모리를 분리하고 제안·승인·반려·출처·범위·유효기간·이력을 보존한다. SUPERSEDED 범위는 공용 메모리 승인 주체에 한정한다.
+5. **A32 직접 등록 자료의 참고 활용:** 미검수 직접 등록 자료는 상태를 명확히 표시하여 권한 범위 내 참고 검색·열람을 허용한다. 독립 검수 전 확정 통계 및 확정 기술 판단에 사용하지 않는다. 이상·식별 오류 자료는 확정 근거에서 제외한다. A32의 나머지 원본/출처/권한/중복/검수 보호 정책은 유지한다.
+6. **총괄 AI 검수 권한:** 원본과 DB를 독립 대조하되 업무 데이터를 수정·삭제하거나 재작업을 지시·승인 대행하지 않는 read-only reviewer로 제한한다.
+7. **외부 모델/검색:** 실제 모델/API는 무료 조건, 약관, 입력 데이터 범위, 개인정보, 비용 및 Tool Calling을 확인하기 전 활성화하지 않는다. Mock/DEMO/제한/실제 추론을 명확히 구분한다.
+8. **배포:** A28~A30의 검증된 논리 단위 자동 Commit/Push/Railway 데모 배포 정책은 유지한다. 다만 실제 데이터 보존·백업/복원·migration·보안·호환 게이트가 미충족이면 해당 배포만 차단하고 독립 로컬 개발은 지속한다. private 개발 DAG를 직접 Push하지 않는다.
+
+상세 근거는 보호된 A33 Owner 원문 §0~§26 및 A33_REQUIREMENTS_MAP.md를 참조한다. 개발자가 제안한 세부 정책은 Owner 승인 전 CONFIRMED로 승격하지 않는다.
+
+## ADR-A33-DEPLOY — 로컬 worktree 방식 폐기, GitHub 직접 개발·Railway 실시간 배포 (Owner 2026-11-29)
+- 결정: Owner 지시 "앞으로 github에 커밋하고 푸시해서 바로 railway에 실시간 배포하면서 직접 qa … 로컬에서 하는 방식은 버려".
+- 대체 범위: A28~A33 의 private local DAG + 비식별 release 후보 절차, '실제 PG18 백업/복원 gate 전 Push 금지' 를 'migration 포함 Push 전 Owner 의 Railway 백업 확보' 로 대체.
+- 유지: force push 금지, 민감정보 검사, 증분 migration, 시험 통과 후 Push, 운영 데이터 보호, 비용·자격 증명 제한.
+- 첫 적용: A32(0017)+A33 T01/T02 를 b9a33be 위 fast-forward 커밋으로 반영. 추가 줄 민감정보 검사 후 실병원명 1건·보호 경로·Railway 프로젝트명/배포 ID 를 비식별 문구로 치환.

@@ -16,15 +16,22 @@ from ..providers.test_ai import user_allowed
 from ..security import allowed_customer_ids
 from ..providers import gateway
 from ..providers.base import ModelRequest
-from . import context, tools
+from ..providers import gemini_native as native
+from ..config import get_settings
+from copy import deepcopy
+from . import context, tools, final_response
+from .final_response import FinalResponse
 
-VERSION="llm-planner-0.3.0"
+VERSION="llm-planner-0.5.0"
 MAX_ROUNDS=4
 MAX_CALLS=6
 MAX_SECONDS=20
 MAX_EXTERNAL_COST=0
 TRIAL_SECONDS=40  # PROPOSED; bounded by job lease and timeout
 SYSTEM="""Return exactly one JSON object conforming to the supplied decision schema.
+When the user's objective involves an uploaded attachment, call get_session_attachments
+before unrelated searches. Preserve the source document/message and candidate IDs.
+A queued or failed extraction is not analyzed data. A successful extraction is not registration.
 Interpret the user's actual objective first. Use registered tools only.
 For a follow-up recover calendar_state, then query the latest DB using its
 explicit date range and scope. Never silently reduce TEAM or departments to SELF.
@@ -36,6 +43,18 @@ executes a mutation. A subsequent explicit user confirmation is required.
 After a read use actual results to decide the next tool or DONE. DONE must
 reference executed results. If identity, scope or destination is ambiguous, ask.
 For unsupported writes or other unregistered capabilities, CLARIFY honestly.
+For DONE/READ, include final_response matching the schema. Every FACT segment
+must map to one atomic claim with an executed evidence_ref, exact record ID,
+field_path and exact source value. The server checks all of them; an ID alone
+does not prove a statement. Never swap model, measurement, date, unit, cause,
+action, outcome or review status. Never infer causality, resolution or absence
+of recurrence from an action or missing later reports.
+Separate AI analysis/hypotheses from confirmed facts. Analysis must cite
+verified claim IDs and be explicitly qualified. Employee reports and OCR
+candidates remain visibly unverified. State partial/empty results and scope
+limits. Never calculate totals from a truncated row sample; use exact SQL
+aggregate/result fields. Do not substitute another source for a source-only
+request. No free prose in answer for READ; write the response as typed segments.
 Do not describe a model plan as execution or use unrelated tools to fake completion."""
 
 
@@ -56,6 +75,26 @@ class Decision(BaseModel):
     result_ref: str|None=None
     question: str|None=Field(default=None,max_length=300)
     answer: str|None=Field(default=None,max_length=4000)
+    # 필드명이 모듈명 final_response 를 클래스 범위에서 가리므로 타입은 직접 import 한 FinalResponse 사용
+    final_response: FinalResponse|None=None
+
+
+def parse_decision(text):
+    """Malformed final prose may fall back, but a malformed action/plan may not."""
+    try:
+        raw=json.loads(text)
+    except (TypeError,ValueError):
+        raise ValidationError.from_exception_data("Decision",[]) from None
+    try:
+        return Decision.model_validate(raw),None
+    except ValidationError:
+        if isinstance(raw,dict) and raw.get("action")=="DONE" and raw.get("intent")=="READ" and "final_response" in raw:
+            base={k:v for k,v in raw.items() if k!="final_response"}
+            try:
+                return Decision.model_validate(base),"INVALID_FINAL_RESPONSE_SCHEMA"
+            except ValidationError:
+                pass
+        raise
 
 
 def normalized_call(name,args):
@@ -145,6 +184,18 @@ def run_loop(db,user,sess,run,task,rule_plan,allowed,initial,*,on_event=None,pro
     start=time.monotonic()
     external=provider=="test_gemini"
     deadline=start+(TRIAL_SECONDS if external else MAX_SECONDS)
+    native_mode=external and get_settings().llm_planner_native_enabled
+    protocol=native.NATIVE_PROTOCOL if native_mode else native.JSON_PROTOCOL
+    declared=tools.tool_schemas() if native_mode else []
+    source_policy=final_response.source_scope(task["original_request"])
+    system=SYSTEM
+    if native_mode:
+        system=SYSTEM.replace("Return exactly one JSON object conforming to the supplied decision schema.",
+            "Select native functions for tool calls. Return DONE or CLARIFY JSON only when no more tools are needed.")
+    native_turns=[]
+    native_audit=[]
+    base_request=None
+    progress_digest=None
     attempt=None
     model_receipts=[]
     transport="BLOCKED" if external else "DEMO"
@@ -154,14 +205,26 @@ def run_loop(db,user,sess,run,task,rule_plan,allowed,initial,*,on_event=None,pro
     seen=set()
     executed=0
     def finish(status,reason,**extra):
+        if native_mode and native_audit:
+            changed=False
+            for audit in native_audit:
+                for c in audit["calls"]:
+                    if c["state"]=="RECEIVED":
+                        c.update(state="NOT_EXECUTED",error=reason)
+                        changed=True
+            if changed and attempt is not None and owns_trial(db,run,attempt):
+                persist_progress("NATIVE_STOPPED")
         return {"version":VERSION,"mode":transport,"is_demo":transport!="LIVE_FREE_TRIAL",
                 "external_cost":None if transport=="LIVE_FREE_TRIAL" else 0,
                 "task_id":task["task_id"],"status":status,"reason":reason,
                 "decisions":decisions,"results":results,"calls_executed":executed,
-                "model_receipts":model_receipts,"lease_attempt":attempt,
+                "model_receipts":model_receipts,"lease_attempt":attempt,"plan_protocol":protocol,
+                "source_scope":source_policy,
+                **({"native_call_audit":[{"round":x["round"],"calls":[{k:deepcopy(v) for k,v in c.items() if k!="args"} for c in x["calls"]]} for x in native_audit]} if native_mode else {}),
                 **({"scope_ids":sorted(str(i) for i in allowed)} if external else {}),**extra}
 
     def persist_progress(stage):
+        nonlocal progress_digest
         if not external:
             return
         j=trial_job(db,run,lock=True)
@@ -170,19 +233,51 @@ def run_loop(db,user,sess,run,task,rule_plan,allowed,initial,*,on_event=None,pro
             raise jobs.PlannerLeaseLost()
         # Full local evidence survives a process crash. Never replay an
         # uncertain remote request; retain completed reads for review.
-        progress={"stage":stage,"decisions":decisions,"results":results,"model_receipts":model_receipts}
-        from copy import deepcopy
+        progress={"stage":stage,"decisions":decisions,"results":results,"model_receipts":model_receipts,"plan_protocol":protocol}
+        if native_mode:
+            progress.update(native_turns=native_turns,native_call_audit=native_audit)
+        if native_mode and progress_digest is not None:
+            stored=j.checkpoint or {}
+            if stored.get("planner_external_progress_sha256")!=progress_digest or context.digest(stored.get("planner_external_progress"))!=progress_digest:
+                db.rollback()
+                raise jobs.PlannerLeaseLost()
+        new_digest=context.digest(progress)
         j.checkpoint={**(j.checkpoint or {}),"planner_external_progress":deepcopy(progress),
-                      "planner_external_progress_sha256":context.digest(progress)}
+                      "planner_external_progress_sha256":new_digest}
         db.commit()
+        progress_digest=new_digest
+
+    def stable_context(value):
+        # Only this run's own job checkpoint fingerprint changes after every
+        # durable native read/response. All other fields remain exact. The
+        # actual checkpoint is still independently fenced and verified locally;
+        # the original transmitted prefix remains immutable.
+        value=deepcopy(value)
+        if not isinstance(value,dict):return value
+        for j in (value.get("pending") or {}).get("jobs",[]):
+            if j.get("ref_id")==str(run.run_id) and j.get("job_id")==str(jobs.current_job.get()):
+                j.pop("checkpoint_sha256",None)
+        return value
 
     def alive():
         if time.monotonic()>=deadline or not current_scope(db,user,sess,run,allowed):
             return False
-        if external and (not owns_trial(db,run,attempt) or not user_allowed(user,provider)):
-            return False
+        if external:
+            j=trial_job(db,run)
+            if not j or j.attempts!=attempt or not user_allowed(user,provider):
+                return False
+            if native_mode and progress_digest is not None:
+                stored=j.checkpoint or {}
+                if stored.get("planner_external_progress_sha256")!=progress_digest or context.digest(stored.get("planner_external_progress"))!=progress_digest:
+                    return False
         return True
 
+    if source_policy=="CONFLICT":
+        return finish("FAILED","SOURCE_SCOPE_CONFLICT")
+    if source_policy in ("WEB_ONLY","ATTACHMENTS_ONLY"):
+        return finish("FAILED","SOURCE_SCOPE_UNAVAILABLE")
+    if any(not final_response.tool_allowed(source_policy,r["tool"]) for r in results):
+        return finish("FAILED","SOURCE_SCOPE_VIOLATION")
     if external:
         job=trial_job(db,run,lock=True)
         if not job:
@@ -237,7 +332,8 @@ def run_loop(db,user,sess,run,task,rule_plan,allowed,initial,*,on_event=None,pro
                                 "task":task,"current_state":state,"calendar_state":calendar_state,"rule_plan":rule_plan,
                                 "results":results,"required_refs":sorted(required),
                                 "remaining_calls":MAX_CALLS-executed,
-                                "requested_count":_asked_count(task["original_request"])}}
+                                "requested_count":_asked_count(task["original_request"]),
+                                "source_scope":source_policy}}
         messages=[{"role":"user","content":task["original_request"]}]
         if external:
             expected_contract=context.digest(ev["planner_contract"])
@@ -245,10 +341,10 @@ def run_loop(db,user,sess,run,task,rule_plan,allowed,initial,*,on_event=None,pro
             # substring summary. Local estimate is a preflight only; actual
             # model-specific token counting happens at the HTTP boundary.
             cm=context.prepare(db,run=run,sess=sess,agent_id=run.agent_id,allowed=allowed,
-                provider=provider,system=SYSTEM,tools=[],evidence=ev,memories=mems,harness_version=run.policy_version)
+                provider=provider,system=system,tools=declared,evidence=ev,memories=mems,harness_version=run.policy_version)
             if cm.get("recovery_eligible"):
                 cm=context.prepare(db,run=run,sess=sess,agent_id=run.agent_id,allowed=allowed,
-                    provider=provider,system=SYSTEM,tools=[],evidence=ev,memories=mems,
+                    provider=provider,system=system,tools=declared,evidence=ev,memories=mems,
                     harness_version=run.policy_version,force_compact=True,recovery=True)
             if (cm["handoff_status"]=="FAILED" or cm["over_limit"]
                     or context.digest(ev.get("planner_contract"))!=expected_contract
@@ -263,8 +359,24 @@ def run_loop(db,user,sess,run,task,rule_plan,allowed,initial,*,on_event=None,pro
             ok=alive()
             db.commit()  # no DB transaction across external I/O
             return ok
-        req=ModelRequest(system=SYSTEM,messages=messages,
-                         evidence=ev,memories=mems,tools=[],trace_id=run.trace_id,
+        if native_mode:
+            # Preserve the actual first user turn and all provider model Parts;
+            # never rebuild prior signed turns from parsed tool names or arguments.
+            if base_request is None:
+                base_request=deepcopy((messages,ev,mems))
+            else:
+                old_messages,old_ev,old_mems=base_request
+                # No stale prior private context after a new message, memory,
+                # approval, entity or scope change. Current F06 checks above still run.
+                if (messages!=old_messages or mems!=old_mems or
+                        stable_context(ev.get("work_context"))!=stable_context(old_ev.get("work_context")) or
+                        ev["planner_contract"]["calendar_state"]!=old_ev["planner_contract"]["calendar_state"] or
+                        stable_context(ev["planner_contract"]["current_state"])!=stable_context(old_ev["planner_contract"]["current_state"])):
+                    return finish("FAILED","NATIVE_CONTEXT_CHANGED")
+                messages,ev,mems=deepcopy(base_request)
+        req=ModelRequest(system=system,messages=messages,
+                         evidence=ev,memories=mems,tools=declared,trace_id=run.trace_id,
+                         plan_protocol=protocol,native_turns=deepcopy(native_turns),
                          policy_version=run.policy_version,purpose="PLAN",planner_run_id=str(run.run_id),
                          deadline_monotonic=deadline,before_http=before_http if external else None)
         if not external:
@@ -279,6 +391,10 @@ def run_loop(db,user,sess,run,task,rule_plan,allowed,initial,*,on_event=None,pro
             transport=reply.usage.get("transport","BLOCKED")
             model_receipts.append({"model_id":reply.model_id,"status":reply.status,"error_code":reply.error_code,
                                    "usage":reply.usage})
+            if native_mode and reply.status=="COMPLETED" and reply.native_content:
+                # Raw provider content is local-only checkpoint evidence, not UI prose.
+                native_audit.append({"round":len(model_receipts),"content":deepcopy(reply.native_content),
+                                     "calls":[{**deepcopy(c),"state":"RECEIVED"} for c in reply.native_calls]})
             persist_progress("MODEL_RESPONSE")
         if time.monotonic()>=deadline:
             return finish("FAILED","TIME_BUDGET")
@@ -288,23 +404,37 @@ def run_loop(db,user,sess,run,task,rule_plan,allowed,initial,*,on_event=None,pro
                 external and (transport not in ("MOCK_HTTP","LIVE_FREE_TRIAL") or
                 reply.is_demo!=(transport=="MOCK_HTTP"))) or (not external and not reply.is_demo):
             return finish("FAILED",reply.error_code if external and reply.error_code else "MODEL_PLAN_UNAVAILABLE")
+        response_schema_error=None
         try:
-            d=Decision.model_validate_json(reply.text)
-        except ValidationError:
+            if native_mode:
+                if reply.usage.get("plan_protocol")!=protocol or not reply.native_content:
+                    return finish("FAILED","NATIVE_RESPONSE_CONTRACT")
+                parsed=native.calls(reply.native_content)
+                if parsed!=reply.native_calls:
+                    return finish("FAILED","NATIVE_RESPONSE_CONTRACT")
+                if parsed:
+                    d=Decision(action="CALL",intent="READ",objective="Provider native tool selection",
+                               calls=[Call(tool=c["name"],args=c["args"]) for c in parsed])
+                else:
+                    d,response_schema_error=parse_decision(reply.text)
+                    if d.action=="CALL":return finish("FAILED","NATIVE_JSON_CALL_DENIED")
+            else:
+                d,response_schema_error=parse_decision(reply.text)
+        except (ValidationError,native.NativeError):
             return finish("FAILED","INVALID_PLAN")
-        decision=d.model_dump(mode="json")
+        decision=d.model_dump(mode="json",exclude={"final_response"})
         decisions.append(decision)
         if on_event:
             on_event({"stage":"PLAN_DECISION","round":len(decisions),"action":d.action,"intent":d.intent})
         if d.action=="CLARIFY":
-            if d.calls or not d.question or d.answer_refs or d.answer:
+            if d.calls or not d.question or d.answer_refs or d.answer or d.final_response:
                 return finish("FAILED","INVALID_CLARIFY")
             return finish("NEEDS_INPUT","MODEL_REQUESTED_CLARIFICATION",question=d.question)
         if d.action=="DONE":
             if d.calls or d.question or len(set(d.answer_refs))!=len(d.answer_refs):
                 return finish("FAILED","INVALID_COMPLETION")
             if d.intent=="GENERAL":
-                if results or d.answer_refs or rule_plan.get("retrievals"):
+                if d.final_response or results or d.answer_refs or rule_plan.get("retrievals"):
                     return finish("FAILED","REQUIRED_READ_NOT_COMPLETED")
                 if external:
                     if not d.answer:
@@ -347,18 +477,51 @@ def run_loop(db,user,sess,run,task,rule_plan,allowed,initial,*,on_event=None,pro
             wanted=_asked_count(task["original_request"]) or d.requested_count
             available=len(known[d.result_ref]["result"]["records"])
             count=min(wanted,available) if wanted else available
-            status="NO_RESULTS" if not count else "PARTIAL" if wanted and count<wanted else "COMPLETED"
+            final_total=known[d.result_ref]["result"].get("total_count")
+            truncated=type(final_total) is int and final_total>available
+            status="NO_RESULTS" if not count else "PARTIAL" if ((wanted and count<wanted) or (not wanted and truncated)) else "COMPLETED"
+            if response_schema_error:
+                checked={"status":"BLOCKED","reason":response_schema_error}
+            elif d.final_response is None:
+                checked={"status":"BLOCKED","reason":"MISSING_AI_FINAL_RESPONSE"}
+            else:
+                checked=final_response.verify(d.final_response,results=results,answer_refs=d.answer_refs,
+                    source_scope=source_policy,execution_status=status,requested_count=wanted,returned_count=count)
+            final_audit={"status":checked["status"],"reason":checked.get("reason"),
+                         "sha256":context.digest(d.final_response.model_dump(mode="json") if d.final_response else {"missing":True})}
+            if checked["status"]=="PASS":
+                return finish(status,"EXECUTED_RESULT_CHECKED",answer_refs=d.answer_refs,result_ref=d.result_ref,
+                              requested_count=wanted,returned_count=count,truncated=truncated,
+                              final_response_status="AI_VERIFIED",answer=checked["answer"],
+                              final_response_validation={k:v for k,v in checked.items() if k!="answer"},
+                              final_response_audit=final_audit)
             return finish(status,"EXECUTED_RESULT_CHECKED",answer_refs=d.answer_refs,result_ref=d.result_ref,
-                          requested_count=wanted,returned_count=count)
-        if d.intent!="READ" or not d.calls or d.answer_refs or d.question or d.answer:
+                          requested_count=wanted,returned_count=count,truncated=truncated,
+                          final_response_status="DETERMINISTIC_FALLBACK",final_response_reason=checked.get("reason"),
+                          final_response_validation={"status":"BLOCKED","reason":checked.get("reason")},
+                          final_response_audit=final_audit)
+        if d.intent!="READ" or not d.calls or d.answer_refs or d.question or d.answer or d.final_response:
             return finish("FAILED","INVALID_CALL_PLAN")
-        for call in d.calls:
+        response_parts=[]
+        # Parallel native calls are processed sequentially, under the existing
+        # limits and permission checks. No model output can grant write authority.
+        if native_mode and executed+len(d.calls)>MAX_CALLS:
+            return finish("FAILED","CALL_BUDGET")
+        for index,call in enumerate(d.calls):
+            entry=native_audit[-1]["calls"][index] if native_mode else None
+            def rejected(reason):
+                if entry is not None:
+                    entry.update(state="REJECTED",error=reason)
+                    persist_progress("TOOL_REJECTED")
+                return finish("FAILED",reason)
             if executed>=MAX_CALLS:
                 return finish("FAILED","CALL_BUDGET")
             if time.monotonic()>=deadline:
                 return finish("FAILED","TIME_BUDGET")
             if not alive():
                 return finish("FAILED","SCOPE_CHANGED")
+            if not final_response.tool_allowed(source_policy,call.tool):
+                return rejected("SOURCE_SCOPE_VIOLATION")
             try:
                 args=normalized_call(call.tool,call.args)
                 key=signature(call.tool,args)
@@ -372,9 +535,9 @@ def run_loop(db,user,sess,run,task,rule_plan,allowed,initial,*,on_event=None,pro
                     if any(r["tool"]=="propose_schedule" for r in results):
                         raise ValueError("MULTIPLE_PROPOSALS_REQUIRE_EXPLICIT_BATCH")
             except (ValueError,TypeError) as e:
-                return finish("FAILED",str(e))
+                return rejected(str(e))
             if key in seen:
-                return finish("FAILED","DUPLICATE_CALL")
+                return rejected("DUPLICATE_CALL")
             seen.add(key)
             started=time.monotonic()
             if external:
@@ -390,6 +553,9 @@ def run_loop(db,user,sess,run,task,rule_plan,allowed,initial,*,on_event=None,pro
                     raise jobs.PlannerLeaseLost()
                 if not current_scope(db,user,sess,run,allowed):
                     db.rollback()
+                    if entry is not None:
+                        entry.update(state="EXECUTION_DISCARDED",error="SCOPE_CHANGED")
+                        persist_progress("TOOL_DISCARDED")
                     return finish("FAILED","SCOPE_CHANGED")
             log=ToolCall(org_id=user.org_id,caller="AGENT",run_id=run.run_id,tool=call.tool,args=args,
                          status=result.get("status","ERROR"),total_count=result.get("total_count"),
@@ -397,7 +563,12 @@ def run_loop(db,user,sess,run,task,rule_plan,allowed,initial,*,on_event=None,pro
                          error=result.get("error") if result.get("status")=="ERROR" else None)
             db.add(log);db.flush()
             ref=f"call:{log.call_id}"
-            results.append({"ref":ref,"tool":call.tool,"args":args,"result":result})
+            row={"ref":ref,"tool":call.tool,"args":args,"result":result}
+            if entry is not None:
+                row["native_call"]={"round":len(model_receipts),"part_index":entry["part_index"],"provider_id":entry["provider_id"]}
+                entry.update(state="EXECUTED",ref=ref,result_status=log.status,error=result.get("error"))
+                response_parts.append(native.response_part(entry,row))
+            results.append(row)
             required.add(ref)  # a later DONE cannot hide an executed result
             if on_event:
                 on_event({"stage":"TOOL_RESULT","ref":ref,"tool":call.tool,"status":log.status})
@@ -421,6 +592,10 @@ def run_loop(db,user,sess,run,task,rule_plan,allowed,initial,*,on_event=None,pro
             if result["status"]=="AMBIGUOUS":
                 return finish("NEEDS_INPUT","AMBIGUOUS_RESULT",question="대상 거래처를 하나로 확인해 주세요.",
                               options=result["records"])
+        if native_mode:
+            native_turns.extend([deepcopy(reply.native_content),{"role":"user","parts":response_parts}])
+            native.validate_turns(native_turns)
+            persist_progress("FUNCTION_RESPONSES_READY")
     return finish("FAILED","ROUND_BUDGET")
 
 

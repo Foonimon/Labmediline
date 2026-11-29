@@ -5,7 +5,7 @@ from fastapi import Depends, FastAPI
 from sqlalchemy import func, select, text
 from sqlalchemy.orm import Session
 
-from .api import attachments, auth, candidates, cbr, imports, integration, master_changes, monitor, ops, personal, practical, quality, records, schedule_opt, sessions, team, users
+from .api import direct_records, attachments, auth, candidates, cbr, imports, integration, master_changes, monitor, ops, personal, practical, quality, records, schedule_opt, sessions, team, users
 from .api.common import Paging, row
 from . import jobs
 from .config import get_settings
@@ -33,7 +33,7 @@ async def lifespan(app: FastAPI):
 
 app = FastAPI(title="통합 AI 업무지원 시스템 API (MVP 1~4단계)", version=APP_VERSION, lifespan=lifespan,
               description="모든 모델 응답은 Fixture(DEMO)/Manual 입니다. 실제 Claude API·웹 검색은 5단계 후속이며 비활성.")
-for r in (attachments, auth, imports, integration, candidates, quality, records, sessions, cbr, monitor, master_changes, ops, users, team, practical, personal, schedule_opt):
+for r in (direct_records, attachments, auth, imports, integration, candidates, quality, records, sessions, cbr, monitor, master_changes, ops, users, team, practical, personal, schedule_opt):
     app.include_router(r.router)
 app.include_router(monitor.hrouter)
 

@@ -58,7 +58,7 @@ OPS_ADMIN_NAME=<관리자 이름>
   `-join ((1..32) | % { '{0:x2}' -f (Get-Random -Max 256) })`
 - `OPS_ADMIN_*` 는 DB 가 비어 있는 첫 기동 때만 쓰인다. 계정이 생긴 뒤에는 지워도 된다(이후 기동에서 무시됨).
 - 외부 AI 시험(선택, 테스트 계정 전용):
-  - 변수 `TEST_AI_ENABLED=true`, `TEST_AI_GEMINI_API_KEY=<키>`, `TEST_AI_USERS=<승인된_AI_시험계정_이메일>` 를 넣는다.
+  - 변수 `TEST_AI_ENABLED=true`, `TEST_AI_GEMINI_API_KEY=<키>`, `TEST_AI_USERS=test.ai@labmediline.local` 를 넣는다.
   - 테스트 계정은 아래 §5 의 `scripts.test_account` 로 만든다.
 - **Networking**: api 에는 Public Domain 을 만들지 않는다. 내부 주소(`api.railway.internal`)만 쓴다.
 
@@ -109,7 +109,7 @@ API_INTERNAL_URL=http://${{api.RAILWAY_PRIVATE_DOMAIN}}:8000
   - api 서비스에서 일회성 명령으로 실행한다(Railway CLI `railway ssh` 또는 대시보드 셸):
     `python -m scripts.test_account --email 이름@회사 --name "이름"`
   - 임시 비밀번호가 한 번 출력된다. 역할은 STAFF.
-- 외부 AI 시험 계정: `python -m scripts.test_account --email <승인된_AI_시험계정_이메일> --name "AI 시험 계정"`.
+- 외부 AI 시험 계정: `python -m scripts.test_account --email test.ai@labmediline.local --name "AI 시험 계정"`.
 - (다음 작업 후보) 관리자 화면에서 직원 계정을 만들고 비활성화하는 기능.
 
 ## 6. 비용·운영
@@ -154,3 +154,10 @@ API_INTERNAL_URL=http://${{api.RAILWAY_PRIVATE_DOMAIN}}:8000
 
 ### A29 실제 DB 접근 gate
 실제 service source API/Web /backend,/frontend, 기존 remote SHA SUCCESS. PG postgres-ssl:18, api-volume /data/storage 및 PG volume 500MB. actual backups/revision/restore 미확인: DB/volume backup tool account disabled, PG TCP proxy 0, existing authenticated CLI 미확보. 공개 DB 설정/요금제 변경 금지. 정상적인 기존 계정 CLI 인증 및 Railway SSH/보호된 local PG18 검증 접근이 필요; credentials/dump는 chat/GitHub로 가져오지 않음. 기존 PG16 client로 PG18 dump 불가, 다운버전 restore 미보장. PG18 복원 환경 별도 준비 및 DB/원본 volume의 복구 가능성 확인 전 Push 금지. enchanting-success 동일 source/branch의 failed build 자동 실행 영향 가능, 변경 금지.
+
+
+### A30 실제 첫 배포 및 SSH 백업
+실제 API/Web 2d20d876510b96e4eeaef802dcee4e4f0db08c96 SUCCESS, wip/mvp-stage1-4, actual DB0016. 전용 개인 Ed25519 SSH public key 등록 성공; PG/API only verified, account scope not project-limited. Protected local dump and volume tar, actual PG18 restore/migration, postdeploy row/FK/volume hash PASS. Key metadata/revoke instructions and sensitive backup evidence kept outside repo. 원래 role/ACL 복원 미시험; no live rollback executed. 이후 실제 remote를 parent로 비식별 후보 생성, backup/restore/compatibility/data gate, FF push, verify. No public DB/TCP, env/password/plan changes. enchanting-success failed duplicate deploy unchanged.
+
+
+A31 release b9a33be API/Web SUCCESS actual DB0016, fresh PG18 actual restore PASS; postdeploy concurrent dynamic row change unresolved as QA_REPORT, no full preservation PASS. Next release parent b9a33be; retain original private source DAG separation.

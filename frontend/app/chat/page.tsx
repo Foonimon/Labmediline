@@ -1,4 +1,5 @@
 "use client";
+import { DirectSourcePanel } from "@/components/DirectSourcePanel";
 import { MasterChangeCard } from "@/components/MasterChange";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { api, kst, newRequestId } from "@/lib/api";
@@ -408,9 +409,12 @@ function AttachmentCard({ m }: { m: Msg }) {
       {!st ? <div className="note">상태 확인 중…</div>
         : ["QUEUED", "PROCESSING"].includes(st.status) ? <div className="note">OCR·추출 처리 중… (다른 화면으로 가도 계속 처리됩니다)</div>
         : st.status === "FAILED" ? <div className="note">처리 실패: {st.error || "원인 미상"} — 관리자 확인 필요</div>
-        : <div className="note">처리 완료 — 후보 {st.total}건{c.APPROVED ? ` · 승인 ${c.APPROVED}` : ""}{c.VERIFIED ? ` · 검증 통과 ${c.VERIFIED}` : ""}{c.NEEDS_INPUT ? ` · 보완 필요 ${c.NEEDS_INPUT}` : ""}{c.FAILED ? ` · 실패 ${c.FAILED}` : ""}
-            {me.role === "ADMIN" ? <> · <a href={`/review?doc=${st.document_id}`}>원본 비교 검수 →</a></> : " · 관리자 검수 후 정본에 반영됩니다"}</div>}
-      {st && !["QUEUED", "PROCESSING"].includes(st.status) && !c.APPROVED && (
+        : <div className="note">처리 완료 — 후보 {st.total}건{c.REGISTERED ? " · 직원 등록 "+c.REGISTERED : ""}{c.APPROVED ? ` · 승인 ${c.APPROVED}` : ""}{c.VERIFIED ? ` · 검증 통과 ${c.VERIFIED}` : ""}{c.NEEDS_INPUT ? ` · 보완 필요 ${c.NEEDS_INPUT}` : ""}{c.FAILED ? ` · 실패 ${c.FAILED}` : ""}
+            {me.role === "ADMIN" ? <> · <a href={`/review?doc=${st.document_id}`}>원본 비교 검수 →</a></> : ["SERVICE_REPORT","QC_CAL"].includes(st.data_type) ? " · 기본 검증 후 직접 등록 가능" : " · 기존 승인 정책 유지"}</div>}
+      {st && !["QUEUED","PROCESSING","FAILED"].includes(st.status) && ["SERVICE_REPORT","QC_CAL"].includes(st.data_type) &&
+        <DirectSourcePanel sessionId={new URLSearchParams(location.search).get("s")||""} documentId={b.document_id}
+          onRegistered={()=>api.get("/api/sessions/"+new URLSearchParams(location.search).get("s")+"/attachments/"+b.document_id).then(setSt).catch(()=>{})}/>}
+      {st && !["QUEUED", "PROCESSING"].includes(st.status) && !c.APPROVED && !c.REGISTERED && (
         <div className="row" style={{ gap: 4 }}><span className="note">유형이 틀렸으면:</span>
           {[["SERVICE_REPORT", "서비스리포트"], ["QC_CAL", "QC·Cal"], ["CONSULTATION", "상담"], ["MANUAL", "매뉴얼"]].filter(([k]) => k !== st.data_type).map(([k, l]) => (
             <button key={k} className="btn sm" onClick={async () => { try { setSt(await api.post(`/api/sessions/${new URLSearchParams(location.search).get("s")}/attachments/${b.document_id}/retype`, { data_type: k })); } catch (e: any) { alert(e?.message || e); } }}>{l}(으)로 다시</button>))}

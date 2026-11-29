@@ -14,7 +14,7 @@ from ..security import current_user, require_admin
 from .common import Paging, err, jsonable, parse_uuid, row
 
 router = APIRouter(tags=["imports"])
-DOC_STATUSES = ["QUEUED", "PROCESSING", "NEEDS_REVIEW", "APPROVED", "FAILED", "REJECTED"]
+DOC_STATUSES = ["QUEUED", "PROCESSING", "NEEDS_REVIEW", "APPROVED", "REGISTERED", "FAILED", "REJECTED"]
 MAX_FILE_BYTES = 50 * 1024 * 1024
 
 
@@ -39,7 +39,7 @@ def reconcile(db: Session, org_id, batch_id=None) -> dict:
     events = {k: n for k, n in db.execute(ev.group_by(ImportEvent.outcome))}
     submitted = sum(events.values())
     ocr_done = db.scalar(select(func.count()).select_from(Document).where(
-        Document.org_id == org_id, Document.status.in_(["NEEDS_REVIEW", "APPROVED", "REJECTED"]), *( [Document.batch_id == batch_id] if batch_id else [])))
+        Document.org_id == org_id, Document.status.in_(["NEEDS_REVIEW", "APPROVED", "REGISTERED", "REJECTED"]), *( [Document.batch_id == batch_id] if batch_id else [])))
     reg_ev, dup, rej = events.get("REGISTERED", 0), events.get("DUPLICATE", 0), events.get("REJECTED", 0)
     return {"submitted": submitted, "registered": registered, "duplicates": dup, "rejected_files": rej,
             "status_counts": counts, "ocr_completed": ocr_done, "registered_events": reg_ev,

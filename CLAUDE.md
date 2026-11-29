@@ -24,7 +24,7 @@
 (dockerd >/tmp/dockerd.log 2>&1 &) ; docker compose up -d db
 cd backend && .venv/bin/alembic upgrade head && .venv/bin/python -m scripts.seed --reset
 .venv/bin/uvicorn app.main:app --port 8000 &  .venv/bin/python -m app.ingest.worker &
-cd ../frontend && npm run dev   # http://127.0.0.1:3000  · 계정 admin@demo.local / staff.a@demo.local / staff.b@demo.local · [격리 합성 seed 비밀번호]
+cd ../frontend && npm run dev   # http://127.0.0.1:3000  · 계정 admin@demo.local / staff.a@demo.local / staff.b@demo.local · Demo!2026
 ```
 검증: `cd backend && .venv/bin/python -m pytest tests -q`(73) · 시연 `node e2e/demo_walkthrough.cjs <pdf> <xlsx>` · `python -m scripts.release_gate`(§15) · `python -m scripts.qa_kill_recovery` · `node e2e/run_e2e.cjs`(seed 직후) · `cd frontend && npx tsc --noEmit`
 
@@ -47,5 +47,30 @@ cd ../frontend && npm run dev   # http://127.0.0.1:3000  · 계정 admin@demo.lo
 원본 local/f09-stabilization-20261129을 remote에 직접 push/merge하지 않는다. 마지막 비식별 release (A28 v2 58151d7) 또는 실제 원격 SHA를 부모로 다음 안전 후보를 만들고, backend/frontend tree와 검증된 소스 checkpoint 일치/신규 전송 전체 history 검사/민감정보 제거/manifest 보존. 기존 remote fast-forward만 안전 확인 후 수행. 실제 PG18 DB backup/restore/revision 및 원본 volume gate 유지. A28 첫 release 별도 보존, 이후 코드 변경은 새 후보로 관리. DB 공개 설정/새 서비스/결제/직원 권한 임의 변경 금지.
 
 
+## A30 최초 실제 데모 배포
+Actual remote and Railway release 2d20d876510b96e4eeaef802dcee4e4f0db08c96, DB0016. A28/A29 auto-deploy 유지. 모든 후속 후보는 최신 실제 remote/비식별 release parent에서만 생성; 원본 private DAG 직접 merge/push 금지. 실제 PG18/volume backup/restore/보존 gate와 outgoing scan/QA 및 postdeploy SHA/실웹 검증 유지. SSH private key/dump/원본/실제 row fingerprints 외부 전송 금지. Local personal SSH key is not project-scoped; retain only authorized usage, record/revoke in protected evidence. 실제 외부·scheduler/직원 권한 운영 활성 경계 그대로.
+
+
 ## A31
 AI-first enabled route before natural-language rule handlers, no hidden legacy fallback. Rule engine as server tools/validators; existing offline restricted mode distinct. All actual writes require appropriate server authorization, proposal not completion, current DB/permissions and audit. Existing A30 release/data gates; no external activation or team privilege change. A31 remaining tracked in STATUS/TRACE/QA; mock is not live AI.
+
+
+## A32
+QC/Cal/SR direct registration after basic validation; independent review is separate and pending until actual stage-6 gate. Do not autoapprove old staging, expand team permissions, send real company data externally or allow reviewer to mutate business records. Preserve A31 common attachment/context/registry tasks and remaining A21~A31 scope. See R-DATA32-01~06, decisions and QA report. Release only after actual preservation and migration gate; local commits retained, sanitized release DAG only.
+
+## A33 — ChatGPT 개발세션 인수인계 및 공통 구현 기준
+
+A33 요구사항 분석·원문 보존·초기 매핑은 ChatGPT 개발세션에서 수행되었다. 이 문서는 Claude 세션을 포함한 후속 도구의 프로젝트 지침일 뿐, A33 작업 주체를 Claude로 변경하지 않는다.
+
+시작 시 docs/handoff/A33_EXECUTION_CHECKPOINT.md와 docs/handoff/A33_REQUIREMENTS_MAP.md를 먼저 읽는다. 보호된 로컬 A33_OWNER_DIRECTIVE.md가 Owner 원문이며, 맵/체크포인트는 원문을 대체하지 않는다. A33은 WP01~WP10의 10개 Work Package로 추적한다.
+
+A33 기준 Worktree는 C:\Users\USER\Labmediline-qa-f09, branch local/f09-stabilization-20261129, A32 baseline HEAD 684b9b61a2b12b99f077bae9fee59251d697098c다. GitHub/Railway API·Web SHA는 b9a33becb14552a2e0a398cfd66911968077842b, 실제 Railway DB revision은 0016이다. migration 0017은 격리 QA만 완료했다. A33 코드 구현은 아직 시작되지 않았다.
+
+A31 postdeploy row-level preservation NOT_VERIFIED와 API 원본 볼륨 postdeploy 검증 NOT_TESTED를 해소하기 전 배포하지 않는다. 이 차단은 로컬 개발 중단 사유가 아니다. Mock/DEMO/제한 모드/실제 모델 및 각 검증 환경을 분리 보고한다. A33 원문/실제 회사 자료/개인정보/비밀을 GitHub에 포함하지 않는다.
+
+
+## A33 이후 개발·배포 방식 (Owner 2026-11-29 지시 — 아래 범위만 기존 정책 SUPERSEDED)
+- 로컬 PC worktree(`local/f09-stabilization-*`)·비식별 release 후보 방식은 폐기. 개발은 이 저장소 `wip/mvp-stage1-4` 에서 직접 진행하고, 검증된 논리 단위마다 Commit→일반 Push(fast-forward)→Railway 자동 배포→Owner 실사이트 QA→피드백 반영.
+- 유지: force push·이력 삭제 금지, Push 전 추가 줄 민감정보 검사(실명·실거래처·비밀·내부 경로·배포 ID), 실제 회사 자료/원문 미포함, 증분 migration 만, 전체 백엔드 시험+tsc+next build 통과 후 Push, Mock/DEMO/제한 모드/실제 모델 구분 보고, 유료 API·결제·자격 증명 변경 금지.
+- migration 이 포함된 Push 는 Railway 기동 시 운영 DB 에 자동 적용되므로, Owner 가 Railway Postgres 백업을 먼저 확보한 뒤에만 Push 한다.
+- 시험 환경: 클라우드 세션의 격리 PostgreSQL 18(합성 seed), 운영 DB 접속 없음.

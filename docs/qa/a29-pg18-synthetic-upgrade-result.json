@@ -1,0 +1,21 @@
+{
+  "source_version": "0012",
+  "upgraded_version": "0016",
+  "tables": 67,
+  "rows": 3450,
+  "foreign_keys": 167,
+  "new_tables": [
+    "event_planning",
+    "personal_agent_settings",
+    "personal_briefings",
+    "practical_task_links",
+    "practical_task_revisions",
+    "practical_tasks",
+    "visit_constraints"
+  ],
+  "new_model_specs": 4,
+  "dump_bytes": 448813,
+  "restore_exact": true,
+  "existing_data_preserved": true,
+  "fks_preserved": true
+}

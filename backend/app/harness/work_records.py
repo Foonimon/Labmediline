@@ -337,7 +337,7 @@ def submit(db: Session, rec: SessionWorkRecord, user) -> "uuid.UUID":
         from ..models import RecordCandidate
 
         old = db.get(RecordCandidate, rec.candidate_id)
-        if old and old.status not in ("APPROVED", "REJECTED"):
+        if old and old.status not in ("APPROVED", "REGISTERED", "REJECTED"):
             old.status, old.change_reason = "SUPERSEDED", "직원 재제출"
     cand = svc.create_from_chat(db, org_id=sess.org_id, session_id=sess.session_id, user_id=user.user_id, fields=fields, message_ids=msg_ids,
                                 customer_id=customer_id, device_id=device_id, ident=ident)

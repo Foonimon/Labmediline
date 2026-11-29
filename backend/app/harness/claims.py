@@ -243,6 +243,76 @@ def verified_device_lines(evidence):
     return {k:v for k,v in rows.items() if k not in ambiguous}
 
 
+class ServiceReportClaim(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    report_id: str
+    code: str
+    occurred_at: str
+    customer_name: str
+    customer_region: str | None = None
+    device_label: str | None = None
+    symptom: str
+    suspected_cause: str | None = None
+    confirmed_cause: str | None = None
+    action: str
+    outcome: str | None = None
+    outcome_verification: str | None = None
+    follow_up: str | None = None
+    source_type: str
+    source_document_id: str | None = None
+
+
+def approved_service_rows(evidence):
+    # This tool's result is already sourced from the legacy trusted() SQL path.
+    # A32 RecordRegistration rows are deliberately not promoted by this verifier.
+    for group in evidence.get("service_history") or []:
+        if group.get("status") != "OK" or (group.get("scope") or {}).get("approved_only") is not True:
+            continue
+        for row in group.get("records") or []:
+            try:
+                claim = ServiceReportClaim.model_validate(row)
+            except ValidationError:
+                continue
+            if all((claim.report_id, claim.code, claim.occurred_at, claim.customer_name,
+                    claim.symptom, claim.action, claim.source_type)):
+                yield claim
+
+
+def render_service_report_claim(row):
+    parts = [f"{row.customer_name} | {row.code} | {row.occurred_at}"]
+    if row.device_label: parts.append(f"장비 {row.device_label}")
+    parts.append(f"증상 {row.symptom}")
+    if row.suspected_cause: parts.append(f"추정 원인 {row.suspected_cause}")
+    if row.confirmed_cause: parts.append(f"확인 원인 {row.confirmed_cause}")
+    parts.append(f"조치 {row.action}")
+    if row.outcome: parts.append(f"결과 {row.outcome}")
+    if row.outcome_verification: parts.append(f"해결 확인 {row.outcome_verification}")
+    if row.follow_up: parts.append(f"후속 {row.follow_up}")
+    return "[검증된 서비스리포트] " + " | ".join(parts)
+
+
+def verify_service_report_claim(data, evidence):
+    try:
+        claim = ServiceReportClaim.model_validate(data)
+    except ValidationError:
+        return {"status": "UNVERIFIED", "reason": "INCOMPLETE_OR_INVALID_CLAIM"}
+    rows = [r for r in approved_service_rows(evidence) if r.report_id == claim.report_id]
+    if len(rows) != 1:
+        return {"status": "UNVERIFIED", "reason": "TRUSTED_SERVICE_SOURCE_MISSING_OR_AMBIGUOUS"}
+    row = rows[0]
+    mismatches = [k for k in ServiceReportClaim.model_fields
+                  if getattr(claim, k) != getattr(row, k)]
+    if mismatches:
+        return {"status": "CONTRADICTED", "fields": mismatches, "report_id": claim.report_id}
+    return {"status": "VERIFIED", "claim": row.model_dump(mode="json"),
+            "text": render_service_report_claim(row)}
+
+
+def verified_service_lines(evidence):
+    return {render_service_report_claim(r): r.model_dump(mode="json")
+            for r in approved_service_rows(evidence)}
+
+
 class ExternalQuote(BaseModel):
     model_config = ConfigDict(extra="forbid")
     web_source_id: str
@@ -273,7 +343,8 @@ def verify_external_quote(data,evidence):
 
 def verify_typed_claim(kind,data,evidence):
     check={"QC":verify_qc_claim,"CAL":verify_cal_claim,"STATISTICS":verify_stats_claim,
-           "DEVICE":verify_device_claim,"EXTERNAL_QUOTE":verify_external_quote}.get(kind)
+           "DEVICE":verify_device_claim,"SERVICE_REPORT":verify_service_report_claim,
+           "EXTERNAL_QUOTE":verify_external_quote}.get(kind)
     if check:
         result=check(data,evidence)
         return result | {"source_type":"EXTERNAL_SOURCE" if kind=="EXTERNAL_QUOTE" else "COMPANY_FACT"}

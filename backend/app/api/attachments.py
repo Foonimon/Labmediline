@@ -57,11 +57,13 @@ def _status(db: Session, doc: Document) -> dict:
 
 
 @router.post("/api/sessions/{session_id}/attachments")
-async def attach(session_id: str, files: list[UploadFile] = File(...), data_type: str = Form("AUTO"), hint: str = Form(""),
+async def attach(session_id: str, files: list[UploadFile] = File(...), data_type: str = Form("AUTO"), hint: str = Form(""), direct_register: bool = Form(False),
                  user: User = Depends(current_user), db: Session = Depends(get_db)):
     s = _own_session(db, user, session_id)
     if data_type != "AUTO" and data_type not in CHAT_TYPES:
         raise err(422, "INVALID", "첨부 유형 오류")
+    if direct_register and data_type not in ("QC_CAL","SERVICE_REPORT"):
+        raise err(422,"EXPLICIT_TYPE_REQUIRED","직접 등록은 QC·Cal 또는 서비스리포트 유형을 명시해야 합니다")
     if not files or len(files) > 10:
         raise err(422, "INVALID", "한 번에 1~10개 파일")
     batch = ImportBatch(org_id=user.org_id, name=f"[채팅 첨부] S-{s.session_no:03d}", created_by=user.user_id)
@@ -82,7 +84,7 @@ async def attach(session_id: str, files: list[UploadFile] = File(...), data_type
             seq = (db.scalar(select(func.max(Message.seq)).where(Message.session_id == s.session_id)) or 0) + 1
             note = {"REGISTERED": "등록 — 처리 중", "DUPLICATE": "이미 등록된 파일(기존 문서 사용)"}.get(r["outcome"], r["outcome"])
             db.add(Message(session_id=s.session_id, seq=seq, role="user", content=f"📎 {name} · {LABEL[dt]} · {note}",
-                           content_blocks={"kind": "attachment", "document_id": r["document_id"], "filename": name, "data_type": dt, "outcome": r["outcome"]}))
+                           content_blocks={"kind": "attachment", "document_id": r["document_id"], "filename": name, "data_type": dt, "outcome": r["outcome"], "direct_register":bool(direct_register and r["outcome"]=="REGISTERED")}))
             db.flush()
     finish_batch(db, user, batch, [x for x in out if "outcome" in x], attested=True)
     db.commit()
@@ -97,6 +99,8 @@ def attachment_status(session_id: str, document_id: str, user: User = Depends(cu
                                                                Message.content_blocks["document_id"].astext == str(doc.document_id)).limit(1))
     if not doc or doc.org_id != user.org_id or not linked:
         raise err(404, "NOT_FOUND", "첨부 없음")
+    from ..direct_records import owned_document
+    if not owned_document(db,user,doc,s.session_id):raise err(404,"NOT_FOUND","첨부 없음")
     return _status(db, doc)
 
 
@@ -104,25 +108,40 @@ def session_attachments_evidence(db: Session, session_id, limit: int = 5) -> lis
     """세션의 최근 첨부 처리 결과 — AI 근거(ATTACHMENTS). OCR 로 읽힌 필드·QC/Cal 행 수·검증 문제·처리 상태."""
     from ..models import CandidateQcRow, ExtractedField, FailureItem, ValidationCase
 
+    from ..direct_records import owned_document
+    from ..models import ChatSession
+    from ..security import allowed_customer_ids
+    session=db.get(ChatSession,session_id)
+    user=db.get(User,session.user_id) if session else None
+    if not user or not user.active or session.org_id!=user.org_id:return []
+    scope=allowed_customer_ids(db,user)
     msgs = db.scalars(select(Message).where(Message.session_id == session_id, Message.content_blocks["kind"].astext == "attachment")
                       .order_by(Message.seq.desc()).limit(limit)).all()
     out = []
     for m in msgs:
         doc = db.get(Document, uuid_of(m.content_blocks.get("document_id")))
-        if not doc:
+        if not owned_document(db,user,doc,session_id):
             continue
         st = _status(db, doc)
         cands = db.scalars(select(RecordCandidate).where(RecordCandidate.document_id == doc.document_id, RecordCandidate.status != "SUPERSEDED")
                            .order_by(RecordCandidate.row_no).limit(5)).all()
         items = []
         for c in cands:
+            if c.customer_id and c.customer_id not in scope:continue
+            if c.device_id:
+                from ..models import Device
+                dev=db.get(Device,c.device_id)
+                if not dev or dev.org_id!=user.org_id or dev.customer_id not in scope:continue
             fields = {f.field_name: f.normalized_value for f in db.scalars(select(ExtractedField).where(ExtractedField.candidate_id == c.candidate_id)) if f.normalized_value}
             rows = db.scalar(select(func.count()).select_from(CandidateQcRow).where(CandidateQcRow.candidate_id == c.candidate_id)) or 0
             case = db.scalar(select(ValidationCase).where(ValidationCase.candidate_id == c.candidate_id).order_by(ValidationCase.case_no.desc()).limit(1))
             problems = [f"{i.code} {i.message}"[:120] for i in db.scalars(select(FailureItem).where(FailureItem.case_id == case.case_id))][:5] if case else []
-            items.append({"record_type": c.record_type, "status": c.status, "fields": fields, "qc_cal_rows": rows, "problems": problems})
-        out.append({"filename": st["filename"], "type": st["data_type_label"], "processing": st["status"], "candidates": st["candidates"],
-                    "records": items, "note": "서버가 OCR 로 읽어 후보로 만든 것. 정본(DB) 반영은 관리자 '원본 비교 검수' 승인 후"})
+            items.append({"candidate_id":str(c.candidate_id),"version":c.version,"customer_id":str(c.customer_id) if c.customer_id else None,"device_id":str(c.device_id) if c.device_id else None,"record_type": c.record_type, "status": c.status, "fields": fields, "qc_cal_rows": rows, "measurements":[{"kind":x.kind,"analyte":x.analyte,"value":str(x.value) if x.value is not None else None,"value_raw":x.value_raw,
+                         "unit":x.unit,"result":x.result,"lot":x.lot,"level":x.level,"date":x.measured_at.isoformat() if x.measured_at else None,
+                         "page_no":x.page_no,"row_no":x.row_no,"source_text":x.source_text} for x in db.scalars(select(CandidateQcRow).where(CandidateQcRow.candidate_id==c.candidate_id).order_by(CandidateQcRow.row_no).limit(30))],
+                         "measurement_rows_truncated":rows>30,"problems": problems})
+        out.append({"document_id":str(doc.document_id),"attachment_message_id":str(m.message_id),"filename": st["filename"], "type": st["data_type_label"], "processing": st["status"], "candidates": st["candidates"],
+                    "records": items, "note": "OCR 추출 후보. QC·Cal·서비스리포트는 기본 검증 후 직원 직접 등록 가능. REGISTERED는 실제 등록, 독립 AI 검수 대기. 다른 자료는 기존 승인 정책 유지."})
     return out
 
 
@@ -157,6 +176,8 @@ def retype(session_id: str, document_id: str, body: RetypeIn, user: User = Depen
                                                                Message.content_blocks["document_id"].astext == str(doc.document_id)).limit(1))
     if not doc or doc.org_id != user.org_id or not linked:
         raise err(404, "NOT_FOUND", "첨부 없음")
+    from ..direct_records import owned_document
+    if not owned_document(db,user,doc,s.session_id):raise err(404,"NOT_FOUND","첨부 없음")
     return _retype(db, user, s, doc, body.data_type)
 
 
@@ -167,7 +188,7 @@ def _retype(db: Session, user: User, s, doc: Document, data_type: str, auto: boo
 
     if doc.status in ("QUEUED", "PROCESSING"):
         raise err(409, "BUSY", "처리 중입니다 — 끝난 뒤 바꿔 주세요")
-    if db.scalar(select(RecordCandidate).where(RecordCandidate.document_id == doc.document_id, RecordCandidate.status == "APPROVED").limit(1)):
+    if db.scalar(select(RecordCandidate).where(RecordCandidate.document_id == doc.document_id, RecordCandidate.status.in_(("APPROVED","REGISTERED"))).limit(1)):
         raise err(409, "APPROVED", "이미 승인된 후보가 있어 유형을 바꿀 수 없습니다")
     if db.scalar(select(SourceRow).where(SourceRow.document_id == doc.document_id).limit(1)):
         raise err(409, "TABLE_DONE", "이미 표로 처리된 파일이라 유형을 바꿀 수 없습니다 — 관리자 '원본 비교 검수'에서 정정하세요")
@@ -195,7 +216,8 @@ def auto_retype_from_message(db: Session, user: User, s, text: str) -> str | Non
     if not m:
         return None
     doc = db.get(Document, uuid_of(m.content_blocks.get("document_id")))
-    if not doc or doc.data_type == dt:
+    from ..direct_records import owned_document
+    if not doc or doc.data_type == dt or not owned_document(db,user,doc,s.session_id):
         return None
     try:
         _retype(db, user, s, doc, dt, auto=True)

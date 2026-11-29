@@ -22,7 +22,7 @@ export default function Reports() {
   const set = (k: string, v: string) => { setF({ ...f, [k]: v }); setPage(1); };
   return (
     <>
-      <div className="head"><div><h1>서비스리포트·QC·Cal</h1><p>승인 정본 전체 조회 · 필터·총건수·페이지네이션 · 미승인 후보는 표시되지 않음</p></div><SqlBadge /></div>
+      <div className="head"><div><h1>서비스리포트·QC·Cal</h1><p>승인 정본 전체 조회 · 필터·총건수·페이지네이션 · 미승인 후보는 표시되지 않음</p></div><div className="row"><Link href="/direct-records" className="btn pri">직원 등록 자료·업로드</Link><SqlBadge /></div></div>
       <div className="tabs" role="tablist">
         {[["sr", "서비스리포트"], ["qc", "QC 결과"], ["cal", "Calibration"]].map(([k, l]) => <button key={k} role="tab" className={tab === k ? "on" : ""} aria-selected={tab === k} onClick={() => { setTab(k); setPage(1); }}>{l}</button>)}
       </div>

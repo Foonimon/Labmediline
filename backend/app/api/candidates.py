@@ -157,7 +157,7 @@ def revise(candidate_id: str, body: ReviseIn, user: User = Depends(require_admin
 @router.post("/{candidate_id}/validate")
 def revalidate(candidate_id: str, user: User = Depends(require_admin), db: Session = Depends(get_db)):
     cand = _get(db, user, candidate_id)
-    if cand.status in ("APPROVED", "SUPERSEDED", "REJECTED"):
+    if cand.status in ("APPROVED", "REGISTERED", "SUPERSEDED", "REJECTED"):
         raise err(409, "NOT_EDITABLE", f"{cand.status} 후보는 재검증 대상이 아닙니다")
     svc.validate(db, cand, actor_id=user.user_id)
     db.commit()

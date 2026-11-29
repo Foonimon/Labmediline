@@ -1,4 +1,5 @@
 "use client";
+import { DirectSourcePanel } from "./DirectSourcePanel";
 import Link from "next/link";
 import { useEffect, useState } from "react";
 import { api, kst } from "@/lib/api";
@@ -29,15 +30,15 @@ export function WorkRecordPanel({ sessionId, version }: { sessionId: string; ver
   const submit = async () => {
     setBusy(true);
     try {
-      const r = await api.post(`/api/sessions/${sessionId}/work-record/submit`);
+      const r = await api.post(`/api/sessions/${sessionId}/work-record/submit?direct=true`);
       setResult(r);
       setRec(r.record);
-      toast(r.candidate_status === "VERIFIED" ? "제출 완료 — 관리자 승인 대기" : "제출됨 — 규칙 검증에서 보완 항목이 있습니다");
+      toast(r.candidate_status==="REGISTERED"?"직원 직접 등록 완료 · 총괄 AI 검수 대기":r.candidate_status==="VERIFIED"?"기본 검증 통과 · 등록 조건 확인":"제출됨 — 규칙 검증에서 보완 항목이 있습니다");
     } catch (e) { toast(errMsg(e), true); } finally { setBusy(false); }
   };
   return (
     <div className="col">
-      <div className="row"><Pill kind="p-warn">Staging · 정본 아님</Pill><St s={rec.status} /><span className="note">추출기 {rec.extractor}{rec.extractor_is_mock ? " (모의)" : " (실제 규칙 처리)"} · v{rec.version} · {rec.schema_version}</span></div>
+      <div className="row"><Pill kind={rec.status==="REGISTERED"?"p-ok":"p-warn"}>{rec.status==="REGISTERED"?"실제 DB 등록 · AI 검수 대기":"Staging · 미등록"}</Pill><St s={rec.status} /><span className="note">추출기 {rec.extractor}{rec.extractor_is_mock ? " (모의)" : " (실제 규칙 처리)"} · v{rec.version} · {rec.schema_version}</span></div>
       <div className="tbl wr"><table><tbody>
         <tr><td>업무 유형</td><td colSpan={2}><span className="tag">{rec.data.record_type}</span> <span className="note">결과 검증: {rec.data.outcome_verification === "STAFF_REPORTED" ? "직원 보고(시스템 검증 아님)" : "미검증"}</span></td></tr>
         {rec.field_order.map((k: string) => {
@@ -58,17 +59,18 @@ export function WorkRecordPanel({ sessionId, version }: { sessionId: string; ver
       {editable ? (
         <div className="row">
           <button className="btn" disabled={busy || Object.keys(edits).length === 0} onClick={save}>수정 저장</button>
-          <button className="btn pri" disabled={busy || Object.keys(edits).length > 0} onClick={submit} title={Object.keys(edits).length ? "수정 저장 후 제출하세요" : ""}>검토 요청(제출)</button>
-          <span className="note">제출 → 규칙 검증 → 관리자 승인 후에만 정본·통합 메모리 반영</span>
+          <button className="btn pri" disabled={busy || Object.keys(edits).length > 0} onClick={submit} title={Object.keys(edits).length ? "수정 저장 후 제출하세요" : ""}>업무 기록 제출</button>
+          <span className="note">서비스 업무는 기본 검증 통과 시 직접 등록 · 독립 AI 검수 및 확정 통계는 별도</span>
         </div>
-      ) : <div className="note">{rec.status === "APPROVED" ? "승인되어 정본에 반영되었습니다. 다음 대화부터 새 기록이 시작됩니다." : "제출된 기록입니다. 관리자 검토 중이며 다음 대화부터 새 기록이 시작됩니다."}</div>}
+      ) : <div className="note">{rec.status === "REGISTERED" ? "실제 DB 등록 완료. 독립 AI 검수 대기 중입니다." : rec.status === "APPROVED" ? "승인되어 정본에 반영되었습니다." : "제출된 기록입니다. 등록 상태와 검증 결과를 확인하세요."}</div>}
       {(result || rec.validation) && ((v) => (
         <div className="src" style={{ borderColor: v.candidate_status === "VERIFIED" || v.candidate_status === "APPROVED" ? "var(--ok)" : "var(--warn)" }}>
           <div className="row"><b>검증 {v.case_code}</b><St s={v.candidate_status} /></div>
           {v.items.map((i: any, n: number) => <div key={n} className="note"><Pill kind={i.severity === "CRITICAL" ? "p-bad" : i.severity === "MAJOR" ? "p-warn" : "p-gray"}>{i.code}</Pill> {i.message}</div>)}
-          {v.items.length === 0 && <div className="note">차단 항목 없음 — {v.candidate_status === "APPROVED" ? "승인 완료" : "관리자 승인 대기"}</div>}
+          {v.items.length === 0 && <div className="note">차단 항목 없음 — {v.candidate_status === "REGISTERED" ? "직원 등록 완료 · AI 검수 대기" : v.candidate_status === "APPROVED" ? "승인 완료" : "기본 검증 결과 확인"}</div>}
         </div>
       ))(result || rec.validation)}
+      {rec.status==="SUBMITTED"&&rec.data.record_type==="SERVICE_EVENT"&&<DirectSourcePanel sessionId={sessionId} onRegistered={load}/>}
       {rec.revisions.length > 0 && (
         <details><summary className="note">갱신 이력</summary>
           {rec.revisions.map((r: any) => <div key={r.version} className="note">v{r.version} · {r.actor} · {(r.changed_fields || []).join(", ") || "—"} · {kst(r.created_at)}</div>)}

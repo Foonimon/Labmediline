@@ -93,6 +93,8 @@ def process(document_id: uuid.UUID) -> None:
             doc.locked_by, doc.lease_until, doc.last_error = None, None, None
             _log(db, doc, "EXTRACTED", f"excel sheets={stats['sheets']} rows={stats['rows']} candidates={stats['candidates']} incomplete={stats['incomplete_mappings']}")
             audit(db, org_id=doc.org_id, actor_id=None, action="import.processed", target_type="document", target_id=doc.document_id, detail=stats)
+            from ..direct_records import register_uploaded_document
+            register_uploaded_document(db,doc)
             db.commit()
             return
         try:
@@ -153,6 +155,8 @@ def process(document_id: uuid.UUID) -> None:
         doc.locked_by, doc.lease_until, doc.last_error = None, None, None
         _log(db, doc, "EXTRACTED", str(detail))
         audit(db, org_id=doc.org_id, actor_id=None, action="import.processed", target_type="document", target_id=doc.document_id, detail=detail)
+        from ..direct_records import register_uploaded_document
+        register_uploaded_document(db,doc)
         db.commit()
     except KeyboardInterrupt:
         db.rollback()

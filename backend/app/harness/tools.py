@@ -105,7 +105,7 @@ def get_qc_history(ctx: ToolContext, a: QcHistoryIn):
     dfrom = a.date_from or (today - timedelta(days=s.retrieval_days))
     dto = a.date_to or today
     base = select(QcResult, ServiceReport.report_no, ServiceReport.customer_id, RecordCandidate.customer_id, RecordCandidate.status).outerjoin(ServiceReport, ServiceReport.report_id == QcResult.report_id).outerjoin(RecordCandidate, RecordCandidate.candidate_id == QcResult.candidate_id).where(
-        QcResult.org_id == ctx.user.org_id, QcResult.device_id == d.device_id, QcResult.measured_at >= dfrom, QcResult.measured_at <= dto,
+        trusted(QcResult), QcResult.org_id == ctx.user.org_id, QcResult.device_id == d.device_id, QcResult.measured_at >= dfrom, QcResult.measured_at <= dto,
         or_(ServiceReport.customer_id.is_(None), ServiceReport.customer_id.in_(ctx.allowed)),
         or_(RecordCandidate.customer_id.is_(None), RecordCandidate.customer_id.in_(ctx.allowed)))
     if a.analyte:
@@ -140,7 +140,7 @@ def get_cal_history(ctx: ToolContext, a: CalHistoryIn):
                                  RecordCandidate.customer_id, RecordCandidate.status)
         .outerjoin(ServiceReport, ServiceReport.report_id == CalEvent.report_id)
         .outerjoin(RecordCandidate, RecordCandidate.candidate_id == CalEvent.candidate_id).where(
-        CalEvent.org_id == ctx.user.org_id, CalEvent.device_id == d.device_id,
+        trusted(CalEvent), CalEvent.org_id == ctx.user.org_id, CalEvent.device_id == d.device_id,
         CalEvent.performed_at >= dfrom, CalEvent.performed_at <= dto,
         or_(ServiceReport.customer_id.is_(None), ServiceReport.customer_id.in_(ctx.allowed)),
         or_(RecordCandidate.customer_id.is_(None), RecordCandidate.customer_id.in_(ctx.allowed)))
@@ -159,7 +159,7 @@ def get_cal_history(ctx: ToolContext, a: CalHistoryIn):
 
 
 def search_service_history(ctx: ToolContext, a: ServiceHistoryIn):
-    base = select(ServiceReport).where(ServiceReport.org_id == ctx.user.org_id, ServiceReport.customer_id.in_(ctx.allowed))
+    base = select(ServiceReport).where(trusted(ServiceReport), ServiceReport.org_id == ctx.user.org_id, ServiceReport.customer_id.in_(ctx.allowed))
     if a.customer_id:
         if a.customer_id not in ctx.allowed:
             return _out("DENIED", ctx, scope={"customer_id": str(a.customer_id)})
@@ -346,7 +346,7 @@ def get_org_summary(ctx: ToolContext, a: OrgSummaryIn):
     al = list(ctx.allowed)
     n_c = len(al)
     n_d = ctx.db.scalar(select(func.count()).select_from(Device).where(Device.customer_id.in_(al))) or 0
-    n_r = ctx.db.scalar(select(func.count()).select_from(ServiceReport).where(ServiceReport.customer_id.in_(al))) or 0
+    n_r = ctx.db.scalar(select(func.count()).select_from(ServiceReport).where(trusted(ServiceReport), ServiceReport.customer_id.in_(al))) or 0
     from sqlalchemy import literal_column
 
     cat = literal_column("devices.attributes->>'category'")
@@ -360,6 +360,7 @@ def get_org_summary(ctx: ToolContext, a: OrgSummaryIn):
     return _out("OK", ctx, records=[rec], total=1, scope={"allowed_customers": n_c})
 
 
+from ..direct_records import trusted
 from .schedule_runtime import ScheduleQueryIn, result as get_schedule
 from .agent_calendar import RosterIn, get_members, EventIn as ScheduleEventIn, get_event, RecommendIn, get_recommendation, ProposalIn, propose
 
@@ -376,7 +377,23 @@ def get_practical_tasks(ctx, a):
                 source_ids=[r["task_id"] for r in rows],scope={"owner":"SELF"})
 
 
+class SessionAttachmentsIn(BaseModel):
+    limit:int=Field(default=5,ge=1,le=10)
+
+def get_session_attachments(ctx,a):
+    from ..models import AgentRun,ChatSession
+    from ..api.attachments import session_attachments_evidence
+    run=ctx.db.scalar(select(AgentRun).where(AgentRun.trace_id==ctx.trace_id,AgentRun.user_id==ctx.user.user_id,AgentRun.org_id==ctx.user.org_id))
+    if not run:return _out("DENIED",ctx,error="SESSION_NOT_BOUND")
+    sess=ctx.db.get(ChatSession,run.session_id)
+    if not sess or sess.archived or sess.user_id!=ctx.user.user_id:return _out("DENIED",ctx,error="SESSION_NOT_BOUND")
+    records=session_attachments_evidence(ctx.db,sess.session_id,a.limit)
+    return _out("OK" if records else "EMPTY",ctx,records=records,total=len(records),
+                source_ids=[x["document_id"] for x in records],scope={"session_id":str(sess.session_id),"extraction_not_independent_review":True})
+
 REGISTRY = {
+    "get_session_attachments": (SessionAttachmentsIn,get_session_attachments,"현재 세션에 실제 첨부된 파일의 OCR 상태·추출값·후보·검증 결과. 처리 중 또는 실패는 분석 완료 아님."),
+
     "get_team_members": (RosterIn,get_members,"공유 일정 명단/등록 부서 식별. 미등록 부서는 추정하지 않음."),
     "get_schedule_event": (ScheduleEventIn,get_event,"공유 일정 상세와 현재 fingerprint. 본인만 변경 제안 가능."),
     "get_schedule_recommendation": (RecommendIn,get_recommendation,"승인 방문 조건과 본인 일정으로 후보 조회. 확정/이동 없음."),

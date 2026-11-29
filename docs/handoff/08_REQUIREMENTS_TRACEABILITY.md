@@ -269,6 +269,23 @@ R-DEPLOY-A28-04: 원본 history 차단, 비식별 별도 local v2 58151d7d0dad4b
 | R-SCHED-A29-01 | EventPlanning 생성/편집 대시보드 및 공통 업무 정보 | 신규 API/Chrome 검증 PASS (상세 QA); 범용 재배치 등 A27 잔여 유지 |
 
 
+R-DEPLOY-A29-03: successor candidate 2d20d876510b96e4eeaef802dcee4e4f0db08c96, exact source trees and outgoing scan PASS, original candidate preserved. R-DEPLOY-A29-02: isolated CLI installed, user authentication required; actual DB18 restore/revision/volume gate BLOCKED. R-SCHED-A29-01: full 206/206 + new Chrome 5/5 PASS; independent QA pending.
+
+
+R-DEPLOY-A29-02: CLI authenticated PASS, SSH key local/registered absent BLOCKED, API volume files read BLOCKED. PG18 synthetic restore+0012→0016 migration PASS(67 tables,3450 rows,167 FKs); actual Railway DB/volume still BLOCKED. Existing A28/A29 release preserved.
+
+
+### A30 실제 배포 추적
+| ID | 요구사항 | 상태 |
+|---|---|---|
+| R-DEPLOY-A30-01 | 전용 SSH key 생성/공개 등록/보안/기록 | PASS; 계정 범위, 프로젝트 제한 없음 |
+| R-DEPLOY-A30-02 | 실제 PG18 dump/복원/0012→0016 및 데이터/FK 보존 | PASS; 원본 ownership/ACL 복원 NOT_TESTED |
+| R-DEPLOY-A30-03 | API 원본 volume 보호 | PASS: tar 및 파일 hash 비교 |
+| R-DEPLOY-A30-04 | 비식별 전송/FF Push/동일 SHA 실제 Railway | PASS |
+| R-DEPLOY-A30-05 | 실사이트 세션/조회/UI/recommend/로그 | 부분 PASS; fresh login 및 live synthetic write NOT_TESTED |
+R-DEPLOY-A29-02/03의 actual data backup/restore/first release gate 해소. 기존 실모델/지도 BLOCKED 및 scheduler off, A27/A21/F/N 잔여 유지. 개인정보/백업/키 전송 금지.
+
+
 ### A31
 | ID | 요구사항 | 상태 |
 |---|---|---|
@@ -281,3 +298,72 @@ R-DEPLOY-A28-04: 원본 history 차단, 비식별 별도 local v2 58151d7d0dad4b
 | R-AI31-07 | Dot UI/actual proactive jobs | PARTIAL existing A21~A30, A31 new pending |
 | R-AI31-08 | integrated regression + live independent QA | 219/219, 5 Chrome local, tsc/build PASS; live + independent pending |
 기존 A21~A30/F05~F12/N01~N10 의무 유지.
+
+
+R-AI31-08: source/release 487e4e2/b9a33be, 219 backend + 5 scripted Chrome, tsc/build and actual deployment SUCCESS. Actual fresh backup/restore predeploy PASS. Postdeploy whole-snapshot equality FAIL (six dynamic tables append counts; other tables/FK equal), row-level recheck BLOCKED, volume postdeploy NOT_TESTED; full preservation NOT_VERIFIED. Live health/navigation PASS; actual OQA model and writes BLOCKED/NOT_TESTED. Independent QA pending.
+
+
+### A32 (A31 공통 요구사항은 기존 ID에 연결)
+| ID | 범위 | 상태 |
+|---|---|---|
+| R-DATA32-01 | QC/Cal/SR 실제 직접 등록, 출처/ID/권한/중복/기본 검증 | PARTIAL: 실제 PostgreSQL API/worker 5 신규 테스트 PASS, 채팅 UI E2E 미확인 |
+| R-DATA32-02 | 등록/검수 상태 분리, 즉시 권한 조회, 확정 통계 제외, 기존 자료 보호 | PARTIAL: 0017, PENDING_AI/NOT_RUN, 기존 승인 조회·CBR 근거 필터, 소급 전환 없음; 전체 소비 경로 감사 잔여 |
+| R-DATA32-03 | 독립 검수 version queue/원본 계약/복구 | PARTIAL: WorkJob unique queue, worker claim 차단; 실제 독립 검수·버전 최신성·재시도/재시작 QA 잔여 |
+| R-DATA32-04 | 독립 원본 대조·이상 알림·read-only·정정 이력·관리자/팀장 UI | NOT_IMPLEMENTED; 실제 모델 연동 BLOCKED |
+| R-DATA32-05 | 기존 승인 대기 자료 분류 및 영향 검토 | NOT_TESTED; 기존 자료 자동 변경 없음 |
+| R-DATA32-06 | A32 OQA 및 전체 QA, 운영 적용 | 224/224 backend, tsc/build PASS, browser BLOCKED, 실제 DB0017 미적용 |
+R-AI31-02/03: A32 get_session_attachments typed tool 및 첨부 ID/후보/추출값 참조 추가, scope 검증 강화. 첨부 우선 지침 추가; PNG OCR→동명 선택→원 업무 복귀, 업무 기록 도구 완전 전환 및 일반 영속 맥락은 PARTIAL/NOT_TESTED. R-AI31-06/07 및 기존 A21~A31 F/N 의무 유지. A31 postdeploy preservation NOT_VERIFIED 해소 전 release 금지.
+
+## A33 — 통합 요구사항 추적 기준
+
+A33 Owner 원문 §0~§26은 보호된 로컬 A33_OWNER_DIRECTIVE.md에 byte-exact 보존한다. SHA-256: a0db64335a28dfdf81dbf33c293bda307d58b5b795a4e1d6d68c9405e351cf79. 원문 전체를 이 파일이나 GitHub에 복제하지 않는다.
+
+상세 ID·원문 절/행·기존 요구사항 의존성·구현 조건·시험명·상태는 docs/handoff/A33_REQUIREMENTS_MAP.md에서 추적한다. 이 파일은 상세 맵의 색인 역할을 하며 A33 원문을 대체하지 않는다.
+
+| Work Package | 범위 | 대표 요구사항 ID | 기준 상태 |
+|---|---|---|---|
+| WP01 | AI-first Runtime 및 영속 업무 맥락 | R-AI31-01~08, A33-AI-01~05 | PARTIAL/BLOCKED |
+| WP02 | A32 첨부 분석 및 직접 등록 | R-DATA32-01~06, A33-ATT-01~03 | PARTIAL/NOT_TESTED |
+| WP03 | 서비스 데이터 감사, CBR 및 원본 근거 | A33-CBR-01~09, A33-EVID-01~03, A33-AUDIT-01~02 | PARTIAL/NOT_IMPLEMENTED |
+| WP04 | 채팅 스크롤 및 화면 크기 조절 | A33-UI-01~03, A33-LAYOUT-01~03 | NOT_IMPLEMENTED |
+| WP05 | 역할 분리, Master, 공용 메모리 | A33-ROLE-01~05, A33-MASTER-01, A33-MEM-01~02, A33-REVIEW-01 | PARTIAL/BLOCKED |
+| WP06 | QC·Cal 물질 제품명 및 Lot | A33-QCLOT-01~06 | PARTIAL/NOT_IMPLEMENTED |
+| WP07 | 팀 일정 및 실무 업무관리 | R-WORK-01~03, R-TEAM-01~03, R-SCHED-A27-01~07, A33-TEAM-01~05 | PARTIAL/NOT_IMPLEMENTED |
+| WP08 | Dot 능동형 개인 AI | R-PA-01~05, A33-DOT-01~05 | PARTIAL/NOT_IMPLEMENTED |
+| WP09 | 총괄 AI 독립 검수 | R-DATA32-03/04, A33-REV-01~05 | PARTIAL/NOT_IMPLEMENTED |
+| WP10 | 잔여 결함, 데이터 보호, 통합 QA/배포 | A33-REG-01, A33-DATA-01~02, A33-DEPLOY-01~02, A33-QA-01~02, A33-EXEC-01 | BLOCKED/NOT_TESTED |
+
+위 상태는 A33 기준점의 초기 판정이며, 기능 완료율을 의미하지 않는다. 모든 A33 항목은 baseline에서 A33 구현 커밋/배포가 없고, QA 매트릭스는 PLANNED/NOT_TESTED다. 기존 A21~A32/F05~F12/N01~N10 의무는 유지한다.
+
+**배포 차단:** A31 postdeploy 동적 테이블 row-level 보존은 NOT_VERIFIED, API 원본 볼륨 postdeploy 검증은 NOT_TESTED, 실제 Railway DB는 0016이다. migration 0017은 격리 QA에서만 검증되었다. 실제 보존/백업/복원/호환 gate 없이 Push/배포를 진행하지 않는다.
+
+## A33 WP01/WP02 source audit trace — T01 이전 기준점(역사 기록; T01 갱신은 하단 참조)
+
+정적 감사 결과는 A33_REQUIREMENTS_MAP.md의 WP01/WP02별 근거와 잔여 조건을 참조한다. 요약:
+- WP01: R-AI31 Planner 선점/도구 전환/영속 맥락은 PARTIAL/BLOCKED. 현재 JSON CALL planner protocol은 provider-native Tool Calling이 아니며, READ final answer는 server deterministic renderer다. Cross-session context restore는 Planner 경로에 연결되지 않았다.
+- WP02: R-DATA32 직접 등록·출처·기본 검증은 구현되어 있으나 독립 reviewer는 미구현. 직접 등록 자료의 REFERENCE 경로가 없고 trusted()에서 전체 제외된다. OCR→PNG/PDF direct registration end-to-end는 NOT_TESTED.
+- WP03 dependency: CBR는 기존 승인 ServiceReport 기반 규칙/SQL 엔진이며 Planner tool 및 semantic retrieval은 미구현. Direct records는 reference/trusted 분리 후에만 연결한다.
+- WP09 dependency: RECORD_REVIEW job 생성은 있으나 jobs.claim에서 제외되고 independent_review_enabled=false.
+- WP10: Railway API volume mount metadata는 확인했지만 실제 STORAGE_DIR mapping/postdeploy hash 및 A31 row-level preservation은 NOT_VERIFIED. 실제 DB 0016, migration 0017 격리 QA만 확인.
+
+
+## A33-T01 — WP01 Provider-native Tool Calling (2026-11-29)
+구현 커밋: 92f54e27b0155dbf205b1da7b4b50682f1a72160; parent bd5c6c0be9041a50361c460bf2a0d2c1e93d0a4d. 기존 R-AI31-02/A33-AI-01/03/04/05에 연결된 실행 세부 태스크이며 새 기능 요구사항을 중복 생성하지 않는다. T01 로컬 구현·검증 COMPLETE, WP01 전체 및 실제 모델은 미완료.
+- 기존 17개 서버 Registry 스키마를 정확한 Gemini functionDeclarations/parametersJsonSchema로 변환. 명시적 allowlist, AUTO functionCallingConfig. JSON_PLANNER 호환 경로 유지; GEMINI_NATIVE 별도 protocol, llm_planner_native_enabled 기본 false. Native 실제 호출은 NATIVE_LIVE_BLOCKED (MockTransport만).
+- native functionCall 검증 및 기존 executor 연결, 동일 모델 응답 Part 순서/원본 thoughtSignature/선택적 provider ID 유지, 실제 SQL 결과를 functionResponse에 ref와 함께 반환. ID 없는 경우 round/part index/local ToolCall ref 연계. 복수 호출 최대2/round 순차 실행, 기존 최대4 rounds/6 calls/40s trial 상한 유지. DONE/CLARIFY는 기존 서버 계약; native 모드에서 CALL JSON 금지. 최종 READ prose 변경 없음.
+- 기존 WorkJob/ToolCall/AgentRun 재사용. 로컬 checkpoint에 실제 모델 응답(이번 시험은 합성), 실행/오류/미실행/폐기 상태, 원본 call/result/ref, progress digest/receipt 기록. 권한 회수 시 user-facing 결과/결정/호출 audit 제거. 재시도 불확실성은 기존 marker/lease/quarantine, checkpoint 자체 지문 변조 검증 강화.
+- F06 원본 첫 요청 및 전송된 native transcript 전체 보존, 기존 context.prepare와 exact countTokens/generateContent wire 검증 유지. 동일 실행 자신의 checkpoint digest 변화만 비교 예외(저장 digest는 별도 검증); 다른 현재 맥락 변화는 fail closed. 도구 실패/권한 거부/모호함은 기존 fail closed/NEEDS_INPUT 경로로 종료하고 후속 모델 호출 없음.
+- PostgreSQL schema/API/UI/Registry 업무 종류 변경 없음. 승인되지 않은 쓰기/SQL/권한 확대 없음. 신규32/32 + 기존 Gemini17/17 = targeted49/49 PASS(23.38s); 전체 256/256 PASS(103.90s, exit0, dependency deprecation warning1). fresh isolated full12 PostgreSQL 0017/합성 fixtures/Worker. 실제 외부 모델/브라우저/운영 DB/Push/Railway 미실행. 기존 224개 기대값 변경 없음; test_h01_s014 격리 DB allowlist만 추가. QA Worker 종료, DB 보존.
+- 실제 provider contract 및 한국어 의도/추론 성능 NOT_TESTED/BLOCKED; 장문 압축된 업무 맥락 복구 일반화, AI 최종 응답, CBR/Web/첨부 업무 전환, UI 및 나머지 WP는 기존 잔여. 신규 tool 등록 시 explicit native allowlist/contract 재검증 필요. 배포 안전 gate 유지. T01에서 후속 태스크 진행 금지.
+T01 검증 ID T01-01~12는 A33-AI-01/03/04/05, R-AI31-02/03 및 F06/F07/F08/F10 관련 기존 ID의 세부 시험으로 연결한다. Native 구조 부분만 local verified; A33 전체/실제 추론/배포 완료로 집계하지 않는다. 이전 정적 audit는 baseline 역사 기록.
+
+
+## A33-T02 추적 (2026-11-29, 기존 ID 연결 — 신규 기능 요구사항 ID 생성 없음)
+| 요구사항 ID | 원문 위치 | T02 구현 | 상태 / 시험 / 커밋 / 배포 |
+|---|---|---|---|
+| A33-AI-01 | §3 L149-176 | AI 최종 응답 계약(objective/claims/segments/completion) + 서버 근거 검증, 실패 시 결정론 대체 | PARTIAL(Mock+DB 검증); T02-01~08,15,16; 3214778; 배포 없음 |
+| A33-AI-05 | §3.3 L249-280 | AI 검증 응답과 제한 모드 대체 응답 구분 표시·기록 | Mock 검증 PASS; T02-02,03; 실제 모델 NOT_TESTED |
+| A33-CBR-06 | §4.6 L483-530 | 조치→해결 인과 단정, 후속 기록 없음→재발 없음 단정 차단, 미확인 필드 표시 | Mock 검증 PASS; T02-09~11; CBR 연결은 미구현 |
+| A33-EVID-01 | §4.3, §5.2 | claim 단위 실제 record_id·field_path·값 결속, 허위 ID 차단 | Mock 검증 PASS; T02-04~07; 원본 팝업은 미구현 |
+| A33-CBR-05 | §4.5 L425-482 | 잘린 결과는 PARTIAL+제한 설명 필수, 전체 건수는 SQL 결과 필드 | Mock 검증 PASS; T02-16 |
+| A33-AI-03 | §3.1 L177-212 | 등록 도구 출처 분류표, 출처 전용 요청 실행·인용 분리, 미분류 도구 fail closed | Mock 검증 PASS; T02-17~20 |

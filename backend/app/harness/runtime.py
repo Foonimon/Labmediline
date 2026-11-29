@@ -165,14 +165,14 @@ def _finish_planner(db,run,sess,task,evidence,outcome,findings,t0,*,external=Fal
         if (not u or not u.active or not gateway.provider_for_user("test_gemini",u)=="test_gemini"
                 or original_scope!={str(i) for i in allowed_customer_ids(db,u)}
                 or sess.archived or sess.user_id!=run.user_id):
-            outcome={**outcome,"status":"FAILED","reason":"SCOPE_CHANGED","results":[],"decisions":[]}
+            outcome={**outcome,"status":"FAILED","reason":"SCOPE_CHANGED","results":[],"decisions":[],**({"native_call_audit":[]} if "native_call_audit" in outcome else {})}
         outcome={k:v for k,v in outcome.items() if k!="scope_ids"}
     if external and outcome["reason"] in ("SCOPE_CHANGED","PLAN_EXECUTION_REVOKED","PLAN_LEASE_LOST"):
-        outcome={**outcome,"results":[],"decisions":[]}
+        outcome={**outcome,"results":[],"decisions":[],**({"native_call_audit":[]} if "native_call_audit" in outcome else {})}
     from . import agent_calendar
     u=db.get(User,run.user_id,populate_existing=True)
     if not u or not u.active or not agent_calendar.history_visible(db,u,outcome):
-        outcome={**outcome,"status":"FAILED","reason":"SCOPE_CHANGED","results":[],"decisions":[]}
+        outcome={**outcome,"status":"FAILED","reason":"SCOPE_CHANGED","results":[],"decisions":[],**({"native_call_audit":[]} if "native_call_audit" in outcome else {})}
     evidence["llm_plan"]=outcome
     run.plan={**run.plan,"llm_plan":{k:v for k,v in outcome.items() if k!="results"}}
     # No fallback to the preemptive legacy route after a planning decision.
@@ -189,7 +189,7 @@ def _finish_planner(db,run,sess,task,evidence,outcome,findings,t0,*,external=Fal
     run.plan={**run.plan,"task":task}
     # If scope changed do not return potentially revoked tool rows to the user.
     if external and outcome["reason"] in ("SCOPE_CHANGED","PLAN_EXECUTION_REVOKED","PLAN_LEASE_LOST"):
-        outcome={**outcome,"results":[],"decisions":[]}
+        outcome={**outcome,"results":[],"decisions":[],**({"native_call_audit":[]} if "native_call_audit" in outcome else {})}
         evidence={"llm_plan":outcome}
     run.retrieval=evidence
     run.verification={"status":"PASS" if outcome["status"] in ("COMPLETED","PARTIAL","NO_RESULTS") else "NOT_VERIFIED",
@@ -198,21 +198,57 @@ def _finish_planner(db,run,sess,task,evidence,outcome,findings,t0,*,external=Fal
     if outcome["status"]=="FAILED":
         run.error_code="PLAN_FAILED"
         run.error=outcome["reason"]
-        findings.append(Finding("RET-02","MAJOR","계획 실행 미완료",target="llm_planner"))
-        answer="조회 계획을 검증하지 못했습니다. 완료 처리하지 않았습니다. ("+outcome["reason"]+")"
+        findings.append(Finding("RET-02","MAJOR","Planner execution incomplete",target="llm_planner"))
+        scope=outcome.get("source_scope")
+        if outcome["reason"]=="SOURCE_SCOPE_UNAVAILABLE" and scope=="WEB_ONLY":
+            answer="요청하신 출처 범위는 웹 검색만입니다. 현재 실제 WEB 검색 Provider가 연결되어 있지 않아 검색을 수행하지 않았습니다. 회사 DB나 일반 지식으로 대체하지 않았습니다."
+        elif outcome["reason"]=="SOURCE_SCOPE_UNAVAILABLE" and scope=="ATTACHMENTS_ONLY":
+            answer="요청하신 출처 범위는 첨부 원본만입니다. 현재 실행 경로는 원본 파일 자체를 직접 조회할 수 없고 OCR 추출 후보만 제공하므로, 이를 원본으로 대체하지 않고 작업을 중단했습니다."
+        elif outcome["reason"]=="SOURCE_SCOPE_CONFLICT":
+            answer="요청에 서로 다른 출처 전용 조건이 함께 지정되어 있습니다. 사용할 출처 범위를 하나로 지정해 주세요."
+        elif outcome["reason"]=="SOURCE_SCOPE_VIOLATION":
+            answer="요청하신 출처 전용 조건과 도구 실행 범위가 일치하지 않아 해당 도구를 실행하지 않았습니다."
+        else:
+            answer="조회 계획을 검증하지 못했습니다. 완료 처리하지 않았습니다. ("+outcome["reason"]+")"
     elif outcome["status"]=="NEEDS_INPUT":
         answer=outcome.get("question") or "조회에 필요한 조건을 확인해 주세요."
         if external:
             answer=verifier.verify(answer,{},conversational=True)["text"]
     elif outcome["status"]=="GENERAL":
-        answer=outcome.get("answer") or "[DEMO 제한 모드] 모의 Planner가 일반 응답을 선택했습니다. 실제 모델 추론은 실행되지 않았습니다."
+        answer=outcome.get("answer") or "[DEMO 제한 모드] 모의 Planner가 일반 응답을 선택했습니다. 실제 모델 추론은 실행하지 않았습니다."
         run.verification={**outcome.get("verification",{"status":"NOT_VERIFIED"}),"task_status":"COMPLETED"}
     else:
-        answer=llm_planner.render_read(outcome)
+        if outcome.get("final_response_status")=="AI_VERIFIED":
+            answer=outcome["answer"]
+            checked=outcome.get("final_response_validation") or {}
+            run.verification={**run.verification,
+                "final_response_status":"AI_VERIFIED",
+                "ai_final_response_success":True,
+                "claim_status":checked.get("claim_status","UNVERIFIED"),
+                "claims":checked.get("claims",[]),
+                "analyses":checked.get("analyses",[]),
+                "unconfirmed":checked.get("unconfirmed",[]),
+                "limitations":checked.get("limitations",[]),
+                "follow_up":checked.get("follow_up",[]),
+                "semantic_scope":checked.get("semantic_scope"),
+                "answer_mode":"AI_AUTHORED_STRUCTURED_RESPONSE"}
+        else:
+            # A33-AI-05: AI 최종 응답이 없거나 검증에 실패하면 서버 결정론 표시로 대체하되, 화면에서 AI 분석 성공으로 보이지 않게 명시한다.
+            answer=("[제한 모드 · AI 최종 응답 미검증("+str(outcome.get("final_response_reason") or "AI_FINAL_RESPONSE_MISSING")
+                    +") → 실제 조회 결과만 서버가 그대로 표시합니다. AI 분석·요약은 포함하지 않았습니다.]\n"+llm_planner.render_read(outcome))
+            run.verification={**run.verification,
+                "final_response_status":"DETERMINISTIC_FALLBACK",
+                "ai_final_response_success":False,
+                "fallback_reason":outcome.get("final_response_reason","AI_FINAL_RESPONSE_MISSING"),
+                "claim_status":"UNVERIFIED",
+                "answer_mode":"DETERMINISTIC_RENDER_READ"}
     mode=outcome["mode"]
     run.model_id=next((x["model_id"] for x in reversed(outcome.get("model_receipts",[])) if x.get("model_id")),None)
     blocks=_blocks(run,evidence,run.verification,"test_gemini" if external else "fixture",outcome["is_demo"],None)
     blocks["planner_transport"]=mode
+    blocks["planner_protocol"]=outcome.get("plan_protocol","JSON_PLANNER")
+    blocks["source_scope"]=outcome.get("source_scope","AUTO")
+    blocks["final_response_status"]=outcome.get("final_response_status","NOT_APPLICABLE")
     blocks["execution_route"]="AI_FIRST_TRIAL" if external else "DEMO_PLANNER"
     from . import agent_calendar
     agent_calendar.decorate_outcome(db,sess,run,outcome,blocks)

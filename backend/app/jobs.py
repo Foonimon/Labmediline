@@ -76,7 +76,7 @@ def claim(db: Session, job_id=None, *, receipt=False):
                lease_until=now() + make_interval(secs => :lease)
         WHERE job_id = (
             SELECT job_id FROM work_jobs
-            WHERE ((status='QUEUED' AND (lease_until IS NULL OR lease_until < now() {"OR attempts = 0" if job_id else ""}))
+            WHERE kind <> 'RECORD_REVIEW' AND ((status='QUEUED' AND (lease_until IS NULL OR lease_until < now() {"OR attempts = 0" if job_id else ""}))
                    OR (status='RUNNING' AND lease_until < now()))
               {"AND job_id = :jid" if job_id else ""}
             ORDER BY job_no FOR UPDATE SKIP LOCKED LIMIT 1)

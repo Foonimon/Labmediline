@@ -392,8 +392,8 @@ class ServiceReport(Base):
     source_row: Mapped[int | None] = mapped_column(Integer)  # Excel 행 번호
     source_page: Mapped[int | None] = mapped_column(Integer)  # PDF/스캔 페이지
     candidate_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), ForeignKey("record_candidates.candidate_id"), unique=True, nullable=False)
-    approved_by: Mapped[uuid.UUID] = fk("users.user_id")
-    approved_at: Mapped[datetime] = created()
+    approved_by: Mapped[uuid.UUID | None] = fk("users.user_id", nullable=True)
+    approved_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), server_default=func.now(), nullable=True)
     __table_args__ = (Index("ix_report_customer_date", "customer_id", "occurred_at"), Index("ix_report_device_date", "device_id", "occurred_at"))
 
 
@@ -1360,3 +1360,23 @@ class EventPlanning(Base):
     confirmed_appointment: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
     updated_by: Mapped[uuid.UUID] = fk("users.user_id")
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now(), nullable=False)
+
+class RecordRegistration(Base):
+    """A32 actual saved record, separate from independent review verdict."""
+    __tablename__ = "record_registrations"
+    candidate_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), ForeignKey("record_candidates.candidate_id"), primary_key=True)
+    org_id: Mapped[uuid.UUID] = fk("orgs.org_id")
+    customer_id: Mapped[uuid.UUID] = fk("customers.customer_id")
+    device_id: Mapped[uuid.UUID | None] = fk("devices.device_id", nullable=True)
+    registered_by: Mapped[uuid.UUID] = fk("users.user_id")
+    session_id: Mapped[uuid.UUID | None] = fk("chat_sessions.session_id", nullable=True)
+    report_id: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True), ForeignKey("service_reports.report_id"), unique=True)
+    qc_id: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True), ForeignKey("qc_results.qc_id"), unique=True)
+    cal_id: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True), ForeignKey("cal_events.cal_id"), unique=True)
+    work_record_id: Mapped[uuid.UUID | None] = fk("session_work_records.work_record_id", nullable=True)
+    basic_case_id: Mapped[uuid.UUID] = fk("validation_cases.case_id")
+    version: Mapped[int] = mapped_column(Integer, nullable=False)
+    review_status: Mapped[str] = mapped_column(String(30), nullable=False, default="PENDING_AI")
+    source_digest: Mapped[str] = mapped_column(String(64), nullable=False)
+    registered_at: Mapped[datetime] = created()
+    __table_args__ = (Index("ix_registration_org_review","org_id","review_status","registered_at"),)

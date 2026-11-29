@@ -76,6 +76,8 @@ def approval_refs(db,user):
                     "status":c.status})
     return out
 
+from ..direct_records import trusted
+
 def build(db,user,day,s):
     tasks=practical.own_tasks(db,user)
     events=practical.own_events(db,user,day,day)
@@ -86,14 +88,14 @@ def build(db,user,day,s):
         if e.kind!="VISIT" or not e.customer_id or e.customer_id not in scope:continue
         devices=list(db.scalars(select(Device).where(Device.org_id==user.org_id,Device.customer_id==e.customer_id,
                                                     Device.status=="ACTIVE").order_by(Device.device_id)))
-        reports=list(db.scalars(select(ServiceReport).where(ServiceReport.org_id==user.org_id,
+        reports=list(db.scalars(select(ServiceReport).where(trusted(ServiceReport), ServiceReport.org_id==user.org_id,
             ServiceReport.customer_id==e.customer_id,ServiceReport.occurred_at<=day).order_by(ServiceReport.occurred_at.desc(),ServiceReport.report_id).limit(3)))
         qc=[];cal=[]
         for d in devices:
-            qc.extend(str(q.qc_id) for q in db.scalars(select(QcResult).where(QcResult.org_id==user.org_id,
+            qc.extend(str(q.qc_id) for q in db.scalars(select(QcResult).where(trusted(QcResult), QcResult.org_id==user.org_id,
                       QcResult.device_id==d.device_id,QcResult.measured_at<=day)
                       .order_by(QcResult.measured_at.desc(),QcResult.qc_id).limit(3)))
-            cal.extend(str(q.cal_id) for q in db.scalars(select(CalEvent).where(CalEvent.org_id==user.org_id,
+            cal.extend(str(q.cal_id) for q in db.scalars(select(CalEvent).where(trusted(CalEvent), CalEvent.org_id==user.org_id,
                        CalEvent.device_id==d.device_id,CalEvent.performed_at<=day)
                        .order_by(CalEvent.performed_at.desc(),CalEvent.cal_id).limit(3)))
         notes=[str(n.note_id) for n in db.scalars(select(CustomerNote).where(CustomerNote.org_id==user.org_id,

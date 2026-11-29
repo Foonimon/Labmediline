@@ -134,6 +134,8 @@ def reidentify(db: Session, cand: RecordCandidate) -> None:
 
 
 def validate(db: Session, cand: RecordCandidate, actor_id=None) -> ValidationCase:
+    if cand.status == "REGISTERED":
+        raise CandidateError("ALREADY_REGISTERED", "등록 자료는 독립 검수 경로에서 확인하세요")
     from .harness import versions
 
     if versions._override.get() is None:  # 활성 하네스 버전 설정으로 검증(회귀 재실행 중에는 그 버전 설정 유지)
@@ -247,7 +249,7 @@ def create_from_chat(db: Session, *, org_id, session_id, user_id, fields: dict, 
 def revise(db: Session, cand: RecordCandidate, *, user, field_edits: dict, row_edits: list, reason: str | None,
            customer_id: str | None = None, device_id: str | None = None, decision: dict | None = None) -> RecordCandidate:
     """정정은 원 버전을 수정하지 않고 새 후보 버전을 만든다."""
-    if cand.status in ("APPROVED", "REJECTED", "SUPERSEDED"):
+    if cand.status in ("APPROVED", "REGISTERED", "REJECTED", "SUPERSEDED"):
         raise CandidateError("NOT_EDITABLE", f"{cand.status} 상태 후보는 수정할 수 없습니다")
     is_admin = user.role == "ADMIN"
     new = RecordCandidate(org_id=cand.org_id, lineage_id=cand.lineage_id, version=cand.version + 1, parent_candidate_id=cand.candidate_id,
@@ -382,9 +384,13 @@ def latest_case(db: Session, cand: RecordCandidate) -> ValidationCase | None:
 
 
 def approve(db: Session, candidate_id, *, user, expected_version: int | None = None) -> dict:
-    cand = db.scalar(select(RecordCandidate).where(RecordCandidate.candidate_id == candidate_id).with_for_update())
+    from sqlalchemy import text
+    db.execute(text("select pg_advisory_xact_lock(hashtextextended(:key,0))"),{"key":"direct-registration:"+str(user.org_id)})
+    cand = db.scalar(select(RecordCandidate).where(RecordCandidate.candidate_id == candidate_id).with_for_update().execution_options(populate_existing=True))
     if cand is None or cand.org_id != user.org_id:
         raise CandidateError("NOT_FOUND", "후보 없음", 404)
+    if cand.status == "REGISTERED":
+        raise CandidateError("ALREADY_REGISTERED", "직원 등록 자료는 기존 승인 경로에서 재등록할 수 없습니다")
     if cand.record_type != "SERVICE_REPORT":
         return _approve_generic(db, cand, user, expected_version)
     rep = _approve_report(db, cand, user, expected_version)
@@ -394,7 +400,7 @@ def approve(db: Session, candidate_id, *, user, expected_version: int | None = N
 def record_block(db: Session, candidate_id, user) -> None:
     """승인 차단 후(savepoint/트랜잭션 롤백 뒤) 차단 사유를 검증 사례로 보존한다."""
     cand = db.get(RecordCandidate, candidate_id)
-    if cand and cand.status not in ("APPROVED", "REJECTED", "SUPERSEDED"):
+    if cand and cand.status not in ("APPROVED", "REGISTERED", "REJECTED", "SUPERSEDED"):
         validate(db, cand, actor_id=user.user_id)
 
 
@@ -485,7 +491,7 @@ def _approve_report(db: Session, cand: RecordCandidate, user, expected_version) 
 
 
 def reject(db: Session, cand: RecordCandidate, *, user, reason: str) -> None:
-    if cand.status in ("APPROVED", "SUPERSEDED"):
+    if cand.status in ("APPROVED", "REGISTERED", "SUPERSEDED"):
         raise CandidateError("NOT_EDITABLE", f"{cand.status} 후보는 반려할 수 없습니다")
     cand.status = "REJECTED"
     cand.change_reason = reason

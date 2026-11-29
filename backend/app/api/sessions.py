@@ -240,7 +240,7 @@ def get_work_record(session_id: str, user: User = Depends(current_user), db: Ses
     s = _own_session(db, user, session_id)
     rec = work_records.current(db, s.session_id)
     return {"record": _wr_dict(db, rec) if rec else None, "json_schema": work_records.json_schema(), "staging": True,
-            "note": "Staging 기록 — 공식 업무 정본 아님. 제출 후 규칙 검증과 관리자 승인을 거쳐야 정본·통합 메모리에 반영됩니다."}
+            "note": "업무 초안. 직원 직접 등록 경로는 기본 검증 후 실제 DB 저장, 독립 AI 검수 대기 상태로 구분됩니다. 다른 자료의 승인 정책은 유지합니다."}
 
 
 class WorkRecordEdit(BaseModel):
@@ -264,7 +264,7 @@ def edit_work_record(session_id: str, body: WorkRecordEdit, user: User = Depends
 
 
 @router.post("/api/sessions/{session_id}/work-record/submit")
-def submit_work_record(session_id: str, user: User = Depends(current_user), db: Session = Depends(get_db)):
+def submit_work_record(session_id: str, direct: bool = False, user: User = Depends(current_user), db: Session = Depends(get_db)):
     s = _own_session(db, user, session_id)
     rec = work_records.current(db, s.session_id)
     if not rec:
@@ -274,6 +274,18 @@ def submit_work_record(session_id: str, user: User = Depends(current_user), db: 
     except ValueError as e:
         db.rollback()
         raise err(409, "INVALID_STATE", str(e))
+    from ..models import RecordCandidate
+    cand=db.get(RecordCandidate,cid)
+    registration=None
+    registration_error=None
+    if direct and cand.status=="VERIFIED" and rec.data.get("record_type")=="SERVICE_EVENT":
+        from ..direct_records import register,serialize
+        from ..candidates import CandidateError
+        try:
+            with db.begin_nested():
+                registration=serialize(db,register(db,user,cid,cand.version,s.session_id))
+        except CandidateError as exc:
+            registration_error=exc.code
     audit(db, org_id=user.org_id, actor_id=user.user_id, action="work_record.submit", target_type="work_record", target_id=rec.work_record_id, detail={"candidate_id": str(cid)})
     db.commit()
     from ..candidates import latest_case
@@ -282,7 +294,7 @@ def submit_work_record(session_id: str, user: User = Depends(current_user), db: 
     cand = db.get(RecordCandidate, cid)
     lc = latest_case(db, cand)
     items = [row(i, "code", "severity", "message") for i in db.scalars(select(FailureItem).where(FailureItem.case_id == lc.case_id))] if lc else []
-    return {"record": _wr_dict(db, rec), "candidate_id": str(cid), "candidate_status": cand.status, "case_code": f"VF-{lc.case_no:03d}" if lc else None, "items": items}
+    return {"record": _wr_dict(db, rec), "candidate_id": str(cid), "candidate_status": cand.status, "case_code": f"VF-{lc.case_no:03d}" if lc else None, "items": items, "registration":registration,"registration_error":registration_error}
 
 
 # ------------------------------------------------------------------ 개인 메모리 / 전달함 / 웹 검색 이력

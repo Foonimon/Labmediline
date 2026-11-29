@@ -9,7 +9,7 @@ const mark=(id,detail)=>{results.push({id,result:'PASS',detail});console.log('PA
 async function login(page,email){
  await page.goto(BASE+'/login');
  await page.locator('#email').fill(email);
- await page.locator('#password').fill(process.env.QA_SYNTHETIC_PASSWORD);
+ await page.locator('#password').fill('Demo!2026');
  await page.locator('button[type=submit]').click();
  await page.waitForURL(u=>!u.pathname.startsWith('/login'),{timeout:30000});
  await page.locator('nav.side').waitFor();

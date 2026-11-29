@@ -211,5 +211,51 @@ A21 확장으로 R-SCHED-A27-01~07 등록. Owner 요구사항은 03 원문 기�
 A28 자동 배포 유지. 실제 Railway DB18 백업/복원 및 원본 volume 보호 gate; 미입증 시 해당 배포만 보류. 비식별 후보는 원본 DAG와 분리하고 각 소스 checkpoint와 release parent/tree/SHA 대응, 전송 객체 검사 필수. 일정 등록 시 명시적 EventPlanning을 동일 transaction으로 저장, 기존 조건은 본인 전용 GET/PUT 및 화면의 updated_at 대조, 연결된 PracticalTask의 ID/긴급도/기한/장비 읽기 전용. 미입력 조건 추정 금지. 기존 권한 정책/미완료 업무 상태 보존.
 
 
+### A30 실제 최초 배포
+A28/A29 policy 유지. 승인된 personal SSH 전용 공개키를 등록해 기존 PG/API read-only backup, protected local backup 및 격리 PG18 restore/migration, 실제 postdeploy row/FK/volume 보존 검증 완료. 기존 원격 09363bf에서 비식별 2d20d87로 FF, API/Web SUCCESS, actual DB0016. 새 deployment는 actual remote release DAG 기준, private source history merge 금지. 기존 staff auth/roles/settings/비용 변경 없음. 실제 scheduler off/test AI 경계 및 A21~A29 잔여 유지.
+
+
 ### A31 AI-first phase1/2 slice
 A31 Owner directive extends A21~A30. Runtime activated planning route precedes all natural-language legacy handlers; existing rule path restricted and labeled. Model chooses typed Registry tools, backend executes/validates. New calendar roster/dept/current-event/recommendation/proposal, historical query scope/date/ref from persisted AgentRun, current permission and freshness; explicit server confirmation only, no model approval, current DB revalidate, actual receipt. Team shared calendar read policy unchanged, no team lead/write expansion. Remaining full registry, batch, general final answer, team timeline, proactive Dot UI/jobs and live model QA tracked. No actual external/scheduler activation without existing gates.
+
+
+## A32 — Owner 확정 정책 (2026-11-29)
+A21~A31 유지. QC·Cal·서비스리포트에 한해 관리자 원본 사전 승인 요구 SUPERSEDED. 직원 직접 업로드/AI 채팅의 정상 자료는 기본 검증 후 실제 PostgreSQL 업무 데이터에 등록하고, 독립 검수는 비동기 분리. 거래처·장비 Master 정정, 공용 메모리 승인, 기존 기록 삭제 정책은 유지. 원본/OCR/구조화 값/ID·측정일·단위·Lot/직원·시각/업무·채팅·메시지/페이지·위치/버전·검수 이력 보존. 미확인 값 추정 금지, 식별 실패·오류는 원본/후보 보존. 미검수 자료 즉시 권한 내 조회 가능하되 확정 통계·기술 판단에 무조건 유입 금지.
+A31과 동일 개인 AI/하네스/Tool Registry/DB 및 영속 업무 맥락: 첨부 분석이 핵심이면 OCR/표 우선, 진행 중 동일 작업 확인, 동명 거래처 선택 후 최초 첨부 분석 복귀, 실제 저장 결과 확인. 별도 AI 생성 금지. 공식 6단계 총괄 AI 독립 검수 게이트는 원본·채팅·OCR·개인 AI 해석·실제 DB·Master·이력·규칙을 독립 비교(수치·단위·항목·분류·식별·날짜·누락·중복·환각·모순·조치/결과·추론 오류). 정상은 근거 및 검수 완료, 추가 승인/반복 알림 불필요. 이상은 검토 필요 및 관리자/권한 있는 팀장에게 문제 항목, 원본/DB 값, 근거·참조·우선순위·시각 안내. 총괄 AI는 실제 업무 자료 수정/삭제/재작업 지시/직원 자동 배정/승인 대행 금지. 기존 별도 승인 역할 유지. 팀장 권한 자동 확장 금지, 개인 채팅/메모리 전체 노출 금지. 사람 정정 전후 이력 보존. 기존 WorkJob/Scheduler/오케스트레이터 재사용, version dedupe/retry/recovery/scope/freshness/alert dedupe. AI 미연동이면 대기 유지, 모의 검수로 완료 표시 금지. 기존 대기 자료 무조건 소급 승인/삭제 금지. A32 OQA Cal PNG→동명 병원 선택→첨부 분석 복귀→기본 검증→직접 DB→독립 검수 대기; 실제 검수 시 원본/DB 비교→알림만. 실제 AI/모의 AI/규칙 QA 분리, 전체 회귀 및 E2E. 자동 Commit/Push/Railway 정책과 데이터/비용 보호 유지. 원문은 A32 Owner 대화 전문이며 이 항목은 요구사항 요약(축어 복제 아님).
+
+## A33 — 통합 AI 업무수행·실무 권한·CBR·독립 검수 고도화 (2026-11-29)
+
+A33은 A21~A32의 기존 요구사항과 미완료 의무를 유지하면서 다음 범위를 통합 추가한다. 별도 기능별 AI 에이전트를 만들지 않는다. 직원별 통합 AI 에이전트, 총괄 오케스트레이터, 기존 Model Gateway, Planner, Tool Registry, Context Manager, PostgreSQL 및 WorkJob을 재사용한다.
+
+### A33 개발 Work Package
+
+1. WP01 — AI-first Runtime 및 영속 업무 맥락
+2. WP02 — A32 첨부 자료 분석 및 직접 등록 완성
+3. WP03 — 서비스리포트 데이터 감사, CBR 및 원본 근거
+4. WP04 — 채팅 자동 스크롤 및 화면 크기 조절
+5. WP05 — 시스템 관리자/실무 팀장 역할 분리, Master 직접 등록, 공용 메모리 승인
+6. WP06 — QC·Cal 물질 제품명 및 Lot 관리
+7. WP07 — 팀원별 일정 관제 및 실무 업무관리
+8. WP08 — Dot 능동형 개인 AI
+9. WP09 — 총괄 AI 독립 검수 및 이상 안내
+10. WP10 — 잔여 결함, 데이터 보호, 통합 QA 및 독립 감사
+
+상세 요구사항 ID, Owner 원문 위치, 의존성, 상태 및 시험 계획은 docs/handoff/A33_REQUIREMENTS_MAP.md를 따른다. 이 매핑 문서는 Owner 원문을 대체하지 않는다.
+
+### A33에서 명시적으로 변경한 정책
+
+- 신규 거래처·장비는 직원이 기본 검증 후 직접 등록할 수 있다. 기존 Master의 정정·병합·소속 변경·삭제 보호 정책은 유지한다.
+- 공용 메모리 승인 권한은 실무 팀장으로 이전한다. 개인/공용 메모리 분리, 출처 및 승인 이력을 유지한다.
+- 시스템 관리자는 시스템 운영을 담당하고 실무 팀장은 팀 업무를 담당한다. 실무 팀장에게 ADMIN 권한을 자동 부여하지 않는다.
+- A32 직접 등록 자료는 상태를 명확히 표시한 참고 검색·열람을 허용한다. 독립 검수 전 확정 통계 및 확정 기술 판단에는 사용하지 않는다. 이상·식별 오류 자료는 확정 근거에서 제외한다.
+- 기존 Master 보호, 총괄 AI의 업무 데이터 read-only, 개인 채팅/메모리 비공개, 승인 없는 타인 업무 변경 금지 및 기존 A21~A32 의무는 유지한다.
+
+### 실행·검증·배포 원칙
+
+AI가 의도·계획·도구 선택·도구 결과 분석·최종 응답을 담당하고, 서버 하네스가 인증·권한·입력·실행·무결성·승인·복구를 강제한다. Mock, DEMO, 제한 모드, 실제 모델 추론, 로컬 DB, 브라우저, 실제 배포 및 Owner 검증을 서로 구분한다. 실제 모델은 약관·무료 사용 조건·데이터 범위·비용을 확인하기 전 활성화하지 않는다.
+
+A33 Owner 원문은 보호된 로컬 파일 A33_OWNER_DIRECTIVE.md에 §0~§26 전체를 보존한다. 원문 SHA-256은 a0db64335a28dfdf81dbf33c293bda307d58b5b795a4e1d6d68c9405e351cf79이다. 원문 및 식별정보는 GitHub에 포함하지 않는다.
+
+공식 6단계 총괄 AI 오케스트레이터의 실제 연결과 공식 7단계 실시간 음성 로드맵은 계속 유지한다.
+
+A33 기준점에서 코드 구현·커밋·Push·배포는 시작되지 않았다. 기존 A31 postdeploy row-level 데이터 보존 확인, API 원본 볼륨 postdeploy 검증 및 실제 Railway DB migration 0017 gate를 유지한다.

@@ -33,6 +33,8 @@ class ModelRequest:
     before_http: Callable[[], bool] | None = None
     payload_budgets: dict = field(default_factory=dict)  # exact model keys from server ModelSpec
     on_delta: Callable[[str], None] | None = None  # 스트리밍 provider 가 생성 중 누적 텍스트를 알림(화면 실시간 표시용)
+    plan_protocol: str = "JSON_PLANNER"
+    native_turns: list[dict] = field(default_factory=list)
 
 
 @dataclass
@@ -46,6 +48,8 @@ class ModelResponse:
     usage: dict = field(default_factory=dict)
     error_code: str | None = None
     error: str | None = None
+    native_content: dict | None = None
+    native_calls: list[dict] = field(default_factory=list)
 
 
 class ModelProvider(Protocol):

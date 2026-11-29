@@ -61,7 +61,7 @@ cd backend && uv venv -p 3.12 .venv && uv pip install -p .venv -r requirements.t
 cd ../frontend && npm ci && npm run dev            # 터미널 3 → http://127.0.0.1:3000
 ```
 테스트: `cd backend && .venv/bin/python -m pytest tests -q`(73) · 강제 종료 복구: `python -m scripts.qa_kill_recovery` · E2E: `node e2e/run_e2e.cjs` (seed 직후 권장) · OCR 평가: `python -m scripts.eval_ocr` · 백업·복원: `python -m scripts.backup_restore roundtrip` · 문서 재생성: `python -m scripts.gen_docs`
-데모 계정(합성): `admin@demo.local` / `staff.a@demo.local` / `staff.b@demo.local`(가람·다온만 접근) · 비밀번호 `[격리 합성 seed 비밀번호]`
+데모 계정(합성): `admin@demo.local` / `staff.a@demo.local` / `staff.b@demo.local`(가람·다온만 접근) · 비밀번호 `Demo!2026`
 
 ## 3. 시연 순서 (약 10분)
 1. 직원A 로그인 → 업무 현황(실제 집계)
@@ -213,13 +213,117 @@ A28 신규 history 255 blobs/5,560,112 bytes, 신규 binary 0/금지 경로 0/�
 
 
 ## A29 실제 Railway 조회 및 독립 일정 UI
-secure-consideration production API/Web source Foonimon/Labmediline wip/mvp-stage1-4, root /backend,/frontend, current deployed SHA 09363bf72ec852e00dcee184290161b54db509fe SUCCESS. PG18/PG 및 원본 API volume 각500MB, staged 없음. DB/volume backup 도구 응답: The database tools are not enabled for this account yet. PG TCP proxies 0, 인증된 로컬 Railway CLI 미확보. 실제 DB revision/백업/복원 BLOCKED; 기존 health/203 synthetic와 혼동 금지. PG16 pg_dump는 PG18 미지원, PG18 client/restore 권장. https://www.postgresql.org/docs/18/app-pgdump.html. enchanting-success 동일 repo/branch, 최근 5 FAILED, 최근24h CPU/MEM 0, 빌드 비용 미확인; 변경 없음.
+(Railway 프로젝트) production API/Web source Foonimon/Labmediline wip/mvp-stage1-4, root /backend,/frontend, current deployed SHA 09363bf72ec852e00dcee184290161b54db509fe SUCCESS. PG18/PG 및 원본 API volume 각500MB, staged 없음. DB/volume backup 도구 응답: The database tools are not enabled for this account yet. PG TCP proxies 0, 인증된 로컬 Railway CLI 미확보. 실제 DB revision/백업/복원 BLOCKED; 기존 health/203 synthetic와 혼동 금지. PG16 pg_dump는 PG18 미지원, PG18 client/restore 권장. https://www.postgresql.org/docs/18/app-pgdump.html. enchanting-success 동일 repo/branch, 최근 5 FAILED, 최근24h CPU/MEM 0, 빌드 비용 미확인; 변경 없음.
 EventPlanning 신규 일정 optional atomic 등록, 본인 전용 planning view/explicit PUT optimistic timestamp, 공통 task priority/due/id/device 읽기. 미입력/연결 없음 명시, 기존 업무 완료 처리 없음. 관련 26/26 PASS(최초25+1 fixture 오류, admin user ID로 수정), tsc/build PASS, Chrome 5/5 PASS. 전체 시험 별도 증적. A28 최초 release v2 58151d7 보존, 원본 DAG Push 금지. A27/A21/F/N 잔여 유지.
 
 
 A29 final full regression: 206/206 PASS, 127.21초, isolated full9 fresh seed; code build PASS; Chrome P01~P05 PASS. A28 first release candidate preserved; new A29 source commit to be mapped separately. No deployment.
 
 
+### A29 최종 인계
+A29 code source c7bb8f61c64896de4de760881ccbd914142dce86 → local/demo-release-a29 2d20d876510b96e4eeaef802dcee4e4f0db08c96 (parent A28 first candidate 58151d7d0dad4b1cb3a2b2febabca5ddb3cac90c; first candidate ref unchanged). backend/frontend Git tree match, full outgoing range 126 blobs/1,844,243 bytes, defined indicators/binary/forbidden paths 0. Actual remote and API/Web deployment remain 09363bf72ec852e00dcee184290161b54db509fe. No push. Isolated Railway CLI 5.77.0 installed C:/Users/USER/Labmediline-qa-runtime/railway-cli-a29/node_modules/.bin/railway.cmd; whoami exit1 authentication required. Owner action: authenticate existing Railway account in local CLI (no new project/keys/plan or DB public proxy). Actual backup/restore/revision remains blocked; SSH availability/PG18 local restore not tested. QA worker/listeners stopped after idle counts 0; isolated PG/data retained. A29 original text in conversation; local 03 summary and trace updated. Independent QA not run for A29. Next: protected existing account DB access + backup/restore gate; independently B visit+move atomic execution and A21~A29 remaining.
+
+
+### A29 CLI 인증 후속 및 PG18 복구 검증
+Owner CLI 인증 완료, 실제 whoami exit0. Railway SSH는 로컬 키 없음 오류, 등록 personal SSH key 목록도 0. CLI API 원본 volume read 접근도 차단. 신규 SSH credential 등록은 기존 계정 보안 상태 변경이므로 별도 명시 승인 전 미수행; 기존 key/DB password/환경/공개 TCP/요금제 변경 없음. 실제 Railway DB revision/backup/restore 및 원본 volume 보호 gate BLOCKED 유지.
+공식 EDB PG18.7 ZIP SHA256 publisher match ead0bbc27fb678fa24dcf86b738981323042abd073c744103bf7f3aed23f9a33. 별도 loopback 127.0.0.1:55440 pgdata18-a29, 기존 PG16과 분리, PostgreSQL/pg_dump/pg_restore/psql 18.7 실제 확인. 합성 최소 복원 2 tables/4 rows/1 FK PASS. 기존 배포 Git 09363bf의 0012 스키마/합성 seed → pg_dump/pg_restore exact snapshot → 최신 0013~0016 증분 시험 PASS: 기존 67 tables, 3450 rows, 167 FKs 보존, 4 신규 model_specs 추가, 7 신규 빈 tables. 기존 rows는 hash, model_specs 기존 row subset, FK definitions 비교. 첫 seed 시 기존 0012 seed의 folder=None 버그 FAIL; seed module에서 folder가 있는 유형만 일시 필터링 후 기존 DB가 빈 상태임을 확인하여 resume PASS, 원본 Git code/기대값 변경 없음. 이 시험은 합성만이며 실제 DB 보존 증명 아님. PG18 정상 종료, synthetic dump/DB 및 log는 runtime에 보존. 실제 운영 변경/Push/배포/유료 호출 0. A28 first release 58151d7 및 A29 candidate 2d20d87 유지.
+
+
+## A30 최초 누적 배포 SUCCESS
+- 실제 A29 code source c7bb8f61c64896de4de760881ccbd914142dce86, release 2d20d876510b96e4eeaef802dcee4e4f0db08c96. 기존 09363bf→2d20d87 FF Push, 원격 refs/heads/wip/mvp-stage1-4 일치. 원본 dev DAG 미전송. 신규 outgoing 126 blob 재검사 및 source tree match PASS.
+- 기존 계정 personal SSH key labmediline-backup-20261129 등록 및 PG/API 접속 PASS. 키는 계정 권한 범위(서비스/프로젝트 전용 제한은 아님); 의도된 서비스 2개만 접속. private key/실제 dump/원본/manifest는 repo 외부 보호된 local에 저장, actual record data Git 금지.
+- 실제 PG18.7 0012 backup dump, volume tar 및 파일 SHA256 비교 PASS. 실제 backup window/배포 직전 fingerprint 일치, pending documents/jobs 0, users present. 별도 PG18 loopback 보호 cluster에서 실제 dump 복원·0012→0016 migration PASS. 실제 배포 후 기존 row fingerprints/FK/원본 파일 hash 일치, actual revision 0016. 원본 ACL/role ownership 복원은 NOT_TESTED(--no-owner --no-privileges). 세부 수치/실제 파일 지문/증거는 protected local.
+- Railway (Railway 프로젝트) production API (배포 ID 생략) SUCCESS, Web (배포 ID 생략) SUCCESS, both 2d20d87. Web public /api/health ok/db ok/version0.4.0-mvp. New migration logs all four transitions. API logs66/Web logs9 exception indicators0; Web HTTP128/5xx0, API HTTP stream empty. enchanting-success new SHA FAILED, no config changes; billing impact not measured.
+- 실제 Chrome 기존 authenticated session, 새 chat nav, personal schedule issues, work SELF_ONLY, dashboard EventPlanning input, records, customer/device read API, read-only recommend REVIEW_REQUIRED/auto_applied false. 신규 password login 자동화 차단(자격증명 추출 미실행); 실제 live synthetic 일정 변경 NOT_TESTED, 기존 local 206/206/Chrome A28 9/9+A29 5/5 유지. 기존 paid false, fixture, mock web, designated test Gemini 1 account existing enabled unchanged, scheduler false. 실제 모델/지도 BLOCKED, 실외부 호출/운영 자료 임의수정/권한·env·요금제 변경 0. 신규 기능의 운영 전면 활성화 아님.
+- Next: B안 방문+이동 원자적 실행, generic schedule tool calling, persistent alerts, team scope and all existing A21~A29/F/N obligations. 독립 QA 및 live mutation/credential fresh login verification pending.
+
+
 ## A31 첫 검증 단위: AI-first routing + single calendar proposal
 기존 source 049d438/actual release 2d20d87, actual DB0016. 현재 opt-in native Gemini Planner/DEMO Planner 선점 방지; 모든 텍스트가 활성 route에서 먼저 Planner에 도달하며 불가능한 기존 기능은 제한 경로 또는 명확한 미지원/확인, 임의 fallback 없음. 새로운 get_team_members/get_schedule_event/get_schedule_recommendation/propose_schedule + get_schedule dept filter 및 실제 담당/거래처 표시, 조회된 일정 refs와 과거 scope/기간을 run 기록에서 복원, current access 확인. 단일 CREATE/UPDATE/CANCEL proposal + explicit UI/user confirmation, actual transaction/audit/receipt, no model-supplied approval. Existing legacy remains available and labeled; 실제 Gemini flags off, TEST_AI_ENABLED true existing trial config, paid/scheduler false (actual SSH flags-only read). No changes to cloud settings/external call.
 QA 38 existing focused, 13 new, total219/219 PASS (106.14s fresh isolated full10); tsc/build PASS; actual local Chrome5/5 PASS (scripted fixture). First Chrome failed obsolete selector; retry corrected actual chat controls and reused same synthetic record, expectations unchanged. Old offline OQA01 failure reproduced (SELF); fixed in model-selected structured path, production off means not yet real NLP fix. OQA04 multiple clarifies only, existing batch API not yet planner-linked. Remaining generic write/CBR/working context/state and final prose, team timeline, Dot proactive and F/N QA. Live external still BLOCKED; no claim inference. Source safe candidate/deployment separate.
+
+
+### A31 first slice actual demo deployment
+Source checkpoint 487e4e2a1ac9845345399edacae56d8b438c49bc; non-identifying release b9a33becb14552a2e0a398cfd66911968077842b (parent actual remote 2d20d87). 24 outgoing blobs/653838 bytes, specified sensitive patterns/forbidden paths/binary0, app tree equality. FF push verified remote. API (배포 ID 생략) and Web (배포 ID 생략) SUCCESS same SHA. No new migration; actual revision0016. Fresh actual DB18 backup/restore exact and no-op head migration PASS (74 tables,89094 rows,195 FK); volume archive predeploy 10 files manifest equality PASS; prepush data stable and pending zero. Postdeploy full fingerprint equality FAIL due to changed six dynamic tables (agent_runs +1, audit_logs +2, chat_sessions +1, messages +2, run_events +3, work_jobs +1). Other table fingerprints and all FK definitions unchanged. This is consistent with concurrent chat activity, but individual old dynamic row preservation not established. Follow-up per-row comparison request safety-blocked; postdeploy volume equality not reached. Do not report full postdeploy preservation PASS. No rollback or production DB/volume mutation by this work. Fresh backup protected local; no secrets/records in Git. Existing health ok/db ok; live authenticated Chrome chat view/nav present, no new live message sent; new feature live inference and live write NOT_TESTED. API deploy log56/Web9, exception patterns0, Web HTTP79/5xx0, API HTTP stream empty. Duplicate enchanting-success new SHA FAILED, config unchanged. Actual Planner flags false, existing trial enabled, paid/scheduler false. No model activation or external calls. QA local worker/UI stopped, isolated DBs retained. Next continue local batch, typed business tools/claims and durable general context; reconcile postdeploy integrity before next release; team/Dot remain. No independent QA claimed.
+
+
+## A32 1차 구현
+실제 QC/Cal/SR 직접 등록 API, 0017 RecordRegistration, 원본 SHA/채팅 출처/현행 권한/후보 버전 및 기본 검증, 중복 방지, 승인자 null, PENDING_AI, 버전별 REVIEW WorkJob(실행 금지), 독립 검수 대기 자료 별도 UI/조회. 명시 유형 업로드 worker 자동 등록(정상 행만), 채팅 첨부 후보 직접 등록 UI, 업무 기록 direct submit. A31 첨부 조회 tool 추가. 기존 승인 자료/정책 유지(해당 세 종류 사전 승인만 부분 대체), 기존 대기 자동 전환 없음. 신규 5 및 전체 224 backend PASS, tsc/build PASS, 격리 populated 0016→0017 74 tables/12130 rows/195 FK 보존 PASS. 브라우저 실행 요청 안전 검사 BLOCKED. 실제 독립 AI, 관리자/팀장 알림 및 검수 화면, 검수 복구/정정, OQA PNG/동명 선택 업무 복귀, A31 general tool/context/batch/팀/Dot 잔여. 실제 Railway A31 b9a33be 유지: postdeploy 동적 테이블 보존 NOT_VERIFIED 및 실제 0017 검증 전 push/deploy 보류. 기존 QA 증거 local runtime.
+
+## A33 초기 기준점 및 인수인계 상태 (2026-11-29)
+
+### 출처 및 개발 주체
+- A33 요구사항 분석, 원문 보존 및 초기 요구사항 매핑: ChatGPT 개발세션에서 수행.
+- 보호된 Owner 원문: (보호된 로컬 경로 — 저장소 미포함)
+- 원문 SHA-256: a0db64335a28dfdf81dbf33c293bda307d58b5b795a4e1d6d68c9405e351cf79
+- 상세 실행 체크포인트: docs/handoff/A33_EXECUTION_CHECKPOINT.md
+- 상세 요구사항 맵: docs/handoff/A33_REQUIREMENTS_MAP.md
+
+### A32 기준 코드 및 시험
+- Worktree: C:\Users\USER\Labmediline-qa-f09
+- Branch: local/f09-stabilization-20261129
+- Local HEAD: 684b9b61a2b12b99f077bae9fee59251d697098c
+- GitHub wip/mvp-stage1-4 및 Railway API/Web SHA: b9a33becb14552a2e0a398cfd66911968077842b
+- A32 신규 backend 시험: 5/5 PASS
+- 전체 backend 회귀: 224/224 PASS
+- TypeScript 및 Next.js Build: PASS
+- migration 0017: 격리 QA DB에서만 검증. 실제 Railway DB revision은 0016.
+- A32 Chrome E2E: BLOCKED; 실행 PASS로 보고하지 않는다.
+- 총괄 AI 실제 독립 검수: NOT_RUN.
+
+### A33 구현 상태
+- A33 원문 보존 및 SHA 검증: PASS
+- A33 초기 요구사항 맵/실행 체크포인트 작성: 완료
+- A33 코드 구현/시험/커밋/Push/배포: 시작되지 않음
+- A33 브라우저 및 Owner QA: NOT_TESTED
+- 실제 Gemini Planner: NOT_RUN/BLOCKED
+- A33 기준 로컬 코드 HEAD는 A32 baseline 684b9b61...; A33 기능 코드 변경 없음.
+
+### 선행 데이터 보호 차단
+- A31 postdeploy 동적 테이블 6개에 대한 row-level PK/fingerprint 보존 확인: NOT_VERIFIED.
+- API 원본 저장 볼륨의 postdeploy manifest/hash 검증: NOT_TESTED.
+- 실제 Railway DB는 0016. A32 migration 0017은 격리 QA에서만 확인.
+- 위 항목을 합성 DB 시험이나 table-level count/hash로 대체하지 않는다. 해소 전 해당 배포를 차단하고 로컬 개발은 지속한다.
+
+### A33 다음 실행 순서
+1. A33 요구사항 맵과 공식 정본/STATUS/DECISIONS/QA/인수인계 문서 동기화.
+2. WP01/WP02 잔여 구현을 실제 코드와 대조하고, 서비스 데이터 read-only 감사 및 A31 row-level/volume 보존 게이트의 해결 가능성을 확인한다.
+3. 기존 CBR 엔진을 AI Planner에 연결하고 원본 근거 팝업 및 A32 자료 상태별 참조를 구현한다.
+4. 독립적인 WP04 채팅 스크롤/레이아웃 기능은 안전한 범위에서 구현·시험한다.
+5. 각 논리 단위마다 checkpoint, 요구사항 상태, 변경 파일, 시험 증거 및 잔여 차단을 갱신한다.
+
+## A33 WP01/WP02 정적 코드 감사 (2026-11-29) — T01 이전 기준점(역사 기록; T01 갱신은 하단 참조)
+
+WP01/WP02 소스 감사는 read-only로 완료했다. 기능 코드 변경이나 신규 시험 실행은 없었다. 상세 파일·경로·정책 충돌·잔여 조건은 A33_REQUIREMENTS_MAP.md의 WP01/WP02 audit section과 A33_EXECUTION_CHECKPOINT.md를 참조한다.
+
+현재 로컬 HEAD는 A33 정본/인수인계 문서만 반영한 docs-only commit 5da68641b4215f8c76fbfe4b48edbf4f8658eb4a다. 기능 코드 기준 A32 baseline은 684b9b61a2b12b99f077bae9fee59251d697098c로 유지된다. GitHub/Railway에는 Push하지 않았다.
+
+Railway (Railway 프로젝트) production의 API/Web deployment commit b9a33becb14552a2e0a398cfd66911968077842b, 모두 SUCCESS. API volume live 500MB mounted /data/storage, Postgres volume live 500MB mounted /var/lib/postgresql/data. STORAGE_DIR 변수명은 확인했으나 값은 읽지 않았다. 실제 storage_dir mount mapping과 API volume postdeploy hash는 NOT_VERIFIED/NOT_TESTED다.
+
+A31 postdeploy dynamic six tables의 row count가 증가했으나 개별 기존 PK/fingerprint 보존을 확인하지 못했다. 실제 DB revision 0016, migration 0017은 격리 QA 전용. Production DB 행은 이번 감사에서 읽거나 변경하지 않았다. 배포 차단 유지.
+
+
+## A33-T01 — WP01 Provider-native Tool Calling (2026-11-29)
+구현 커밋: 92f54e27b0155dbf205b1da7b4b50682f1a72160; parent bd5c6c0be9041a50361c460bf2a0d2c1e93d0a4d. 기존 R-AI31-02/A33-AI-01/03/04/05에 연결된 실행 세부 태스크이며 새 기능 요구사항을 중복 생성하지 않는다. T01 로컬 구현·검증 COMPLETE, WP01 전체 및 실제 모델은 미완료.
+- 기존 17개 서버 Registry 스키마를 정확한 Gemini functionDeclarations/parametersJsonSchema로 변환. 명시적 allowlist, AUTO functionCallingConfig. JSON_PLANNER 호환 경로 유지; GEMINI_NATIVE 별도 protocol, llm_planner_native_enabled 기본 false. Native 실제 호출은 NATIVE_LIVE_BLOCKED (MockTransport만).
+- native functionCall 검증 및 기존 executor 연결, 동일 모델 응답 Part 순서/원본 thoughtSignature/선택적 provider ID 유지, 실제 SQL 결과를 functionResponse에 ref와 함께 반환. ID 없는 경우 round/part index/local ToolCall ref 연계. 복수 호출 최대2/round 순차 실행, 기존 최대4 rounds/6 calls/40s trial 상한 유지. DONE/CLARIFY는 기존 서버 계약; native 모드에서 CALL JSON 금지. 최종 READ prose 변경 없음.
+- 기존 WorkJob/ToolCall/AgentRun 재사용. 로컬 checkpoint에 실제 모델 응답(이번 시험은 합성), 실행/오류/미실행/폐기 상태, 원본 call/result/ref, progress digest/receipt 기록. 권한 회수 시 user-facing 결과/결정/호출 audit 제거. 재시도 불확실성은 기존 marker/lease/quarantine, checkpoint 자체 지문 변조 검증 강화.
+- F06 원본 첫 요청 및 전송된 native transcript 전체 보존, 기존 context.prepare와 exact countTokens/generateContent wire 검증 유지. 동일 실행 자신의 checkpoint digest 변화만 비교 예외(저장 digest는 별도 검증); 다른 현재 맥락 변화는 fail closed. 도구 실패/권한 거부/모호함은 기존 fail closed/NEEDS_INPUT 경로로 종료하고 후속 모델 호출 없음.
+- PostgreSQL schema/API/UI/Registry 업무 종류 변경 없음. 승인되지 않은 쓰기/SQL/권한 확대 없음. 신규32/32 + 기존 Gemini17/17 = targeted49/49 PASS(23.38s); 전체 256/256 PASS(103.90s, exit0, dependency deprecation warning1). fresh isolated full12 PostgreSQL 0017/합성 fixtures/Worker. 실제 외부 모델/브라우저/운영 DB/Push/Railway 미실행. 기존 224개 기대값 변경 없음; test_h01_s014 격리 DB allowlist만 추가. QA Worker 종료, DB 보존.
+- 실제 provider contract 및 한국어 의도/추론 성능 NOT_TESTED/BLOCKED; 장문 압축된 업무 맥락 복구 일반화, AI 최종 응답, CBR/Web/첨부 업무 전환, UI 및 나머지 WP는 기존 잔여. 신규 tool 등록 시 explicit native allowlist/contract 재검증 필요. 배포 안전 gate 유지. T01에서 후속 태스크 진행 금지.
+
+
+## A33-T02 — WP01 AI 도구 결과 분석 및 근거 기반 최종 응답 (2026-11-29)
+- 실행 주체: Claude Code 클라우드 세션(Owner 2026-11-29 지시로 재지정). 기존 체크포인트의 'ChatGPT 개발세션' 기록과 다르므로 이 단위 결과는 재검증 가능하도록 명령·수치를 남긴다.
+- 입력: Owner PC `git archive HEAD`(01a1d01, docs/screenshots 제외, CRLF→LF 정규화) + 미커밋 T02 패치(UTF-8). 복원 후 패치 대상 blob 해시(claims c25c9ad→84b6054, final_response 9f9dd32, runtime e40ec94 등) 일치 확인.
+- 환경: 격리 PostgreSQL 18(127.0.0.1:55439/labmediline_qa_f09, migration 0001~0017, 합성 seed), MODEL_PROVIDER=fixture, 실제 Gemini/운영 DB/Push/Railway 미실행. SECRET_KEY 는 시험 세션 환경변수로만 주입(코드·문서 미기록).
+- 기준선 재현: T01 기준 전체 256/256 PASS(188.92s) — Owner PC 결과와 일치.
+- 수정 1(결함): `llm_planner.Decision.final_response` 필드명이 모듈 `final_response` 를 클래스 범위에서 가려 import 시 AttributeError → 시험 수집 단계에서 Planner 관련 3개 시험 모듈 전체 실패. `FinalResponse` 직접 import 로 수정.
+- 수정 2(설계 충돌): 실행 규칙상 실행된 결과는 모두 answer_refs 에 포함해야 하는데(숨김 금지), 검증기는 '서비스리포트만' 요청에서 answer_refs 에 식별 조회가 있으면 차단 → 거래처/장비 식별 후 항상 대체 응답. 인용 제한을 claim evidence_ref 단위로 이동(FINAL_RESPONSE_CLAIM_SOURCE_SCOPE_VIOLATION).
+- 보완 3(출처 범위): 등록 도구 17개 전체에 출처 분류표 TOOL_SOURCE_CLASS. COMPANY_DB_ONLY 는 회사 DB 도구만 실행·인용(첨부 OCR 제외, 일정 제안은 실행만), SERVICE_REPORTS_ONLY 는 서비스리포트 인용 + 거래처·장비 식별 실행만. 분류되지 않은 신규 도구는 제한 범위에서 자동 차단(fail closed) — 신규 도구 등록 시 분류표 갱신 필수(T02-20 이 강제).
+- 보완 4(비교 분석): COMPARISON 은 서로 다른 레코드여야 함(COMPARISON_SAME_RECORD). '다른 거래처/거래처 간' 서술은 실제 소유 거래처가 2곳 이상, '같은 거래처' 서술은 1곳일 때만 통과.
+- 보완 5(A33-AI-05): 최종 응답 누락·검증 실패 시 결정론 응답 앞에 '[제한 모드 · AI 최종 응답 미검증(사유)]' 표시. ai_final_response_success=false 기록 유지.
+- 시험: 신규 tests/test_a33_t02_final_response.py T02-01~20(21 실행) 21/21 PASS(31.00s). 전체 백엔드 277/277 PASS(223.11s, 기존 256 기대값 변경 없음, deprecation warning 1). git diff --check PASS, 지정 민감정보 패턴 0.
+- 한계: 의미 검증은 구조화 필드·라벨·값·숫자/코드 결속 검사이며 임의 자연어 함의 증명이 아님. 실제 모델이 이 계약(claims/segments)을 얼마나 지키는지 = 대체 응답 비율은 실제 모델 시험 전까지 NOT_TESTED(모의 스크립트로는 측정 불가). 실제 Gemini 무료 등급 사용은 데이터 약관 결정 전 BLOCKED 유지.
+- 커밋(세션 로컬): 7aeb492(결함 수정), 3214778(T02 보완·시험), 문서 커밋. Owner PC 반영은 format-patch 로 전달. Push/Railway 없음.
+- 다음: Owner 확인 후 WP01 잔여(영속 업무 맥락 일반화, CBR/Web 도구 계약). T02 에서 후속 태스크 자동 진행 안 함.

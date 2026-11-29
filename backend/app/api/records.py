@@ -12,6 +12,7 @@ from sqlalchemy import func, or_, select
 from sqlalchemy.orm import Session
 
 from ..audit import audit
+from ..direct_records import trusted
 from ..db import get_db
 from ..models import (
     CalEvent,
@@ -60,9 +61,9 @@ def _check_customer(db, user, customer_id) -> Customer:
 def dashboard(user: User = Depends(current_user), db: Session = Depends(get_db)):
     allowed = allowed_customer_ids(db, user)
     rec = reconcile(db, user.org_id)
-    approved = db.scalar(select(func.count()).select_from(ServiceReport).where(ServiceReport.org_id == user.org_id, ServiceReport.customer_id.in_(allowed)))
+    approved = db.scalar(select(func.count()).select_from(ServiceReport).where(trusted(ServiceReport), ServiceReport.org_id == user.org_id, ServiceReport.customer_id.in_(allowed)))
     pending = db.scalar(select(func.count()).select_from(RecordCandidate).where(RecordCandidate.org_id == user.org_id, RecordCandidate.status.in_(["VERIFIED", "NEEDS_INPUT", "FAILED", "VALIDATING"])))
-    recent = db.scalars(select(ServiceReport).where(ServiceReport.org_id == user.org_id, ServiceReport.customer_id.in_(allowed))
+    recent = db.scalars(select(ServiceReport).where(trusted(ServiceReport), ServiceReport.org_id == user.org_id, ServiceReport.customer_id.in_(allowed))
                         .order_by(ServiceReport.approved_at.desc()).limit(8)).all()
     review_queue = []
     if user.role == "ADMIN":
@@ -99,7 +100,7 @@ def customers(q: str | None = None, user: User = Depends(current_user), db: Sess
         aliases.setdefault(cid, []).append(a)
     n_dev = dict(db.execute(select(Device.customer_id, func.count()).where(Device.customer_id.in_(ids)).group_by(Device.customer_id)).all())
     rep = {cid: (n, last) for cid, n, last in db.execute(select(ServiceReport.customer_id, func.count(), func.max(ServiceReport.occurred_at))
-                                                         .where(ServiceReport.customer_id.in_(ids)).group_by(ServiceReport.customer_id))}
+                                                         .where(trusted(ServiceReport), ServiceReport.customer_id.in_(ids)).group_by(ServiceReport.customer_id))}
     items = [row(c, "customer_id", "canonical_name", "region") | {"aliases": aliases.get(c.customer_id, []), "device_count": n_dev.get(c.customer_id, 0),
                                                                   "report_count": rep.get(c.customer_id, (0, None))[0],
                                                                   "last_visit": rep[c.customer_id][1].isoformat() if c.customer_id in rep and rep[c.customer_id][1] else None}
@@ -111,7 +112,7 @@ def customers(q: str | None = None, user: User = Depends(current_user), db: Sess
 def customer_detail(customer_id: str, user: User = Depends(current_user), db: Session = Depends(get_db)):
     c = _check_customer(db, user, parse_uuid(customer_id))
     devices = db.scalars(select(Device).where(Device.customer_id == c.customer_id).order_by(Device.model, Device.serial_no)).all()
-    reports = db.scalars(select(ServiceReport).where(ServiceReport.customer_id == c.customer_id).order_by(ServiceReport.occurred_at.desc())).all()
+    reports = db.scalars(select(ServiceReport).where(trusted(ServiceReport), ServiceReport.customer_id == c.customer_id).order_by(ServiceReport.occurred_at.desc())).all()
     aliases = list(db.scalars(select(CustomerAlias.alias).where(CustomerAlias.customer_id == c.customer_id)))
     from ..device_check import check as _dcheck, expected_map
 
@@ -120,8 +121,8 @@ def customer_detail(customer_id: str, user: User = Depends(current_user), db: Se
     for d in devices:
         devs.append(row(d, "device_id", "model", "serial_no", "installed_at", "status") | {"source_check": _dcheck(d, emap),
                                                                                          "category": (d.attributes or {}).get("category"),
-            "qc_count": db.scalar(select(func.count()).select_from(QcResult).where(QcResult.device_id == d.device_id)),
-            "cal_count": db.scalar(select(func.count()).select_from(CalEvent).where(CalEvent.device_id == d.device_id))})
+            "qc_count": db.scalar(select(func.count()).select_from(QcResult).where(trusted(QcResult), QcResult.device_id == d.device_id)),
+            "cal_count": db.scalar(select(func.count()).select_from(CalEvent).where(trusted(CalEvent), CalEvent.device_id == d.device_id))})
     from ..models import CustomerNote
 
     notes = [{"note_id": str(n.note_id), "content": n.content, "created_at": n.created_at.isoformat(), "author": (db.get(User, n.created_by).name if n.created_by else ""),
@@ -176,7 +177,7 @@ def devices(customer_id: str | None = None, user: User = Depends(current_user), 
 
 
 def _report_query(user, allowed, customer_id, device_id, date_from, date_to, q):
-    base = select(ServiceReport).where(ServiceReport.org_id == user.org_id, ServiceReport.customer_id.in_(allowed))
+    base = select(ServiceReport).where(trusted(ServiceReport), ServiceReport.org_id == user.org_id, ServiceReport.customer_id.in_(allowed))
     if customer_id:
         base = base.where(ServiceReport.customer_id == parse_uuid(customer_id))
     if device_id:
@@ -210,6 +211,9 @@ def report_detail(report_id: str, user: User = Depends(current_user), db: Sessio
     if not r or r.org_id != user.org_id:
         raise err(404, "NOT_FOUND", "리포트 없음")
     _check_customer(db, user, r.customer_id)
+    from ..models import RecordRegistration
+    if db.get(RecordRegistration,r.candidate_id):
+        raise err(409,"DIRECT_RECORD","직원 등록·검수 대기 자료는 직원 등록 기록 목록에서 확인하세요")
     qc = db.scalars(select(QcResult).where(QcResult.report_id == r.report_id).order_by(QcResult.source_row)).all()
     cal = db.scalars(select(CalEvent).where(CalEvent.report_id == r.report_id).order_by(CalEvent.source_row)).all()
     out = _report_dict(db, r)
@@ -228,7 +232,7 @@ def report_detail(report_id: str, user: User = Depends(current_user), db: Sessio
 def _qc_query(user, allowed, device_id, customer_id, analyte, date_from, date_to):
     base = (select(QcResult, Device, Customer, ServiceReport.report_no).join(Device, Device.device_id == QcResult.device_id)
             .join(Customer, Customer.customer_id == Device.customer_id).outerjoin(ServiceReport, ServiceReport.report_id == QcResult.report_id)
-            .where(QcResult.org_id == user.org_id, Device.customer_id.in_(allowed)))
+            .where(trusted(QcResult), QcResult.org_id == user.org_id, Device.customer_id.in_(allowed)))
     if device_id:
         base = base.where(QcResult.device_id == parse_uuid(device_id))
     if customer_id:
@@ -255,7 +259,7 @@ def qc(device_id: str | None = None, customer_id: str | None = None, analyte: st
     base = _qc_query(user, allowed, device_id, customer_id, analyte, date_from, date_to)
     total = db.scalar(select(func.count()).select_from(base.order_by(None).subquery()))
     rows_ = db.execute(base.offset(paging.offset).limit(paging.page_size)).all()
-    analytes = sorted(set(db.scalars(select(QcResult.analyte).where(QcResult.org_id == user.org_id).distinct())))
+    analytes = sorted(set(db.scalars(select(QcResult.analyte).where(trusted(QcResult), QcResult.org_id == user.org_id).distinct())))
     return paging.wrap([_qc_row(*r) for r in rows_], total) | {"analytes": analytes}
 
 
@@ -281,7 +285,7 @@ def cal(device_id: str | None = None, customer_id: str | None = None, date_from:
     allowed = allowed_customer_ids(db, user)
     base = (select(CalEvent, Device, Customer, ServiceReport.report_no).join(Device, Device.device_id == CalEvent.device_id)
             .join(Customer, Customer.customer_id == Device.customer_id).outerjoin(ServiceReport, ServiceReport.report_id == CalEvent.report_id)
-            .where(CalEvent.org_id == user.org_id, Device.customer_id.in_(allowed)))
+            .where(trusted(CalEvent), CalEvent.org_id == user.org_id, Device.customer_id.in_(allowed)))
     if device_id:
         base = base.where(CalEvent.device_id == parse_uuid(device_id))
     if customer_id:
