@@ -75,6 +75,19 @@ class FreeTierProof:
             return False
 
 @dataclass(frozen=True)
+class OwnerLiveApproval:
+    """Owner 배포 승인 기반 운영 실행 근거(ADR-A33-LIVE-01). 무료 등급 증명이 아니다 — 근거 유형을 그대로 기록한다."""
+    model: str
+    key_sha256: str
+    adr: str = "ADR-A33-LIVE-01"
+    evidence_source: str = "OWNER_DEPLOY_APPROVAL"
+    def valid(self,key,model):
+        from ..config import get_settings
+        s=get_settings()
+        return (s.llm_planner_gemini_enabled and s.llm_planner_live_enabled and self.model==model and model in FREE_MODELS
+                and bool(key) and hmac.compare_digest(self.key_sha256,hashlib.sha256(key.encode()).hexdigest()))
+
+@dataclass(frozen=True)
 class Trial:
     run_id: str
     model: str
@@ -84,7 +97,7 @@ class Trial:
     # and recheck it before *each* HTTP operation. No config boolean enables live.
     authorize: Callable[[ModelRequest], bool] = field(repr=False)
     transport: httpx.MockTransport | None = field(default=None, repr=False)
-    free_proof: FreeTierProof | None = field(default=None,repr=False)
+    free_proof: "FreeTierProof | OwnerLiveApproval | None" = field(default=None,repr=False)
 
 trial_context = ContextVar("gemini_planner_trial", default=None)
 
@@ -96,7 +109,7 @@ def trial_for(req):
             (t.mode=="MOCK_HTTP" and not isinstance(t.transport,httpx.MockTransport)) or
             (t.mode=="LIVE_FREE_TRIAL" and t.transport is not None)):
         raise PlanError("PLAN_TRIAL_NOT_AUTHORIZED")
-    if t.mode=="LIVE_FREE_TRIAL" and (not isinstance(t.free_proof,FreeTierProof) or not t.free_proof.valid(t.key,t.model)):
+    if t.mode=="LIVE_FREE_TRIAL" and not (isinstance(t.free_proof,(FreeTierProof,OwnerLiveApproval)) and t.free_proof.valid(t.key,t.model)):
         raise PlanError("PLAN_FREE_TIER_PROOF_REQUIRED")
     if not t.authorize(req):
         raise PlanError("PLAN_DATA_OR_FREE_TIER_UNVERIFIED")

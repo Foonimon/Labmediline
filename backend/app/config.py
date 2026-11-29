@@ -73,6 +73,10 @@ class Settings(BaseSettings):
     # This flag selects the trial route; it does NOT authorize any external request.
     llm_planner_gemini_enabled: bool = False
     llm_planner_native_enabled: bool = False  # T01 mock-only opt-in; not a live permit
+    # Owner 2026-11-29 A33 §3.3 예외(ADR-A33-LIVE-01): 외부 AI 시험 허용 계정에 한해 운영 DB 로 실제 Gemini AI-first 실행.
+    # llm_planner_gemini_enabled 와 함께 켜야 하며, 실패 시 기존 Gemini 채팅으로 [제한 모드] 표시 후 응답한다.
+    llm_planner_live_enabled: bool = False
+    llm_planner_live_model: str = "gemini-3.8-flash"  # FREE_MODELS 중 하나(정확한 이름)
     personal_agent_scheduler_enabled: bool = False  # code approved; activation separate
 
     # 하네스 정책 (제안값, policy_version 으로 버전 관리)

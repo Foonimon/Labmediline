@@ -10,6 +10,7 @@ QUEUED → RUNNING → RETRIEVING → MODEL → VERIFYING → COMPLETED
   최종 응답·평가·완료 표시는 한 트랜잭션 → 커밋 직후 장애에도 중복 응답이 생기지 않는다.
 - 모델 호출 직전 맥락 관리자(context.py)가 사용량 계산·자동 압축·인계 검증을 수행한다.
 """
+import hashlib
 import os
 import re
 import time
@@ -90,6 +91,11 @@ def session_settings(sess: ChatSession) -> dict:
 # ------------------------------------------------------------------ start
 CROSS_RE = re.compile(r"다른\s*(?:병원|거래처|곳|데)|병원\s*(?:리스트|목록|명|이름|들)|거래처\s*(?:리스트|목록|명|들)|어디\s*(?:서|에서|에)?\s*(?:쓰|사용|있)"
                       r"|(?:쓰고|사용\s*하고|사용\s*중인|쓰는|사용하는|있는|보유한?)\s*(?:있는\s*)?(?:병원|곳|거래처)|전체\s*(?:검색|조회|병원|거래처)|모든\s*(?:병원|거래처)|몇\s*곳")
+
+
+# AI-first 실패 중 기존 대화로 대체하면 안 되는 사유(권한·출처 정책·사용자 확인 필요): 플래너 응답을 그대로 사용
+LIVE_NO_FALLBACK = {"SOURCE_SCOPE_CONFLICT", "SOURCE_SCOPE_UNAVAILABLE", "SOURCE_SCOPE_VIOLATION", "SCOPE_CHANGED",
+                    "CUSTOMER_SCOPE_DENIED", "PLAN_EXECUTION_REVOKED", "PLAN_REPLAY_BLOCKED", "PLAN_LEASE_LOST"}
 
 
 def start_run(db: Session, user: User, sess: ChatSession, text: str, request_id: str, choice: dict | None, provider: str | None) -> tuple[AgentRun, bool]:
@@ -354,11 +360,39 @@ def execute_run(run_id) -> None:
             _status(db,run,"MODEL")
             # Identification and retrieval are now model-selected tools. The prior
             # rule plan is intentionally empty, not a hidden intent classifier.
-            outcome=llm_planner.run_loop(db,user,sess,run,task,{},allowed,[],
-                on_event=lambda data:_event(db,run,"plan",data),provider=run.provider)
-            _finish_planner(db,run,sess,task,{},outcome,findings,t0,external=external)
-            return
-        run.plan={**run.plan,"execution_route":"RESTRICTED_LEGACY"}
+            live=external and get_settings().llm_planner_live_enabled
+            token=None
+            if live:
+                from ..providers import gemini_plan
+                key=get_settings().test_ai_gemini_api_key or get_settings().test_ai_api_key
+                model=get_settings().llm_planner_live_model
+                rid=str(run.run_id)
+                def _authorize(req,_rid=rid,_uid=user.user_id):
+                    # 매 HTTP 직전: 같은 실행·계획 목적·현재도 외부 AI 허용 계정인지 재확인.
+                    from ..db import SessionLocal as _SL
+                    from ..models import User as _U
+                    with _SL() as _db:
+                        u=_db.get(_U,_uid)
+                        return bool(u and u.active) and req.purpose=="PLAN" and req.planner_run_id==_rid and gateway.provider_for_user("test_gemini",u)=="test_gemini"
+                token=gemini_plan.trial_context.set(gemini_plan.Trial(rid,model,"LIVE_FREE_TRIAL",key,_authorize,
+                    free_proof=gemini_plan.OwnerLiveApproval(model,hashlib.sha256((key or "").encode()).hexdigest())))
+            try:
+                outcome=llm_planner.run_loop(db,user,sess,run,task,{},allowed,[],
+                    on_event=lambda data:_event(db,run,"plan",data),provider=run.provider)
+            finally:
+                if token is not None:
+                    gemini_plan.trial_context.reset(token)
+            if live and outcome["status"]=="FAILED" and outcome["reason"] not in LIVE_NO_FALLBACK:
+                # AI-first 실패(모델 혼잡·계획 형식 오류·시간 초과 등): 채팅을 끊지 않고 기존 Gemini 대화 경로로 응답하되
+                # 답변 앞에 [제한 모드]를 표시하고 실패 사유·계획 기록을 남긴다(AI 성공으로 집계하지 않음).
+                run.plan={**run.plan,"ai_first_failed":{"reason":outcome["reason"],"mode":outcome.get("mode"),
+                          "calls_executed":outcome.get("calls_executed",0),"model_receipts":outcome.get("model_receipts",[])}}
+                run.retrieval={**(run.retrieval or {}),"llm_plan":{k:v for k,v in outcome.items() if k!="results"}}
+                db.commit()
+            else:
+                _finish_planner(db,run,sess,task,{},outcome,findings,t0,external=external)
+                return
+        run.plan={**run.plan,"execution_route":"RESTRICTED_LEGACY" if not (run.plan or {}).get("ai_first_failed") else "AI_FIRST_FAILED_LEGACY_FALLBACK"}
 
         # “기억해: …” → 해당 거래처 공용 특이사항(customer_notes). 병원을 못 정하면 저장하지 않고 병원명을 묻는다.
         mem = planner.memory_command(text)
@@ -514,7 +548,9 @@ def execute_run(run_id) -> None:
 
         # 계획: 병원/장비 식별 + 필수 조회
         p = planner.plan(db, user.org_id, allowed, text, sess.context, choice)
-        run.plan = {**p, "choice": choice, "task": task, "execution_route":"RESTRICTED_LEGACY"}
+        _aff = (run.plan or {}).get("ai_first_failed")  # AI-first 실패 후 대체 응답 표시를 유지
+        run.plan = {**p, "choice": choice, "task": task, "execution_route":"AI_FIRST_FAILED_LEGACY_FALLBACK" if _aff else "RESTRICTED_LEGACY",
+                    **({"ai_first_failed": _aff} if _aff else {})}
         _event(db, run, "plan", {"status": p["status"], "customer": p.get("customer"), "devices": p.get("devices"), "retrievals": [r["reason"] for r in p.get("retrievals", [])],
                                  "context_reused": p.get("context_reused")})
         db.commit()
@@ -967,6 +1003,10 @@ def _blocks(run, evidence, verification, provider, is_demo, rec) -> dict:
 
 
 def complete_with_text(db, run, sess, text, provider, is_demo, evidence, findings, rec, t0, manual=False):
+    failed = (run.plan or {}).get("ai_first_failed")
+    if failed and text and not text.startswith("[제한 모드"):
+        text = (f"[제한 모드 · AI-first 실행 실패({failed.get('reason')}) → 기존 Gemini 대화 경로로 답변합니다. "
+                "AI 업무 실행 성공으로 집계하지 않습니다.]\n" + text)
     _status(db, run, "VERIFYING")
     v = verifier.verify(text, {k: v for k, v in evidence.items() if k != "web"} | {"web": evidence.get("web")},
                         conversational=str(provider or "").startswith("test_"))  # 외부 AI 대화형: 회사 사실 문장만 엄격 검증

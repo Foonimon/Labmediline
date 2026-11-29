@@ -332,3 +332,4 @@ A31 postdeploy dynamic six tables의 row count가 증가했으나 개별 기존 
 ## 2026-11-29 배포 전환 기록
 - A32(0017)+A33 T01/T02 를 GitHub wip/mvp-stage1-4 에 직접 Push → Railway 자동 배포. 운영 DB 0016→0017 은 api 기동 시 자동 적용(백업 없이, ADR-A33-DEPLOY-01 위험 수용).
 - 향후 총괄 AI 오케스트레이터를 통한 Owner DB 수정 요청 의도 기록: 05_DECISIONS OWNER-INTENT-A33-ORCH-01 (미구현).
+- 운영 AI-first 실제 Gemini 실행 경로 추가(ADR-A33-LIVE-01, 스위치 2개 기본 꺼짐). 시험: 신규 4 + 전체 281/281 PASS(격리 PG18, 네트워크는 MockTransport).
