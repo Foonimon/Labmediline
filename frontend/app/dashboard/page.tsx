@@ -1,13 +1,13 @@
 "use client";
 // 팀 대시보드: 좌측 월간 캘린더 · 우측 일정 생성/날짜 미정 목록 · 끌어다 놓기로 날짜 지정 → 담당자 지정
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { api, qs } from "@/lib/api";
+import { api, kst, qs } from "@/lib/api";
 import { useMe } from "@/components/Shell";
 import { errMsg, Modal, useToast } from "@/components/ui";
 
 type Member = { member_id: string; name: string; title: string; color: string; user_id: string | null; active: boolean };
 type Ev = { event_id: string; title: string; note: string; kind: string; start_date: string | null; end_date: string | null; start_time: string;
-  assignee_ids: string[]; status: string; customer_id?: string | null; customer_name?: string | null; task_id?: string | null };
+  assignee_ids: string[]; status: string; customer_id?: string | null; customer_name?: string | null; task_id?: string | null; changed_by_other?: { by: string; at: string } | null };
 
 type PlanningDraft = { duration: string; movable: boolean; confirmed: boolean };
 type PlanningView = { event_id: string; kind: string; customer_id: string | null; planning: { duration_minutes: number; movable: boolean; confirmed_appointment: boolean; updated_at: string } | null; task: { task_id: string; priority: string; due_date: string | null; status: string; device_id: string | null; revision: number } | null; device_model: string | null };
@@ -117,6 +117,7 @@ export default function Dashboard() {
       onClick={() => setEdit(e)}>
       {e.start_time && <span className="muted">{e.start_time} </span>}{compact ? "" : `[${KIND_LABEL[e.kind] || e.kind}] `}{e.title}
       {e.assignee_ids.length > 0 && <span className="muted"> · {e.assignee_ids.map((a) => mem(a)?.name).filter(Boolean).join(", ")}</span>}
+      {e.changed_by_other && <span className="muted" title={`${e.changed_by_other.by} · ${kst(e.changed_by_other.at)}`}> · 타인이 변경함</span>}
     </div>
   );
 

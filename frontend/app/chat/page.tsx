@@ -338,7 +338,8 @@ function Bubble({ m, selected, onSelect, onOpen, onChoice }: { m: Msg; selected:
         {b.execution_route === "RESTRICTED_LEGACY" && <Pill kind="p-warn" title="모델 주도 도구 계획이 아닌 기존 제한 처리 경로">제한 모드 · AI-first 미실행</Pill>}
         {b.execution_route === "DEMO_PLANNER" && <Pill kind="p-warn">모의 Planner · 실제 AI 아님</Pill>}
         {b.execution_route === "AI_FIRST_FAILED_LEGACY_FALLBACK" && <Pill kind="p-bad" title="Gemini AI-first 를 시도했으나 실패해 기존 처리 경로가 답함">AI-first 실패({b.ai_first_failed?.reason || "사유 미상"}) → 규칙 엔진</Pill>}
-        {b.execution_route === "AI_FIRST_TRIAL" && b.planner_transport === "LIVE_FREE_TRIAL" && <Pill kind="p-ok" title="실제 Gemini 가 도구를 선택·실행">Gemini AI-first 실행</Pill>}
+        {b.execution_route === "AI_FIRST_TRIAL" && b.planner_transport === "LIVE_FREE_TRIAL" && b.harness_grounded && <Pill kind="p-ok">Gemini(하네스 근거)</Pill>}
+        {b.execution_route === "AI_FIRST_TRIAL" && b.planner_transport === "LIVE_FREE_TRIAL" && !b.harness_grounded && b.final_response_status === "DETERMINISTIC_FALLBACK" && <Pill kind="p-warn">제한 모드 · 서버 확인 결과</Pill>}
         {b.execution_route === "EXPLICIT_SERVER_CONFIRM" && <Pill kind="p-info">사용자 확정 · 서버 실행</Pill>}
         {b.search_mode?.selected && <Pill kind="p-ink">검색 경로: {b.search_mode.selected}</Pill>}
         {b.search_mode?.web_execution && <Pill kind="p-info">실행: {b.search_mode.web_execution}</Pill>}
@@ -367,6 +368,7 @@ function Bubble({ m, selected, onSelect, onOpen, onChoice }: { m: Msg; selected:
         <button className="btn sm pri" onClick={e => { e.stopPropagation(); onChoice({schedule_confirm_id:b.calendar_proposal.proposal_id}, "일정 제안 확정"); }}>이 일정 제안 확정</button>
         <span className="note">제안은 실행되지 않았습니다. 확정 시 최신 권한·일정 조건을 다시 검증합니다.</span>
       </div>}
+      {b.calendar_changes?.map((change: {change_id: string}) => <ScheduleUndo key={change.change_id} changeId={change.change_id} />)}
       {b.options && (
         <div className="row" style={{ marginTop: 6 }}>
           {b.options.map((o: any) => <button key={o.customer_id} className="btn sm" onClick={(e) => { e.stopPropagation(); onChoice({ customer_id: o.customer_id, ...(b.task?.task_id ? { task_id: b.task.task_id } : {}) }, `${o.label} 입니다`); }}>{o.label}</button>)}
@@ -428,4 +430,24 @@ function AttachmentCard({ m }: { m: Msg }) {
         </div>)}
     </div>
   );
+}
+
+
+function ScheduleUndo({changeId}: {changeId: string}) {
+  const [busy, setBusy] = useState(false);
+  const [undone, setUndone] = useState(false);
+  const toast = useToast();
+  return <button className="btn sm" disabled={busy || undone} onClick={async event => {
+    event.stopPropagation();
+    setBusy(true);
+    try {
+      await api.post(`/api/team/events/changes/${changeId}/undo`);
+      setUndone(true);
+      toast("일정 변경을 되돌렸습니다.");
+    } catch (error) {
+      toast(errMsg(error), true);
+    } finally {
+      setBusy(false);
+    }
+  }}>{undone ? "되돌림 완료" : "일정 되돌리기"}</button>;
 }

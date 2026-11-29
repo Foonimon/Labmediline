@@ -3,19 +3,68 @@
 import json
 import re
 
-VERIFIER_VERSION = "verifier-0.3.0"
+VERIFIER_VERSION = "verifier-0.4.0"
 CODE_RE = re.compile(r"\b(?:SR|DOC|VF)-\d{2,}\b")
-NUM_RE = re.compile(r"(?<![\w.])-?\d+(?:\.\d+)?(?![\w.])")
+_QUANTITY_UNIT = r"(?:대|건|곳|개|회|명)(?:\b|입|이|가|은|는|를|을|의|로|라|씩|만|도|와|과|까지)"
+NUM_RE = re.compile(rf"(?<![\w.])-?\d+(?:\.\d+)?(?:(?![\w.])|(?={_QUANTITY_UNIT}))")
+_MODEL_BEFORE = re.compile(r"(?:모델(?:명)?|기종|히타치|hitachi)(?:은|는|이|가)?\s*:?\s*[\"'`*]*$", re.I)
+_MODEL_AFTER = re.compile(r"^[\"'`*]*\s*(?:모델(?:명)?|기종|장비|보유(?:한|하는)?\s*(?:거래처|병원))")
+_QUANTITY_AFTER = re.compile(rf"^[\"'`*]*\s*(?:{_QUANTITY_UNIT}|%|mg/dL|mg/L|mmol/L|µg/L|ng/mL|U/L)", re.I)
 
 
-def _evidence_tokens(evidence: dict) -> tuple[set, set]:
+def _evidence_without_model_names(value, model_names: set[str]):
+    if isinstance(value, list):
+        return [_evidence_without_model_names(item, model_names) for item in value]
+    if not isinstance(value, dict):
+        return value
+    filtered = {}
+    for key, item in value.items():
+        if key == "model" and isinstance(item, str):
+            model_names.add(item)
+        elif key == "models" and isinstance(item, list) and all(isinstance(name, str) for name in item):
+            model_names.update(item)
+        elif key == "device_label" and isinstance(item, str):
+            continue  # Legacy display label combines model, serial number and punctuation.
+        else:
+            filtered[key] = _evidence_without_model_names(item, model_names)
+    return filtered
+
+
+def _evidence_tokens(evidence: dict, model_names: set[str]) -> tuple[set, set]:
     # Historical context, user/OCR reports and UI counters are not approved facts.
     trusted = {k:v for k,v in evidence.items() if k not in {"work_context","restored_context","context_window","attachments","draft","inbox","web"}}
-    blob = json.dumps(trusted, ensure_ascii=False)
+    blob = json.dumps(_evidence_without_model_names(trusted, model_names), ensure_ascii=False)
     nums = set(NUM_RE.findall(blob))
-    for t in re.findall(r"\d+(?:\.\d+)?", blob):
-        nums.add(t)
+    nums.update(re.findall(r"\d+(?:\.\d+)?", blob))
     return nums, set(CODE_RE.findall(blob))
+
+
+def mask_model_designations(text: str, model_names) -> str:
+    """Mask known model identifiers in place before looking for quantities."""
+    if not model_names:
+        return text
+    from .tools import numeric_model_name
+
+    literals = set()
+    for name in model_names:
+        if isinstance(name, str) and re.search(r"[0-9]", name):
+            literals.add(name.strip())
+            if (short := numeric_model_name(name)):
+                literals.update((short, name.rsplit(",", 1)[-1].strip()))
+    if not literals:
+        return text
+    alternatives = "|".join(re.escape(name) for name in sorted(literals, key=lambda name: (-len(name), name)))
+    pattern = re.compile(rf"(?<![A-Za-z0-9_.-])(?:{alternatives})(?![A-Za-z0-9_-]|\.\d)", re.I)
+
+    def mask(match):
+        name = match.group()
+        if name.isdecimal():
+            before, after = text[:match.start()], text[match.end():]
+            if _QUANTITY_AFTER.match(after) or not (_MODEL_BEFORE.search(before) or _MODEL_AFTER.match(after)):
+                return name
+        return " " * len(name)
+
+    return pattern.sub(mask, text)
 
 
 def entity_tokens(evidence: dict) -> set[str]:
@@ -96,10 +145,12 @@ def _segments(text,canonical):
         else:
             yield from re.split(r"(?<=[!?。])|(?<=\.)(?!\d)(?=\s|$)",line)
 
-def verify(text: str, evidence: dict, extra_allowed: set | None = None, conversational: bool = False) -> dict:
+def verify(text: str, evidence: dict, extra_allowed: set | None = None, conversational: bool = False,
+           *, model_mentions=()) -> dict:
     """conversational=True(외부 AI 대화형): 거래처·장비 표기가 있는 문장(회사 사실 주장)의 근거 없는 수치·가짜 기록 코드만 차단하고,
     일반 지식 문장의 수치는 남기되 '근거 DB 밖 수치'로 기록만 한다."""
-    nums, codes = _evidence_tokens(evidence)
+    model_names = set(model_mentions)
+    nums, codes = _evidence_tokens(evidence, model_names)
     ents = entity_tokens(evidence) if conversational else set()
     noted: set = set()
     nums |= extra_allowed or set()
@@ -139,7 +190,8 @@ def verify(text: str, evidence: dict, extra_allowed: set | None = None, conversa
             out_lines.append(sent)
             continue
         bad_codes = {c for c in CODE_RE.findall(sent) if c not in codes}
-        bad_nums = {n for n in NUM_RE.findall(re.sub(CODE_RE, "", sent)) if n not in nums and n.lstrip("-") not in nums}
+        numeric_text = mask_model_designations(CODE_RE.sub("", sent), model_names)
+        bad_nums = {n for n in NUM_RE.findall(numeric_text) if n not in nums and n.lstrip("-") not in nums}
         from .versions import flag
 
         meta=provenance(sent,evidence,targets)

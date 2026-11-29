@@ -5,6 +5,7 @@
 - 파라미터 SQL 만 사용. 임의 SQL·승인·쓰기 도구 없음 (draft_work_record 는 정본 변경 불가).
 - 5단계에서 동일 스키마를 Claude Tool Use 정의로 노출한다.
 """
+import re
 import uuid
 from dataclasses import dataclass
 from datetime import date, datetime, timedelta, timezone
@@ -26,6 +27,7 @@ class ToolContext:
     user: User
     allowed: set
     trace_id: str
+    calendar_run_id: uuid.UUID | None = None
 
 
 def _out(status, ctx, records=None, scope=None, total=None, source_ids=None, next_cursor=None, **extra):
@@ -274,6 +276,16 @@ class OrgDeviceSearchIn(BaseModel):
     limit: int = Field(default=50, ge=1, le=200)
 
 
+LEGACY_NUMERIC_MODEL = re.compile(r"(?:[^,]+,\s*)?([0-9]{4,})(?:\s*\(\s*E\s*\+\s*ID\s*\)?)?", re.I)
+
+
+def numeric_model_name(name: str) -> str | None:
+    # Recognize the original sheet's category and E+ID notation without
+    # dropping arbitrary suffixes or rewriting the stored Model value.
+    match = LEGACY_NUMERIC_MODEL.fullmatch(name.strip())
+    return match[1] if match else None
+
+
 def model_index(ctx: ToolContext):
     """승인된 표준 모델/별칭. 중복 별칭은 임의 선택하지 않는다."""
     rows = list(ctx.db.scalars(select(EquipmentModel).where(EquipmentModel.org_id == ctx.user.org_id)))
@@ -282,6 +294,9 @@ def model_index(ctx: ToolContext):
     for m in rows:
         for name in [m.standard_name, *(m.synonyms or [])]:
             by_key.setdefault(norm_key(name), set()).add(m.model_id)
+            short_name = numeric_model_name(name)
+            if short_name:
+                by_key.setdefault(short_name, set()).add(m.model_id)
     return by_id, by_key
 
 
@@ -290,11 +305,12 @@ def model_identity(name, index, model_id=None):
     if model_id in by_id:
         return ("id", model_id)
     key = norm_key(name or "")
-    ids = by_key.get(key, set())
+    short_name = numeric_model_name(name or "")
+    ids = by_key.get(key) or by_key.get(short_name, set())
     if len(ids) == 1:
         return ("id", next(iter(ids)))
     if not ids and key:
-        return ("exact", key)
+        return ("exact", short_name or key)
     return None
 
 
@@ -304,12 +320,46 @@ def category_matches(d, category):
     return bool(cat and cat in {norm_key(str(attrs.get(k) or "")) for k in ("category", "category_major")})
 
 
+def _active_org_devices(ctx: ToolContext, customer_ids):
+    return select(Device, Customer).join(Customer, Customer.customer_id == Device.customer_id).where(
+        Device.org_id == ctx.user.org_id, Customer.org_id == ctx.user.org_id,
+        Device.customer_id.in_(customer_ids), Customer.active.is_(True), Device.status == "ACTIVE")
+
+
+def find_inventory_models(ctx: ToolContext, text: str) -> list[str]:
+    """Identify exact mentions in visible inventory or the org's approved model index."""
+    from .planner import detect_models
+
+    index = model_index(ctx)
+    rows = ctx.db.execute(_active_org_devices(ctx, ctx.allowed).with_only_columns(
+        Device.model, Device.model_id, maintain_column_froms=True).distinct())
+    names = {name for name, model_id in rows if model_identity(name, index, model_id) is not None}
+    for model in index[0].values():
+        names.update([model.standard_name, *(model.synonyms or [])])
+    exact_versions = []
+    for name in sorted(names, key=lambda name: (-len(name), name)):
+        label = name.rsplit(",", 1)[-1].strip()
+        if re.match(r"[0-9]{4,}\s*\(", label) and not numeric_model_name(name):
+            # Numeric revisions such as 7180(II) must be mentioned in full.
+            names.remove(name)
+            pattern = rf"(?<![A-Za-z0-9_.-]){re.escape(label)}(?![A-Za-z0-9_-])"
+            text, occurrences = re.subn(pattern, " ", text, flags=re.I)
+            if occurrences:
+                exact_versions.append(name)
+    matches = {}
+    mentions = [name for name in detect_models(text, sorted(names)) if name in names]
+    for name in sorted([*mentions, *exact_versions], key=lambda name: (len(name), name)):
+        display = numeric_model_name(name) or name
+        identity = model_identity(display, index)
+        # Preserve explicit ambiguous aliases for the search tool to reject.
+        matches.setdefault(identity or ("ambiguous", display), display)
+    return list(matches.values())
+
+
 def search_devices_org(ctx: ToolContext, a: OrgDeviceSearchIn):
     """현재 ACTIVE 장비만, 정확 모델/승인 별칭으로 전체 후보 조회 후 거래처 ID별 정렬."""
     al = [c for c in ctx.allowed if c != a.exclude_customer_id]
-    q = select(Device, Customer).join(Customer, Customer.customer_id == Device.customer_id).where(
-        Device.org_id == ctx.user.org_id, Customer.org_id == ctx.user.org_id,
-        Device.customer_id.in_(al), Customer.active.is_(True), Device.status == "ACTIVE")
+    q = _active_org_devices(ctx, al)
     index = model_index(ctx)
     identities = {model_identity(m, index) for m in a.models}
     if None in identities:
@@ -328,6 +378,7 @@ def search_devices_org(ctx: ToolContext, a: OrgDeviceSearchIn):
         row["devices"] = row["devices"][:5]
     shown = recs[:a.limit]
     return _out("OK" if recs else "NO_MATCH", ctx, records=shown, total=len(recs),
+                total_device_count=sum(row["device_count"] for row in recs),
                 source_ids=[d["device_id"] for row in shown for d in row["devices"]],
                 scope={"models": a.models, "category": a.category},
                 searched={"models": a.models, "category": a.category, "searched_customers": len(al),
@@ -392,6 +443,7 @@ def get_session_attachments(ctx,a):
                 source_ids=[x["document_id"] for x in records],scope={"session_id":str(sess.session_id),"extraction_not_independent_review":True})
 
 from . import work_tools as _wt  # noqa: E402
+from . import schedule_mutations  # noqa: E402
 
 REGISTRY = {
     "get_session_attachments": (SessionAttachmentsIn,get_session_attachments,"현재 세션에 실제 첨부된 파일의 OCR 상태·추출값·후보·검증 결과. 처리 중 또는 실패는 분석 완료 아님."),
@@ -418,16 +470,26 @@ REGISTRY = {
 }
 
 
-def tool_schemas() -> list[dict]:
+LIVE_REGISTRY = {
+    "apply_schedule": (
+        schedule_mutations.ApplyScheduleIn, schedule_mutations.apply_tool,
+        "일정 직접 등록·변경·취소. 월요일 시작 KST, 다음주 월~일. 방문은 당일·거래처 필수. "
+        "담당자 TeamMember ID, 타인 일정은 허용 범위만. 완료·휴가·일괄 요청은 미리보기 확인.",
+    ),
+}
+
+
+def tool_schemas(*, live: bool = False) -> list[dict]:
     """Claude Tool Use 형식의 도구 정의 (5단계에서 사용)."""
-    return [{"name": n, "description": desc, "input_schema": m.model_json_schema()} for n, (m, _, desc) in REGISTRY.items()]
+    return [{"name": n, "description": desc, "input_schema": m.model_json_schema()} for n, (m, _, desc) in (REGISTRY | LIVE_REGISTRY if live else REGISTRY).items()]
 
 
 def execute(ctx: ToolContext, name: str, args: dict) -> dict:
     """허용 도구만, 입력 검증 후 실행. 모델이 조작한 인자도 동일 권한 검사를 통과해야 한다."""
-    if name not in REGISTRY:
+    entry = REGISTRY.get(name) or (LIVE_REGISTRY.get(name) if ctx.calendar_run_id else None)
+    if not entry:
         return _out("DENIED", ctx, error="unknown_tool")
-    model, fn, _ = REGISTRY[name]
+    model, fn, _ = entry
     try:
         a = model.model_validate(args)
     except ValidationError as e:

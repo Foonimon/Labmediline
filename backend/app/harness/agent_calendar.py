@@ -178,6 +178,9 @@ def propose(ctx,a):
                 scope={"proposal_only":True})
 
 def proposal_message(p):
+    if "operations" in p:
+        from .schedule_mutations import preview_message
+        return preview_message(p)
     before=p["before"] or {}
     after=p["after"]
     label={"CREATE":"등록","UPDATE":"변경","CANCEL":"취소"}[p["operation"]]
@@ -192,8 +195,28 @@ def proposal_message(p):
 def plan_rows(out):
     return [r for r in (out or {}).get("results",[]) if r.get("tool") in ("get_schedule","get_schedule_event","propose_schedule","get_schedule_recommendation")]
 
+def change_history_visible(db,user,receipts):
+    scope=allowed_customer_ids(db,user)
+    for receipt in receipts:
+        operations = receipt["operations"] if receipt["status"] == "AWAITING_CONFIRMATION" else [receipt]
+        for op in operations:
+            for snapshot in (op["before"], op["after"]):
+                if snapshot and snapshot["customer_id"] and uuid.UUID(snapshot["customer_id"]) not in scope:
+                    return False
+            if op["before"] or receipt["status"] == "APPLIED":
+                event = db.get(TeamEvent, uuid.UUID(op["after"]["event_id"]), populate_existing=True)
+                customer_id = str(event.customer_id) if event and event.customer_id else None
+                if not event or event.org_id != user.org_id or customer_id != op["after"]["customer_id"]:
+                    return False
+    return True
+
+
 def history_visible(db,user,out):
     # Never disclose a historical result after the source customer/event binding changes.
+    receipts = [x for r in (out or {}).get("results", []) if r.get("tool") == "apply_schedule"
+                for x in r["result"].get("records", [])]
+    if receipts and not change_history_visible(db,user,receipts):
+        return False
     scope=allowed_customer_ids(db,user)
     for r in plan_rows(out):
         result=r.get("result") or {}
@@ -250,6 +273,19 @@ def state(db,user,sess,run):
     return pending_ref
 
 def decorate_outcome(db,sess,run,out,blocks):
+    writes = [
+        x
+        for result in out.get("results", [])
+        if result.get("tool") == "apply_schedule"
+        for x in result["result"].get("records", [])
+    ]
+    if writes:
+        preview = next((x for x in writes if x["status"] == "AWAITING_CONFIRMATION"), None)
+        if preview and out.get("reason") == "AWAITING_SCHEDULE_MUTATION_CONFIRMATION":
+            blocks["calendar_proposal"] = preview
+        applied = [x for x in writes if x["status"] == "APPLIED"]
+        if applied:
+            blocks["calendar_changes"] = applied
     if out.get("reason")!="AWAITING_USER_APPROVAL":return
     row=next((x for x in out["results"] if x["ref"]==out.get("result_ref") and x["tool"]=="propose_schedule"),None)
     if not row:return
@@ -261,6 +297,10 @@ def confirm_pending(db,user,sess,run,umsg,text,choice):
     pending=(sess.context or {}).get("pending_calendar")
     explicit=text.strip().rstrip(".!")=="일정 제안 확정"
     choice_id=(choice or {}).get("schedule_confirm_id")
+    from . import schedule_mutations
+    pending_direct = (sess.context or {}).get(schedule_mutations.PENDING)
+    if pending_direct and (choice_id == pending_direct["proposal_id"] or (explicit and not choice_id)):
+        return schedule_mutations.confirm(db, user, sess, run, pending_direct)
     if not explicit and not (choice_id and pending):return None
     if not pending or (choice_id and choice_id!=pending.get("proposal_id")):
         return cal.finish("schedule_action","NEEDS_INPUT","확정할 현재 일정 제안이 없습니다.")

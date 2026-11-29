@@ -349,8 +349,15 @@ def handle(db,user,sess,umsg,text,choice=None):
                   source="POSTGRESQL_TEAM_EVENTS")
 
 def historical_visible(db,user,b):
-    from .agent_calendar import history_visible
-    if not history_visible(db,user,(b.get("evidence") or {}).get("llm_plan")):return False
+    from .agent_calendar import change_history_visible, history_visible
+    from .context import digest
+    outcome = (b.get("evidence") or {}).get("llm_plan") or {}
+    expected_scope = outcome.get("customer_scope_sha256")
+    if expected_scope and expected_scope != digest(sorted(str(i) for i in allowed_customer_ids(db, user))):
+        return False
+    if not outcome and b.get("calendar_changes") and not change_history_visible(db, user, b["calendar_changes"]):
+        return False
+    if not history_visible(db,user,outcome):return False
     if b.get("kind")=="schedule_recommendation":
         rec=b.get("recommendation") or {}
         if not rec.get("customer_id") or uuid.UUID(rec["customer_id"]) not in allowed_customer_ids(db,user):return False

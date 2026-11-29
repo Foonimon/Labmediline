@@ -7,7 +7,7 @@ import re
 import uuid
 from datetime import date, datetime, timezone
 
-from fastapi import APIRouter, Depends
+from fastapi import APIRouter, Depends, Path
 from pydantic import BaseModel, Field
 from sqlalchemy import and_, or_, select
 from sqlalchemy.orm import Session
@@ -115,7 +115,11 @@ def events(start: date, end: date, user: User = Depends(current_user), db: Sessi
             and_(TeamEvent.start_date <= end, or_(and_(TeamEvent.end_date.is_(None), TeamEvent.start_date >= start), TeamEvent.end_date >= start))))
     rows = db.execute(q.order_by(TeamEvent.start_date.nulls_first(), TeamEvent.start_time, TeamEvent.created_at)).all()
     from ..harness.practical import event_dict
-    return {"items": [_e(e,c) | {"task_id":event_dict(db,e,user)["task_id"]} for e,c in rows]}
+    from ..harness.schedule_mutations import dashboard_changes
+
+    changes = dashboard_changes(db, user, [e for e, _ in rows])
+    return {"items": [_e(e, c) | {"task_id": event_dict(db, e, user)["task_id"],
+                                 "changed_by_other": changes.get(str(e.event_id))} for e, c in rows]}
 
 
 class EventIn(BaseModel):
@@ -216,3 +220,19 @@ def delete_event(event_id: str, user: User = Depends(current_user), db: Session 
     audit(db, org_id=user.org_id, actor_id=user.user_id, action="team_event.delete", target_type="team_event", target_id=e.event_id)
     db.commit()
     return {"ok": True}
+
+
+@router.post("/api/team/events/changes/{change_id}/undo")
+def undo_schedule_change(change_id: int = Path(ge=1, le=2**63 - 1), user: User = Depends(current_user),
+                         db: Session = Depends(get_db)):
+    from ..harness import schedule_mutations
+
+    try:
+        result = schedule_mutations.undo(db, user, change_id)
+    except ValueError as exc:
+        code = str(exc)
+        if code == "SCHEDULE_CHANGE_NOT_FOUND":
+            raise err(404, code, "일정 변경 이력을 찾을 수 없습니다.") from exc
+        raise err(409, code, "현재 일정 또는 권한이 변경되어 되돌릴 수 없습니다.") from exc
+    db.commit()
+    return {"change_id": result["change_id"], "event_id": result["event_id"], "status": result["status"]}

@@ -46,7 +46,7 @@ from ..providers.base import PROMPT_VERSION, SYSTEM_POLICY, ModelRequest
 from ..security import allowed_customer_ids
 from ..validation.rules import RULE_VERSION, Finding
 from ..validation.scoring import RUN_NOT_APPLICABLE, SCORING_VERSION, score
-from . import h01, orchestrator, planner, tools, verifier, websearch, work_records
+from . import h01, live_harness, orchestrator, planner, tools, verifier, websearch, work_records
 from .. import cbr, jobs
 from . import context as ctxmgr
 from ..models import WorkJob
@@ -152,6 +152,12 @@ def _assistant(db: Session, run: AgentRun, sess: ChatSession, text: str, blocks:
             who="기존 Gemini 대화 경로가" if str(blocks.get("provider") or "").startswith("test_") else "규칙 엔진이"
             text=(f"[제한 모드 · AI-first 실행 실패({failed.get('reason')}) → {who} 답변합니다. "
                   "AI 업무 실행 성공으로 집계하지 않습니다.]\n"+text)
+    web = (blocks.get("evidence") or {}).get("web") or {}
+    original_request = ((run.plan or {}).get("task") or {}).get("original_request", "")
+    mock_web = web.get("is_mock") and (web.get("status") in ("OK", "NOT_RUN")
+                                     or web.get("status") == "EMPTY" and live_harness.EXPLICIT_WEB.search(original_request))
+    if mock_web and not text.startswith(live_harness.MOCK_NOTICE):
+        text = live_harness.MOCK_NOTICE + "\n" + text
     m = Message(session_id=sess.session_id, seq=_next_seq(db, sess.session_id), role="assistant", content=text, content_blocks=blocks, run_id=run.run_id, status=status)
     db.add(m)
     db.flush()
@@ -180,6 +186,8 @@ def _finish_planner(db,run,sess,task,evidence,outcome,findings,t0,*,external=Fal
                 or original_scope!={str(i) for i in allowed_customer_ids(db,u)}
                 or sess.archived or sess.user_id!=run.user_id):
             outcome={**outcome,"status":"FAILED","reason":"SCOPE_CHANGED","results":[],"decisions":[],**({"native_call_audit":[]} if "native_call_audit" in outcome else {})}
+        if outcome.get("harness_mode") and outcome["results"]:
+            outcome["customer_scope_sha256"] = ctxmgr.digest(sorted(original_scope))
         outcome={k:v for k,v in outcome.items() if k!="scope_ids"}
     if external and outcome["reason"] in ("SCOPE_CHANGED","PLAN_EXECUTION_REVOKED","PLAN_LEASE_LOST"):
         outcome={**outcome,"results":[],"decisions":[],**({"native_call_audit":[]} if "native_call_audit" in outcome else {})}
@@ -188,6 +196,8 @@ def _finish_planner(db,run,sess,task,evidence,outcome,findings,t0,*,external=Fal
     if not u or not u.active or not agent_calendar.history_visible(db,u,outcome):
         outcome={**outcome,"status":"FAILED","reason":"SCOPE_CHANGED","results":[],"decisions":[],**({"native_call_audit":[]} if "native_call_audit" in outcome else {})}
     evidence["llm_plan"]=outcome
+    if outcome.get("mock_web"):
+        evidence["web"] = {"provider": "mock", "is_mock": True, "status": "NOT_RUN", "results": []}
     run.plan={**run.plan,"llm_plan":{k:v for k,v in outcome.items() if k!="results"}}
     # No fallback to the preemptive legacy route after a planning decision.
     task={**task,"intent":"GENERAL" if outcome["status"]=="GENERAL" else "READ",
@@ -227,7 +237,8 @@ def _finish_planner(db,run,sess,task,evidence,outcome,findings,t0,*,external=Fal
     elif outcome["status"]=="NEEDS_INPUT":
         answer=outcome.get("question") or "조회에 필요한 조건을 확인해 주세요."
         if external:
-            answer=verifier.verify(answer,{},conversational=True)["text"]
+            answer=verifier.verify(answer,{},conversational=True,
+                                   model_mentions=(sess.context or {}).get("inventory_model_mentions") or [])["text"]
     elif outcome["status"]=="GENERAL":
         answer=outcome.get("answer") or "[DEMO 제한 모드] 모의 Planner가 일반 응답을 선택했습니다. 실제 모델 추론은 실행하지 않았습니다."
         run.verification={**outcome.get("verification",{"status":"NOT_VERIFIED"}),"task_status":"COMPLETED"}
@@ -263,6 +274,7 @@ def _finish_planner(db,run,sess,task,evidence,outcome,findings,t0,*,external=Fal
     blocks["planner_protocol"]=outcome.get("plan_protocol","JSON_PLANNER")
     blocks["source_scope"]=outcome.get("source_scope","AUTO")
     blocks["final_response_status"]=outcome.get("final_response_status","NOT_APPLICABLE")
+    blocks["harness_grounded"] = bool(outcome.get("harness_mode") and blocks["final_response_status"] == "AI_VERIFIED")
     blocks["execution_route"]="AI_FIRST_TRIAL" if external else "DEMO_PLANNER"
     # AI 쓰기 도구 결과는 채팅 카드로 사용자 확인을 받는다(정정 요청 카드·직접 등록 패널).
     _mc=[x["request_id"] for r in outcome.get("results",[]) if r.get("tool")=="draft_master_change" and (r.get("result") or {}).get("status")=="OK"
@@ -324,6 +336,25 @@ def execute_run(run_id) -> None:
             job=llm_planner.trial_job(db,run,lock=True)
             if not job:
                 raise jobs.PlannerLeaseLost()
+            receipts = (jobs.checkpoint_data(db, "schedule_mutation") or {}).get("calendar_receipts")
+            if receipts:
+                from . import agent_calendar, schedule_mutations
+
+                outcome = {"results": [{"tool": "apply_schedule", "result": {"records": receipts}}]}
+                if agent_calendar.change_history_visible(db, user, receipts):
+                    task = {**(run.plan or {}).get("task", {}), "status": "COMPLETED"}
+                    run.plan = {**(run.plan or {}), "task": task}
+                    h01.put_task(sess, task)
+                    run.retrieval = {"llm_plan": outcome, "planner_recovery": {"status": "SCHEDULE_RECEIPT_RECOVERED"}}
+                    run.verification = {"status": "PASS", "task_status": "COMPLETED",
+                                        "final_response_status": "DETERMINISTIC_FALLBACK"}
+                    blocks = _blocks(run, run.retrieval, run.verification, "system", False, None)
+                    blocks["calendar_changes"] = receipts
+                    blocks["final_response_status"] = "DETERMINISTIC_FALLBACK"
+                    _assistant(db, run, sess, "[제한 모드 · 서버 적용 내역 확인]\n" +
+                               schedule_mutations.receipt_message(receipts), blocks)
+                    _finish(db, run, sess, [], t0)
+                    return
             run.error_code="PLAN_REPLAY_BLOCKED"
             run.error="이전 외부 요청 처리 상태 미확정 — 자동 재전송 차단"
             run.verification={"status":"NOT_VERIFIED","task_status":"FAILED"}
@@ -370,13 +401,15 @@ def execute_run(run_id) -> None:
             return
         external=get_settings().llm_planner_gemini_enabled and run.provider=="test_gemini"
         demo=get_settings().llm_planner_demo_enabled and run.provider=="fixture"
+        model_context = tools.ToolContext(db=db, user=user, allowed=allowed, trace_id=run.trace_id)
+        model_mentions = live_harness.remember_models(model_context, sess, text)
         if external or demo:
             from . import llm_planner
             h01.put_task(sess,task)
             run.plan={**run.plan,"execution_route":"AI_FIRST_TRIAL" if external else "DEMO_PLANNER"}
             _status(db,run,"MODEL")
-            # Identification and retrieval are now model-selected tools. The prior
-            # rule plan is intentionally empty, not a hidden intent classifier.
+            # Only the Owner-approved live JSON route starts with scoped evidence.
+            # Fixture and controlled QA routes retain their original planner contract.
             live=external and get_settings().llm_planner_live_enabled
             token=None
             if live:
@@ -395,11 +428,12 @@ def execute_run(run_id) -> None:
                     free_proof=gemini_plan.OwnerLiveApproval(model,hashlib.sha256((key or "").encode()).hexdigest())))
             try:
                 outcome=llm_planner.run_loop(db,user,sess,run,task,{},allowed,[],
-                    on_event=lambda data:_event(db,run,"plan",data),provider=run.provider)
+                    on_event=lambda data:_event(db,run,"plan",data),provider=run.provider,model_mentions=model_mentions)
             finally:
                 if token is not None:
                     gemini_plan.trial_context.reset(token)
-            if live and outcome["status"]=="FAILED" and outcome["reason"] not in LIVE_NO_FALLBACK:
+            if (live and outcome["status"]=="FAILED" and outcome["reason"] not in LIVE_NO_FALLBACK
+                    and not live_harness.calendar_work(text)):
                 # AI-first 실패(모델 혼잡·계획 형식 오류·시간 초과 등): 채팅을 끊지 않고 기존 Gemini 대화 경로로 응답하되
                 # 답변 앞에 [제한 모드]를 표시하고 실패 사유·계획 기록을 남긴다(AI 성공으로 집계하지 않음).
                 run.plan={**run.plan,"ai_first_failed":{"reason":outcome["reason"],"mode":outcome.get("mode"),
@@ -449,7 +483,8 @@ def execute_run(run_id) -> None:
         from .. import schedule_chat as sch
 
         from . import schedule_runtime as calendar
-        calendar_out=calendar.handle(db,user,sess,umsg,text,choice)
+        legacy_calendar = not (run.plan or {}).get("ai_first_failed")
+        calendar_out = calendar.handle(db,user,sess,umsg,text,choice) if legacy_calendar else None
         if calendar_out:
             h01.put_task(sess,{**task,"intent":"SCHEDULE","status":calendar_out["status"]})
             run.plan={**run.plan,"task":(sess.context or {}).get("task")}
@@ -461,7 +496,7 @@ def execute_run(run_id) -> None:
             _finish(db,run,sess,findings,t0,status=calendar_out["status"])
             return
 
-        if sch.detect(text):
+        if legacy_calendar and sch.detect(text):
             from ..models import TeamEvent
             jobs.fenced_job(db)
             db.refresh(user);db.refresh(sess)
@@ -590,7 +625,7 @@ def execute_run(run_id) -> None:
             _status(db, run, "NEEDS_INPUT")
             return
         if p.get("session_context"):
-            sess.context = p["session_context"]
+            sess.context = {**p["session_context"], "inventory_model_mentions": model_mentions}
         _lm = planner.detect_models(text, [m for (m,) in db.execute(select(Device.model).where(Device.org_id == user.org_id).distinct())])[:5]
         if _lm:  # 후속 “전체 검색해줘”가 앞 문장의 모델을 이어받게
             sess.context = {**(sess.context or {}), "last_models": _lm}
@@ -644,7 +679,11 @@ def execute_run(run_id) -> None:
         if atts:  # 이 세션 첨부(사진·파일)의 OCR·추출 결과 → AI 가 '못 읽는다' 하지 않고 읽힌 내용·누락·상태를 설명
             evidence["attachments"] = atts
         # 전체 거래처 대상 검색(대화의 현재 병원과 무관): “AU480 쓰는 다른 병원”, “전체 검색해줘”, “생화학 장비 있는 병원들”
-        if CROSS_RE.search(text):
+        inventory = live_harness.inventory_query(ctx, text, model_mentions)
+        if inventory and (not p.get("customer") or p.get("context_reused")):
+            evidence["org_device_search"] = tools.execute(ctx, "search_devices_org", inventory)
+            read_calls.append(("org_device_search", "search_devices_org", inventory, None, None))
+        elif CROSS_RE.search(text):
             from ..models import Device as _D
 
             org_models = [m for (m,) in db.execute(select(_D.model).where(_D.org_id == user.org_id).distinct())]
@@ -656,7 +695,7 @@ def execute_run(run_id) -> None:
                         "exclude_customer_id": str(excl) if excl else None}
                 evidence["org_device_search"] = tools.execute(ctx, "search_devices_org", args)
                 read_calls.append(("org_device_search", "search_devices_org", args, None, None))
-        if p["status"] == "NO_CONTEXT" and re.search(r"몇|개수|갯수|수는|총|전체|현황|얼마나|등록|통계|몇\s*대|몇\s*곳", text):  # 거래처 언급 없는 현황 질문 → 권한 범위 전체 집계
+        if "org_device_search" not in evidence and p["status"] == "NO_CONTEXT" and re.search(r"몇|개수|갯수|수는|총|전체|현황|얼마나|등록|통계|몇\s*대|몇\s*곳", text):  # 거래처 언급 없는 현황 질문 → 권한 범위 전체 집계
             evidence["org_summary"] = tools.execute(ctx, "get_org_summary", {})
             read_calls.append(("org_summary", "get_org_summary", {}, None, None))
         if p.get("customer"):
@@ -1023,7 +1062,8 @@ def complete_with_text(db, run, sess, text, provider, is_demo, evidence, finding
     # [제한 모드] 표시는 검증 이후 _assistant 에서 붙인다(검증기가 표시 문장을 회사 사실로 오인해 잘라내지 않게).
     _status(db, run, "VERIFYING")
     v = verifier.verify(text, {k: v for k, v in evidence.items() if k != "web"} | {"web": evidence.get("web")},
-                        conversational=str(provider or "").startswith("test_"))  # 외부 AI 대화형: 회사 사실 문장만 엄격 검증
+                        conversational=str(provider or "").startswith("test_"),
+                        model_mentions=(sess.context or {}).get("inventory_model_mentions") or [])
     from . import live
 
     live.clear(run.run_id)
@@ -1072,8 +1112,24 @@ def submit_manual_result(db: Session, run: AgentRun, text: str) -> None:
 
 
 def cancel(db: Session, run: AgentRun) -> None:
+    # Schedule writes take this job lock before checking the current run state
+    # and commit their receipt under the same lock.
+    job = db.scalar(
+        select(WorkJob).where(WorkJob.idempotency_key == f"run:{run.run_id}")
+        .execution_options(populate_existing=True).with_for_update()
+    )
+    # A normal run transition can already be flushing AgentRun. Avoid waiting
+    # on that row with a job lock held.
+    locked = db.scalar(
+        select(AgentRun).where(AgentRun.run_id == run.run_id)
+        .execution_options(populate_existing=True).with_for_update(skip_locked=True)
+    )
+    if locked is None:
+        raise RunError("RUN_BUSY", "실행 상태가 바뀌는 중입니다. 취소를 다시 시도해 주세요.")
     if run.status in TERMINAL:
         raise RunError("ALREADY_FINISHED", f"이미 종료된 실행입니다 ({run.status})")
+    if job and (job.checkpoint or {}).get("schedule_mutation"):
+        raise RunError("SCHEDULE_ALREADY_MUTATED", "일정 변경이 이미 저장되었습니다. 적용 내역에서 되돌릴 수 있습니다.")
     run.finished_at = datetime.now(timezone.utc)
     _status(db, run, "CANCELLED")
 

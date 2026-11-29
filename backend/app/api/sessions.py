@@ -115,9 +115,16 @@ class RunIn(BaseModel):
     provider: str | None = Field(default=None, pattern="^(fixture|manual|test_gemini)$")  # 호출자는 anthropic/모델을 임의 지정할 수 없음
 
 
-def _run_dict(db, r: AgentRun) -> dict:
-    return row(r, "run_id", "session_id", "request_id", "status", "policy_version", "prompt_version", "provider", "model_id", "trace_id",
-               "error_code", "error", "latency_ms", "created_at", "finished_at", "user_message_id", "assistant_message_id", "manual_prompt", "verification")
+def _run_dict(db, user: User, r: AgentRun, *, include_assistant: bool = False) -> dict:
+    out = row(r, "run_id", "session_id", "request_id", "status", "policy_version", "prompt_version", "provider", "model_id", "trace_id",
+              "error_code", "error", "latency_ms", "created_at", "finished_at", "user_message_id", "assistant_message_id", "manual_prompt", "verification")
+    if r.assistant_message_id:
+        message = _message_visible(db, user, db.get(Message, r.assistant_message_id))
+        if (message.get("content_blocks") or {}).get("kind") == "scope_revoked":
+            out["verification"] = {"status": "NOT_VERIFIED", "reason": "SCOPE_CHANGED"}
+        if include_assistant:
+            out["assistant_message"] = message
+    return out
 
 
 @router.post("/api/v1/agent/runs", status_code=202)
@@ -132,7 +139,7 @@ def create_run(body: RunIn, bg: BackgroundTasks, user: User = Depends(current_us
         raise err(e.status, e.code, e.message)
     if created:  # 업무는 이미 영속 큐에 있음. 응답 후 즉시 처리 시도 — 실패·중단 시 job loop/worker 가 회수
         bg.add_task(jobs.claim_and_process, runtime.job_id_for(db, run.run_id))
-    return _run_dict(db, run) | {"created": created}
+    return _run_dict(db, user, run) | {"created": created}
 
 
 def _own_run(db, user, run_id) -> AgentRun:
@@ -145,11 +152,7 @@ def _own_run(db, user, run_id) -> AgentRun:
 @router.get("/api/v1/agent/runs/{run_id}")
 def get_run(run_id: str, user: User = Depends(current_user), db: Session = Depends(get_db)):
     r = _own_run(db, user, run_id)
-    out = _run_dict(db, r)
-    if r.assistant_message_id:
-        m = db.get(Message, r.assistant_message_id)
-        out["assistant_message"] = _message_visible(db,user,m)
-    return out
+    return _run_dict(db, user, r, include_assistant=True)
 
 
 @router.get("/api/v1/agent/runs/{run_id}/events")
@@ -194,7 +197,7 @@ def cancel_run(run_id: str, user: User = Depends(current_user), db: Session = De
         runtime.cancel(db, r)
     except runtime.RunError as e:
         raise err(e.status, e.code, e.message)
-    return _run_dict(db, r)
+    return _run_dict(db, user, r)
 
 
 class ManualIn(BaseModel):

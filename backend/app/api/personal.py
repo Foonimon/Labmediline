@@ -9,7 +9,7 @@ from ..db import get_db
 from ..models import User,Agent,PersonalBriefing,PersonalAgentSetting,WorkJob,AgentMemory,ChatSession
 from ..security import current_user
 from ..providers import test_ai
-from ..harness import personal,practical
+from ..harness import personal,practical,schedule_mutations
 from ..audit import audit
 from .common import err,parse_uuid,jsonable
 router=APIRouter(tags=["personal_agent"])
@@ -53,6 +53,7 @@ def overview(user:User=Depends(current_user),db:Session=Depends(get_db)):
         "undated_events":[practical.event_dict(db,e,user) for e in practical.own_events(db,user) if not e.start_date],
         "tasks":[practical.serialize(db,user,t) for t in practical.own_tasks(db,user)],
         "summary":practical.summary(db,user),"approval":personal.approval_refs(db,user),
+        "schedule_notifications":schedule_mutations.notifications(db,user,a.agent_id),
         "memory_count":db.scalar(select(func.count()).select_from(AgentMemory).where(AgentMemory.agent_id==a.agent_id,AgentMemory.active.is_(True))),
         "chat_session_id":chat_id}
 
@@ -99,3 +100,15 @@ def mark_read(briefing_id:str,user:User=Depends(current_user),db:Session=Depends
     if not b.read_at:b.read_at=datetime.now(timezone.utc)
     db.commit()
     return {"read_at":b.read_at.isoformat()}
+
+
+@router.post("/api/personal-agent/schedule-notifications/{notification_id}/acknowledge")
+def acknowledge_schedule_notification(notification_id: str, user: User = Depends(current_user),
+                                      db: Session = Depends(get_db)):
+    agent = agent_for(db, user)
+    try:
+        at = schedule_mutations.acknowledge(db, user, agent.agent_id, parse_uuid(notification_id))
+    except ValueError as exc:
+        raise err(404, str(exc), "일정 알림을 찾을 수 없습니다.") from exc
+    db.commit()
+    return {"acknowledged_at": at}

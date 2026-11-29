@@ -7,7 +7,7 @@ import { TaskBoard, TaskSummary, PersonalEvent } from "@/components/PracticalTas
 
 export default function PersonalAgentPage(){
   const q=useApi<any>("/api/personal-agent"); const h=useApi<any>("/api/personal-agent/briefings");
-  return <><div className="head"><div><h1>개인 에이전트</h1><p>나의 실무 업무 · 일정 · 브리핑</p></div><button className="btn" onClick={()=>{q.reload();h.reload();}}>새로고침</button></div><Guard q={q} what="개인 에이전트 조회 중">{d=><><div className="grid g4"><div className="kpi"><span className="l">에이전트</span><span className="v">{d.active?"활성":"비활성"}</span></div><div className="kpi"><span className="l">예약 실행</span><span className="v">{d.scheduler_enabled&&d.settings.briefing_enabled?"활성":"비활성"}</span><span className="s">{d.scheduler_enabled?"사용자 설정 기준":"서버 운영 활성화 전"}</span></div><div className="kpi"><span className="l">최근 브리핑</span><span className="s">{kst(d.last_briefing?.generated_at)}</span></div><div className="kpi"><span className="l">다음 예약</span><span className="s">{kst(d.next_scheduled_at)}</span></div></div><TaskSummary summary={d.summary}/><div className="split"><section className="panel"><header><h2>오늘의 일정</h2><Link href="/dashboard" className="btn sm">팀 캘린더</Link></header><Events items={d.today_events}/><h3>날짜 미정</h3><Events items={d.undated_events}/><h3>검증·승인 대기</h3>{d.approval.length?d.approval.map((a:any)=><div className="src" key={a.ref_id}>{a.kind==="MASTER_CHANGE"?"정보 정정":"기록 검수"} · {a.status} <Link href={a.kind==="MASTER_CHANGE"?"/changes":"/chat"}>원본 확인</Link></div>):<div className="note">대기 항목 없음</div>}</section><section className="panel"><header><h2>자동 실행 설정</h2></header><Settings key={JSON.stringify(d.settings)} initial={d.settings} reload={q.reload}/><h3>사용 가능한 모델</h3>{d.models.map((m:any)=><div className="note" key={m.provider}>{m.label} {m.model||""}</div>)}<h3>최근 실행 상태</h3>{d.jobs.map((j:any)=><div className="src" key={j.job_id}>{j.date} · {j.status} · {j.outcome||""}</div>)}<h3>개인 메모리</h3><p>활성 기억 {d.memory_count}건. 원문과 민감한 기억은 이 화면에서 자동 노출하지 않습니다.</p></section></div><ScheduleIssues items={d.schedule_issues||[]}/><TaskBoard items={d.tasks} events={[...d.today_events,...d.undated_events]} editable reload={q.reload}/><PersonalChat initialId={d.chat_session_id}/></>}</Guard><section className="panel"><header><h2>업무 브리핑 이력</h2></header><Guard q={h}>{d=>d.items.length?d.items.map((b:any)=><Brief key={b.briefing_id} b={b} reload={()=>{h.reload();q.reload();}}/>):<div className="state">생성된 브리핑 없음</div>}</Guard></section></>;
+  return <><div className="head"><div><h1>개인 에이전트</h1><p>나의 실무 업무 · 일정 · 브리핑</p></div><button className="btn" onClick={()=>{q.reload();h.reload();}}>새로고침</button></div><Guard q={q} what="개인 에이전트 조회 중">{d=><><div className="grid g4"><div className="kpi"><span className="l">에이전트</span><span className="v">{d.active?"활성":"비활성"}</span></div><div className="kpi"><span className="l">예약 실행</span><span className="v">{d.scheduler_enabled&&d.settings.briefing_enabled?"활성":"비활성"}</span><span className="s">{d.scheduler_enabled?"사용자 설정 기준":"서버 운영 활성화 전"}</span></div><div className="kpi"><span className="l">최근 브리핑</span><span className="s">{kst(d.last_briefing?.generated_at)}</span></div><div className="kpi"><span className="l">다음 예약</span><span className="s">{kst(d.next_scheduled_at)}</span></div></div><ScheduleNotifications items={d.schedule_notifications || []} reload={q.reload}/><TaskSummary summary={d.summary}/><div className="split"><section className="panel"><header><h2>오늘의 일정</h2><Link href="/dashboard" className="btn sm">팀 캘린더</Link></header><Events items={d.today_events}/><h3>날짜 미정</h3><Events items={d.undated_events}/><h3>검증·승인 대기</h3>{d.approval.length?d.approval.map((a:any)=><div className="src" key={a.ref_id}>{a.kind==="MASTER_CHANGE"?"정보 정정":"기록 검수"} · {a.status} <Link href={a.kind==="MASTER_CHANGE"?"/changes":"/chat"}>원본 확인</Link></div>):<div className="note">대기 항목 없음</div>}</section><section className="panel"><header><h2>자동 실행 설정</h2></header><Settings key={JSON.stringify(d.settings)} initial={d.settings} reload={q.reload}/><h3>사용 가능한 모델</h3>{d.models.map((m:any)=><div className="note" key={m.provider}>{m.label} {m.model||""}</div>)}<h3>최근 실행 상태</h3>{d.jobs.map((j:any)=><div className="src" key={j.job_id}>{j.date} · {j.status} · {j.outcome||""}</div>)}<h3>개인 메모리</h3><p>활성 기억 {d.memory_count}건. 원문과 민감한 기억은 이 화면에서 자동 노출하지 않습니다.</p></section></div><ScheduleIssues items={d.schedule_issues||[]}/><TaskBoard items={d.tasks} events={[...d.today_events,...d.undated_events]} editable reload={q.reload}/><PersonalChat initialId={d.chat_session_id}/></>}</Guard><section className="panel"><header><h2>업무 브리핑 이력</h2></header><Guard q={h}>{d=>d.items.length?d.items.map((b:any)=><Brief key={b.briefing_id} b={b} reload={()=>{h.reload();q.reload();}}/>):<div className="state">생성된 브리핑 없음</div>}</Guard></section></>;
 }
 function Events({items}: {items:PersonalEvent[]}){return items.length?items.map(e=><div className="src" key={e.event_id}><b>{e.title}</b><div className="note">{e.start_date||"날짜 미정"} {e.start_time} · 일정 {e.status} {e.task_id?"· 실무 업무 연결됨":"· 실무 업무 미연결"}</div></div>):<div className="note">일정 없음</div>}
 function Settings({initial,reload}: {initial:any;reload:()=>void}){const [s,setS]=useState(initial);const [busy,setBusy]=useState(false);const toast=useToast();return <form className="col" onSubmit={async e=>{e.preventDefault();setBusy(true);try{await api.patch("/api/personal-agent/settings",s);toast("설정 저장");reload();}catch(x){toast(errMsg(x),true);}finally{setBusy(false);}}}><label><input type="checkbox" checked={s.briefing_enabled} onChange={e=>setS({...s,briefing_enabled:e.target.checked})}/> 일일 브리핑</label><label>실행 시각 (한국시간)<input type="time" required value={s.briefing_time} onChange={e=>setS({...s,briefing_time:e.target.value})}/></label><label><input type="checkbox" checked={s.reminder_enabled} onChange={e=>setS({...s,reminder_enabled:e.target.checked})}/> 기한 초과 알림</label><label><input type="checkbox" checked={s.suggestion_enabled} onChange={e=>setS({...s,suggestion_enabled:e.target.checked})}/> 후속 조치 제안</label><button className="btn pri" disabled={busy}>저장</button><p className="note">브리핑은 서버에서 생성됩니다. 제안이 일정이나 업무 상태를 자동 변경하지 않습니다.</p></form>}
@@ -26,4 +26,67 @@ function ScheduleIssues({items,historical=false}:{items:any[];historical?:boolea
   {x.recommendation?.plan_a&&<div>기존 일정 유지: {x.recommendation.plan_a.date} {x.recommendation.plan_a.daypart==="AFTERNOON"?"오후":"오전"} (검토 후보)</div>}
   {x.recommendation?.plan_b?<div>조기 방문: {x.recommendation.plan_b.date} · 기존 연락 업무 이동 검토 및 승인 필요</div>:<div className="note">적격 교체 후보 없음</div>}
   <div className="note">자동 적용 안 됨 · 근거 {x.constraint_refs?.length||0}건</div></article>)}</section>
+}
+
+
+type ScheduleSnapshot = {
+  title: string;
+  start_date: string | null;
+  start_time: string;
+  active: boolean;
+  assignees: string[];
+  customer_name: string | null;
+};
+type ScheduleNotice = {
+  notification_id: string;
+  change_id: string;
+  operation: "CREATE" | "UPDATE" | "CANCEL" | "UNDO";
+  before: ScheduleSnapshot | null;
+  after: ScheduleSnapshot | null;
+  at: string;
+  requester: string | null;
+  request: string | null;
+  acknowledged_at: string | null;
+  undone: boolean;
+  can_undo: boolean;
+};
+
+function ScheduleNotifications({items, reload}: {items: ScheduleNotice[]; reload: () => void}) {
+  const [busy, setBusy] = useState(false);
+  const toast = useToast();
+  if (!items.length) return null;
+  const labels = {CREATE:"등록", UPDATE:"변경", CANCEL:"취소", UNDO:"원복"};
+  const summary = (value: ScheduleSnapshot | null) => {
+    if (!value) return "기존 일정 없음";
+    if (!value.active) return "취소";
+    return [value.start_date || "날짜 미정", value.start_time || "시간 미정",
+      value.assignees.join(", ") || "담당 미지정", value.customer_name || value.title].join(" · ");
+  };
+  const submit = async (path: string, message: string) => {
+    setBusy(true);
+    try {
+      await api.post(path);
+      toast(message);
+      reload();
+    } catch (error) {
+      toast(errMsg(error), true);
+    } finally {
+      setBusy(false);
+    }
+  };
+  return <section className="panel">
+    <header><h2>일정 변경 알림</h2></header>
+    {items.map(item => <article className="src col" key={item.notification_id}>
+      <b>{labels[item.operation]} · {item.requester || "요청자 미확인"}</b>
+      <span className="note">{kst(item.at)}{item.undone ? " · 되돌림" : ""}{item.acknowledged_at ? " · 확인됨" : ""}</span>
+      <div>{summary(item.before)} → {summary(item.after)}</div>
+      {item.request && <q>{item.request}</q>}
+      <div className="row">
+        {!item.acknowledged_at && <button className="btn sm" disabled={busy} onClick={() =>
+          void submit(`/api/personal-agent/schedule-notifications/${item.notification_id}/acknowledge`, "알림을 확인했습니다.")}>확인</button>}
+        {item.can_undo && <button className="btn sm" disabled={busy} onClick={() =>
+          void submit(`/api/team/events/changes/${item.change_id}/undo`, "일정 변경을 되돌렸습니다.")}>되돌리기</button>}
+      </div>
+    </article>)}
+  </section>;
 }

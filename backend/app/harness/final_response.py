@@ -82,9 +82,12 @@ TOOL_SOURCE_CLASS = {
     "get_session_attachments": "ATTACHMENT_OCR",
 }
 
+LIVE_TOOL_SOURCE_CLASS = {"apply_schedule": "COMPANY_DB"}
+
+
 def tool_allowed(scope: str, tool: str) -> bool:
     """실행 허용. SERVICE_REPORTS_ONLY 에서도 거래처·장비 식별 도구는 대상 ID 확정용으로만 실행할 수 있다(인용 불가)."""
-    cls = TOOL_SOURCE_CLASS.get(tool)
+    cls = TOOL_SOURCE_CLASS.get(tool) or LIVE_TOOL_SOURCE_CLASS.get(tool)
     if scope == "AUTO":
         return True
     if scope == "COMPANY_DB_ONLY":
@@ -95,7 +98,7 @@ def tool_allowed(scope: str, tool: str) -> bool:
 
 def tool_citable(scope: str, tool: str) -> bool:
     """최종 응답의 근거(answer_refs·claim evidence_ref)로 인용 가능한지."""
-    cls = TOOL_SOURCE_CLASS.get(tool)
+    cls = TOOL_SOURCE_CLASS.get(tool) or LIVE_TOOL_SOURCE_CLASS.get(tool)
     if scope == "AUTO":
         return True
     if scope == "COMPANY_DB_ONLY":
@@ -148,6 +151,10 @@ def _contains_value(text, value):
         "PENDING": ("대기", "검수 대기"),
         "ACTIVE": ("활성", "사용 중"),
         "DISPOSED": ("폐기",),
+        "APPLIED": ("적용", "반영", "저장"),
+        "CREATE": ("등록",),
+        "UPDATE": ("변경",),
+        "CANCEL": ("취소",),
         "COMPLETED": ("완료",),
         "FAILED": ("실패",),
         "EMPTY": ("결과 없음", "조회되지 않음"),
@@ -197,6 +204,7 @@ FIELD_LABELS = {
     "review_pending": ("검수 대기",),
     "master_change_pending": ("Master 변경 대기",),
     "total_count": ("전체 조회 건수", "전체 건수", "총 건수"),
+    "total_device_count": ("장비 대수", "장비 수", "설치 대수", "보유 대수", "장비는", "장비가"),
     "title": ("제목",),
     "content": ("내용",),
     "excerpt": ("발췌 내용", "문서 내용"),
@@ -204,6 +212,7 @@ FIELD_LABELS = {
     "staff": ("직원", "담당자"),
     "task_id": ("업무 ID",),
     "event_id": ("일정 ID",),
+    "operation": ("일정", "작업"),
     "start_date": ("시작일", "날짜"),
     "start_time": ("시작 시간", "시간"),
     "end_date": ("종료일",),
@@ -220,19 +229,24 @@ FIELD_LABELS = {
     "shown": ("표시 건수", "반환 건수"),
 }
 
+ORG_DEVICE_CUSTOMER_COUNT_LABELS = ("거래처 수", "병원 수", "거래처는", "거래처가", "병원은", "병원이")
+
+
 ID_FIELDS = {"customer_id", "device_id", "report_id", "qc_id", "cal_id",
              "event_id", "task_id", "consult_id", "knowledge_id",
              "document_id", "candidate_id", "source_document_id", "code"}
 
 def _numeric_tokens(value):
-    return set(re.findall(r"(?<![\w.])-?\d+(?:\.\d+)?", str(value or "")))
+    return set(re.findall(r"(?<![\w.])-?\d+(?:\.\d+)?", str(value if value is not None else "")))
 
 def _code_tokens(value):
     return set(re.findall(r"\b(?:SR|DOC|VF|CS)-\d{2,}\b", str(value or ""), re.I))
 
-def _labels_match(statement, field_path, value):
+def _labels_match(statement, field_path, value, extra_labels=()):
     leaf = field_path.split(".")[-1]
-    labels = FIELD_LABELS.get(leaf)
+    labels = FIELD_LABELS.get(leaf, ()) + extra_labels
+    if re.fullmatch(r"assignees\.\d+\.name", field_path):
+        labels = ("담당자", "담당")
     if not labels or not any(label.casefold() in statement.casefold() for label in labels):
         return False
     return _contains_value(statement, value)
@@ -290,6 +304,8 @@ def _source_type(tool, result, row=None):
     if tool in ("get_schedule", "get_schedule_event", "get_team_members",
                 "get_schedule_recommendation", "get_practical_tasks"):
         return "COMPANY_FACT"
+    if tool == "apply_schedule":
+        return "COMPANY_FACT" if row and row.get("status") == "APPLIED" else "UNVERIFIED"
     if tool == "resolve_customer":
         return "UNVERIFIED"
     return "UNVERIFIED"
@@ -421,7 +437,11 @@ def verify(payload, *, results, answer_refs, source_scope, execution_status,
                 return {"status": "BLOCKED", "reason": "FINAL_RESPONSE_SEMANTIC_LABEL_OR_VALUE_MISMATCH"}
             allowed_num = _numeric_tokens(c.value)
             allowed_codes = _code_tokens(c.value)
-            if not _numeric_tokens(c.statement) <= allowed_num or not _code_tokens(c.statement) <= allowed_codes:
+            statement = c.statement
+            if c.field_path == "model" and isinstance(c.value, str):
+                statement = verifier.mask_model_designations(statement, [c.value])
+                allowed_num = set()
+            if not _numeric_tokens(statement) <= allowed_num or not _code_tokens(c.statement) <= allowed_codes:
                 return {"status": "BLOCKED", "reason": "FINAL_RESPONSE_UNBOUND_NUMBER_OR_CODE"}
             claim_status = "VERIFIED" if source_type in ("COMPANY_FACT", "SQL_CALCULATION", "APPROVED_TECHNICAL") else "UNVERIFIED"
             reason = None if claim_status == "VERIFIED" else "SOURCE_NOT_APPROVED_OR_INDEPENDENTLY_VERIFIED"
@@ -432,11 +452,21 @@ def verify(payload, *, results, answer_refs, source_scope, execution_status,
             if not exists or not _same(actual, c.value):
                 return {"status": "BLOCKED", "reason": "FINAL_RESPONSE_RESULT_FIELD_MISMATCH"}
             leaf = c.field_path.split(".")[-1]
-            if not _labels_match(c.statement, leaf, c.value):
+            count_labels = ()
+            statement = c.statement
+            is_inventory_count = tool == "search_devices_org" and c.field_path in ("total_count", "total_device_count")
+            if is_inventory_count:
+                if leaf == "total_count":
+                    count_labels = ORG_DEVICE_CUSTOMER_COUNT_LABELS
+                models = (result.get("scope") or {}).get("models") or []
+                statement = verifier.mask_model_designations(statement, models)
+            if not _labels_match(statement, leaf, c.value, count_labels):
                 return {"status": "BLOCKED", "reason": "FINAL_RESPONSE_SEMANTIC_LABEL_OR_VALUE_MISMATCH"}
-            if not _numeric_tokens(c.statement) <= _numeric_tokens(c.value):
+            numbers = _numeric_tokens(statement)
+            allowed_numbers = _numeric_tokens(c.value)
+            if not numbers <= allowed_numbers or (is_inventory_count and numbers != allowed_numbers):
                 return {"status": "BLOCKED", "reason": "FINAL_RESPONSE_UNBOUND_NUMBER"}
-            source_type = "SQL_CALCULATION" if leaf in ("total_count", "customers", "devices", "service_reports", "device_count", "review_pending", "master_change_pending") else "COMPANY_FACT"
+            source_type = "SQL_CALCULATION" if leaf in ("total_count", "total_device_count", "customers", "devices", "service_reports", "device_count", "review_pending", "master_change_pending") else "COMPANY_FACT"
             claim_status = "VERIFIED"
             reason = None
         else:  # ABSENCE: only a returned null/empty field, never "no record exists".
@@ -563,13 +593,19 @@ def verify(payload, *, results, answer_refs, source_scope, execution_status,
             answer_lines.append(f"[조회 범위] 전체 검색 결과 {total}건 중 요청한 {returned_count}건을 표시했습니다.")
         else:
             answer_lines.append(f"[조회 범위] 전체 검색 결과 {total}건 중 {shown}건만 반환되었습니다.")
-    if execution_status == "NO_RESULTS":
+    applied = final["tool"] == "apply_schedule" and bool(r.get("records")) and all(
+        row.get("status") == "APPLIED" for row in r["records"]
+    )
+    if applied:
+        answer_lines.append("[업무 완료 여부] 일정 변경이 저장되었습니다.")
+    elif execution_status == "NO_RESULTS":
         answer_lines.append("[조회 상태] 도구 실행은 완료했으나 요청 범위에서 일치하는 결과가 없습니다.")
     elif execution_status == "PARTIAL":
         answer_lines.append("[조회 상태] 일부 결과만 확보했습니다. 전체 결과로 간주하지 않습니다.")
     else:
         answer_lines.append("[조회 상태] 요청한 조회 작업이 실행되었습니다.")
-    answer_lines.append("[업무 완료 여부] 조회 실행 완료 · 실제 쓰기 작업은 수행하지 않았습니다.")
+    if not applied:
+        answer_lines.append("[업무 완료 여부] 조회 실행 완료 · 실제 쓰기 작업은 수행하지 않았습니다.")
     claim_status = ("UNVERIFIED" if any(x["status"] == "UNVERIFIED" for x in claim_results.values())
                     else "VERIFIED" if claim_results else "NOT_APPLICABLE")
     return {"status": "PASS", "answer": "\n\n".join(answer_lines),

@@ -49,6 +49,7 @@ CONVERSATIONAL_SYSTEM = """너는 체외진단 의료기기 회사 직원의 업
 - 매출명세는 참고 자료다. 내부 식별자(UUID 등)는 쓰지 않는다.
 - 환자 진단·치료 판단은 하지 않는다. 장비 조치가 위험할 수 있으면 한 줄로 제조사 매뉴얼·담당자 확인을 권한다.
 - EVIDENCE 의 org_device_search 는 대화의 현재 병원과 무관하게 권한 범위 전체 거래처에서 찾은 결과다(records=거래처별 장비, searched=검색 범위).
+  모델별 보유 현황은 total_count(보유 거래처 수)와 total_device_count(장비 대수)를 그대로 답한다. 표시된 records 는 일부일 수 있으므로 합산하지 않는다.
   '다른 병원 정보는 볼 수 없다'고 말하지 말고 이 결과로 답한다. NO_MATCH 면 전체를 찾았지만 해당 장비 보유 거래처가 없다고 말한다.
 - 사용자가 채팅에 올린 사진·파일은 서버가 OCR 로 읽어 EVIDENCE 의 attachments 에 넣어 준다. '직접 읽을 수 없다'고 말하지 말고,
   attachments 의 읽힌 값(fields·qc_cal_rows)·문제(problems)·처리 상태를 바탕으로 무엇이 읽혔고 무엇이 빠졌는지 알려 준다.
