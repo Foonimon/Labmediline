@@ -14,7 +14,7 @@ export default function Monitor() {
   const hv = useApi<any>(tab === "harness" ? "/api/harness/versions" : null, [tab, ver]);
   const [reg, setReg] = useState<any>(null);
   const act = async (path: string, ok: string) => {
-    try { const r = await api.post(path); if (r?.results) setReg(r); toast(ok); setVer((v) => v + 1); } catch (e) { toast(errMsg(e), true); }
+    try { const r = await api.post(path); if (r?.results) { setReg(r); toast(r.status === "PASS" ? ok : `회귀 게이트: ${r.status} — 활성화 불가`, r.status !== "PASS"); } else toast(ok); setVer((v) => v + 1); } catch (e) { toast(errMsg(e), true); }
   };
   return (
     <>
@@ -97,7 +97,17 @@ export default function Monitor() {
                 </tbody></table></div>
               )}</Guard>
               {reg && <div className="col"><b>회귀 결과: <St s={reg.status} /> {reg.passed}/{reg.total} (기준 {reg.baseline_version})</b>
-                {reg.results.filter((x: any) => x.regression).map((x: any) => <div key={x.regression_id} className="note">회귀: 사례 {x.case_id.slice(0, 8)} — 기대 코드 {x.expected_codes.join(", ")} / 후보 버전 검출 {x.candidate.codes.join(", ") || "없음"}</div>)}</div>}
+                {reg.total === 0 && <div className="note">등록된 회귀 사례가 없어 검증되지 않았습니다. 활성화할 수 없습니다.</div>}
+                {reg.results.filter((x: any) => x.status !== "PASS" || x.regression).map((x: any) => (
+                  <div key={x.regression_id} className="note">
+                    <St s={x.status} /> 사례 {x.case_id.slice(0, 8)} · 회귀 {x.regression == null ? "미확인" : x.regression ? "발생" : "없음"} · 절대 기준 {x.absolute_status ?? "미확인"}<br />
+                    기대 코드 {x.expected_codes.join(", ") || "없음"} / 후보 검출 {x.candidate.codes.join(", ") || "없음"}<br />
+                    {x.candidate.reason || x.candidate.error || ""}
+                    {x.candidate.missing_codes?.length > 0 && ` 누락: ${x.candidate.missing_codes.join(", ")}`}
+                    {x.candidate.unexpected_codes?.length > 0 && ` 예상 외: ${x.candidate.unexpected_codes.join(", ")}`}
+                    {x.controls?.candidate?.status !== "PASS" && ` 대조군: ${x.controls?.candidate?.status ?? "미확인"}`}
+                  </div>
+                ))}</div>}
             </section>
           )}
           {tab === "api" && (

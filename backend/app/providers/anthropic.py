@@ -9,6 +9,8 @@
 """
 from ..config import get_settings
 from .base import ModelRequest, ModelResponse
+from . import payload
+from copy import deepcopy
 
 API_URL = "https://api.anthropic.com/v1/messages"
 API_VERSION = "2023-06-01"
@@ -26,15 +28,16 @@ class AnthropicProvider:
             return False, "ANTHROPIC_API_KEY 미설정"
         return True, "enabled"
 
+    def build_wire(self, req: ModelRequest):
+        """Validated request contract only; real HTTP remains disabled."""
+        model = get_settings().anthropic_model
+        source = deepcopy(req)
+        body = payload.anthropic_body(deepcopy(source), model)
+        return payload.seal(body, source, model, lambda b: payload.validate_anthropic(b, source, model))
+
     def build_payload(self, req: ModelRequest) -> dict:
-        """5단계에서 사용할 요청 본문 (단위 테스트로 형식만 검증, 전송하지 않음)."""
-        s = get_settings()
-        evidence_block = {"type": "text", "text": "EVIDENCE(JSON, 승인 정본):\n" + str(req.evidence)[:20000]}
-        msgs = [{"role": m["role"], "content": m["content"]} for m in req.messages]
-        if msgs and msgs[-1]["role"] == "user":
-            msgs[-1] = {"role": "user", "content": [evidence_block, {"type": "text", "text": msgs[-1]["content"]}]}
-        return {"model": s.anthropic_model, "max_tokens": 1500, "system": req.system, "messages": msgs, "tools": req.tools,
-                "metadata": {"user_id": req.trace_id}}
+        import json
+        return json.loads(self.build_wire(req)[0])
 
     def generate(self, req: ModelRequest) -> ModelResponse:
         ok, why = self.enabled()

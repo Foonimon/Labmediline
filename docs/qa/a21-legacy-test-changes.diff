@@ -1,0 +1,99 @@
+diff --git a/backend/tests/test_continuity.py b/backend/tests/test_continuity.py
+index 06a8357..c394c5a 100644
+--- a/backend/tests/test_continuity.py
++++ b/backend/tests/test_continuity.py
+@@ -105,7 +105,14 @@ def test_personal_memory_relevance_filter(staff_a):
+-    sid, _ = run_chat(staff_a, "기억해: 다온의원은 오전 방문 선호")
+-    sid, _ = run_chat(staff_a, "기억해: 사내 회의는 금요일")
+-    _, r = run_chat(staff_a, "다온의원 방문 일정 잡아야 해")
+-    ev = staff_a.get(f"/api/sessions/{sid}/messages").json()
+-    msgs = staff_a.get(f"/api/sessions/{_}/messages").json()["items"]
+-    ctx = msgs[-1]["content_blocks"]["evidence"]["context"]
+-    assert ctx["memory_excluded"] >= 1   # 무관한 메모는 주입하지 않음
++    # Chat memory commands now create shared customer notes, not private memories.
++    a = staff_a.post("/api/memories", json={"content": "다온의원 오전 방문 선호"})
++    b = staff_a.post("/api/memories", json={"content": "사내 회의는 금요일"})
++    assert a.status_code == b.status_code == 200
++    try:
++        sid, r = run_chat(staff_a, "다온의원 장비 알려줘")
++        assert r["status"] == "COMPLETED"
++        msgs = staff_a.get(f"/api/sessions/{sid}/messages").json()["items"]
++        ctx = msgs[-1]["content_blocks"]["evidence"]["context"]
++        assert ctx["memory_selected"] >= 1
++        assert ctx["memory_excluded"] >= 1
++    finally:
++        for response in (a, b):
++            staff_a.delete(f"/api/memories/{response.json()['memory_id']}")   # 무관한 메모는 주입하지 않음
+diff --git a/backend/tests/test_h01_s014.py b/backend/tests/test_h01_s014.py
+index f7409af..15f55d7 100644
+--- a/backend/tests/test_h01_s014.py
++++ b/backend/tests/test_h01_s014.py
+@@ -22 +22 @@ def scenario():
+-    assert settings.db_url().endswith("@127.0.0.1:55439/labmediline_qa_f09")
++    assert settings.db_url().endswith(("@127.0.0.1:55439/labmediline_qa_f09", "@127.0.0.1:55439/labmediline_qa_full", "@127.0.0.1:55439/labmediline_qa_full2"))
+diff --git a/backend/tests/test_ops_data.py b/backend/tests/test_ops_data.py
+index 4bea470..73cd7ae 100644
+--- a/backend/tests/test_ops_data.py
++++ b/backend/tests/test_ops_data.py
+@@ -95,0 +96,6 @@ def _test_ai_setup(monkeypatch, primary):
++    # Deterministic adapter-local clock: verify the primary retry budget without wall-clock sleeps.
++    from types import SimpleNamespace
++    clock = [0.0]
++    def advance(seconds):
++        clock[0] += seconds
++    monkeypatch.setattr(test_ai, "time", SimpleNamespace(monotonic=lambda: clock[0], sleep=advance))
+@@ -121 +127,4 @@ def _test_ai_setup(monkeypatch, primary):
+-        assert timeout.read == 10  # 첫 응답 대기 상한 10초
++        if json["model"] == "gemini-3.8-flash":
++            assert 0 < timeout.read <= 10
++        else:
++            assert timeout.read == 20
+@@ -163 +172,4 @@ def test_test_ai_falls_back_to_36(staff_a, monkeypatch, primary):
+-    assert seen["stream"] == ["gemini-3.8-flash"] and seen["post"] == ["gemini-3.6-flash"]
++    assert seen["stream"][-1] == "gemini-3.6-flash"
++    assert set(seen["stream"][:-1]) == {"gemini-3.8-flash"}
++    assert len(seen["stream"][:-1]) == (6 if primary == "http503" else 1)
++    assert seen["post"] == ["gemini-3.6-flash"]
+@@ -363 +375 @@ def test_test_ai_skips_busy_fallback_to_lite(staff_a, monkeypatch):
+-    monkeypatch.setattr(test_ai.time, "sleep", lambda s: None)
++    # Use the deterministic advancing clock from _test_ai_setup.
+diff --git a/backend/tests/test_qa.py b/backend/tests/test_qa.py
+index c0a6d47..6d0a4a8 100644
+--- a/backend/tests/test_qa.py
++++ b/backend/tests/test_qa.py
+@@ -11 +11 @@ from app import cbr
+-from app.config import REPO_DIR
++from app.config import REPO_DIR, get_settings
+@@ -21 +21 @@ from .conftest import run_chat
+-SCANS = REPO_DIR / "fixtures" / "synthetic" / "scans"
++SCANS = get_settings().fixtures_dir / "scans"
+@@ -161,2 +161,16 @@ def test_numeric_mismatch_blocks_approval(admin):
+-    d = db.scalar(select(Document).where(Document.filename == "SR-2026-001_가람_DPH20.png"))
+-    c = db.scalar(select(RecordCandidate).where(RecordCandidate.document_id == d.document_id, RecordCandidate.status != "SUPERSEDED"))
++    import time
++    f = SCANS / "SR-2026-001_가람_DPH20.png"
++    # Unique upload with the same image content and a distinct trailing marker.
++    data = f.read_bytes() + uuid.uuid4().hex.encode()
++    uploaded = admin.post("/api/imports", data={"data_type": "SERVICE_REPORT", "attested": "true"},
++                          files={"files": ("qa_numeric_" + uuid.uuid4().hex + ".png", data, "image/png")})
++    assert uploaded.status_code == 200, uploaded.text
++    doc_id = uuid.UUID(uploaded.json()["results"][0]["document_id"])
++    deadline = time.monotonic() + 60
++    while time.monotonic() < deadline:
++        db.expire_all()
++        c = db.scalar(select(RecordCandidate).where(RecordCandidate.document_id == doc_id, RecordCandidate.status != "SUPERSEDED"))
++        if c and c.status not in ("VALIDATING", "APPROVED", "REJECTED"):
++            break
++        time.sleep(.2)
++    assert c and c.status not in ("VALIDATING", "APPROVED", "REJECTED")
+@@ -215,0 +230,10 @@ def test_cbr_statistics_exact():
++    assert cbr.validate_sources(db, u.org_id, al, agg, "LX-7180", ["LEAK"])["status"] == "PASS"
++    # Numerator unchanged, but denominator/rate falsified: independent SQL must reject.
++    from copy import deepcopy
++    for group, field, value in (("resolution","confirmed",6), ("resolution","rate",0.9),
++                                ("recurrence","eligible",4), ("recurrence","recurred",2),
++                                ("recurrence","rate",0.9)):
++        bad = dict(agg, stats=deepcopy(s))
++        bad["stats"][group][field]=value
++        validation=cbr.validate_sources(db,u.org_id,al,bad,"LX-7180",["LEAK"])
++        assert validation["status"]=="FAIL" and any(f"{group}.{field}" in e for e in validation["failed"])

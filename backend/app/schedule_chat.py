@@ -35,7 +35,7 @@ def parse_date(text: str, today: date | None = None) -> date | None:
         return t + timedelta(days=1)
     if "오늘" in text:
         return t
-    m = re.search(r"(?:(\d{4})\s*[년./-]\s*)?(\d{1,2})\s*(?:월|/|\.)\s*(\d{1,2})\s*일?", text)
+    m = re.search(r"(?:(\d{4})\s*[년./-]\s*)?(\d{1,2})\s*(?:월|/|\.|-)\s*(\d{1,2})\s*일?", text)
     if m:
         y = int(m.group(1)) if m.group(1) else t.year
         try:
@@ -49,7 +49,7 @@ def parse_date(text: str, today: date | None = None) -> date | None:
     if m:
         wd = WD.index(m.group(2))
         base = t - timedelta(days=t.weekday())  # 이번 주 월요일
-        add = {"다음": 7, "담주": 7, "다다음": 14}.get(re.sub(r"\s|주", "", m.group(1) or "") or "", 0)
+        add = {"다음": 7, "담": 7, "다다음": 14}.get(re.sub(r"\s|주", "", m.group(1) or "") or "", 0)
         d = base + timedelta(days=add + wd)
         if not m.group(1) and d < t:
             d += timedelta(days=7)
@@ -69,20 +69,23 @@ def parse_date(text: str, today: date | None = None) -> date | None:
 
 
 def parse_time(text: str) -> str:
-    m = re.search(r"(\d{1,2})\s*:\s*(\d{2})", text)
+    from .harness.schedule_contract import exact_time
+    m = re.search(r"(오전|오후|아침|저녁|밤)?\s*(\d{1,2})\s*:\s*(\d{2})", text)
     if m:
-        h, mi = int(m.group(1)), int(m.group(2))
+        marker,h,mi=m.group(1),int(m.group(2)),int(m.group(3))
     else:
         m = re.search(r"(오전|오후|아침|저녁|밤)?\s*(\d{1,2})\s*시\s*(반|(\d{1,2})\s*분)?", text)
-        if not m:
-            return ""
-        h = int(m.group(2))
-        mi = 30 if m.group(3) == "반" else int(m.group(4) or 0)
-        if m.group(1) in ("오후", "저녁", "밤") and h < 12:
-            h += 12
-        elif not m.group(1) and 1 <= h <= 6:  # '3시' → 업무 시간상 오후
-            h += 12
-    return f"{h:02d}:{mi:02d}" if 0 <= h < 24 and 0 <= mi < 60 else ""
+        if not m:return ""
+        marker,h,mi=m.group(1),int(m.group(2)),30 if m.group(3)=="반" else int(m.group(4) or 0)
+        if not marker and 1<=h<=6:h+=12  # existing shorthand, preserved
+    try:
+        t=exact_time(h,mi,"AM" if marker in ("오전","아침") else "PM" if marker else None)
+        return t.strftime("%H:%M")
+    except ValueError:return ""
+
+
+def invalid_explicit_time(text):
+    return bool(re.search(r"\d{1,2}\s*(?::\s*\d{2}|시)",text) and not parse_time(text))
 
 
 def parse_kind(text: str) -> str:

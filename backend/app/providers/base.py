@@ -27,6 +27,11 @@ class ModelRequest:
     trace_id: str
     policy_version: str
     prompt_version: str = PROMPT_VERSION
+    purpose: str = "ANSWER"  # PLAN uses the same Gateway contract
+    planner_run_id: str | None = None
+    deadline_monotonic: float | None = None
+    before_http: Callable[[], bool] | None = None
+    payload_budgets: dict = field(default_factory=dict)  # exact model keys from server ModelSpec
     on_delta: Callable[[str], None] | None = None  # 스트리밍 provider 가 생성 중 누적 텍스트를 알림(화면 실시간 표시용)
 
 

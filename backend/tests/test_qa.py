@@ -8,7 +8,7 @@ import pytest
 from sqlalchemy import select
 
 from app import cbr
-from app.config import REPO_DIR
+from app.config import REPO_DIR, get_settings
 from app.db import SessionLocal
 from app.harness import orchestrator
 from app.ingest import ocr, storage, worker
@@ -18,7 +18,7 @@ from app.security import allowed_customer_ids
 
 from .conftest import run_chat
 
-SCANS = REPO_DIR / "fixtures" / "synthetic" / "scans"
+SCANS = get_settings().fixtures_dir / "scans"
 
 
 def _db():
@@ -158,8 +158,22 @@ def test_worker_resume_after_interruption():
 # ------------------------------------------------------------------ 검증·승인 게이트
 def test_numeric_mismatch_blocks_approval(admin):
     db = _db()
-    d = db.scalar(select(Document).where(Document.filename == "SR-2026-001_가람_DPH20.png"))
-    c = db.scalar(select(RecordCandidate).where(RecordCandidate.document_id == d.document_id, RecordCandidate.status != "SUPERSEDED"))
+    import time
+    f = SCANS / "SR-2026-001_가람_DPH20.png"
+    # Unique upload with the same image content and a distinct trailing marker.
+    data = f.read_bytes() + uuid.uuid4().hex.encode()
+    uploaded = admin.post("/api/imports", data={"data_type": "SERVICE_REPORT", "attested": "true"},
+                          files={"files": ("qa_numeric_" + uuid.uuid4().hex + ".png", data, "image/png")})
+    assert uploaded.status_code == 200, uploaded.text
+    doc_id = uuid.UUID(uploaded.json()["results"][0]["document_id"])
+    deadline = time.monotonic() + 60
+    while time.monotonic() < deadline:
+        db.expire_all()
+        c = db.scalar(select(RecordCandidate).where(RecordCandidate.document_id == doc_id, RecordCandidate.status != "SUPERSEDED"))
+        if c and c.status not in ("VALIDATING", "APPROVED", "REJECTED"):
+            break
+        time.sleep(.2)
+    assert c and c.status not in ("VALIDATING", "APPROVED", "REJECTED")
     det = admin.get(f"/api/candidates/{c.candidate_id}").json()
     row = next(r for r in det["rows"] if r["analyte"] == "CRP")
     new = admin.patch(f"/api/candidates/{c.candidate_id}", json={"rows": [{"row_no": row["row_no"], "value": "15.2"}], "reason": "QA: 잘못된 수치 입력"}).json()
@@ -213,6 +227,16 @@ def test_cbr_statistics_exact():
     rec = s["recurrence"]
     assert (rec["recurred"], rec["eligible"], rec["insufficient"]) == (1, 3, 1)                     # 관찰 미충족 제외
     assert s["source_coverage"]["rate"] == 1.0
+    assert cbr.validate_sources(db, u.org_id, al, agg, "LX-7180", ["LEAK"])["status"] == "PASS"
+    # Numerator unchanged, but denominator/rate falsified: independent SQL must reject.
+    from copy import deepcopy
+    for group, field, value in (("resolution","confirmed",6), ("resolution","rate",0.9),
+                                ("recurrence","eligible",4), ("recurrence","recurred",2),
+                                ("recurrence","rate",0.9)):
+        bad = dict(agg, stats=deepcopy(s))
+        bad["stats"][group][field]=value
+        validation=cbr.validate_sources(db,u.org_id,al,bad,"LX-7180",["LEAK"])
+        assert validation["status"]=="FAIL" and any(f"{group}.{field}" in e for e in validation["failed"])
 
 
 def test_similar_model_excluded():

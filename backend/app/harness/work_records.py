@@ -178,6 +178,15 @@ class AnthropicStructuredExtractor:
         raise RuntimeError("PROVIDER_DISABLED: 5단계 승인 후 연결")
 
 
+def has_report(msg: Message) -> bool:
+    """Only a reported service fact or explicit record request opens a service draft."""
+    if (msg.content_blocks or {}).get("choice"):
+        return False
+    ext = RulesExtractor().extract([msg], {})
+    return any(k in ext for k in ("symptom", "action", "outcome", "suspected_cause", "confirmed_cause")) or any(
+        w in (msg.content or "") for w in ("기록해", "저장해"))
+
+
 def extractor():
     return RulesExtractor()
 

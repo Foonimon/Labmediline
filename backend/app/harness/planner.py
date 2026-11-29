@@ -27,13 +27,27 @@ def _has(text: str, words) -> bool:
 
 def detect_models(text: str, extra: list[str] | None = None) -> list[str]:
     """대화문 속 장비 모델명. extra: DB 에 등록된 해당 거래처 장비 모델(실자료 모델명) — 3자 이상, 긴 이름 우선."""
-    t = norm_key(text)
-    out = [m for m in KNOWN_MODELS if norm_key(m) in t]
+    # Match complete alphanumeric model tokens, including known hyphen/space variants;
+    # do not match AU480 inside AU4800 or 3100 inside 13100.
+    # Enumerate contiguous ASCII model-token spans, not arbitrary substrings.
+    # This matches cobas e411 and LX 7180, but never AU480 within AU4800.
+    tokens = set()
+    max_len = max((len(k) for m in [*KNOWN_MODELS, *(extra or [])] for k in model_keys(m)), default=0)
+    for match in re.finditer(r"[A-Za-z0-9]+(?:[- ][A-Za-z0-9]+)*", text):
+        # Hyphenated tokens stay intact: a suffix cannot become a different model.
+        parts = list(re.finditer(r"[A-Za-z0-9]+(?:-[A-Za-z0-9]+)*", match.group()))
+        for i, first in enumerate(parts):
+            for last in parts[i:]:
+                key = norm_key(match.group()[first.start():last.end()])
+                if len(key) > max_len:
+                    break
+                tokens.add(key)
+    out = [m for m in KNOWN_MODELS if norm_key(m) in tokens]
     for m in sorted(set(extra or []), key=lambda x: -len(norm_key(x))):
         if m in out:
             continue
         for k in model_keys(m):
-            if k in t and not any(k in norm_key(o) for o in out if o not in (extra or [])):
+            if k in tokens and not any(k == norm_key(o) for o in out if o not in (extra or [])):
                 out.append(m)
                 break
     return out
@@ -104,6 +118,11 @@ def plan(db: Session, org_id, allowed: set, text: str, session_ctx: dict | None,
             if narrowed:
                 cands = narrowed
         visible = [c for c in cands if c.customer_id in allowed]
+        if len(visible) > 1 and len(mentions) == 1 and ctx.get("chosen"):
+            prior = [c for c in visible if str(c.customer_id) == ctx.get("customer_id")]
+            if len(prior) == 1:
+                visible = prior
+                p["context_reused"] = True
         if cands and not visible:
             p["status"] = "DENIED"
             p["denied_names"] = sorted({c.canonical_name for c in cands})
@@ -135,11 +154,17 @@ def plan(db: Session, org_id, allowed: set, text: str, session_ctx: dict | None,
     from ..models import Customer
 
     cust = db.get(Customer, cid)
+    if not cust or cust.org_id != org_id or not cust.active:
+        p["status"] = "DENIED"
+        return p
     p["customer"] = {"customer_id": str(cust.customer_id), "name": cust.canonical_name, "region": cust.region}
     # --- 장비 식별
     devs = devices_for(db, cid)
+    active_ids = {str(d.device_id) for d in devs if d.status == "ACTIVE"}
+    if ctx.get("device_id") and ctx["device_id"] not in active_ids:
+        ctx.pop("device_id", None)
     if choice and choice.get("device_id"):
-        sel = [d for d in devs if str(d.device_id) == choice["device_id"]]
+        sel = [d for d in devs if str(d.device_id) == choice["device_id"] and d.status == "ACTIVE"]
         if sel:
             ctx["device_id"] = choice["device_id"]
     serial_hits = [d for d in devs if norm_key(d.serial_no) in norm_key(text)]

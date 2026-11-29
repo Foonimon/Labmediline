@@ -1,0 +1,43 @@
+{
+  "base": "http://127.0.0.1:53006",
+  "results": [
+    {
+      "id": "UI04",
+      "result": "PASS",
+      "detail": "shared practical task identity and read-only team preview"
+    },
+    {
+      "id": "UI05",
+      "result": "PASS",
+      "detail": "legacy data overview preserved"
+    },
+    {
+      "id": "UI06",
+      "result": "PASS",
+      "detail": "briefing opt-in saved; browser logged out"
+    },
+    {
+      "id": "UI07",
+      "result": "PASS",
+      "detail": "server-generated briefing while logged out, read acknowledgement"
+    },
+    {
+      "id": "UI08",
+      "result": "PASS",
+      "detail": "mobile no horizontal document overflow"
+    },
+    {
+      "id": "UI09",
+      "result": "PASS",
+      "detail": "admin not automatically granted other staff private tasks"
+    },
+    {
+      "id": "UI10",
+      "result": "PASS",
+      "detail": "no uncaught page errors or HTTP 5xx"
+    }
+  ],
+  "errors": [],
+  "bad": [],
+  "blocked_count": 9
+}

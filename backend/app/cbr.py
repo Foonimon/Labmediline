@@ -15,6 +15,7 @@ from collections import defaultdict
 from datetime import date, datetime, timedelta, timezone
 
 from sqlalchemy import func, select
+from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.orm import Session
 
 from .ingest.extract import norm_key
@@ -99,9 +100,15 @@ def settings(db: Session, org_id) -> CbrSetting:
 def ensure_dictionary(db: Session, org_id) -> None:
     if db.scalar(select(func.count()).select_from(SymptomCode).where(SymptomCode.org_id == org_id)):
         return
-    for code, label, syn in DEFAULT_SYMPTOMS:
-        db.add(SymptomCode(code=code, org_id=org_id, label=label, synonyms=syn))
-        db.add(SymptomCodeHistory(org_id=org_id, version=1, code=code, action="SEED", value=", ".join(syn), reason="초기 제안 사전"))
+    # Concurrent first access may both see an empty dictionary. Only the winning
+    # insertion creates seed history; existing organization-specific words are preserved.
+    values = [{"code": code, "org_id": org_id, "label": label, "synonyms": syn}
+              for code, label, syn in DEFAULT_SYMPTOMS]
+    inserted = set(db.scalars(insert(SymptomCode).values(values).on_conflict_do_nothing(
+        index_elements=["code", "org_id"]).returning(SymptomCode.code)))
+    for code, _, syn in DEFAULT_SYMPTOMS:
+        if code in inserted:
+            db.add(SymptomCodeHistory(org_id=org_id, version=1, code=code, action="SEED", value=", ".join(syn), reason="초기 제안 사전"))
     db.flush()
 
 
@@ -503,13 +510,27 @@ def validate_sources(db: Session, org_id, allowed, agg: dict, model, codes) -> d
     n_res = db.scalar(select(func.count()).select_from(_case_query(org_id, allowed, model, codes).where(FailureCase.resolution_status == "RESOLVED").subquery()))
     if n_res != agg["stats"]["resolution"]["resolved"]:
         failed.append("해결 건수 불일치")
+    # Independent SQL cross-tab validates both rate numerators AND denominators.
+    q = _case_query(org_id, allowed, model, codes).subquery()
+    counts = {(r, c): n for r, c, n in db.execute(select(q.c.resolution_status, q.c.recurrence_status, func.count())
+              .group_by(q.c.resolution_status, q.c.recurrence_status))}
+    confirmed = sum(n for (r,c),n in counts.items() if r in ("RESOLVED","PARTIAL","UNRESOLVED"))
+    eligible = sum(n for (r,c),n in counts.items() if r == "RESOLVED" and c in ("RECURRED","NO_RECURRENCE_OBSERVED"))
+    recurred = counts.get(("RESOLVED","RECURRED"),0)
+    expected = {"resolution": {"resolved": n_res, "confirmed": confirmed, "rate": n_res/confirmed if confirmed else None},
+                "recurrence": {"recurred": recurred, "eligible": eligible, "rate": recurred/eligible if eligible else None}}
+    for group, fields in expected.items():
+        for field, value in fields.items():
+            checks += 1
+            if agg["stats"].get(group, {}).get(field) != value:
+                failed.append(f"{group}.{field} independent SQL mismatch")
     return {"status": "PASS" if not failed else "FAIL", "checks": checks, "passed": checks - len(failed), "failed": failed}
 
 
 def excluded_counts(db: Session, org_id, allowed, model, codes, similar_models: list[str]) -> dict:
     other = db.scalar(select(func.count()).select_from(FailureCase).where(FailureCase.org_id == org_id, FailureCase.customer_id.in_(allowed),
                                                                           FailureCase.model.in_(similar_models or ["__none__"]), FailureCase.symptom_code.in_(codes or ["__none__"])))
-    syn = [w for s in db.scalars(select(SymptomCode).where(SymptomCode.code.in_(codes or ["__none__"]))) for w in s.synonyms]
+    syn = [w for s in db.scalars(select(SymptomCode).where(SymptomCode.org_id == org_id, SymptomCode.code.in_(codes or ["__none__"]))) for w in s.synonyms]
     from .models import ExtractedField
 
     pend = db.scalars(select(RecordCandidate).where(RecordCandidate.org_id == org_id, RecordCandidate.record_type == "SERVICE_REPORT",

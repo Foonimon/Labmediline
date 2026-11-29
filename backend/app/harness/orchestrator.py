@@ -242,18 +242,61 @@ def execute(db: Session, req: OrchestratorRequest) -> dict:
     return result
 
 
-def _orch_checkpoint(db: Session, req: OrchestratorRequest, result: dict) -> None:
-    """총괄 업무 체크포인트(업무별 독립 실행 컨텍스트). 다른 직원·세션의 업무와 섞이지 않도록 request 단위로만 기록."""
-    from ..models import ContextCheckpoint
+def _orch_state(db: Session, req: OrchestratorRequest) -> dict:
+    from .context import digest
+    user = db.get(User, req.user_id)
+    result = req.result or {}
+    return {"request_id": str(req.request_id), "requester": str(req.user_id),
+            "target_session": str(req.session_id), "run_id": str(req.run_id),
+            "input_sha256": digest(req.input), "result_sha256": digest(result),
+            "status": result.get("status"), "request_status": req.status,
+            "steps_done": list(req.steps_done or []), "next_step": req.next_step,
+            "delivery_status": req.delivery_status, "sources": result.get("sources") or [],
+            "stats": result.get("stats") or {}, "engine": req.engine,
+            "settings_version": req.settings_version,
+            "allowed_customer_ids": sorted(str(x) for x in allowed_customer_ids(db, user)) if user else []}
 
-    st = result.get("stats") or {}
-    state = {"request_id": str(req.request_id), "requester": str(req.user_id), "target_session": str(req.session_id), "input": req.input,
-             "status": result.get("status"), "steps_done": req.steps_done, "next_step": req.next_step,
-             "numbers": [{"name": k, "value": v} for k, v in st.items() if isinstance(v, (int, float))],
-             "sources": [str(x) for x in (result.get("sources") or [])][:50], "engine": req.engine, "settings_version": req.settings_version}
-    db.add(ContextCheckpoint(org_id=req.org_id, scope="ORCH_TASK", orchestrator_request_id=req.request_id, run_id=req.run_id, reason="THRESHOLD",
-                             state=state, summary=f"[총괄 업무 {str(req.request_id)[:8]}] {result.get('status')} · 사례 {st.get('unique_cases')} · 다음 단계 {req.next_step}",
-                             summarizer="rules-0.1.0", harness_version=req.harness_version or req.engine, status="VALID", is_mock_tokens=True))
+
+def _orch_checkpoint(db: Session, req: OrchestratorRequest, result: dict) -> None:
+    from ..models import ContextCheckpoint
+    state = _orch_state(db, req)
+    db.add(ContextCheckpoint(org_id=req.org_id, scope="ORCH_TASK", orchestrator_request_id=req.request_id,
+                             run_id=req.run_id, reason="THRESHOLD", state=state,
+                             summary=f"[총괄 업무 {str(req.request_id)[:8]}] {result.get('status')}",
+                             summarizer="rules-0.2.0", harness_version=req.harness_version or req.engine,
+                             status="PENDING", is_mock_tokens=True))
+
+
+def verify_delivery(db: Session, req: OrchestratorRequest) -> bool:
+    from ..models import AgentRun, ChatSession, ContextCheckpoint, ContextHandoff
+    db.flush()
+    ck = db.scalar(select(ContextCheckpoint).where(ContextCheckpoint.orchestrator_request_id == req.request_id,
+                   ContextCheckpoint.scope == "ORCH_TASK").order_by(ContextCheckpoint.checkpoint_no.desc()).limit(1))
+    run = db.get(AgentRun, req.run_id)
+    sess = db.get(ChatSession, req.session_id)
+    user = db.get(User, req.user_id)
+    scope_ok = bool(run and sess and user and user.active and not sess.archived and run.org_id == sess.org_id == user.org_id == req.org_id
+                    and run.user_id == sess.user_id == req.user_id and run.session_id == req.session_id)
+    actual = _orch_state(db, req)
+    # The delivery transition is the only permitted change after verification.
+    if req.delivery_status == "DELIVERED":
+        actual["steps_done"] = [x for x in actual["steps_done"] if x != "DELIVERED"]
+        actual["next_step"] = "DELIVER"
+        actual["delivery_status"] = None
+    checks = {"target_scope": scope_ok,
+              "harness_version_match": bool(ck and ck.harness_version == (req.harness_version or req.engine)),
+              "checkpoint_scope": bool(ck and ck.org_id == req.org_id and ck.run_id == req.run_id),
+              "state_preserved": bool(ck and ck.state == actual),
+              "ready_to_deliver": req.status == "COMPLETED" and actual["next_step"] == "DELIVER"}
+    checks["ok"] = all(checks.values())
+    if ck:
+        ck.status = "VALID" if checks["ok"] else "INVALID"
+        ck.verification = checks
+    db.add(ContextHandoff(org_id=req.org_id, kind="ORCH_DELIVERY",
+                          checkpoint_id=ck.checkpoint_id if ck else None, run_id=req.run_id,
+                          session_id=req.session_id, checks=checks,
+                          status="VERIFIED" if checks["ok"] else "FAILED", needs_admin=not checks["ok"]))
+    return checks["ok"]
 
 
 def request_analysis(db: Session, *, user: User, session_id, run_id, text: str) -> OrchestratorRequest:
@@ -268,8 +311,12 @@ def request_analysis(db: Session, *, user: User, session_id, run_id, text: str) 
     return req
 
 
-def publish_session_context(db: Session, req: OrchestratorRequest) -> None:
-    """분석 결과는 요청 세션의 실행 결과(content_blocks)로 전달된다. 실행 로그만 남긴다(대상 세션 = 요청 세션 고정)."""
-    ToolRunner(db, req.org_id, req, req.run_id)._log("publish_session_context", {"session_id": str(req.session_id)}, "OK", None, time.time(), None)
-    req.delivery_status = "DELIVERED"
-    _step(req, "DELIVERED", None)
+def publish_session_context(db: Session, req: OrchestratorRequest) -> bool:
+    if not verify_delivery(db, req):
+        req.delivery_status = "FAILED"
+        return False
+    if req.delivery_status != "DELIVERED":
+        ToolRunner(db, req.org_id, req, req.run_id)._log("publish_session_context", {"session_id": str(req.session_id)}, "OK", None, time.time(), None)
+        req.delivery_status = "DELIVERED"
+        _step(req, "DELIVERED", None)
+    return True

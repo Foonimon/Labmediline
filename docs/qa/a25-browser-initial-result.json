@@ -1,0 +1,28 @@
+{
+  "base": "http://127.0.0.1:53006",
+  "results": [
+    {
+      "id": "UI01",
+      "result": "PASS",
+      "detail": "navigation and personal page"
+    },
+    {
+      "id": "UI02",
+      "result": "PASS",
+      "detail": "practical task created with durable task_id"
+    },
+    {
+      "id": "UI03",
+      "result": "PASS",
+      "detail": "personal chat calendar create/read/propose/confirm move/cancel; no new practical task"
+    },
+    {
+      "id": "BLOCK_OR_FAIL",
+      "result": "FAIL",
+      "detail": "TimeoutError: locator.selectOption: Timeout 30000ms exceeded.\nCall log:\n\u001b[2m  - waiting for locator('article').filter({ hasText: 'A25 합성 실무 업무' }).getByLabel('상태', { exact: true })\u001b[22m\n"
+    }
+  ],
+  "errors": [],
+  "bad": [],
+  "blocked_count": 2
+}

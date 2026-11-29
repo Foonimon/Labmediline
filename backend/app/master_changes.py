@@ -224,6 +224,8 @@ def parse(db: Session, org_id, allowed: set, text: str, session_ctx: dict | None
         out["changes"] = {"status": {"new": "DISPOSED"}}
         out["replacement"] = {"model": {"new": new_model}, "serial_no": {"new": sm.group(1) if sm else None},
                               **({"customer_id": {"new": str(cust.customer_id), "new_label": cust.canonical_name}} if cust else {})}
+        if target_obj is not None and (target_obj.attributes or {}).get("category_major"):
+            out["replacement"]["attr:category_major"] = {"new": target_obj.attributes["category_major"]}
         notes[:] = [n for n in notes if "새 값" not in n and "항목" not in n]
         notes.append("장비 교체로 인식 — ① 기존 장비 상태 '폐기'(회수·타처 이전이면 '미사용'으로 바꿔 주세요) ② 새 장비 추가 요청을 따로 만들었습니다")
         return out

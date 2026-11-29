@@ -103,8 +103,36 @@ class AnthropicWebSearchProvider:
         raise RuntimeError("PROVIDER_DISABLED: 실제 웹 검색은 5단계 승인(비용·데이터 정책) 후 연결")
 
 
+class GeminiWebSearchProvider:
+    name="gemini_google_search"
+
+    def __init__(self,transport=None):
+        from ..providers.gemini_grounding import GeminiGrounding
+        self.client=GeminiGrounding(get_settings().gemini_grounding_model,transport)
+        self.is_mock=self.client.is_mock
+        self.available=self.is_mock
+
+    def search(self,query,allowed_domains,max_results):
+        # Only synthetic HTTP output goes into existing source DB. Real grounding
+        # has display-only restrictions, so this path cannot be activated live.
+        result=self.client.lookup(query)
+        return result.sources[:max_results],Decimal("0")
+
+
+class UnavailableSearchProvider:
+    name="unavailable"
+    is_mock=False
+    available=False
+    def search(self,*args):
+        raise RuntimeError("DISABLED: UNKNOWN_SEARCH_PROVIDER")
+
+
 def get_provider() -> WebSearchProvider:
-    return AnthropicWebSearchProvider() if get_settings().web_search_provider == "anthropic" else MockSearchProvider()
+    name=get_settings().web_search_provider
+    if name=="gemini":return GeminiWebSearchProvider()
+    if name=="anthropic":return AnthropicWebSearchProvider()
+    if name=="mock":return MockSearchProvider()
+    return UnavailableSearchProvider()
 
 
 # ------------------------------------------------------------------ policy helpers
@@ -240,6 +268,7 @@ def run_web_search(db: Session, *, user, run_id, session_id, text: str, internal
         db.flush()
         out.append({"web_source_id": str(src.web_source_id), "rank": i + 1, "url": r["url"], "domain": domain, "title": r["title"], "snippet": snippet,
                     "tier": src.tier, "published_at": pub.isoformat() if pub else None, "retrieved_at": src.retrieved_at.isoformat() if src.retrieved_at else None,
-                    "verification_status": vstatus, "injection_flags": flags, "conflicts": conf, "is_mock": provider.is_mock})
+                    "verification_status": vstatus, "injection_flags": flags, "conflicts": conf, "is_mock": provider.is_mock,
+                    "model_id":r.get("model_id"),"tool":r.get("tool"),"source_kind":r.get("source_kind","DOCUMENT_EXCERPT")})
     return WebSearchOutcome(status=status, search_id=str(req.search_id), query=q or None, redaction=redaction, results=out, is_mock=provider.is_mock,
                             provider=provider.name, error=err, cost_usd=str(req.cost_usd))

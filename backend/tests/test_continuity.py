@@ -102,13 +102,20 @@ def test_new_session_restores_related_context_only(staff_a, staff_b):
 
 
 def test_personal_memory_relevance_filter(staff_a):
-    sid, _ = run_chat(staff_a, "기억해: 다온의원은 오전 방문 선호")
-    sid, _ = run_chat(staff_a, "기억해: 사내 회의는 금요일")
-    _, r = run_chat(staff_a, "다온의원 방문 일정 잡아야 해")
-    ev = staff_a.get(f"/api/sessions/{sid}/messages").json()
-    msgs = staff_a.get(f"/api/sessions/{_}/messages").json()["items"]
-    ctx = msgs[-1]["content_blocks"]["evidence"]["context"]
-    assert ctx["memory_excluded"] >= 1   # 무관한 메모는 주입하지 않음
+    # Chat memory commands now create shared customer notes, not private memories.
+    a = staff_a.post("/api/memories", json={"content": "다온의원 오전 방문 선호"})
+    b = staff_a.post("/api/memories", json={"content": "사내 회의는 금요일"})
+    assert a.status_code == b.status_code == 200
+    try:
+        sid, r = run_chat(staff_a, "다온의원 장비 알려줘")
+        assert r["status"] == "COMPLETED"
+        msgs = staff_a.get(f"/api/sessions/{sid}/messages").json()["items"]
+        ctx = msgs[-1]["content_blocks"]["evidence"]["context"]
+        assert ctx["memory_selected"] >= 1
+        assert ctx["memory_excluded"] >= 1
+    finally:
+        for response in (a, b):
+            staff_a.delete(f"/api/memories/{response.json()['memory_id']}")   # 무관한 메모는 주입하지 않음
 
 
 # ------------------------------------------------------------------ 7.3 장애 복구

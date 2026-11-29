@@ -23,11 +23,24 @@ def default_provider() -> str:
     return p if p in PROVIDERS else "fixture"
 
 
+def preflight(provider: str, req: ModelRequest):
+    p = PROVIDERS.get(provider)
+    if provider in TEST_AI_PRESETS:
+        return p.preflight(req)
+    # Anthropic remains a disabled contract, not an external request.
+    return None
+
+
 def generate(provider: str, req: ModelRequest) -> ModelResponse:
     p = PROVIDERS.get(provider)
     if p is None:
         return ModelResponse(status="ERROR", provider=provider, error_code="UNKNOWN_PROVIDER", error=provider)
-    if not _sem.acquire(timeout=30):
+    wait = 30.0
+    if req.purpose == "PLAN" and req.deadline_monotonic is not None:
+        wait = min(wait, req.deadline_monotonic-time.monotonic())
+        if wait <= 0:
+            return ModelResponse(status="ERROR",provider=provider,error_code="PLAN_TIMEOUT",error="PLAN_TIMEOUT")
+    if not _sem.acquire(timeout=wait):
         return ModelResponse(status="ERROR", provider=provider, error_code="GATEWAY_BUSY", error="동시 호출 상한 초과")
     t0 = time.time()
     try:

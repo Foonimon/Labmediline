@@ -15,7 +15,7 @@ from sqlalchemy.orm import Session
 from ..audit import audit
 from ..db import get_db
 from ..models import Customer, TeamEvent, TeamMember, User
-from ..security import current_user, require_admin
+from ..security import current_user, require_admin, allowed_customer_ids
 from .common import err, parse_uuid
 
 router = APIRouter(tags=["team"])
@@ -109,10 +109,12 @@ def events(start: date, end: date, user: User = Depends(current_user), db: Sessi
     """기간과 겹치는 일정 + 날짜 미정 일정."""
     q = select(TeamEvent, Customer.canonical_name).outerjoin(Customer, Customer.customer_id == TeamEvent.customer_id).where(
         TeamEvent.org_id == user.org_id, TeamEvent.active.is_(True),
+        or_(TeamEvent.customer_id.is_(None), TeamEvent.customer_id.in_(allowed_customer_ids(db,user))),
         or_(TeamEvent.start_date.is_(None),
             and_(TeamEvent.start_date <= end, or_(and_(TeamEvent.end_date.is_(None), TeamEvent.start_date >= start), TeamEvent.end_date >= start))))
     rows = db.execute(q.order_by(TeamEvent.start_date.nulls_first(), TeamEvent.start_time, TeamEvent.created_at)).all()
-    return {"items": [_e(e, c) for e, c in rows]}
+    from ..harness.practical import event_dict
+    return {"items": [_e(e,c) | {"task_id":event_dict(db,e,user)["task_id"]} for e,c in rows]}
 
 
 class EventIn(BaseModel):
@@ -133,7 +135,7 @@ def _apply(db: Session, user: User, e: TeamEvent, body: EventIn) -> None:
         raise err(400, "BAD_KIND", "유형 오류")
     if "status" in d and d["status"] not in ("TODO", "DONE"):
         raise err(400, "BAD_STATUS", "상태 오류")
-    if "start_time" in d and d["start_time"] and not re.fullmatch(r"\d{2}:\d{2}", d["start_time"]):
+    if "start_time" in d and d["start_time"] and not re.fullmatch(r"(?:[01]\d|2[0-3]):[0-5]\d", d["start_time"]):
         raise err(400, "BAD_TIME", "시간은 HH:MM")
     if "assignee_ids" in d:
         ok = {str(m) for m in db.scalars(select(TeamMember.member_id).where(TeamMember.org_id == user.org_id))}
@@ -159,8 +161,14 @@ def _apply(db: Session, user: User, e: TeamEvent, body: EventIn) -> None:
 def create_event(body: EventIn, user: User = Depends(current_user), db: Session = Depends(get_db)):
     if not body.customer_id and not (body.title or "").strip():
         raise err(400, "CUSTOMER_REQUIRED", "병원을 선택하세요")
+    from ..harness.schedule_runtime import calendar_lock
+    calendar_lock(db,user.org_id)
     e = TeamEvent(org_id=user.org_id, title=(body.title or "").strip() or "-", created_by=user.user_id, assignee_ids=[])
     _apply(db, user, e, body)
+    if e.kind=="VISIT" and e.customer_id:
+        from ..harness.schedule_optimize import check_visit
+        _,reason=check_visit(db,user,e.customer_id,e.start_date,e.start_time)
+        if reason:raise err(409,reason,"방문 조건을 확인해 주세요")
     db.add(e)
     db.flush()
     audit(db, org_id=user.org_id, actor_id=user.user_id, action="team_event.create", target_type="team_event", target_id=e.event_id)
@@ -170,15 +178,23 @@ def create_event(body: EventIn, user: User = Depends(current_user), db: Session 
 
 def _get(db: Session, user: User, event_id: str) -> TeamEvent:
     e = db.get(TeamEvent, parse_uuid(event_id))
-    if not e or e.org_id != user.org_id or not e.active:
+    if not e or e.org_id != user.org_id or not e.active or (e.customer_id and e.customer_id not in allowed_customer_ids(db,user)):
         raise err(404, "NOT_FOUND", "일정을 찾을 수 없습니다")
     return e
 
 
 @router.patch("/api/team/events/{event_id}")
 def update_event(event_id: str, body: EventIn, user: User = Depends(current_user), db: Session = Depends(get_db)):
+    from ..harness.schedule_runtime import calendar_lock
+    calendar_lock(db,user.org_id)
     e = _get(db, user, event_id)
     _apply(db, user, e, body)
+    if e.kind=="VISIT" and e.customer_id and set(body.model_fields_set)&{"start_date","start_time","end_date","customer_id","kind"}:
+        from ..harness.schedule_optimize import check_visit
+        from ..models import EventPlanning
+        meta=db.get(EventPlanning,e.event_id,populate_existing=True)
+        _,reason=check_visit(db,user,e.customer_id,e.start_date,e.start_time,meta.duration_minutes if meta else None)
+        if reason:raise err(409,reason,"방문 조건을 확인해 주세요")
     e.updated_at = datetime.now(timezone.utc)
     audit(db, org_id=user.org_id, actor_id=user.user_id, action="team_event.update", target_type="team_event", target_id=e.event_id)
     db.commit()
@@ -187,6 +203,8 @@ def update_event(event_id: str, body: EventIn, user: User = Depends(current_user
 
 @router.delete("/api/team/events/{event_id}")
 def delete_event(event_id: str, user: User = Depends(current_user), db: Session = Depends(get_db)):
+    from ..harness.schedule_runtime import calendar_lock
+    calendar_lock(db,user.org_id)
     e = _get(db, user, event_id)
     e.active = False
     e.updated_at = datetime.now(timezone.utc)

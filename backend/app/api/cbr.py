@@ -140,7 +140,7 @@ class SynIn(BaseModel):
 
 @router.post("/api/cbr/symptoms/{code}/synonyms")
 def add_synonym(code: str, body: SynIn, user: User = Depends(require_admin), db: Session = Depends(get_db)):
-    s = db.get(SymptomCode, code)
+    s = db.get(SymptomCode, (code, user.org_id))
     if not s or s.org_id != user.org_id:
         raise err(404, "NOT_FOUND", "분류 코드 없음")
     w = body.synonym.strip()

@@ -1,0 +1,26 @@
+diff --git a/backend/tests/test_h01_s014.py b/backend/tests/test_h01_s014.py
+index 15f55d7..e8da480 100644
+--- a/backend/tests/test_h01_s014.py
++++ b/backend/tests/test_h01_s014.py
+@@ -22 +22 @@ def scenario():
+-    assert settings.db_url().endswith(("@127.0.0.1:55439/labmediline_qa_f09", "@127.0.0.1:55439/labmediline_qa_full", "@127.0.0.1:55439/labmediline_qa_full2"))
++    assert settings.db_url().endswith(("@127.0.0.1:55439/labmediline_qa_f09", "@127.0.0.1:55439/labmediline_qa_full", "@127.0.0.1:55439/labmediline_qa_full2", "@127.0.0.1:55439/labmediline_qa_full3"))
+diff --git a/backend/tests/test_ops_data.py b/backend/tests/test_ops_data.py
+index 73cd7ae..946db6a 100644
+--- a/backend/tests/test_ops_data.py
++++ b/backend/tests/test_ops_data.py
+@@ -125 +125,3 @@ def _test_ai_setup(monkeypatch, primary):
+-    def fake_stream(method, url, headers=None, json=None, timeout=None):
++    def fake_stream(method, url, headers=None, content=None, timeout=None):
++        import json as _json
++        json = _json.loads(content)
+@@ -140 +142,3 @@ def _test_ai_setup(monkeypatch, primary):
+-    def fake_post(url, headers=None, json=None, timeout=None):
++    def fake_post(url, headers=None, content=None, timeout=None):
++        import json as _json
++        json = _json.loads(content)
+@@ -370 +374,3 @@ def test_test_ai_skips_busy_fallback_to_lite(staff_a, monkeypatch):
+-    def fake_post(url, headers=None, json=None, timeout=None):
++    def fake_post(url, headers=None, content=None, timeout=None):
++        import json as _json
++        json = _json.loads(content)

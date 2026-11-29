@@ -11,7 +11,7 @@ export default function Dashboard() {
   return (
     <>
       <div className="head">
-        <div><h1>업무 현황</h1><p>{me.org_name} · 숫자는 PostgreSQL 실시간 집계 (카드를 누르면 해당 목록으로 이동)</p></div>
+        <div><h1>기존 데이터 현황</h1><p>{me.org_name} · 숫자는 PostgreSQL 실시간 집계 (카드를 누르면 해당 목록으로 이동)</p></div>
         <div className="row"><Link className="btn pri" href="/chat">새 채팅</Link>{me.role === "ADMIN" && <Link className="btn" href="/integration">자료 일괄 등록</Link>}<Link className="btn" href="/records">이력 조회</Link></div>
       </div>
       <Guard q={q} what="현황 집계 중">

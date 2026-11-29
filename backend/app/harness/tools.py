@@ -17,7 +17,7 @@ from ..api.common import jsonable
 from ..config import get_settings
 from ..identify import resolve_customer as _resolve_customer
 from ..ingest.extract import norm_key
-from ..models import CalEvent, Consultation, Customer, Device, KnowledgeChunk, KnowledgeDocument, QcResult, SalesLine, ServiceReport, User
+from ..models import CalEvent, Consultation, Customer, Device, EquipmentModel, KnowledgeChunk, KnowledgeDocument, QcResult, RecordCandidate, SalesLine, ServiceReport, User
 
 
 @dataclass
@@ -85,8 +85,13 @@ def list_devices(ctx: ToolContext, a: ListDevicesIn):
     if a.model:
         q = q.where(func.upper(Device.model) == a.model.upper())
     devs = ctx.db.scalars(q.order_by(Device.model, Device.serial_no)).all()
-    recs = [{"device_id": str(d.device_id), "model": d.model, "serial_no": d.serial_no} for d in devs]
-    return _out("OK" if recs else "EMPTY", ctx, records=recs, total=len(recs), scope={"customer_id": str(a.customer_id), "model": a.model})
+    recs = [{"device_id": str(d.device_id), "customer_id":str(d.customer_id), "model": d.model,
+             "serial_no": d.serial_no,"status":d.status,"approval_status":"APPROVED_MASTER",
+             "source_candidate_id":str(d.source_candidate_id) if d.source_candidate_id else None}
+            for d in devs]
+    return _out("OK" if recs else "EMPTY", ctx, records=recs, total=len(recs),
+                source_ids=[x["device_id"] for x in recs],
+                scope={"customer_id":str(a.customer_id),"model":a.model,"approved_only":True})
 
 
 def get_qc_history(ctx: ToolContext, a: QcHistoryIn):
@@ -99,8 +104,10 @@ def get_qc_history(ctx: ToolContext, a: QcHistoryIn):
     today = datetime.now(timezone.utc).date()
     dfrom = a.date_from or (today - timedelta(days=s.retrieval_days))
     dto = a.date_to or today
-    base = select(QcResult, ServiceReport.report_no).outerjoin(ServiceReport, ServiceReport.report_id == QcResult.report_id).where(
-        QcResult.device_id == d.device_id, QcResult.measured_at >= dfrom, QcResult.measured_at <= dto)
+    base = select(QcResult, ServiceReport.report_no, ServiceReport.customer_id, RecordCandidate.customer_id, RecordCandidate.status).outerjoin(ServiceReport, ServiceReport.report_id == QcResult.report_id).outerjoin(RecordCandidate, RecordCandidate.candidate_id == QcResult.candidate_id).where(
+        QcResult.org_id == ctx.user.org_id, QcResult.device_id == d.device_id, QcResult.measured_at >= dfrom, QcResult.measured_at <= dto,
+        or_(ServiceReport.customer_id.is_(None), ServiceReport.customer_id.in_(ctx.allowed)),
+        or_(RecordCandidate.customer_id.is_(None), RecordCandidate.customer_id.in_(ctx.allowed)))
     if a.analyte:
         base = base.where(QcResult.analyte == a.analyte)
     total = ctx.db.scalar(select(func.count()).select_from(base.subquery()))
@@ -109,11 +116,14 @@ def get_qc_history(ctx: ToolContext, a: QcHistoryIn):
     recs = [jsonable({"qc_id": q.qc_id, "measured_at": q.measured_at, "analyte": q.analyte, "level": q.level, "lot": q.lot, "value": q.value,
                       "value_raw": q.value_raw, "unit": q.unit, "reference_low": q.reference_low, "reference_high": q.reference_high,
                       "report_code": f"SR-{rn:04d}" if rn else None, "report_id": q.report_id, "source_document_id": q.source_document_id, "page_no": q.page_no,
-                      "source_sheet": q.source_sheet, "source_row": q.source_row}) for q, rn in rows]
+                      "source_sheet": q.source_sheet, "source_row": q.source_row,
+                      "customer_id": report_cid or candidate_cid, "device_id": d.device_id, "model": d.model, "serial_no": d.serial_no,
+                      "approval_status": "APPROVED" if (candidate_status == "APPROVED" or (q.candidate_id is None and report_cid)) and (not report_cid or not candidate_cid or report_cid == candidate_cid) else "UNVERIFIED"})
+            for q, rn, report_cid, candidate_cid, candidate_status in rows]
     nxt = off + len(recs) if off + len(recs) < total else None
     label = f"{d.model} {d.serial_no} · {dfrom.isoformat()}~{dto.isoformat()} · 최대 {a.limit}건"
     return _out("OK" if recs else "EMPTY", ctx, records=recs, total=total, next_cursor=nxt, source_ids=sorted({r["report_id"] for r in recs if r["report_id"]}),
-                scope={"device_id": str(d.device_id), "from": dfrom.isoformat(), "to": dto.isoformat(), "limit": a.limit, "label": label})
+                scope={"device_id": str(d.device_id), "from": dfrom.isoformat(), "to": dto.isoformat(), "limit": a.limit, "label": label, "approved_only": True})
 
 
 def get_cal_history(ctx: ToolContext, a: CalHistoryIn):
@@ -126,13 +136,26 @@ def get_cal_history(ctx: ToolContext, a: CalHistoryIn):
     today = datetime.now(timezone.utc).date()
     dfrom = a.date_from or (today - timedelta(days=s.retrieval_days))
     dto = a.date_to or today
-    rows = ctx.db.execute(select(CalEvent, ServiceReport.report_no).outerjoin(ServiceReport, ServiceReport.report_id == CalEvent.report_id).where(
-        CalEvent.device_id == d.device_id, CalEvent.performed_at >= dfrom, CalEvent.performed_at <= dto).order_by(CalEvent.performed_at.desc())).all()
+    rows = ctx.db.execute(select(CalEvent, ServiceReport.report_no, ServiceReport.customer_id,
+                                 RecordCandidate.customer_id, RecordCandidate.status)
+        .outerjoin(ServiceReport, ServiceReport.report_id == CalEvent.report_id)
+        .outerjoin(RecordCandidate, RecordCandidate.candidate_id == CalEvent.candidate_id).where(
+        CalEvent.org_id == ctx.user.org_id, CalEvent.device_id == d.device_id,
+        CalEvent.performed_at >= dfrom, CalEvent.performed_at <= dto,
+        or_(ServiceReport.customer_id.is_(None), ServiceReport.customer_id.in_(ctx.allowed)),
+        or_(RecordCandidate.customer_id.is_(None), RecordCandidate.customer_id.in_(ctx.allowed)))
+        .order_by(CalEvent.performed_at.desc(), CalEvent.cal_id)).all()
     recs = [jsonable({"cal_id": c.cal_id, "performed_at": c.performed_at, "analyte": c.analyte, "lot": c.lot, "result": c.result,
                       "report_code": f"SR-{rn:04d}" if rn else None, "report_id": c.report_id, "source_document_id": c.source_document_id, "page_no": c.page_no,
-                      "source_sheet": c.source_sheet, "source_row": c.source_row}) for c, rn in rows]
-    return _out("OK" if recs else "EMPTY", ctx, records=recs, total=len(recs), scope={"device_id": str(d.device_id), "from": dfrom.isoformat(), "to": dto.isoformat(),
-                                                                                  "label": f"{d.model} {d.serial_no} · {dfrom.isoformat()}~{dto.isoformat()}"})
+                      "source_sheet": c.source_sheet, "source_row": c.source_row,
+                      "customer_id": report_cid or candidate_cid, "device_id": d.device_id, "model": d.model, "serial_no": d.serial_no,
+                      "approval_status": "APPROVED" if (candidate_status == "APPROVED" or (c.candidate_id is None and report_cid))
+                          and (not report_cid or not candidate_cid or report_cid == candidate_cid) else "UNVERIFIED"})
+            for c, rn, report_cid, candidate_cid, candidate_status in rows]
+    return _out("OK" if recs else "EMPTY", ctx, records=recs, total=len(recs),
+                source_ids=sorted({r["report_id"] for r in recs if r["report_id"]}),
+                scope={"device_id": str(d.device_id), "from": dfrom.isoformat(), "to": dto.isoformat(),
+                       "label": f"{d.model} {d.serial_no} · {dfrom.isoformat()}~{dto.isoformat()}", "approved_only": True})
 
 
 def search_service_history(ctx: ToolContext, a: ServiceHistoryIn):
@@ -219,8 +242,14 @@ def get_customer_profile(ctx: ToolContext, a: CustomerProfileIn):
     if a.customer_id not in ctx.allowed:
         return _out("DENIED", ctx, scope={"customer_id": str(a.customer_id)})
     c = ctx.db.get(Customer, a.customer_id)
-    devs = ctx.db.scalars(select(Device).where(Device.customer_id == a.customer_id).order_by(Device.model, Device.serial_no)).all()
-    recs = [{"model": d.model, "serial_no": d.serial_no, **({"status": d.status} if d.status != "ACTIVE" else {}),
+    if not c or c.org_id != ctx.user.org_id:
+        return _out("DENIED",ctx)
+    devs = ctx.db.scalars(select(Device).where(Device.customer_id == a.customer_id,
+                          Device.org_id == ctx.user.org_id).order_by(Device.model, Device.serial_no)).all()
+    recs = [{"device_id":str(d.device_id),"customer_id":str(c.customer_id),"customer_name":c.canonical_name,
+             "model":d.model,"serial_no":d.serial_no,"status":d.status,
+             "source_candidate_id":str(d.source_candidate_id) if d.source_candidate_id else None,
+             "approval_status":"APPROVED_MASTER",
              **{k: (d.attributes or {}).get(k) for k in PROFILE_ATTRS if (d.attributes or {}).get(k)}} for d in devs[:40]]
     sq = select(SalesLine).where(SalesLine.customer_id == a.customer_id)
     s_total = ctx.db.scalar(select(func.count()).select_from(sq.subquery()))
@@ -233,7 +262,8 @@ def get_customer_profile(ctx: ToolContext, a: CustomerProfileIn):
     notes = [{"date": n.created_at.date().isoformat(), "note": n.content} for n in ctx.db.scalars(
         select(CustomerNote).where(CustomerNote.customer_id == a.customer_id, CustomerNote.active.is_(True)).order_by(CustomerNote.created_at.desc()).limit(10))]
     status = "OK" if (recs or s_total or notes) else "EMPTY"
-    return _out(status, ctx, records=recs, total=len(devs), scope={"customer_id": str(a.customer_id), "shown": len(recs)}, customer_attributes=attrs, sales=sales,
+    return _out(status, ctx, records=recs, total=len(devs), scope={"customer_id": str(a.customer_id), "shown": len(recs), "approved_only":True},
+                source_ids=[r["device_id"] for r in recs], customer_attributes=attrs, sales=sales,
                 staff_notes=notes)
 
 
@@ -244,31 +274,65 @@ class OrgDeviceSearchIn(BaseModel):
     limit: int = Field(default=50, ge=1, le=200)
 
 
-def search_devices_org(ctx: ToolContext, a: OrgDeviceSearchIn):
-    """권한 범위 전체 거래처에서 모델(또는 장비구분)로 장비 검색 → 거래처별 묶음(이름·지역·대수·S/N). 대화의 현재 병원과 무관하게 조회."""
-    from ..harness.planner import model_keys
+def model_index(ctx: ToolContext):
+    """승인된 표준 모델/별칭. 중복 별칭은 임의 선택하지 않는다."""
+    rows = list(ctx.db.scalars(select(EquipmentModel).where(EquipmentModel.org_id == ctx.user.org_id)))
+    by_id = {m.model_id: m for m in rows}
+    by_key = {}
+    for m in rows:
+        for name in [m.standard_name, *(m.synonyms or [])]:
+            by_key.setdefault(norm_key(name), set()).add(m.model_id)
+    return by_id, by_key
 
+
+def model_identity(name, index, model_id=None):
+    by_id, by_key = index
+    if model_id in by_id:
+        return ("id", model_id)
+    key = norm_key(name or "")
+    ids = by_key.get(key, set())
+    if len(ids) == 1:
+        return ("id", next(iter(ids)))
+    if not ids and key:
+        return ("exact", key)
+    return None
+
+
+def category_matches(d, category):
+    cat = norm_key(category or "")
+    attrs = d.attributes or {}
+    return bool(cat and cat in {norm_key(str(attrs.get(k) or "")) for k in ("category", "category_major")})
+
+
+def search_devices_org(ctx: ToolContext, a: OrgDeviceSearchIn):
+    """현재 ACTIVE 장비만, 정확 모델/승인 별칭으로 전체 후보 조회 후 거래처 ID별 정렬."""
     al = [c for c in ctx.allowed if c != a.exclude_customer_id]
-    q = select(Device, Customer).join(Customer, Customer.customer_id == Device.customer_id).where(Device.customer_id.in_(al), Customer.active.is_(True))
-    rows = ctx.db.execute(q).all()
-    keys = [k for m in a.models for k in model_keys(m)] + [norm_key(m) for m in a.models]
-    cat = norm_key(a.category or "")
-    by: dict = {}
-    for d, c in rows:
-        dm = norm_key(d.model)
-        ok = (keys and any(k and (k in dm or dm in k) for k in keys)) or (cat and cat in norm_key((d.attributes or {}).get("category") or ""))
+    q = select(Device, Customer).join(Customer, Customer.customer_id == Device.customer_id).where(
+        Device.org_id == ctx.user.org_id, Customer.org_id == ctx.user.org_id,
+        Device.customer_id.in_(al), Customer.active.is_(True), Device.status == "ACTIVE")
+    index = model_index(ctx)
+    identities = {model_identity(m, index) for m in a.models}
+    if None in identities:
+        return _out("AMBIGUOUS", ctx, error="ambiguous_model", scope={"models": a.models})
+    by = {}
+    for d, c in ctx.db.execute(q):
+        ok = model_identity(d.model, index, d.model_id) in identities if a.models else category_matches(d, a.category)
         if not ok:
             continue
         e = by.setdefault(c.customer_id, {"customer": c.canonical_name, "region": c.region, "customer_id": str(c.customer_id), "devices": []})
-        e["devices"].append({"model": d.model, "serial_no": d.serial_no, **({"status": d.status} if d.status != "ACTIVE" else {})})
-    recs = sorted(by.values(), key=lambda x: (-len(x["devices"]), x["customer"]))
-    for r in recs:  # 근거 크기 제한: 거래처당 장비 5대까지 + 대수
-        r["device_count"] = len(r["devices"])
-        r["devices"] = r["devices"][:5]
-    # 결과 없음도 근거로 전달(“전체 거래처를 찾았지만 없음”을 AI 가 말할 수 있게) — EMPTY 는 모델 전달 시 생략되므로 NO_MATCH
-    return _out("OK" if recs else "NO_MATCH", ctx, records=recs[: a.limit], total=len(recs),
-                scope={"models": a.models, "category": a.category}, searched={"models": a.models, "category": a.category,
-                "searched_customers": len(al), "excluded_current_customer": bool(a.exclude_customer_id), "shown": min(len(recs), a.limit)})
+        e["devices"].append({"device_id": str(d.device_id), "model": d.model, "serial_no": d.serial_no, "status": d.status})
+    recs = sorted(by.values(), key=lambda x: (-len(x["devices"]), x["customer"], x["customer_id"]))
+    for row in recs:
+        row["devices"].sort(key=lambda d: (d["model"], d["device_id"]))
+        row["device_count"] = len(row["devices"])
+        row["devices"] = row["devices"][:5]
+    shown = recs[:a.limit]
+    return _out("OK" if recs else "NO_MATCH", ctx, records=shown, total=len(recs),
+                source_ids=[d["device_id"] for row in shown for d in row["devices"]],
+                scope={"models": a.models, "category": a.category},
+                searched={"models": a.models, "category": a.category, "searched_customers": len(al),
+                          "excluded_current_customer": bool(a.exclude_customer_id), "shown": len(shown)})
+
 
 
 class OrgSummaryIn(BaseModel):
@@ -296,7 +360,24 @@ def get_org_summary(ctx: ToolContext, a: OrgSummaryIn):
     return _out("OK", ctx, records=[rec], total=1, scope={"allowed_customers": n_c})
 
 
+from .schedule_runtime import ScheduleQueryIn, result as get_schedule
+
+
+class PracticalTasksIn(BaseModel):
+    include_completed: bool = False
+
+
+def get_practical_tasks(ctx, a):
+    from . import practical
+    rows=[practical.serialize(ctx.db,ctx.user,t) for t in practical.own_tasks(ctx.db,ctx.user)
+          if a.include_completed or t.status not in practical.TERMINAL]
+    return _out("OK" if rows else "EMPTY",ctx,records=rows,total=len(rows),
+                source_ids=[r["task_id"] for r in rows],scope={"owner":"SELF"})
+
+
 REGISTRY = {
+    "get_schedule": (ScheduleQueryIn,get_schedule,"기존 팀 일정에서 기간/본인/팀원/거래처 조건으로 조회. 쓰기 없음."),
+    "get_practical_tasks": (PracticalTasksIn,get_practical_tasks,"본인 실무 업무 및 미완료 상태 조회. 쓰기 없음."),
     "search_devices_org": (OrgDeviceSearchIn, search_devices_org, "권한 범위 전체 거래처에서 모델·장비구분으로 장비 보유 거래처 검색"),
     "get_org_summary": (OrgSummaryIn, get_org_summary, "권한 범위 전체 집계(거래처·장비·분류별 대수·검수 대기)"),
     "get_customer_profile": (CustomerProfileIn, get_customer_profile, "거래처 설치 장비 목록(세팅 년월·도입 형태·담당자 등)과 매출명세 참고 요약"),

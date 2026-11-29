@@ -1,0 +1,52 @@
+{
+  "results": [
+    {
+      "id": "B01",
+      "status": "PASS",
+      "detail": "login/customer read/navigation"
+    },
+    {
+      "id": "B02",
+      "status": "PASS",
+      "detail": "direct calendar move retains event ID, time and note"
+    },
+    {
+      "id": "B03",
+      "status": "PASS",
+      "detail": "dashboard sees moved calendar event"
+    },
+    {
+      "id": "B04",
+      "status": "PASS",
+      "detail": "approved restriction and A recommendation, no automatic creation"
+    },
+    {
+      "id": "B05",
+      "status": "PASS",
+      "detail": "personal UI displays issue and candidate without rescheduling"
+    },
+    {
+      "id": "B06",
+      "status": "PASS",
+      "detail": "scheduled deterministic briefing contains same issue"
+    },
+    {
+      "id": "B07",
+      "status": "PASS",
+      "detail": "mobile layout"
+    },
+    {
+      "id": "B08",
+      "status": "PASS",
+      "detail": "team preview remains SELF_ONLY"
+    },
+    {
+      "id": "B09",
+      "status": "PASS",
+      "detail": "no page exceptions or HTTP 5xx"
+    }
+  ],
+  "errors": [],
+  "bad": [],
+  "external_requests_blocked": 9
+}

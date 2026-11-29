@@ -1,0 +1,298 @@
+{
+  "action_guidelines": {
+    "count": 9,
+    "sha256": "386f2145d16fe24569e80811bbc7e3c0cb2bdeaf6fc6b9b4b554aadd43b1a269"
+  },
+  "admin_reviews": {
+    "count": 0,
+    "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+  },
+  "agent_memories": {
+    "count": 0,
+    "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+  },
+  "agent_runs": {
+    "count": 0,
+    "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+  },
+  "agents": {
+    "count": 3,
+    "sha256": "88b7a586d5caa0a22258930b462531d118b9f1fe3a6dd41b64176ed010c14ded"
+  },
+  "audit_logs": {
+    "count": 398,
+    "sha256": "7b6015dd0c26dca77cf4d2978da66f5913655985652e1b59d2ce32386661584a"
+  },
+  "cal_events": {
+    "count": 6,
+    "sha256": "0dfe6542b33e9520c680f7c8b53110b99d11d1db0dffe27ade2eace4f0844551"
+  },
+  "candidate_qc_rows": {
+    "count": 19,
+    "sha256": "39996d23dc2812204276798ba9ed027560109c8749cd70f88c83ddddf179386c"
+  },
+  "case_actions": {
+    "count": 18,
+    "sha256": "aecaa58382f914bed6d03282b7462783b3775812d6e73cdc87c6824ba548211b"
+  },
+  "case_revisions": {
+    "count": 0,
+    "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+  },
+  "case_visits": {
+    "count": 14,
+    "sha256": "dc5406921df77ed2288be062a80b7b9ad986674f33156dbc7b46c856a835078c"
+  },
+  "cbr_settings": {
+    "count": 1,
+    "sha256": "8ddab7fdce2aa4a955da41ef480886498f2d376e074d2f4f8f71bcdbf02e2738"
+  },
+  "chat_sessions": {
+    "count": 0,
+    "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+  },
+  "consultations": {
+    "count": 5,
+    "sha256": "1797bd795d83a70ec93b6d3aeb96a969ffd11d0f9bd4c9d7935961d294bbaf4c"
+  },
+  "context_checkpoints": {
+    "count": 0,
+    "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+  },
+  "context_handoffs": {
+    "count": 0,
+    "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+  },
+  "context_usage": {
+    "count": 0,
+    "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+  },
+  "corrections": {
+    "count": 3,
+    "sha256": "bed03eb3c55165bd30315d3e836a27e2cebef43deccab30ef7a05b0a931ee7c6"
+  },
+  "customer_aliases": {
+    "count": 19,
+    "sha256": "291a07ad6cab24fe3f1caf2fb4025f1738675302682848b86b4fab2b16b30f58"
+  },
+  "customer_name_history": {
+    "count": 1,
+    "sha256": "83065978b67b013b39bdf43d012c819ef8be9b55181fb4f65df162f00c537149"
+  },
+  "customer_notes": {
+    "count": 0,
+    "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+  },
+  "customers": {
+    "count": 8,
+    "sha256": "69c70f302fd4cab73ed007726ae9b6e1807a7680aa4a2665c36122ba132a4071"
+  },
+  "device_events": {
+    "count": 18,
+    "sha256": "034798c5f4c1c8ef6e3ece45c39575ccf914bd782f226ef616989589f1a177c6"
+  },
+  "devices": {
+    "count": 17,
+    "sha256": "57be63225921da9612237559eb5375b6d0a70405673d7dde55bf323c14b3873a"
+  },
+  "documents": {
+    "count": 23,
+    "sha256": "9fc4cca5d4d9db98fedd6f25c013a8779c38ec858b757c490d23d040f4112f49"
+  },
+  "equipment_models": {
+    "count": 5,
+    "sha256": "537728a20cd21f84e85c82c34bc484f36eadd68378108a5fe91a3658e26d5ae0"
+  },
+  "event_planning": {
+    "count": 0,
+    "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+  },
+  "extracted_fields": {
+    "count": 1377,
+    "sha256": "f5ef47c882e305982802586c2e5a77b2faa4e54557316861965f41a28be35f85"
+  },
+  "failure_cases": {
+    "count": 12,
+    "sha256": "165bc60395b97e1119fecc9bfe37380d8f93872db65e01c8e0d7943fc82d70b0"
+  },
+  "failure_items": {
+    "count": 39,
+    "sha256": "aaa0bc162912d882be39a7aaeb6604d318cef6085d03c33610d8735d9585704d"
+  },
+  "harness_versions": {
+    "count": 1,
+    "sha256": "1adb09948cc45504130c35d966e00974641c42f139c19ad522110e66a676838c"
+  },
+  "import_batches": {
+    "count": 6,
+    "sha256": "4f425e1cd14eb50b5ac7f803086e253c8194ae2dc64506345adb4e9b2748b2cd"
+  },
+  "import_events": {
+    "count": 24,
+    "sha256": "4147b1d59309b40b1467dc6134ac1d2d3df82dc35649890afb893ca3ceebfaba"
+  },
+  "import_mappings": {
+    "count": 9,
+    "sha256": "34febb800a6a5e482086ce4dafcbc02026c1c2c6e9457485f0c29bfb74d088df"
+  },
+  "job_logs": {
+    "count": 66,
+    "sha256": "f7298205a25609c93006e426956e24a40eaa29c58fd89cf0473675ade2bcd740"
+  },
+  "knowledge_chunks": {
+    "count": 6,
+    "sha256": "b792d92f9a933136e4469d1ff5c8459a4baa610fa46b4476ecda69c8cf572f3e"
+  },
+  "knowledge_documents": {
+    "count": 3,
+    "sha256": "939f299b92512c2244ffa29cbeb115a629425a60d701ec7670a5d33d0a007326"
+  },
+  "master_change_requests": {
+    "count": 0,
+    "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+  },
+  "memory_versions": {
+    "count": 108,
+    "sha256": "15c311144b0fbc04ebceab8e7ce1f5455b5f0e464928ac5a58e9199cc989cf0c"
+  },
+  "messages": {
+    "count": 0,
+    "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+  },
+  "model_specs": {
+    "count": 7,
+    "sha256": "9224e058188aa1998eb8971e732c73a0a168d33592a327ba23008eeef9211ae3"
+  },
+  "orchestrator_requests": {
+    "count": 0,
+    "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+  },
+  "orgs": {
+    "count": 1,
+    "sha256": "91306707679fff51ac1718cf3a3e5a1792abf93c7c7dbdeefbfd9459d7d52627"
+  },
+  "outbox": {
+    "count": 108,
+    "sha256": "c5ecabbd7887879b1bf1e7292cc2e9df00598cd7e7e7cc55c1d2ba2561e0387f"
+  },
+  "pages": {
+    "count": 20,
+    "sha256": "773b949b601bdcce683c3d560d7dbfbbab5ebaa5b55eeafcebe04a6e9e8aba59"
+  },
+  "personal_agent_settings": {
+    "count": 0,
+    "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+  },
+  "personal_briefings": {
+    "count": 0,
+    "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+  },
+  "practical_task_links": {
+    "count": 0,
+    "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+  },
+  "practical_task_revisions": {
+    "count": 0,
+    "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+  },
+  "practical_tasks": {
+    "count": 0,
+    "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+  },
+  "qc_results": {
+    "count": 61,
+    "sha256": "d85524c5efd86d1efc952249d73a8214f7356b758994b65ee60e27f62b45a0cf"
+  },
+  "record_candidates": {
+    "count": 132,
+    "sha256": "9d4940b79f57790b8e148565325880be69a900400b5048b8ca3ba75083617c09"
+  },
+  "regression_cases": {
+    "count": 0,
+    "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+  },
+  "regression_runs": {
+    "count": 0,
+    "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+  },
+  "run_events": {
+    "count": 0,
+    "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+  },
+  "sales_lines": {
+    "count": 0,
+    "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+  },
+  "scores": {
+    "count": 496,
+    "sha256": "93991023537128660c1efe6e4ec80ac3a4d590e232ec304635ff913d3f561eb0"
+  },
+  "service_reports": {
+    "count": 18,
+    "sha256": "4b58894d190231adbc7a48111445bbbb9297f51bf3ab0e167b02343346002c9e"
+  },
+  "session_inbox": {
+    "count": 0,
+    "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+  },
+  "session_work_record_revisions": {
+    "count": 0,
+    "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+  },
+  "session_work_records": {
+    "count": 0,
+    "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+  },
+  "source_rows": {
+    "count": 124,
+    "sha256": "f1abe2471823261c8d452f4e57f4b549ad79b637f50446316846dfd3e3302eaa"
+  },
+  "symptom_code_history": {
+    "count": 8,
+    "sha256": "a8221bbae6fbe827d9d939132e4def0850c0c47cd2fd3fe52732542de2980bae"
+  },
+  "symptom_codes": {
+    "count": 8,
+    "sha256": "efb3aec0f8c1de20720ad28da748fd7def6ce9842634e88708fd15d931864e5e"
+  },
+  "team_events": {
+    "count": 0,
+    "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+  },
+  "team_members": {
+    "count": 0,
+    "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+  },
+  "tool_calls": {
+    "count": 0,
+    "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+  },
+  "user_customer_scopes": {
+    "count": 2,
+    "sha256": "e02a75f048256963d555451a0e0c99c38d351a7cc7a8cf4654d53bdc36e78c99"
+  },
+  "users": {
+    "count": 3,
+    "sha256": "9a7f96c8810d5e532dc4bcfe14fbf422931dc8db700812f838bdb7eef024e137"
+  },
+  "validation_cases": {
+    "count": 248,
+    "sha256": "b03b5b7c69a05b181b401efad910c9387fed832275c85c9ec9450f37db92c01a"
+  },
+  "visit_constraints": {
+    "count": 0,
+    "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+  },
+  "web_search_requests": {
+    "count": 0,
+    "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+  },
+  "web_sources": {
+    "count": 0,
+    "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+  },
+  "work_jobs": {
+    "count": 0,
+    "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+  }
+}

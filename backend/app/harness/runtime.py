@@ -45,7 +45,7 @@ from ..providers.base import PROMPT_VERSION, SYSTEM_POLICY, ModelRequest
 from ..security import allowed_customer_ids
 from ..validation.rules import RULE_VERSION, Finding
 from ..validation.scoring import RUN_NOT_APPLICABLE, SCORING_VERSION, score
-from . import orchestrator, planner, tools, verifier, websearch, work_records
+from . import h01, orchestrator, planner, tools, verifier, websearch, work_records
 from .. import cbr, jobs
 from . import context as ctxmgr
 from ..models import WorkJob
@@ -66,12 +66,12 @@ def _event(db: Session, run: AgentRun, type_: str, data: dict):
     db.flush()  # autoflush=False 이므로 다음 순번 계산 전에 반영
 
 
-def _status(db: Session, run: AgentRun, st: str, **extra):
+def _status(db: Session, run: AgentRun, st: str, *, job_outcome="SUCCEEDED", **extra):
     run.status = st
     _event(db, run, "status", {"status": st, **extra})
     if st in TERMINAL or st == "WAITING_MANUAL":
         jobs.fault("before_final_commit")  # 최종 커밋 직전 프로세스 종료 모의 — 전부 롤백되어 재실행돼야 함
-        jobs.complete_in_tx(db, "SUCCEEDED")  # 실행 결과와 같은 트랜잭션에서 업무 완료 표시
+        jobs.complete_in_tx(db, job_outcome, error=run.error_code if job_outcome == "QUARANTINED" else None)  # 실행 결과와 같은 트랜잭션에서 업무 완료 표시
     else:
         jobs.renew(db)
     db.commit()
@@ -142,6 +142,79 @@ def _assistant(db: Session, run: AgentRun, sess: ChatSession, text: str, blocks:
     return m
 
 
+def _finish_planner(db,run,sess,task,evidence,outcome,findings,t0,*,external=False):
+    from . import llm_planner
+    if external:
+        # Hold the job row until the result transaction commits. A stale worker
+        # cannot publish a late response or complete another worker's lease.
+        if not llm_planner.owns_trial(db,run,outcome.get("lease_attempt"),lock=True):
+            raise jobs.PlannerLeaseLost()
+        db.refresh(run)
+        db.refresh(sess)
+        if run.status=="CANCELLED":
+            db.rollback()
+            return True
+        # Row-level result fence above; revalidate provider permission and
+        # scope just before returning any records. The set was snapshotted
+        # by the server, not supplied by the model.
+        u=db.get(User,run.user_id,populate_existing=True)
+        original_scope=set(outcome.get("scope_ids") or [])
+        if (not u or not u.active or not gateway.provider_for_user("test_gemini",u)=="test_gemini"
+                or original_scope!={str(i) for i in allowed_customer_ids(db,u)}
+                or sess.archived or sess.user_id!=run.user_id):
+            outcome={**outcome,"status":"FAILED","reason":"SCOPE_CHANGED","results":[],"decisions":[]}
+        outcome={k:v for k,v in outcome.items() if k!="scope_ids"}
+    if external and outcome["reason"] in ("SCOPE_CHANGED","PLAN_EXECUTION_REVOKED","PLAN_LEASE_LOST"):
+        outcome={**outcome,"results":[],"decisions":[]}
+    evidence["llm_plan"]=outcome
+    run.plan={**run.plan,"llm_plan":{k:v for k,v in outcome.items() if k!="results"}}
+    if outcome["status"]=="GENERAL" and not external:
+        return False
+    task={**task,"intent":"GENERAL" if outcome["status"]=="GENERAL" else "READ",
+          "status":"COMPLETED" if outcome["status"]=="GENERAL" else outcome["status"],
+          "planner_version":outcome["version"],"result_refs":outcome.get("answer_refs",[])}
+    options=[]
+    if outcome["status"]=="NEEDS_INPUT":
+        options=[{"customer_id":x["customer_id"],"label":x.get("label") or x.get("name") or x.get("canonical_name") or "거래처"}
+                 for x in outcome.get("options",[]) if x.get("customer_id")]
+        if options:
+            task["customer_options"]=[x["customer_id"] for x in options]
+    h01.put_task(sess,task,pending=bool(options))
+    run.plan={**run.plan,"task":task}
+    # If scope changed do not return potentially revoked tool rows to the user.
+    if external and outcome["reason"] in ("SCOPE_CHANGED","PLAN_EXECUTION_REVOKED","PLAN_LEASE_LOST"):
+        outcome={**outcome,"results":[],"decisions":[]}
+        evidence={"llm_plan":outcome}
+    run.retrieval=evidence
+    run.verification={"status":"PASS" if outcome["status"] in ("COMPLETED","PARTIAL","NO_RESULTS") else "NOT_VERIFIED",
+                      "mode":"planner_server_results" if external else "demo_planner_server_results",
+                      "task_status":task["status"],"blocked_sentences":[]}
+    if outcome["status"]=="FAILED":
+        run.error_code="PLAN_FAILED"
+        run.error=outcome["reason"]
+        findings.append(Finding("RET-02","MAJOR","계획 실행 미완료",target="llm_planner"))
+        answer="조회 계획을 검증하지 못했습니다. 완료 처리하지 않았습니다. ("+outcome["reason"]+")"
+    elif outcome["status"]=="NEEDS_INPUT":
+        answer=outcome.get("question") or "조회에 필요한 조건을 확인해 주세요."
+        if external:
+            answer=verifier.verify(answer,{},conversational=True)["text"]
+    elif outcome["status"]=="GENERAL":
+        answer=outcome["answer"]
+        run.verification={**outcome["verification"],"task_status":"COMPLETED"}
+    else:
+        answer=llm_planner.render_read(outcome)
+    mode=outcome["mode"]
+    run.model_id=next((x["model_id"] for x in reversed(outcome.get("model_receipts",[])) if x.get("model_id")),None)
+    blocks=_blocks(run,evidence,run.verification,"test_gemini" if external else "fixture",outcome["is_demo"],None)
+    blocks["planner_transport"]=mode
+    if options:
+        blocks["options"]=options
+    _assistant(db,run,sess,answer,blocks,status="NEEDS_INPUT" if outcome["status"]=="NEEDS_INPUT" else "COMPLETE")
+    _finish(db,run,sess,findings,t0,status=outcome["status"] if outcome["status"] in ("FAILED","NEEDS_INPUT") else "COMPLETED",
+            job_outcome="QUARANTINED" if external and outcome["status"]=="FAILED" else "SUCCEEDED")
+    return True
+
+
 def execute_run(run_id) -> None:
     """업무 큐에서 호출. 예외는 jobs.process 로 전달되어 재시도/격리를 결정한다."""
     db = SessionLocal()
@@ -176,10 +249,40 @@ def execute_run(run_id) -> None:
                 _status(db, run, "FAILED", error=run.error_code)
                 return
             db.commit()
+        if jobs.checkpoint_data(db,"planner_external_started"):
+            from . import llm_planner
+            job=llm_planner.trial_job(db,run,lock=True)
+            if not job:
+                raise jobs.PlannerLeaseLost()
+            run.error_code="PLAN_REPLAY_BLOCKED"
+            run.error="이전 외부 요청 처리 상태 미확정 — 자동 재전송 차단"
+            run.verification={"status":"NOT_VERIFIED","task_status":"FAILED"}
+            run.retrieval={"planner_recovery":{"status":"QUARANTINED",
+                "progress_sha256":(job.checkpoint or {}).get("planner_external_progress_sha256"),
+                "review_required":True}}
+            _assistant(db,run,sess,run.error,{"provider":"system","is_demo":False,"error_code":run.error_code})
+            _finish(db,run,sess,[],t0,status="FAILED",job_outcome="QUARANTINED")
+            return
         _status(db, run, "RUNNING")
         allowed = allowed_customer_ids(db, user)
         settings = session_settings(sess)
         findings: list[Finding] = []
+        task = (run.plan or {}).get("task") or h01.new_task(run, umsg, text)
+        if choice and choice.get("customer_id"):
+            resumed_task = h01.resume_choice(db, sess, choice, allowed)
+            if resumed_task is False:
+                _assistant(db, run, sess, "현재 대기 중인 거래처 후보와 일치하지 않습니다. 원래 요청에서 다시 선택해 주세요.",
+                           {"provider": "system", "is_demo": False, "needs_input": True}, status="NEEDS_INPUT")
+                _finish(db, run, sess, findings, t0, status="NEEDS_INPUT")
+                return
+            if resumed_task:
+                task = resumed_task
+                text = task["original_request"]
+            elif resumed and task.get("selection"):
+                text = task["original_request"]
+        run.plan = {**(run.plan or {}), "task": task}
+        if not choice and not resumed and (sess.context or {}).get("pending_task"):
+            h01.put_task(sess, task)  # explicit new request supersedes the old choice
 
         # “기억해: …” → 해당 거래처 공용 특이사항(customer_notes). 병원을 못 정하면 저장하지 않고 병원명을 묻는다.
         mem = planner.memory_command(text)
@@ -218,16 +321,40 @@ def execute_run(run_id) -> None:
         # “○○ 일정 잡아줘” → 팀 일정(대시보드)에 바로 등록·공유 (잘못 잡히면 대시보드에서 수정·삭제)
         from .. import schedule_chat as sch
 
+        from . import schedule_runtime as calendar
+        calendar_out=calendar.handle(db,user,sess,umsg,text,choice)
+        if calendar_out:
+            h01.put_task(sess,{**task,"intent":"SCHEDULE","status":calendar_out["status"]})
+            run.plan={**run.plan,"task":(sess.context or {}).get("task")}
+            run.retrieval={"calendar":calendar_out["blocks"]}
+            run.verification={"status":"PASS" if calendar_out["status"]=="COMPLETED" else "NOT_VERIFIED",
+                              "task_status":calendar_out["status"],"mode":"schedule_server"}
+            _assistant(db,run,sess,calendar_out["message"],calendar_out["blocks"],
+                       status="NEEDS_INPUT" if calendar_out["status"]=="NEEDS_INPUT" else "COMPLETE")
+            _finish(db,run,sess,findings,t0,status=calendar_out["status"])
+            return
+
         if sch.detect(text):
             from ..models import TeamEvent
+            jobs.fenced_job(db)
+            db.refresh(user);db.refresh(sess)
+            if not user.active or sess.archived or sess.user_id!=user.user_id:
+                _assistant(db,run,sess,"권한이 변경되어 일정을 등록하지 않았습니다.",{"provider":"system","is_demo":False})
+                _finish(db,run,sess,findings,t0,status="FAILED")
+                return
+            allowed=allowed_customer_ids(db,user)
 
+            calendar.calendar_lock(db,user.org_id)
             ev = db.scalar(select(TeamEvent).where(TeamEvent.org_id == user.org_id, TeamEvent.note.like(f"%[msg:{umsg.message_id}]%")))
             notes: list[str] = []
             if ev is None:  # 재시도 시 중복 생성 방지(메모 끝 메시지 표식)
                 sp = planner.plan(db, user.org_id, allowed, text, sess.context, choice)
                 cust = sp.get("customer") if sp["status"] not in ("DENIED", "AMBIGUOUS") else None
-                if sp["status"] == "AMBIGUOUS":
-                    notes.append("병원 이름이 여러 곳과 맞아 병원을 비워 두었습니다 — 대시보드에서 선택")
+                if sp["status"] in ("DENIED","AMBIGUOUS") or sch.invalid_explicit_time(text):
+                    _assistant(db,run,sess,"거래처 권한·식별 또는 시간 조건을 확인해 주세요. 일정을 등록하지 않았습니다.",
+                               {"provider":"system","is_demo":False,"kind":"schedule_action"},status="NEEDS_INPUT")
+                    _finish(db,run,sess,findings,t0,status="NEEDS_INPUT")
+                    return
                 d = sch.parse_date(text)
                 ids, an = sch.assignees(db, user, text)
                 notes += an
@@ -239,6 +366,14 @@ def execute_run(run_id) -> None:
                                created_by=user.user_id)
                 if ev.kind == "VISIT":
                     ev.end_date = None
+                    if ev.customer_id:
+                        from . import schedule_optimize as opt
+                        _,reason=opt.check_visit(db,user,ev.customer_id,ev.start_date,ev.start_time)
+                        if reason:
+                            _assistant(db,run,sess,"방문 조건을 확인해야 합니다. 일정을 등록하지 않았습니다.",
+                                       {"provider":"system","is_demo":False,"kind":"schedule_action","reason":reason},status="NEEDS_INPUT")
+                            _finish(db,run,sess,findings,t0,status="NEEDS_INPUT")
+                            return
                 db.add(ev)
                 db.flush()
                 audit(db, org_id=user.org_id, actor_id=user.user_id, action="team_event.create", target_type="team_event", target_id=ev.event_id,
@@ -253,7 +388,9 @@ def execute_run(run_id) -> None:
             msg = (f"팀 일정에 등록했습니다 — {when}{(' ' + ev.start_time) if ev.start_time else ''} [{kind}] {ev.title}"
                    f" · 담당 {', '.join(names) if names else '미지정'}\n대시보드에서 팀 전체가 볼 수 있습니다. 날짜·담당자가 틀리면 대시보드에서 끌어다 옮기거나 수정하세요."
                    + ("".join(f"\n· {n}" for n in notes)) + ("" if ev.start_date else "\n· 날짜를 문장에서 찾지 못해 '날짜 미정'에 넣었습니다 — 대시보드에서 날짜로 끌어다 놓으세요"))
-            _assistant(db, run, sess, msg, {"provider": "system", "is_demo": False, "kind": "team_event", "event_id": str(ev.event_id)})
+            jobs.checkpoint(db,"schedule_mutation",{"event_id":str(ev.event_id),"operation":"CREATE","message_id":str(umsg.message_id)})
+            _assistant(db, run, sess, msg, {"provider": "system", "is_demo": False, "kind": "team_event",
+                       "event_id": str(ev.event_id),"schedule_ref":calendar.ref(ev)})
             run.finished_at = datetime.now(timezone.utc)
             _status(db, run, "COMPLETED")
             return
@@ -301,7 +438,7 @@ def execute_run(run_id) -> None:
 
         # 계획: 병원/장비 식별 + 필수 조회
         p = planner.plan(db, user.org_id, allowed, text, sess.context, choice)
-        run.plan = {**p, "choice": choice}
+        run.plan = {**p, "choice": choice, "task": task}
         _event(db, run, "plan", {"status": p["status"], "customer": p.get("customer"), "devices": p.get("devices"), "retrievals": [r["reason"] for r in p.get("retrievals", [])],
                                  "context_reused": p.get("context_reused")})
         db.commit()
@@ -316,7 +453,10 @@ def execute_run(run_id) -> None:
         if p["status"] == "AMBIGUOUS":
             if p.get("fuzzy"):  # 고른 결과를 별칭으로 학습하기 위해 보관
                 sess.context = {**(sess.context or {}), "pending_alias": p["fuzzy"]["alias"]}
-            _assistant(db, run, sess, p["question"], {"provider": "system", "is_demo": False, "needs_input": True, "options": p["options"]}, status="NEEDS_INPUT")
+            task = {**task, "status": "NEEDS_INPUT", "customer_options": [x["customer_id"] for x in p["options"]]}
+            h01.put_task(sess, task, pending=True)
+            run.plan = {**run.plan, "task": task}
+            _assistant(db, run, sess, p["question"], {"provider": "system", "is_demo": False, "needs_input": True, "options": p["options"], "task": task}, status="NEEDS_INPUT")
             run.finished_at = datetime.now(timezone.utc)
             _status(db, run, "NEEDS_INPUT")
             return
@@ -332,10 +472,52 @@ def execute_run(run_id) -> None:
                 audit(db, org_id=user.org_id, actor_id=user.user_id, action="customer_alias.learn", target_type="customer",
                       target_id=p["customer"]["customer_id"], detail={"alias": pending_alias})
 
+        # 명시적인 동일 모델 업무는 최신 승인 DB에서 수행하고 도구 완료를 별도로 검증한다.
+        # 일반 자연어 LLM 도구 루프와 거리 조회는 후속 단계에서 같은 계약을 사용한다.
+        if h01.same_requested(text):
+            _status(db, run, "RETRIEVING")
+            ctx = tools.ToolContext(db=db, user=user, allowed=allowed, trace_id=run.trace_id)
+            task, result, answer = h01.lookup(ctx, task, p, text, sess.context)
+            h01.put_task(sess, task)
+            run.plan = {**run.plan, "task": task}
+            evidence = {"context": {"customer_id": (p.get("customer") or {}).get("customer_id")},
+                        "search_mode": {"selected": "INTERNAL" if result is not None else "NONE", "setting": settings}}
+            if result is not None:
+                evidence["org_device_search"] = result
+                _event(db, run, "retrieval", {"tool": "search_devices_org", "status": result["status"], "total_count": result.get("total_count")})
+            run.retrieval = evidence
+            completed = task["status"] in ("COMPLETED", "NO_MATCH")
+            # The answer was rendered from validated SQL rows, not generated by an LLM.
+            run.verification = {"status": "PASS" if completed else "NOT_VERIFIED", "task_status": task["status"],
+                                "mode": "server_sql", "blocked_sentences": []}
+            if task["status"] == "FAILED":
+                findings.append(Finding("RET-02", "MAJOR", "동일 모델 검색 미완료", target="search_devices_org"))
+            _assistant(db, run, sess, answer, _blocks(run, evidence, run.verification, "system", False, None),
+                       status="NEEDS_INPUT" if task["status"] == "NEEDS_INPUT" else "COMPLETE")
+            _finish(db, run, sess, findings, t0, status="COMPLETED" if completed else
+                    "NEEDS_INPUT" if task["status"] == "NEEDS_INPUT" else "FAILED")
+            return
+        task = {**task, "customer_id": (p.get("customer") or {}).get("customer_id"), "status": "UNVERIFIED"}
+        h01.put_task(sess, task)
+        run.plan = {**run.plan, "task": task}
+
+        # External planner trial: model selects registered reads, no legacy
+        # speculative retrieval or external search before its decision.
+        if (get_settings().llm_planner_gemini_enabled and run.provider=="test_gemini"
+                and not work_records.has_report(umsg)):
+            from . import llm_planner
+            _status(db,run,"MODEL")
+            outcome=llm_planner.run_loop(db,user,sess,run,task,p,allowed,[],
+                on_event=lambda data:_event(db,run,"plan",data),provider="test_gemini")
+            _finish_planner(db,run,sess,task,{},outcome,findings,t0,external=True)
+            return
+
         # 검색 (내부 DB / 외부 웹 / 복합 자동 선택)
         _status(db, run, "RETRIEVING")
         ctx = tools.ToolContext(db=db, user=user, allowed=allowed, trace_id=run.trace_id)
         evidence: dict = {"context": {}, "qc_history": [], "cal_history": []}
+        # Exact read-only retrieval contract retained for one bounded wire recovery.
+        read_calls = []
         from ..api.attachments import auto_retype_from_message, session_attachments_evidence
 
         if auto_retype_from_message(db, user, sess, text):  # 'CAL 결과야' 등 → 직전 첨부를 그 유형으로 자동 재처리
@@ -352,10 +534,13 @@ def execute_run(run_id) -> None:
             catm = re.search(r"(생화학|혈액학|혈액응고|면역|소변|요화학|전해질|혈액가스|당화혈색소|원심분리|형광면역|CRP|HbA1c)", text, re.I)
             if ms or catm:
                 excl = uuid.UUID(p["customer"]["customer_id"]) if p.get("customer") and re.search(r"다른|말고|제외", text) else None
-                evidence["org_device_search"] = tools.execute(ctx, "search_devices_org", {"models": ms, "category": None if ms else catm.group(1),
-                                                                                          "exclude_customer_id": str(excl) if excl else None})
+                args = {"models": ms, "category": None if ms else catm.group(1),
+                        "exclude_customer_id": str(excl) if excl else None}
+                evidence["org_device_search"] = tools.execute(ctx, "search_devices_org", args)
+                read_calls.append(("org_device_search", "search_devices_org", args, None, None))
         if p["status"] == "NO_CONTEXT" and re.search(r"몇|개수|갯수|수는|총|전체|현황|얼마나|등록|통계|몇\s*대|몇\s*곳", text):  # 거래처 언급 없는 현황 질문 → 권한 범위 전체 집계
             evidence["org_summary"] = tools.execute(ctx, "get_org_summary", {})
+            read_calls.append(("org_summary", "get_org_summary", {}, None, None))
         if p.get("customer"):
             evidence["context"] = {"customer_name": p['customer']['name'] + (f" ({p['customer']['region']})" if p['customer']['region'] else ""), "customer_id": p["customer"]["customer_id"],
                                    "device_label": ", ".join(f"{d['model']} {d['serial_no']}" for d in p.get("devices", [])) or None,
@@ -364,11 +549,15 @@ def execute_run(run_id) -> None:
             res = tools.execute(ctx, r["tool"], r["args"])
             res["reason"] = r["reason"]
             if r["tool"] == "get_qc_history":
+                read_calls.append(("qc_history",r["tool"],r["args"],len(evidence["qc_history"]),r["reason"]))
                 evidence["qc_history"].append(res)
             elif r["tool"] == "get_cal_history":
+                read_calls.append(("cal_history",r["tool"],r["args"],len(evidence["cal_history"]),r["reason"]))
                 evidence["cal_history"].append(res)
             else:
-                evidence[r.get("as") or "service_history"] = res
+                key = r.get("as") or "service_history"
+                read_calls.append((key,r["tool"],r["args"],None,r["reason"]))
+                evidence[key] = res
             if res["status"] == "ERROR":
                 findings.append(Finding("RET-02", "MAJOR", f"조회 오류: {r['tool']} ({res.get('detail', '')[:80]})", target=r["tool"]))
             _event(db, run, "retrieval", {"tool": r["tool"], "status": res["status"], "total_count": res.get("total_count"), "reason": r["reason"]})
@@ -392,7 +581,15 @@ def execute_run(run_id) -> None:
             else:
                 oreq = oreq or orchestrator.request_analysis(db, user=user, session_id=sess.session_id, run_id=run.run_id, text=text)
                 result = orchestrator.execute(db, oreq)
-                orchestrator.publish_session_context(db, oreq)
+            if result["status"] != "FAILED" and not orchestrator.publish_session_context(db, oreq):
+                code = "CTX-01"
+                run.error_code, run.error = code, "총괄 분석 인계 검증 실패"
+                findings.append(Finding(code, "MAJOR", run.error, target="orchestrator"))
+                run.retrieval = evidence
+                run.verification = {"status": "NOT_VERIFIED", "task_status": "FAILED", "context_guard": code}
+                _assistant(db, run, sess, run.error + ". 관리자 검토가 필요합니다.", {"error_code": code})
+                _finish(db, run, sess, findings, t0, status="FAILED", job_outcome="QUARANTINED")
+                return
             evidence["cbr"] = result
             _event(db, run, "cbr", {"status": result["status"], "cases": (result.get("stats") or {}).get("unique_cases")})
             if result["status"] == "FAILED":
@@ -432,20 +629,44 @@ def execute_run(run_id) -> None:
             evidence["web"] = {"status": "SKIPPED_BY_SETTING", "results": [], "is_mock": False}
         internal_used = internal_used or "cbr" in evidence
         mode = "HYBRID" if (internal_used and web_used) else "WEB" if web_used else "INTERNAL" if internal_used else "NONE"
-        evidence["search_mode"] = {"selected": mode, "setting": settings}
+        web=evidence.get("web") or {}
+        # Keep legacy selected route for compatibility; actual execution is separate.
+        actual=("MOCK" if web.get("status")=="OK" and web.get("is_mock") else
+                "UNAVAILABLE" if web.get("status") in ("DISABLED","SKIPPED_BY_SETTING","BLOCKED") else
+                "FAILED" if web.get("status")=="ERROR" else
+                "WEB" if web.get("status")=="OK" and web.get("results") else
+                "EMPTY" if web.get("status")=="EMPTY" else "NONE")
+        evidence["search_mode"] = {"selected": mode, "setting": settings, "web_execution":actual,
+                                  "internal_execution":"INTERNAL" if read_calls or "cbr" in evidence else "NONE"}
         db.commit()
         if _cancelled(db, run):
             return
 
+        # Opt-in DEMO planner slice; existing H01 and approval/write paths stay intact.
+        # No new external model calls; the server executes only registry read tools.
+        if (get_settings().llm_planner_demo_enabled and run.provider=="fixture"
+                and not work_records.has_report(umsg)):
+            from . import llm_planner
+            initial=[{"ref":f"initial:{i+1}","tool":name,"args":args,
+                      "result":evidence[key] if index is None else evidence[key][index]}
+                     for i,(key,name,args,index,reason) in enumerate(read_calls)]
+            outcome=llm_planner.run_loop(db,user,sess,run,task,p,allowed,initial,
+                on_event=lambda data:_event(db,run,"plan",data))
+            if _finish_planner(db,run,sess,task,evidence,outcome,findings,t0):
+                return
         # 업무 기록 구조화 (Staging) 갱신
         dev = p["devices"][0] if len(p.get("devices") or []) == 1 else None
         models = planner.detect_models(text)
         if p.get("customer") and not dev:
             dev = _device_from_session(db, user.org_id, sess.session_id, p["customer"]["customer_id"])
-        rec = work_records.update_from_conversation(db, sess, {"customer": p.get("customer"), "device": dev,
-                                                                "model_only": models[0] if (models and not dev) else None,
-                                                                "model_msg": [str(umsg.message_id)]}, run_id=run.run_id)
-        _event(db, run, "work_record", {"work_record_id": str(rec.work_record_id), "version": rec.version})
+        rec = work_records.current(db, sess.session_id)
+        if work_records.has_report(umsg) or (rec and rec.status in ("DRAFT", "NEEDS_INPUT", "FAILED") and dev and
+                                            not (rec.data or {}).get("device_id") and
+                                            (rec.data or {}).get("customer_id") in (None, (p.get("customer") or {}).get("customer_id"))):
+            rec = work_records.update_from_conversation(db, sess, {"customer": p.get("customer"), "device": dev,
+                                                                    "model_only": models[0] if (models and not dev) else None,
+                                                                    "model_msg": [str(umsg.message_id)]}, run_id=run.run_id)
+            _event(db, run, "work_record", {"work_record_id": str(rec.work_record_id), "version": rec.version})
         db.commit()
 
         # 모델 호출 (Gateway)
@@ -458,30 +679,177 @@ def execute_run(run_id) -> None:
         restored = ctxmgr.restore_related(db, sess=sess, agent_id=agent.agent_id, allowed=allowed, customer_id=(p.get("customer") or {}).get("customer_id"), run_id=run.run_id)
         if restored:
             evidence["restored_context"] = restored
-        cm = ctxmgr.prepare(db, run=run, sess=sess, agent_id=agent.agent_id, allowed=allowed, provider=run.provider, system=SYSTEM_POLICY,
-                            tools=tools.tool_schemas(), evidence=evidence, memories=memories, harness_version=run.policy_version,
-                            force_compact=bool((sess.settings or {}).get("force_compact")))
         evidence["context"] = {**evidence.get("context", {}), "memory_selected": len(memories), "memory_excluded": mem_excluded}
+        model_tools = tools.tool_schemas()
+        def prepare_evidence():
+            if str(run.provider).startswith("test_") or run.provider == "anthropic":
+                evidence["tool_result_refs"] = [
+                    {"tool":name,"args":args,"key":key,"index":index,
+                     "result_sha256":ctxmgr.digest(evidence[key] if index is None else evidence[key][index])}
+                    for key,name,args,index,reason in read_calls]
+            if run.provider == "fixture":
+                from ..providers.fixture import project_evidence
+                return project_evidence(evidence)
+            from copy import deepcopy
+            return deepcopy({k:v for k,v in evidence.items() if k != "context_window"})
+        # No phantom tool-schema budget for the deterministic fixture adapter.
+        if run.provider == "fixture" or str(run.provider).startswith("test_"):
+            # Gemini currently receives server-executed results, not tool schemas.
+            model_tools = []
+        model_evidence = prepare_evidence()
+        cm = ctxmgr.prepare(db, run=run, sess=sess, agent_id=agent.agent_id, allowed=allowed, provider=run.provider, system=SYSTEM_POLICY,
+                            tools=model_tools, evidence=model_evidence, memories=memories, harness_version=run.policy_version,
+                            force_compact=bool((sess.settings or {}).get("force_compact")))
+        recovery_attempted = False
+        recovery_status = None
+        if cm.get("recovery_eligible"):
+            # Exactly one bounded rebuild from original DB rows, never from the
+            # failed payload. Do not call the model between attempts.
+            recovery_attempted = True
+            _event(db, run, "context", {"status": "RECOVERY_STARTED", "failed_checkpoint_no": cm["checkpoint_no"]})
+            db.flush()
+            db.refresh(user)
+            db.refresh(sess)
+            db.refresh(agent)
+            fresh_allowed = allowed_customer_ids(db, user)
+            if (user.active and not sess.archived and sess.user_id == run.user_id
+                    and sess.agent_id == run.agent_id and agent.policy_version == run.policy_version
+                    and fresh_allowed == allowed):
+                model_evidence = prepare_evidence()
+                cm = ctxmgr.prepare(db, run=run, sess=sess, agent_id=agent.agent_id, allowed=fresh_allowed,
+                                    provider=run.provider, system=SYSTEM_POLICY, tools=model_tools,
+                                    evidence=model_evidence, memories=memories, harness_version=run.policy_version,
+                                    force_compact=True, recovery=True)
+                recovery_status = "FAILED" if cm["handoff_status"] == "FAILED" or cm["over_limit"] else "VERIFIED"
+            else:
+                recovery_status = "BLOCKED_SCOPE_CHANGED"
+            _event(db, run, "context", {"status": "RECOVERY_" + recovery_status, "checkpoint_no": cm["checkpoint_no"]})
+        evidence["work_context"] = model_evidence.get("work_context")
         evidence["context_window"] = {"usage": cm["usage"], "compacted": cm["compacted"], "checkpoint_no": cm["checkpoint_no"],
                                       "handoff_status": cm["handoff_status"], "is_mock": cm["is_mock"], "model_key": cm["model_key"],
-                                      "checkpoint_summary": (cm["checkpoint"] or {}).get("summary"), "over_limit": cm["over_limit"]}
+                                      "checkpoint_summary": (cm["checkpoint"] or {}).get("summary"), "over_limit": cm["over_limit"],
+                                      "recovery_attempted": recovery_attempted, "recovery_status": recovery_status}
         if cm["compacted"]:
             _event(db, run, "context", {"status": "COMPACTED", "checkpoint_no": cm["checkpoint_no"], "ratio": cm["usage"]["ratio"], "is_mock": cm["is_mock"]})
-        if cm["over_limit"]:
-            findings.append(Finding("CTX-02", "MAJOR", f"압축 후에도 컨텍스트 한도 초과({cm['usage']['total']}/{cm['usage']['window']}, MOCK 추정) — 근거 축약 필요", target="context"))
-        if cm["handoff_status"] == "FAILED":
-            findings.append(Finding("CTX-01", "MAJOR", "맥락 압축 인계 검증 실패 — 원문 대화로 계속, 관리자 검토", target="context"))
+        if cm["handoff_status"] == "FAILED" or cm["over_limit"]:
+            code = "CTX-01" if cm["handoff_status"] == "FAILED" else "CTX-02"
+            msg = "맥락 인계 검증 실패" if code == "CTX-01" else "압축 후 컨텍스트 한도 초과"
+            findings.append(Finding(code, "MAJOR", msg + " — 모델 호출 중단, 관리자 검토 필요", target="context"))
+            run.error_code, run.error = code, msg
+            run.retrieval = evidence
+            run.verification = {"status": "NOT_VERIFIED", "task_status": "FAILED", "context_guard": code}
+            _assistant(db, run, sess, msg + ". 관리자 검토가 필요합니다.", {"error_code": code})
+            _finish(db, run, sess, findings, t0, status="FAILED", job_outcome="QUARANTINED")
+            return
         db.commit()
-        msgs = cm["messages"]
-        if cm["checkpoint"]:
-            msgs = [{"role": "user", "content": cm["checkpoint"]["summary"]}, {"role": "assistant", "content": "체크포인트를 확인했습니다."}] + msgs
         from . import live
+        from ..providers.payload import PayloadError
 
-        req = ModelRequest(system=SYSTEM_POLICY, messages=msgs, evidence=evidence, memories=memories,
-                           tools=tools.tool_schemas(), trace_id=run.trace_id, policy_version=run.policy_version,
-                           on_delta=lambda txt, _rid=run.run_id: live.set_text(_rid, txt))  # 생성 중 텍스트 → 화면 실시간 표시
-        res = gateway.generate(gateway.provider_for_user(run.provider, user), req)  # 실행 시점 재확인(권한 회수 대비)
+        def model_request():
+            msgs = cm["messages"]
+            if cm["checkpoint"]:
+                msgs = cm["checkpoint"]["prefix"] + msgs
+            return ModelRequest(system=SYSTEM_POLICY, messages=msgs, evidence=model_evidence, memories=memories,
+                                tools=model_tools, trace_id=run.trace_id, policy_version=run.policy_version,
+                                payload_budgets=ctxmgr.payload_budgets(db,run.provider), on_delta=None)
+
+        def wire_failure(code):
+            run.error_code, run.error = code, "최종 요청 무결성/예산 검증 실패 — 외부 호출 차단"
+            run.retrieval = evidence
+            run.verification = {"status":"NOT_VERIFIED","task_status":"FAILED","context_guard":code}
+            findings.append(Finding("CTX-01","MAJOR",run.error,target="provider_payload"))
+            _assistant(db,run,sess,run.error + ". 관리자 검토가 필요합니다.",{"error_code":code})
+            _finish(db,run,sess,findings,t0,status="FAILED",job_outcome="QUARANTINED")
+
+        req = model_request()
+        actual_provider = gateway.provider_for_user(run.provider,user)
+
+        def validate_source(request):
+            if not str(actual_provider).startswith("test_"):
+                return
+            # Independent current DB read; on non-compacted paths too.
+            expected = ctxmgr._model_context(db,sess,[],ctxmgr.pending_snapshot(db,sess),
+                          ctxmgr._entities(db,sess),allowed,run.run_id)
+            if request.evidence.get("work_context") != expected:
+                raise PayloadError("CTX-PAYLOAD-INTEGRITY")
+            if (not request.messages or request.messages[-1] != {"role":"user","content":umsg.content}
+                    or ctxmgr.digest(request.evidence) != ctxmgr.digest({k:v for k,v in evidence.items()
+                                                                       if k != "context_window"})):
+                raise PayloadError("CTX-PAYLOAD-INTEGRITY")
+            for ref in evidence.get("tool_result_refs",[]):
+                key,index=ref["key"],ref["index"]
+                try:
+                    result=request.evidence[key] if index is None else request.evidence[key][index]
+                except (KeyError,IndexError,TypeError):
+                    raise PayloadError("CTX-PAYLOAD-INTEGRITY") from None
+                if ctxmgr.digest(result) != ref["result_sha256"]:
+                    raise PayloadError("CTX-PAYLOAD-INTEGRITY")
+            if request.evidence.get("tool_result_refs",[]) != evidence.get("tool_result_refs",[]):
+                raise PayloadError("CTX-PAYLOAD-INTEGRITY")
+
+        try:
+            validate_source(req)
+            receipt = gateway.preflight(actual_provider,req)
+        except PayloadError as err:
+            receipt = None
+            _event(db,run,"context",{"status":"WIRE_RECOVERY_STARTED","code":err.code})
+            # No retry on missing model spec; no HTTP performed. Otherwise re-read
+            # persisted session context and the precise existing read-only plan.
+            if err.code == "CTX-PAYLOAD-BUDGET-UNKNOWN":
+                wire_failure(err.code)
+                return
+            db.refresh(user); db.refresh(sess); db.refresh(agent)
+            fresh_allowed = allowed_customer_ids(db,user)
+            if (not user.active or sess.archived or sess.user_id != run.user_id
+                    or sess.agent_id != run.agent_id or agent.policy_version != run.policy_version
+                    or fresh_allowed != allowed or gateway.provider_for_user(run.provider,user) != actual_provider):
+                wire_failure("CTX-PAYLOAD-SCOPE")
+                return
+            fresh_ctx = tools.ToolContext(db=db,user=user,allowed=fresh_allowed,trace_id=run.trace_id)
+            for key, name, args, index, reason in read_calls:
+                result = tools.execute(fresh_ctx,name,args)
+                if result.get("status") in ("ERROR","DENIED"):
+                    wire_failure("CTX-PAYLOAD-REQUERY")
+                    return
+                if reason is not None:
+                    result["reason"] = reason
+                if index is None:
+                    evidence[key] = result
+                else:
+                    evidence[key][index] = result
+            # Re-read latest original messages and pending work. No external web,
+            # model or mutation tool is run as a recovery side effect.
+            model_evidence = prepare_evidence()
+            cm = ctxmgr.prepare(db,run=run,sess=sess,agent_id=agent.agent_id,allowed=fresh_allowed,
+                                provider=run.provider,system=SYSTEM_POLICY,tools=model_tools,evidence=model_evidence,
+                                memories=memories,harness_version=run.policy_version,force_compact=True,recovery=True)
+            evidence["work_context"] = model_evidence.get("work_context")
+            evidence["context_window"] = {**evidence["context_window"],"usage":cm["usage"],
+                "compacted":cm["compacted"],"checkpoint_no":cm["checkpoint_no"],
+                "handoff_status":cm["handoff_status"],"over_limit":cm["over_limit"],
+                "checkpoint_summary":(cm["checkpoint"] or {}).get("summary"),"wire_recovery_attempted":True}
+            if cm["handoff_status"] == "FAILED" or cm["over_limit"]:
+                wire_failure("CTX-PAYLOAD-RECOVERY")
+                return
+            req = model_request()
+            try:
+                validate_source(req)
+                receipt = gateway.preflight(actual_provider,req)
+            except PayloadError as retry:
+                wire_failure(retry.code)
+                return
+            _event(db,run,"context",{"status":"WIRE_RECOVERY_VERIFIED"})
+        if receipt:
+            evidence["context_window"]["wire_preflight"] = receipt
+        db.commit()
+        res = gateway.generate(actual_provider, req)  # 실행 시점 재확인(권한 회수 대비)
         run.model_id = res.model_id
+        if res.usage.get("payload_receipts") is not None:
+            evidence["context_window"]["wire_attempts"] = res.usage["payload_receipts"]
+        if res.error_code and res.error_code.startswith("CTX-PAYLOAD-"):
+            # Do not automatically repeat a run after a prior HTTP attempt.
+            wire_failure(res.error_code)
+            return
         if res.status == "WAITING_MANUAL":
             run.manual_prompt = res.manual_prompt
             run.retrieval = evidence
@@ -542,7 +910,7 @@ def _device_from_session(db: Session, org_id, session_id, customer_id: str) -> d
 def _blocks(run, evidence, verification, provider, is_demo, rec) -> dict:
     return {"provider": provider, "is_demo": is_demo, "model_id": run.model_id, "evidence": evidence, "verification": verification,
             "trace_id": run.trace_id, "work_record_id": str(rec.work_record_id) if rec else None, "work_record_version": rec.version if rec else None,
-            "search_mode": evidence.get("search_mode")}
+            "search_mode": evidence.get("search_mode"), "task": (run.plan or {}).get("task")}
 
 
 def complete_with_text(db, run, sess, text, provider, is_demo, evidence, findings, rec, t0, manual=False):
@@ -564,8 +932,8 @@ def complete_with_text(db, run, sess, text, provider, is_demo, evidence, finding
     _finish(db, run, sess, findings, t0)
 
 
-def _finish(db, run, sess, findings, t0, status="COMPLETED"):
-    for i in ((run.retrieval or {}).get("inbox") or []):
+def _finish(db, run, sess, findings, t0, status="COMPLETED", job_outcome="SUCCEEDED"):
+    for i in ((run.retrieval or {}).get("inbox") or []) if status != "FAILED" else []:
         ib = db.get(SessionInbox, uuid.UUID(i["inbox_id"])) if i.get("inbox_id") else None
         if ib and not ib.delivered_at:
             ib.delivered_at = datetime.now(timezone.utc)
@@ -584,7 +952,7 @@ def _finish(db, run, sess, findings, t0, status="COMPLETED"):
         db.add(Score(case_id=case.case_id, scorer="RULE", status="SCORED", total=sc["total"], breakdown={"categories": sc["breakdown"], "grade": sc["grade"]},
                      criteria_version=SCORING_VERSION))
         db.add(Score(case_id=case.case_id, scorer="AI", status="NOT_RUN", criteria_version=SCORING_VERSION))
-    _status(db, run, status)
+    _status(db, run, status, job_outcome=job_outcome)
 
 
 def submit_manual_result(db: Session, run: AgentRun, text: str) -> None:

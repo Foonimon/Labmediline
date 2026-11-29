@@ -288,7 +288,7 @@ export default function ChatPage() {
                   <select aria-label="검색 범위" value={st.search_mode || "AUTO"} onChange={(e) => patchSettings({ search_mode: e.target.value })}>
                     <option value="AUTO">자동(내부+웹)</option><option value="INTERNAL_ONLY">내부 DB 전용</option>
                   </select>
-                  <label className="tg" htmlFor="webon"><input id="webon" type="checkbox" checked={st.web_enabled ?? true} disabled={st.search_mode === "INTERNAL_ONLY"} onChange={(e) => patchSettings({ web_enabled: e.target.checked })} />웹(MOCK)</label>
+                  <label className="tg" htmlFor="webon"><input id="webon" type="checkbox" checked={st.web_enabled ?? true} disabled={st.search_mode === "INTERNAL_ONLY"} onChange={(e) => patchSettings({ web_enabled: e.target.checked })} />웹 검색</label>
                   <select aria-label="응답 방식" value={provider} onChange={(e) => setProvider(e.target.value)}>
                     <option value="fixture">DEMO 모의 응답</option><option value="manual">수동 Claude 교환</option>{me?.test_ai?.map((x) => <option key={x.provider} value={x.provider}>외부 AI 시험 · {x.label}</option>)}
                   </select>
@@ -333,8 +333,9 @@ function Bubble({ m, selected, onSelect, onOpen, onChoice }: { m: Msg; selected:
   return (
     <div className={`msg a${selected ? " sel" : ""}`} onClick={onSelect}>
       <div className="meta">
-        {b.provider === "fixture" ? <DemoBadge /> : b.provider === "manual" ? <Pill kind="p-warn">수동 Claude 응답 (본인 세션)</Pill> : b.provider?.startsWith("test_") ? <Pill kind="p-warn" title="임시 시험용 외부 AI — 테스트 계정 전용, 근거 검증 적용">외부 AI 시험 · {b.model_id}</Pill> : <RuleBadge />}
-        {b.search_mode?.selected && <Pill kind="p-ink">검색: {b.search_mode.selected}</Pill>}
+        {b.planner_transport === "MOCK_HTTP" ? <Pill kind="p-warn">Gemini 모의 HTTP · 실제 AI 아님</Pill> : b.planner_transport === "BLOCKED" ? <Pill kind="p-warn">Gemini 요청 차단 · 외부 미호출</Pill> : b.planner_transport === "LIVE_FREE_TRIAL" ? <Pill kind="p-warn">Gemini 무료 시험 · {b.model_id}</Pill> : b.provider === "fixture" ? <DemoBadge /> : b.provider === "manual" ? <Pill kind="p-warn">수동 Claude 응답 (본인 세션)</Pill> : b.provider?.startsWith("test_") ? <Pill kind="p-warn" title="임시 시험용 외부 AI — 테스트 계정 전용, 근거 검증 적용">외부 AI 시험 · {b.model_id}</Pill> : <RuleBadge />}
+        {b.search_mode?.selected && <Pill kind="p-ink">검색 경로: {b.search_mode.selected}</Pill>}
+        {b.search_mode?.web_execution && <Pill kind="p-info">실행: {b.search_mode.web_execution}</Pill>}
         {b.evidence?.web?.is_mock && <MockBadge />}
         {b.evidence?.context_window?.compacted && <Pill kind="p-info" title={b.evidence.context_window.checkpoint_summary || ""}>맥락 자동 압축 CK-{b.evidence.context_window.checkpoint_no} · 원문 보존{b.evidence.context_window.is_mock ? " · MOCK 토큰" : ""}</Pill>}
         {b.evidence?.restored_context && <Pill kind="p-info">이전 세션 맥락 {b.evidence.restored_context.items.length}건 복원</Pill>}
@@ -344,11 +345,16 @@ function Bubble({ m, selected, onSelect, onOpen, onChoice }: { m: Msg; selected:
       </div>
       <div className={b.provider === "fixture" || b.provider === "manual" || b.provider?.startsWith("test_") ? "ai" : ""}>{m.content}</div>
       {b.kind === "master_change" && (b.request_ids || (b.request_id ? [b.request_id] : [])).map((id: string) => <MasterChangeCard key={id} id={id} />)}
+      {v?.claims_by_source && <div className="note">Claim 근거 구분: {Object.entries(v.claims_by_source).map(([k, counts]: [string, any]) => {
+        const labels: Record<string,string> = {COMPANY_FACT:"회사 사실",GENERAL_TECHNICAL:"일반 설명",EXTERNAL_SOURCE:"외부 근거",AI_INFERENCE:"AI 추론",STAFF_REPORTED:"직원 보고"};
+        const n = Number(counts.VERIFIED || 0) + Number(counts.UNVERIFIED || 0) + Number(counts.NOT_APPLICABLE || 0) + Number(counts.CONTRADICTED || 0);
+        return (labels[k] || k) + " " + n + "건" + (counts.UNVERIFIED ? " (의미 검증 미완료 " + counts.UNVERIFIED + ")" : "");
+      }).join(" · ")} — PASS는 자동 차단 검사 결과이며 모든 자연어 사실의 검증을 뜻하지 않습니다.</div>}
       {v?.general_numbers?.length > 0 && <div className="note">일반 지식 수치(회사 DB 근거 아님): {v.general_numbers.join(", ")}</div>}
       {v?.blocked_sentences?.length > 0 && <div className="note">검증 차단 {v.blocked_sentences.length}문장 — 근거 없는 수치 {v.unknown_numbers.join(", ") || "-"} / 기록 ID {v.unknown_citations.join(", ") || "-"}</div>}
       {b.options && (
         <div className="row" style={{ marginTop: 6 }}>
-          {b.options.map((o: any) => <button key={o.customer_id} className="btn sm" onClick={(e) => { e.stopPropagation(); onChoice({ customer_id: o.customer_id }, `${o.label} 입니다`); }}>{o.label}</button>)}
+          {b.options.map((o: any) => <button key={o.customer_id} className="btn sm" onClick={(e) => { e.stopPropagation(); onChoice({ customer_id: o.customer_id, ...(b.task?.task_id ? { task_id: b.task.task_id } : {}) }, `${o.label} 입니다`); }}>{o.label}</button>)}
         </div>
       )}
       {b.evidence && (

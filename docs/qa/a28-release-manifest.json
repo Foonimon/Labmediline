@@ -1,0 +1,15 @@
+{
+  "remote_parent": "09363bf72ec852e00dcee184290161b54db509fe",
+  "private_local_checkpoint": "4eef3bff1f965493c3e45847e9e25e8b1a12e241",
+  "validated_app_checkpoint": "d4035eae6e056bacbcec4a6f4d4e5440588cda5b",
+  "policy": "A28",
+  "source_history": "Retained locally; never merge original sensitive DAG into release.",
+  "sanitization": "Customer example names and synthetic browser credential documentation; code unchanged. Two pre-existing test-account address examples in modified deployment documentation also replaced with placeholders.",
+  "backend_tests": "203/203 PASS at validated app checkpoint",
+  "frontend": "TypeScript and Next.js build PASS at validated app checkpoint",
+  "a27_browser": "9/9 PASS local synthetic environment",
+  "railway_backup_restore": "BLOCKED / actual environment unverified",
+  "push": "NOT_EXECUTED",
+  "deployment": "NOT_EXECUTED",
+  "rejected_local_release_candidate": "0291ddf53dfe7a727fa7bf2513d2e01a6ab293a4"
+}

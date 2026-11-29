@@ -28,6 +28,7 @@ from .models import WorkJob
 JOBS_VERSION = "jobs-0.1.0"
 WORKER_ID = f"{socket.gethostname()}:{os.getpid()}"
 current_job: ContextVar[uuid.UUID | None] = ContextVar("current_job", default=None)
+current_attempt: ContextVar[int | None] = ContextVar("current_attempt", default=None)
 _stop = threading.Event()
 
 
@@ -68,7 +69,7 @@ def enqueue(db: Session, *, org_id, kind: str, ref_id, key: str, user_id=None, s
     return db.scalar(select(WorkJob).where(WorkJob.idempotency_key == key))
 
 
-def claim(db: Session, job_id=None) -> uuid.UUID | None:
+def claim(db: Session, job_id=None, *, receipt=False):
     s = get_settings()
     row = db.execute(text(f"""
         UPDATE work_jobs SET status='RUNNING', locked_by=:w, attempts=attempts+1, started_at=now(), updated_at=now(),
@@ -79,16 +80,33 @@ def claim(db: Session, job_id=None) -> uuid.UUID | None:
                    OR (status='RUNNING' AND lease_until < now()))
               {"AND job_id = :jid" if job_id else ""}
             ORDER BY job_no FOR UPDATE SKIP LOCKED LIMIT 1)
-        RETURNING job_id"""), {"w": WORKER_ID, "lease": s.job_lease_seconds, "jid": job_id}).first()
+        RETURNING job_id, attempts"""), {"w": WORKER_ID, "lease": s.job_lease_seconds, "jid": job_id}).first()
     db.commit()
-    return row[0] if row else None
+    return (row[0],row[1]) if row and receipt else row[0] if row else None
+
+
+def fenced_job(db: Session, *, lock=True, check_deadline=True):
+    """Current worker AND claim attempt, not merely host/PID. Lock only for local transactions."""
+    jid=current_job.get()
+    if not jid:return None
+    db.flush()
+    q=select(WorkJob).where(WorkJob.job_id==jid).execution_options(populate_existing=True)
+    if lock:q=q.with_for_update()
+    j=db.scalar(q)
+    now=datetime.now(timezone.utc)
+    if (not j or j.status!="RUNNING" or j.locked_by!=WORKER_ID or j.attempts!=current_attempt.get()
+            or not j.lease_until or j.lease_until<=now):
+        raise PlannerLeaseLost()
+    if check_deadline and j.started_at and j.timeout_seconds and (now-j.started_at).total_seconds()>=j.timeout_seconds:
+        raise JobDeadlineExceeded()
+    return j
 
 
 def renew(db: Session) -> None:
     jid = current_job.get()
     if jid:
-        db.execute(text("UPDATE work_jobs SET lease_until = now() + make_interval(secs => :l), updated_at=now() WHERE job_id=:j AND locked_by=:w"),
-                   {"l": get_settings().job_lease_seconds, "j": jid, "w": WORKER_ID})
+        j=fenced_job(db)
+        j.lease_until=datetime.now(timezone.utc)+timedelta(seconds=get_settings().job_lease_seconds)
 
 
 def checkpoint(db: Session, step: str, data: dict | None = None) -> None:
@@ -96,7 +114,7 @@ def checkpoint(db: Session, step: str, data: dict | None = None) -> None:
     jid = current_job.get()
     if not jid:
         return
-    j = db.get(WorkJob, jid)
+    j = fenced_job(db)
     cp = dict(j.checkpoint or {})
     steps = list(cp.get("steps_done") or [])
     if step not in steps:
@@ -120,23 +138,30 @@ def _hist(j: WorkJob, outcome: str, detail: str | None = None) -> None:
                                           "detail": (detail or "")[:300], "at": datetime.now(timezone.utc).isoformat()}]
 
 
-def complete_in_tx(db: Session, outcome: str = "SUCCEEDED") -> None:
+def complete_in_tx(db: Session, outcome: str = "SUCCEEDED", *, error: str | None = None) -> None:
     """업무 결과와 같은 트랜잭션에서 완료 표시(커밋은 호출자)."""
     jid = current_job.get()
     if not jid:
         return
-    j = db.get(WorkJob, jid)
-    if j.status in ("SUCCEEDED", "FAILED", "QUARANTINED"):
-        return
+    j=fenced_job(db)
     j.status, j.finished_at, j.lease_until, j.locked_by = outcome, datetime.now(timezone.utc), None, None
-    _hist(j, outcome)
+    if outcome == "QUARANTINED":
+        j.needs_admin = True
+        j.last_error = error
+    _hist(j, outcome, error)
 
 
 def _fail(job_id, err: str, retryable: bool) -> str:
     """재시도 예약 또는 격리. 별도 세션(업무 트랜잭션은 이미 롤백됨)."""
     db = SessionLocal()
     try:
-        j = db.get(WorkJob, job_id)
+        try:
+            j=fenced_job(db,check_deadline=False)
+        except PlannerLeaseLost:
+            db.rollback()
+            return "CRASHED"
+        if not j or j.job_id!=job_id:
+            return "CRASHED"
         j.last_error = err[:2000]
         j.locked_by = None
         if retryable and j.attempts < j.max_attempts:
@@ -165,6 +190,9 @@ def _dispatch(db: Session, j: WorkJob) -> None:
         from .harness import runtime
         db.rollback()  # 실행 동안 큐 쪽 DB 연결을 풀에 반환(실행기가 자체 세션 사용) — 동시 실행 시 연결 고갈 방지
         runtime.execute_run(j.ref_id)
+    elif j.kind == "PERSONAL_BRIEFING":
+        from .harness.personal import execute
+        execute(db,j)
     elif j.kind == "OUTBOX_SWEEP":
         from .memory_delivery import sweep
         sweep(db)
@@ -174,12 +202,24 @@ def _dispatch(db: Session, j: WorkJob) -> None:
         raise ValueError(f"알 수 없는 업무 종류: {j.kind}")
 
 
-def process(job_id) -> str:
+class PlannerLeaseLost(Exception):
+    """Stale worker must not finalize or fail another attempt."""
+
+
+class JobDeadlineExceeded(Exception):
+    """Local execution deadline passed; subsequent side effects must stop."""
+
+
+def process(job_id, attempt=None) -> str:
     """점유된 업무 1건 실행. 반환: SUCCEEDED | RETRY | QUARANTINED | FAILED | CRASHED(모의)."""
     token = current_job.set(job_id)
+    attempt_token=current_attempt.set(attempt)
     db = SessionLocal()
     try:
         j = db.get(WorkJob, job_id)
+        if attempt is None or not j or j.attempts!=attempt or j.locked_by!=WORKER_ID or j.status!="RUNNING":
+            return "CRASHED"
+        fenced_job(db,lock=False,check_deadline=False)
         if j.attempts > j.max_attempts:
             return _fail(job_id, f"최대 재시도 초과({j.max_attempts})", retryable=True)
         started = j.started_at
@@ -192,8 +232,8 @@ def process(job_id) -> str:
         if j.status == "RUNNING":  # 실행기가 완료 표시를 하지 않고 반환한 경우(이미 종료된 실행 등)
             complete_in_tx(db)
             db.commit()
-        return "SUCCEEDED"
-    except SimulatedCrash:
+        return j.status
+    except (SimulatedCrash, PlannerLeaseLost):
         db.rollback()
         return "CRASHED"
     except Exception as e:  # noqa: BLE001
@@ -201,16 +241,17 @@ def process(job_id) -> str:
         return _fail(job_id, f"{type(e).__name__}: {e}\n{traceback.format_exc()[-600:]}", retryable=True)
     finally:
         db.close()
+        current_attempt.reset(attempt_token)
         current_job.reset(token)
 
 
 def claim_and_process(job_id=None) -> str | None:
     db = SessionLocal()
     try:
-        jid = claim(db, job_id)
+        claimed = claim(db, job_id, receipt=True)
     finally:
         db.close()
-    return process(jid) if jid else None
+    return process(*claimed) if claimed else None
 
 
 def drain(max_jobs: int = 100) -> list[str]:
@@ -255,6 +296,10 @@ def loop(poll: float | None = None, stop: threading.Event | None = None) -> None
         try:
             if time.time() - last_sweep > 30:
                 _enqueue_sweep()
+                if get_settings().personal_agent_scheduler_enabled:
+                    from .harness.personal import enqueue_due
+                    with SessionLocal() as db:
+                        enqueue_due(db)
                 last_sweep = time.time()
             if claim_and_process() is None:
                 stop.wait(poll)

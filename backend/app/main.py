@@ -5,7 +5,7 @@ from fastapi import Depends, FastAPI
 from sqlalchemy import func, select, text
 from sqlalchemy.orm import Session
 
-from .api import attachments, auth, candidates, cbr, imports, integration, master_changes, monitor, ops, quality, records, sessions, team, users
+from .api import attachments, auth, candidates, cbr, imports, integration, master_changes, monitor, ops, personal, practical, quality, records, schedule_opt, sessions, team, users
 from .api.common import Paging, row
 from . import jobs
 from .config import get_settings
@@ -33,7 +33,7 @@ async def lifespan(app: FastAPI):
 
 app = FastAPI(title="통합 AI 업무지원 시스템 API (MVP 1~4단계)", version=APP_VERSION, lifespan=lifespan,
               description="모든 모델 응답은 Fixture(DEMO)/Manual 입니다. 실제 Claude API·웹 검색은 5단계 후속이며 비활성.")
-for r in (attachments, auth, imports, integration, candidates, quality, records, sessions, cbr, monitor, master_changes, ops, users, team):
+for r in (attachments, auth, imports, integration, candidates, quality, records, sessions, cbr, monitor, master_changes, ops, users, team, practical, personal, schedule_opt):
     app.include_router(r.router)
 app.include_router(monitor.hrouter)
 
@@ -55,7 +55,8 @@ def status(user: User = Depends(current_user), db: Session = Depends(get_db)):
     queue = {k: n for k, n in db.execute(select(Document.status, func.count()).where(Document.org_id == user.org_id).group_by(Document.status))}
     return {"version": APP_VERSION, "model_gateway": gateway.status(), "policy_version": s.policy_version,
             "web_search": {"provider": websearch.get_provider().name, "is_mock": websearch.get_provider().is_mock, "policy_version": websearch.POLICY_VERSION,
-                           "preferred_domains": websearch.PREFERRED_DOMAINS, "note": "MVP 는 MockSearchProvider — 실제 웹 검색 미수행"},
+                           "preferred_domains": websearch.PREFERRED_DOMAINS,
+                           "note": "MOCK — 실제 웹 검색 미수행" if websearch.get_provider().is_mock else "UNAVAILABLE — 실제 검색 활성화 미승인"},
             "ocr": {"engine": tver, "langs": s.ocr_langs, "dpi": s.ocr_dpi}, "postgres": pg, "storage_backend": storage.backend().name,
             "document_queue": queue, "phases": {"1-4": "MVP 구현", "5": "Claude API 실연동 (미연결)", "6": "총괄 오케스트레이터 자동화 (미연결)", "7": "실시간 음성 (후속 예정)"}}
 

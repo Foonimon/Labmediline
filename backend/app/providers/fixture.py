@@ -5,11 +5,46 @@ from .base import ModelRequest, ModelResponse
 DEMO_TAG = "[DEMO 모의 응답 · 실제 AI 아님]"
 
 
+def project_evidence(evidence: dict) -> dict:
+    """Fixture has no LLM/tool loop: pass exactly the fields it reads.
+
+    Full SQL rows remain in run.retrieval and evidence panels. This adapter
+    projection is NOT used for real external providers.
+    """
+    result = {k: evidence[k] for k in ("context", "org_summary", "profile", "draft", "work_context")
+              if k in evidence}
+    cb = evidence.get("cbr")
+    if cb:
+        result["cbr"] = {k: cb[k] for k in ("narrative", "status", "error", "limits") if k in cb}
+    hist = evidence.get("service_history")
+    if hist:
+        result["service_history"] = {"status":hist.get("status"),"total_count":hist.get("total_count", len(hist.get("records", []))),
+            "records":[{k: row.get(k) for k in ("code", "occurred_at", "symptom", "action", "outcome")}
+                       for row in hist.get("records", [])]}
+    result["qc_history"] = [{"status":q.get("status"),"total_count":q.get("total_count"),
+                              "scope":{"label":(q.get("scope") or {}).get("label","")}}
+                             for q in evidence.get("qc_history", [])]
+    sim = evidence.get("similar_cases")
+    if sim:
+        result["similar_cases"] = {"status":sim.get("status"),"records":[{} for _ in sim.get("records",[])]}
+    return result
+
+
 class FixtureProvider:
     name = "fixture"
 
     def generate(self, req: ModelRequest) -> ModelResponse:
         ev = req.evidence or {}
+        if req.purpose == "PLAN":
+            # Explicit deterministic DEMO output, not actual LLM inference.
+            import json
+            pc=ev.get("planner_contract") or {}
+            refs=[r["ref"] for r in pc.get("results",[])]
+            decision={"action":"DONE","intent":"READ" if refs else "GENERAL",
+                      "objective":"DEMO existing result check","answer_refs":refs,
+                      "result_ref":refs[-1] if refs else None}
+            return ModelResponse(status="COMPLETED",text=json.dumps(decision),provider=self.name,
+                                 model_id="fixture-demo",is_demo=True)
         lines = [DEMO_TAG]
         ctx = ev.get("context") or {}
         if ctx.get("customer_name"):

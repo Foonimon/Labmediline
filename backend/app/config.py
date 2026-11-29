@@ -68,6 +68,12 @@ class Settings(BaseSettings):
     test_ai_users: str = ""  # 허용 계정 이메일(쉼표 구분)
     test_ai_max_calls_per_day: int = 200
 
+    # DEMO-only planner QA flag; external planning remains disabled.
+    llm_planner_demo_enabled: bool = False
+    # This flag selects the trial route; it does NOT authorize any external request.
+    llm_planner_gemini_enabled: bool = False
+    personal_agent_scheduler_enabled: bool = False  # code approved; activation separate
+
     # 하네스 정책 (제안값, policy_version 으로 버전 관리)
     policy_version: str = "harness-policy-0.1.0"
     retrieval_days: int = 90
@@ -75,6 +81,7 @@ class Settings(BaseSettings):
 
     # 외부 웹 검색: mock(MVP, 명시적 모의) | anthropic(5단계, Web Search/Fetch Tool — 기본 차단)
     web_search_provider: str = "mock"
+    gemini_grounding_model: str = "gemini-3.6-flash"  # independent of chat model; proposed
     web_search_max_per_run: int = 2
     web_search_policy_version: str = "web-policy-0.1.0"
 

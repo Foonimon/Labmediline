@@ -93,6 +93,12 @@ def _test_ai_setup(monkeypatch, primary):
     monkeypatch.setattr(s, "test_ai_api_key", "")
     monkeypatch.setattr(s, "test_ai_users", "staff.a@demo.local")
     seen = {"stream": [], "post": []}
+    # Deterministic adapter-local clock: verify the primary retry budget without wall-clock sleeps.
+    from types import SimpleNamespace
+    clock = [0.0]
+    def advance(seconds):
+        clock[0] += seconds
+    monkeypatch.setattr(test_ai, "time", SimpleNamespace(monotonic=lambda: clock[0], sleep=advance))
 
     class Stream:
         def __init__(self, url, json):
@@ -116,9 +122,14 @@ def _test_ai_setup(monkeypatch, primary):
             yield 'data: {"choices":[{"delta":{"content":"근거 패널에 있습니다."}}],"usage":{"prompt_tokens":10,"completion_tokens":5}}'
             yield "data: [DONE]"
 
-    def fake_stream(method, url, headers=None, json=None, timeout=None):
+    def fake_stream(method, url, headers=None, content=None, timeout=None):
+        import json as _json
+        json = _json.loads(content)
         seen["stream"].append(json["model"])
-        assert timeout.read == 10  # 첫 응답 대기 상한 10초
+        if json["model"] == "gemini-3.8-flash":
+            assert 0 < timeout.read <= 10
+        else:
+            assert timeout.read == 20
         return Stream(url, json)
 
     class R:
@@ -128,7 +139,9 @@ def _test_ai_setup(monkeypatch, primary):
         def json(self):
             return {"choices": [{"message": {"content": "대체 모델 응답입니다."}}], "usage": {"prompt_tokens": 10, "completion_tokens": 4}}
 
-    def fake_post(url, headers=None, json=None, timeout=None):
+    def fake_post(url, headers=None, content=None, timeout=None):
+        import json as _json
+        json = _json.loads(content)
         seen["post"].append(json["model"])
         assert json["reasoning_effort"] == "low" and json["max_tokens"] >= 2000
         return R()
@@ -160,7 +173,10 @@ def test_test_ai_falls_back_to_36(staff_a, monkeypatch, primary):
     seen = _test_ai_setup(monkeypatch, primary)
     sid, run = run_chat(staff_a, "가람내과의원 장비 알려줘", provider="test_gemini")
     assert run["status"] == "COMPLETED" and run["model_id"] == "gemini-3.6-flash"
-    assert seen["stream"] == ["gemini-3.8-flash"] and seen["post"] == ["gemini-3.6-flash"]
+    assert seen["stream"][-1] == "gemini-3.6-flash"
+    assert set(seen["stream"][:-1]) == {"gemini-3.8-flash"}
+    assert len(seen["stream"][:-1]) == (6 if primary == "http503" else 1)
+    assert seen["post"] == ["gemini-3.6-flash"]
     assert _last(staff_a, sid)["content_blocks"]["model_id"] == "gemini-3.6-flash"
 
 
@@ -355,12 +371,14 @@ def test_test_ai_skips_busy_fallback_to_lite(staff_a, monkeypatch):
         def json(self):
             return {"choices": [{"message": {"content": "경량 모델 응답입니다."}}], "usage": {}}
 
-    def fake_post(url, headers=None, json=None, timeout=None):
+    def fake_post(url, headers=None, content=None, timeout=None):
+        import json as _json
+        json = _json.loads(content)
         seen["post"].append(json["model"])
         return Busy() if json["model"] == "gemini-3.6-flash" else Ok()
 
     monkeypatch.setattr(test_ai.httpx, "post", fake_post)
-    monkeypatch.setattr(test_ai.time, "sleep", lambda s: None)
+    # Use the deterministic advancing clock from _test_ai_setup.
     sid, run = run_chat(staff_a, "가람내과의원 장비 알려줘", provider="test_gemini")
     assert run["status"] == "COMPLETED" and run["model_id"] == "gemini-3.5-flash-lite"
     assert seen["post"] == ["gemini-3.6-flash", "gemini-3.5-flash-lite"]

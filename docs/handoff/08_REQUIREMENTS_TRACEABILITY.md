@@ -42,7 +42,7 @@
 | R-REC-01 | 대화→기록표→직원 확인→Staging→검증→승인→정본→공용 메모리, 실패 보존 | 확정 | v2.2, A4, A9 2.4 | `candidates.py`, `validation/`, `memory_versions`·`outbox` | IMPLEMENTED | VERIFIED(pytest staging→delivery, 미승인 노출 0) | 없음 | outbox 는 승인 트랜잭션 내 **동기** 처리(ADR-014) → R-CTX-06 |
 | R-CBR-01 | CBR: 동의어 검색·동일 모델·해결/재발·SQL 통계·우선순위·제조사 지침·출처·세션 전달 | 확정 | A5 | `cbr.py`, `orchestrator.py`, `/api/cbr/*`, Cbr 패널 | IMPLEMENTED(규칙) | VERIFIED(E04, pytest 13) | 없음 | 운영 파라미터 PROPOSED(ADR-016/022/023/025) |
 | R-QUAL-01 | SQL 전체 집계/RAG 분리, 분류 사전 버전, 객관 검증, 문서 유효성 | 확정 | A6-1~4 | `symptom_codes(_history)`, `knowledge_documents`, `action_guidelines` | IMPLEMENTED | VERIFIED(pytest rag_topk·dictionary·old_manual) | 없음 | 의미 검색(pgvector) 미구현 — RAG 는 키워드 |
-| R-QUAL-02 | 회귀 데이터셋 등록 → 하네스 변경 전후 자동 재실행·비교·롤백 | 확정 | A6-5·6, A9 5.2·7.4 | `harness/versions.py`, `harness_versions`·`regression_runs`, `/api/harness/*`, 모니터링 화면 | IMPLEMENTED | VERIFIED(pytest 잘못된 변경 차단·활성화·롤백) | 없음 | 회귀 판정 = 기록된 실패 코드 재검출. AGENT_RUN 의 SEC·WEB·RET 코드는 외부 상태 의존으로 기록값 비교(한계) |
+| R-QUAL-02 | 회귀 데이터셋 등록 → 실제 재실행·전후/절대 기준 비교·롤백 | 확정 | A6-5·6, A9, A18 F09 | versions.py, regression_cases/runs, /api/harness/* | 수정 후보 적용 | 대상 통합 3/3·단위 19/19 PASS; 전체 QA PENDING | F09 | 과거 PASS는 현재 게이트의 검증으로 인정하지 않음. SEC/WEB/RET 재현 및 기대 의미 검증 잔존 |
 | R-QUAL-03 | 동일 모델 에이전트 간 공통 오류 검증 | 확정 | A6-6 | 없음 | PENDING | NOT TESTED | 없음 | 실제 모델 없이 의미 있는 검증 불가 → 5단계, 설계만 |
 | R-QUAL-04 | 관리자 대시보드에서 검색 누락·잘못된 출처·환각 사례 검토 | 확정 | A3-12 | 품질 평가 화면(사례 목록)·문제 유형 필터(`GET /api/quality/issue-types`, `cases?issue=`) | IMPLEMENTED | VERIFIED(E17, pytest `test_quality_issue_type_filter`) | 없음 | 2026-11-28 유형 필터 구현(검색 누락·웹 검색 실패·출처·모순·환각) |
 | R-UI-01 | 관리자 UI 전 화면(업로드·검수·승인·품질·통계·설정) | 확정 | v2.2, A2-6 | `frontend/app/*` 15화면 | IMPLEMENTED | VERIFIED(E01~E20) | 없음 | "업무 진행 상태 관리"(A9 2.6) 전용 화면 없음 → R-MON-01 로 통합 |
@@ -50,14 +50,14 @@
 | R-OPS-01 | 임시 공개 검수(터널), 상시 배포 금지 | 확정 | A8 #21 | `deploy/review/*`, compose `tunnel`, ADR-031 | IMPLEMENTED | 부분(PC 실행 NOT TESTED) | 없음 | — |
 | R-OPS-02 | 개발 맥락 보존(graphify·재개 가이드) | 확정 | A8 #17 | `graphify-out/`, `CLAUDE.md` | IMPLEMENTED | 수동 확인 | 없음 | 문서 역할 표준화 → R-DEV-01 |
 | R-CTX-01 | Context Manager(사용량·잔여 토큰 감시, 모델 사양 기반·하드코딩 금지) | 확정 | A9 3.2 | `harness/context.py measure/prepare`, `model_specs`, `context_usage` | IMPLEMENTED(MOCK 추정) | VERIFIED(pytest·E22) | — | 실계수는 5단계(NOT TESTED) |
-| R-CTX-02 | 자동 압축·체크포인트·인계(같은 채팅창), 원문 보존, 확정/추정 분리 | 확정 | A9 3.2~3.4 | `context.prepare/build_state/verify`, `context_checkpoints`, `context_handoffs` | IMPLEMENTED(규칙 요약) | VERIFIED(pytest 수치·원문 보존, E22 브라우저) | — | QA 중 '압축 후 한도 초과' 결함 발견·수정(CTX-02) |
+| R-CTX-02 | 자동 압축·체크포인트·인계, 원문 보존, 확정/추정 분리 | 확정 | A9, A18 F06, A19 §10 | context.prepare/build_state/verify | IMPLEMENTED(기존 부분) | 현 결함 UNRESOLVED | F06 | 압축 후 한도 초과 호출과 실제 pending 상태 비교 결함; 수정 필요 |
 | R-CTX-03 | 새 세션에서 관련 업무 맥락만 복원(권한·관련성) | 확정 | A9 3.4 | `context.restore_related` | IMPLEMENTED | VERIFIED(pytest 같은 거래처만·타 직원 차단) | — | — |
 | R-CTX-04 | 로그인 세션·웹 채팅 세션·모델 컨텍스트 구분 관리 | 확정 | A9 3.2 | JWT 쿠키 / `chat_sessions` / 실행별 `context_usage` | IMPLEMENTED | 코드 확인 | — | — |
 | R-CTX-05 | 영속 업무 큐, 소유권 잠금, 타임아웃, 제한 재시도, 실패 격리, 재시작 복원 | 확정 | A9 3.5·4.1 | `app/jobs.py`, `work_jobs`, API 내장 job loop | IMPLEMENTED | VERIFIED(pytest 커밋 전·후 장애, 격리, 중복 전달; **실제 kill -9 시험 PASS** `docs/qa/kill_recovery.json`) | — | ADR-005 대체(ADR-032) |
 | R-CTX-06 | Transactional Outbox·중복 방지·커밋 전후 장애 구분 | 확정 | A9 4.1 | `outbox`(dedupe_key)·`session_inbox` UNIQUE, OUTBOX_SWEEP 업무 | IMPLEMENTED | VERIFIED(전달 pytest) / 스윕 단독 시험 NOT TESTED | — | 같은 DB 전달은 승인 트랜잭션 내 원자 처리(ADR-033) |
-| R-CTX-07 | 인계 검증 실패 시 완료 금지·관리자 검토 | 확정 | A9 4.2 | `context.verify`, 재개 시 `JOB_RETRY` 인계 검증(권한·소유·하네스 버전) | IMPLEMENTED | VERIFIED(pytest 권한 변경 후 재개 차단) | — | — |
+| R-CTX-07 | 인계 실패/한도 초과 시 안전 복구·재검증 없이는 모델 호출 및 완료 금지 | 확정 | A9, A18, A19 | context.verify, runtime | IMPLEMENTED(기존 부분) | 현 결함 UNRESOLVED | F06 | 과거 권한 재개 시험은 전체 인계 검증 아님 |
 | R-MON-01 | 관리자 모니터링(에이전트·세션·컨텍스트·큐·체크포인트·복구·중복 차단·버전·검토 필요, 모의/실제 구분) | 확정 | A9 5.3 | `/api/monitor/*`, 화면 `/monitor` | IMPLEMENTED | VERIFIED(E21, pytest overview) | — | — |
-| R-HAR-01 | 하네스 변경 = 관리자 승인·버전·회귀·롤백 | 확정 | A6-5, A9 5.2 | R-QUAL-02 와 동일 | IMPLEMENTED | VERIFIED | — | — |
+| R-HAR-01 | 하네스 변경 = 관리자 승인·버전·실제 회귀/절대 게이트·롤백 | 확정 | A6-5, A9, A18 | R-QUAL-02 | 수정 후보 적용 | 대상 통합 3/3·단위 19/19 PASS; 전체 QA PENDING | F09 | 미검증/실패/빈 데이터셋 활성화 차단; 비상 롤백 기존 유지 |
 | R-SPEC-01 | 공식 기획서 v2.3(docx 보존 + md 정본, 관리 방식 명시) | 확정 | A9 6.1 | `docs/spec/PROJECT_SPEC_v2.3.md`(편집 원본) → pandoc docx, v2.2 원본 docx 보존 | IMPLEMENTED(초안) | — | — | Owner 확인 대기 |
 | R-DEV-01 | 개발 세션 문서 체계 + Hook 자동화 | 확정 | A9 6.2 | §3 매핑, `.claude/settings.json` SessionStart·PreCompact Hook | IMPLEMENTED | Hook 스크립트 수동 실행 확인 / 실제 압축 시점 동작 NOT TESTED | — | — |
 | R-MASTER-01 | Master(거래처·장비)는 Owner 초안 — 직원이 채팅 세션으로 잘못된 정보 정정·추가, 미연결은 보류 유지 후 추가·수정 | 확정 | A10 | `app/master_changes.py`, `api/master_changes.py`, 채팅 카드 `components/MasterChange.tsx`, `/changes`, 거래처·장비 이력 정정 버튼, migration 0008 | IMPLEMENTED | VERIFIED(pytest `test_master_changes.py` 3, 브라우저 시연 19~24) | 없음 | 정정 문장 해석은 규칙 기반(rules-mc-1.0) — 5단계 AI 로 교체 시 동일 카드·승인 경로 사용 |
@@ -69,7 +69,7 @@
 | R-USER-01 | 일반 팀원 계정·웹 채팅 장비 등록·AI 사용 | 확정 | A15 | `api/users.py`(관리자 계정 생성·AI 허용·비활성화·비밀번호 재설정, 본인 비밀번호 변경), migration 0010, `/users`·`/account`, 채팅 장비 등록 요청(직원)→관리자 승인 | IMPLEMENTED | VERIFIED(pytest: 직원 채팅 등록→승인, 계정·AI 허용·비밀번호·비활성화) | 없음 | 직원 요청 즉시 반영(승인 생략)은 미채택(PROPOSED 유지) |
 | R-CHAT-RES-01 | 채팅 중 탭 전환·세션 이동·인터넷 끊김에도 답변 유지 | 확정 | A16 | 서버 실행은 영속 업무 큐(기존). 화면: 세션 진입 시 진행 중 실행 이어받기, 스트림 끊김 시 재연결·상태 재확인, 탭 복귀·온라인 복귀 시 새로 고침 | IMPLEMENTED | VERIFIED(브라우저: 응답 8초 지연에서 세션 이동 3.1초·다른 탭 3.5초·오프라인 4초 후 4.1초 만에 표시) | 없음 | — |
 | R-CHAT-ATT-01 | 채팅에서 클립보드·사진·파일 바로 업로드 | 확정 | A16 | `api/attachments.py`, 📎 버튼·붙여넣기·끌어놓기, 유형 자동/선택, 세션 메시지 첨부 카드(처리 상태 실시간), 직원 허용·정본 반영은 관리자 승인 | IMPLEMENTED | VERIFIED(pytest·브라우저: QC 사진 → 후보 6·통과 4·보완 2) | 없음 | — |
-| R-ROAD-01 | 7단계 로드맵, 현재 승인 1~4단계, 유료 API·외부 배포·실데이터 금지 유지 | 확정 | v2.2, A9 2.7·8 | — | 준수 | — | 없음 | 7단계 표현: v2.2 "GPT Live 유사 음성" = A9 "GPT Live 수준 목표" — 동일 취지 |
+| R-ROAD-01 | 공식 7단계 로드맵 유지, 추가 안정화 및 A19 개발 승인 | 확정 | v2.2, A9, A18, A19 | — | 준수 | — | — | 기존 운영 승인 유지, 신규 무료 Gemini 공개정보 시험만 예외, 유료/운영 활성/푸시 금지 |
 
 ## 3. 문서 역할 매핑 (A9 6.2 — 중복 생성하지 않고 기존 문서 재사용)
 | A9 역할 | 담당 파일 | 비고 |
@@ -95,3 +95,162 @@ v2.2 §15 릴리스 차단 테스트 6개 실측 PASS(`docs/qa/release_gate.json
 - 구현됐으나 테스트되지 않은 항목: 저장소 Supabase 인터페이스, 내부↔외부 모순 검출, 터널 PC 실행.
 - Owner 미승인 변경: 없음(ADR-030 은 지시에 따른 구현이나 A4-2 레이아웃과의 경미한 충돌은 확인 필요).
 - 신규 요구(A9)로 PENDING: R-CTX-01~07, R-MON-01, R-HAR-01, R-SPEC-01, R-DEV-01(부분), 기존 PENDING R-QUAL-02·03.
+
+## 5. A19 — 개인 에이전트 및 실제 웹 검색 (2026-11-29)
+신규 승인: CONFIRMED. 구현과 실행 검증은 별도이며 기존 공식 7단계와 A18 결함 의무를 유지. 세부 운영 기준은 PROPOSED.
+
+| ID | 요구사항 및 합격 기준 | Owner 근거 | 구현 | QA/운영 제약 |
+|---|---|---|---|---|
+| R-AGENT-01 | LLM 계획/다단계 실행, 서버 검증, 완료 판정; H01/F06 공유 상태, 모델 식별·일반지식·검색 근거 구분, 조회만으로 기록 생성 금지 | A19 §1,8,9,10; A20 §1 | 부분 구현(H01) | S-014, 실제 도구 호출/추가 호출, 최신 DB, 모델명/정상 답변, 조회 부작용 |
+| R-WEB-REAL-01 | 명시/자동 실제 Google 검색, 출처·모델·조회/발표/수정·근거·실행 상태, URL Context 검토 | §6 | PENDING (기존 MOCK) | MOCK/실행/실패/미지원 분리, 실제 출처 확인 필수 |
+| R-WEB-REAL-02 | Gemini 모델별 지원·요금제·Gateway/호환 또는 Native, 검색 제안 표시, 계정·비용·비공개 질의 통제 | §6,13 | PENDING | 모의/실제 분리; 유료 금지; 3.x 무료 Grounding 미지원, 2.5 후보 실제 미검증 |
+| R-MAP-01 | 동일 모델 전체 후보→공개 주소→거리 종류·출처→상위 5; 정확 모델/권한/중복 정책 | §7 | PENDING | 전체 후보·실제 거리 검증, Routes 별도 과금 승인 |
+| R-PA-01 | 개인 UI 메뉴 순서·기존 테마, 상태/오늘/브리핑/설정/메모리/대화, 동일 Agent | §2 | PENDING | 데스크톱/모바일 E2E, 권한/비밀 비노출 |
+| R-PA-04 | 기존 팀 일정 자연어 조회/등록/변경/취소/충돌, 후속 참조 ID | §5 | PENDING (기존 부분) | 오늘/내일/주, 첫 번째/아까/그 병원, 모호 변경 확인, 팀 권한 |
+| R-PA-02 | 서버 예약/이벤트, 기존 큐, 현재 권한·멱등·재시작·제한 재시도 | §3,4 | PENDING | 로그아웃 실행·계정 비활성·경쟁/중복/복구 |
+| R-PA-03 | KST 기본 08:00 직원별 활성 브리핑, 확정/추천 분리, 알림/읽음/근거, 지연·DEMO fallback | §4 | PENDING | 합성 일정/이력/업무, 미존재 생성 금지, 동일 직원/날짜 중복 차단 |
+| R-PA-05 | 업무 ID/상태 기반 미완료 추적, 선제 제안/알림, 메모리 복원 및 원본 보존 | §2,3,4,10 | PENDING | F06 인계·F09 필수 회귀, 미승인 제안 정본/장기 기억 자동 편입 금지 |
+| R-PA-QA-01 | A19 §12 전 항목 및 기존 회귀, 독립 검수 | §12,13 | PENDING | 실제 API 미실행이면 NOT_TESTED/BLOCKED, 비용 기록 |
+
+## 6. A20 정합성 및 안정화 추적
+A19 신규 10개 요구사항은 **CONFIRMED(실제 개발 승인)**, 이전 기획서 전용 보류는 SUPERSEDED. A20이 이를 재확인하며 기존 상세 마스터 프롬프트의 모든 QA 및 공식 7단계 로드맵 유지. 개발 환경만 승인 확대, 운영/유료/배포 금지 유지.
+| ID | 범위 | 상태 | 근거/검증 |
+|---|---|---|---|
+| R-H01-01 | 거래처 선택 후 동일 task ID·원래 요청 복원, 최신 승인 모델 기준 동일 모델 검색, 결과/미실행 구분, 조회 기록 부작용 방지 | PARTIAL / 대상 4 PASS | A18 §2, A19, A20. test_h01_s014.py 실제 API/PG 및 토큰 검사. 범용 LLM 계획·도구 루프, 전체 회귀·독립 검수·필수 활성화 게이트 연계 미완료 |
+| R-DEV-02 | 독립 Python/npm/PG/합성 DB, 무료 도구 및 로컬 QA 실행 | PARTIAL / 대상 실행 PASS | A20 §2. 기존 Docker 중지 유지, PostgreSQL 16.16 별도 인스턴스; OCR/Poppler 전체 fixture 및 전체 QA 미확보 |
+
+| R-F06-01 | 원문/업무 상태/실제 모델 전달 3계층 검증, 실패 시 모델 호출 금지·관리자 격리; 총괄 결과 전달 검증 | PARTIAL / 대상 4 PASS | A18 §4.1, A19, A20. test_f06_context_guard.py; 실 PostgreSQL, fixture; 장기·실모델·권한/복구·전체 독립 QA 잔존 |
+
+| R-F05-01 | 회사 사실 Claim 원본 행 일치, 미검증 근거 분리, 안전한 스트리밍, 정상 지식 설명 | PARTIAL / 대상 6 PASS | A18 §3/A19/A20. test_f05_claim_guard.py; QC 구조화/SQL/노출 차단 시험; 전 유형 및 실모델/브라우저/독립 QA 잔존 |
+
+## 7. A21 신규 및 보강 요구 (Owner 승인 / 구현 / 시험 / 독립 QA / 운영 분리)
+| ID | 요구 | 승인 | 구현 | 시험 | 독립 QA/운영 |
+|---|---|---|---|---|---|
+| R-WORK-01 | 공통 업무 ID 및 실제 업무/검증/실행 상태 분리, 일정/개인/팀장 공유 | CONFIRMED | PENDING | NOT_TESTED | NOT_TESTED / 미활성 |
+| R-WORK-02 | 업무 담당/공동/팀/기한/우선순위/결과/후속/원본/변경 이력, 전이 정책 | 범위 CONFIRMED, 전이 세부 PROPOSED | PENDING | NOT_TESTED | NOT_TESTED / 미활성 |
+| R-WORK-03 | SQL 업무량, 방문·장애·실무 실적 분리, 단순 조회/채팅/일정 종료 제외 | CONFIRMED | PENDING | NOT_TESTED | NOT_TESTED / 미활성 |
+| R-TEAM-01 | 실무 팀장 권한과 ADMIN 분리, 비공개 대화/메모리 보호 | 범위 CONFIRMED, 권한 세부 OWNER_DECISION_REQUIRED | PENDING | NOT_TESTED | NOT_TESTED / 미활성 |
+| R-TEAM-02 | 업무 현황 요약·팀원별·확인 필요·배정·통계 및 기존 시스템 지표 보존 | CONFIRMED | PENDING | NOT_TESTED | NOT_TESTED / 미활성 |
+| R-TEAM-03 | 기존 직원/총괄 AI 재사용, 추천/확정 분리, 무승인 변경 금지 | CONFIRMED | PENDING | NOT_TESTED | NOT_TESTED / 미활성 |
+| R-F06-02 | 자동 복구·재검증·동일 세션 재개 | CONFIRMED | PARTIAL (일시 오류 1회 재구성, 원문/권한 무결성 실패 차단) | 대상 PASS, 전체 backend 119 PASS | NOT_TESTED / 미활성 |
+| N10 | symptom_codes 전역 PK 충돌, 조직별 사전 참조 검토 | CONFIRMED | 0013 복합 PK 및 조직별 사전 수정 | 실 PG 재현→PASS; 전체 backend 119 PASS; 동시성/복원 잔여 | NOT_TESTED / 미활성 |
+A21 §8 전체 QA 및 A18~20 기존 요구 유지. ADR-055 최신 순서 적용.
+
+### A21 구현·회귀 갱신
+| ID | 구현/시험 | 잔존 |
+|---|---|---|
+| R-H01-01 | PARTIAL, S-014 및 복합 모델 인식 PASS, 전체 backend 119 PASS | 범용 LLM 실행·완료 검증 |
+| R-F06-01/02 | PARTIAL, 자동 복구/재검증/같은 세션, 전체 backend 119 PASS | 실제 provider payload·장기/권한회수/동시성 |
+| R-F05-01 | PARTIAL, QC/Cal/해결률/재발률 검증, 전체 backend 119 PASS | 범용 모델 Claim 및 전체 자연어 의미 |
+| R-DEV-02 | PARTIAL, 독립 PG/Worker/OCR/전체 pytest PASS | 브라우저/복원/독립 QA |
+운영 및 독립 QA 미승인/미실행. A21 신규 R-WORK/R-TEAM 및 R-AGENT/R-WEB/R-MAP/R-PA 실제 구현 잔여.
+
+## 8. A22 추가 검증 추적
+| ID | 범위 | 구현/시험 | 잔존 |
+|---|---|---|---|
+| F06-WIRE / R-F06-03 | 최종 전송 직렬화·예산·회복 | 모의 HTTP 9 PASS, 전체 133 PASS. 0014 모델별 로컬 예산, 실제 bytes seal, 원본/현재 DB 재조회 | 실제 tokenizer/모델 사양, 장기/동시/권한회수, 실제 Anthropic 전송 미구현, 큰 필수 결과는 차단(추가 페이지 조회 Planner 필요) |
+| R-F05-02 | 범용 Claim·출처 구분 | 구조화 QC/Cal/통계/장비 및 외부 인용, provenance metadata/UI, 신규 5 PASS, 전체 133 PASS | 모델의 실제 Claim 생성 정확도·전체 자연어 의미 및 전 유형, 독립 QA |
+| R-DEV-03 | 기존 QA 시험 변경 증적 | docs/qa/a21-legacy-test-changes.diff 및 a22-existing-test-changes.diff, QA_REPORT 근거 | 독립 reviewer 판정 미실행 |
+| N10 | 기존 행 있는 0012→0013 | 독립 QA DB 업그레이드/7개 테이블 내용/논리 join/FK 동일, 동일 코드 신규 조직, 충돌 downgrade 차단 PASS | 실제 운영 백업/복원, 동시 초기화, 독립 QA |
+승인 범위 CONFIRMED. 구현 및 자체 시험과 운영 활성/독립 QA는 구분. A21 기존 순서 유지.
+
+### A22 Planner 추가 갱신
+| ID | 구현/시험 | 잔존 |
+|---|---|---|
+| R-AGENT-01 / R-H01-01 | PARTIAL: DEMO opt-in typed model plan loop + registered read tools, 실제 PG 결과 참조·완료 검증, 신규 9/9 PASS | 실제 LLM/공급자, 복합 의도·다중 결과·재개/취소·동시성, 실환경 및 독립 검수 |
+ADR-062 한도/활성화 PROPOSED. 기존 H01/쓰기·승인 경로 유지. 이후 실제 웹/지도 및 A21 순서 유지.
+
+
+## A23 추적 추가
+
+| 범위 | 구현/증적 | 상태 |
+|---|---|---|
+| 범용 LLM Planner/다단계 | gemini_plan.py, llm_planner.py, runtime.py, test_gemini_plan.py | IMPLEMENTED / MOCK_HTTP PASS / LIVE BLOCKED |
+| 모델 사양/토큰/전달 무결성 | models.get, countTokens, exact bytes seal, usage 검사; 원본 맥락 복원 | MOCK_HTTP PASS / LIVE NOT_TESTED |
+| 실행 제한/중복/복구 | 외부 Planner 전용 durable checkpoint/lease fence/timeout/격리 | 부분 검증, F07 전체 OPEN |
+| 무료 시험 및 데이터 경계 | FreeTierProof, 별도 합성 시험 스크립트 | 실제 계정 증거 미확인, BLOCKED |
+| A21 후속 범위 | 웹/지도→공통 실무→개인→08:00→팀장 | 실제 모델 시험 이후; 미착수 |
+| F07~F12/N01~N10 잔여 | 기존 추적표 유지 | 종결 선언 없음 |
+
+
+## A25 복구 체크포인트
+| 범위 | 구현 및 검증 | 잔존 |
+|---|---|---|
+| R-WEB / R-MAP | MOCK HTTP + 거리 검증 12 PASS | 실제 Grounding/Routes BLOCKED, H01 연동 잔여 |
+| 공통 실무 / R-PA | 0015, 자기 업무 API, 개인/업무 현황 UI, 4 API 테스트 PASS | 팀 권한 PROPOSED, 자동 업무보고 연동, 추가 브리핑 근거/복구 |
+| 채팅 일정 | structured contract 9 PASS | runtime 연결 전 |
+| 0015 | 기존 합성 DB 67테이블/3454행 해시 일치 | 운영 미적용 |
+| QA | 25 대상 PASS, tsc PASS | 전체/브라우저/독립 미실행 |
+F07~F12/N01~N10 의무 유지.
+
+
+## A25 일정 및 예약 통합 갱신
+| ID/범위 | 증거 | 잔여 |
+|---|---|---|
+| R-PA 일정 | schedule_runtime.py / test_schedule_runtime.py, 실제 API/PG 6 PASS | 팀 일정 업무량 통계, 복합 자연어/실모델, 범용 완료 검증 |
+| R-PA 예약 | personal.py, test_practical_personal.py 6 PASS, 두 실제 OS process와 장애 주입/lease 만료 모의 | 장기 미가동/시간 변경, 실제 벽시계 장기 운전, LLM 미검증 |
+| F07 | job claim receipt/attempt/ownership/deadline fencing, stale attempt 시험 | 전체 일반 Provider heartbeat/hard timeout/취소/실패 callback 경쟁 |
+| F10/N02 | 공유 일정 고객 scope 및 신규 일정 과거 응답 범위 검사 | 기존 세션/메모리/SSE/첨부 전반 잔여 |
+| N03/N07 | 일정 atomic checkpoint, 정확 시간·다음 주·부정 요청 시험 | 범용 자연어, legacy 별도 경로 전반 추가 QA |
+| 공통 실무/팀장 | 본인 업무 공통 UI, ID/상태/이력/일정 연결 | 팀 권한 PROPOSED, 공동 담당·팀 지표·업무보고 링크 자동화 |
+| QA | 192/192 backend, tsc/build PASS | 브라우저 별도, 독립 QA/운영 미승인 |
+실제 Gemini/grounding/유료 호출 BLOCKED. F05~F12/H01/N01~N10 기존 의무 유지.
+
+### A25 브라우저 검증 추가 증거
+- R-PA 및 공통 실무: `docs/qa/a25-browser-initial-result.json`, `a25-browser-resume-result.json` — 신규 UI01~10 고유 항목 최종 PASS, 초기 선택기 timeout 및 재개 이력 보존. 실제 정각 장기 운영·기존 전체 브라우저 E2E·독립 QA 미검증.
+- R-TEAM: 공통 task_id/SELF_ONLY/관리자 타인 업무 자동 노출 없음 검증. 역할·배정·공동담당은 PROPOSED/미구현 유지.
+- F07/F10: 신규 경로 부분 보강 및 시험만 완료; 기존 전체 경로 종결 아님. F08/F11/F12 및 N01~N10 잔여 의무 유지.
+
+## A26 개발 이력 보존 요구사항
+| ID | 요구사항 | 상태 |
+|---|---|---|
+| R-DEV-A26-01 | 지정 개발 브랜치만 조건부 Push, Railway/Actions/Webhook 격리 | BLOCKED: 운영 연결 설정 전체 미확인 |
+| R-DEV-A26-02 | 논리 단위 Commit, ID/시험/QA 추적, WIP 표시 | 정책 반영 |
+| R-DEV-A26-03 | 전체 전송 이력 및 추적 파일 보안, 운영 금지 유지 | 보안 preflight 필수 |
+| R-DEV-A26-04 | 원격 HEAD 대조 및 독립 QA | 개발 원격 ref 미생성, SHA 대조 NOT_TESTED |
+A21 및 잔여 안정화 순서 유지.
+
+
+## A27 일정 최적화 확장
+| ID | 범위 | 상태 |
+|---|---|---|
+| R-SCHED-A27-01 | 명시 날짜/대상 직접 변경, 동일 ID·전후 이력·권한 | 대상 시험 9 PASS, 자연어 일반화/전체 QA 잔여 |
+| R-SCHED-A27-02 | 승인 메모리 조건/출처/유효기간/선호 | OPEN |
+| R-SCHED-A27-03 | A/B 추천, 긴급도/기한/변경불가 | OPEN |
+| R-SCHED-A27-04 | 지역/도로·시간/소요/업무량 | OPEN |
+| R-SCHED-A27-05 | 변경 감지/중복 방지/08시 | OPEN |
+| R-SCHED-A27-06 | 최신 재검증/복수 원자 변경/이력 | 단일 변경 부분 PASS; 다중 OPEN |
+| R-SCHED-A27-07 | 개인/팀장/화면 일치 및 전체 QA | OPEN; 팀 권한 PROPOSED |
+기존 A21 F/N 의무 및 A26 gate 유지.
+
+
+### A27 방문 추천 1차 구현 증거
+| ID | 검증 | 잔여 |
+|---|---|---|
+| R-SCHED-A27-01 | 명시 날짜 직접 동일 ID 변경 및 권한/전후 감사 PASS | 범용 LLM·담당자 변경/유사 이름 확대 |
+| R-SCHED-A27-02 | 원문/해시/승인/유효기간/요일/오전·오후 구조, 승인/원문 비활성 시험 PASS | 자유형 개인 기억·시간 세분화, 상충/선호 가중치 추가 QA |
+| R-SCHED-A27-03 | 노송 A/B, 확정 약속·기한 보호 PASS | 정확한 시작/종료·실제 도로·대체 슬롯, B 실행 |
+| R-SCHED-A27-04 | 이동 불필요 CONTACT 구분 | 실제 지역/도로/이동·팀 추천 미완료 |
+| R-SCHED-A27-05 | 규칙 승인 후 현재 일정 재검토, 안정 ID, DB 브리핑 payload 시험 PASS | 영속 이벤트/알림 dedupe·실제 UI browser/시간 경과 |
+| R-SCHED-A27-06 | 단일 변경 최신 검증/감사/조직 잠금 | 다중 원자 실행 및 전역 동시성 QA |
+| R-SCHED-A27-07 | 개인 UI 연결·tsc/build PASS | 신규 browser, 팀 권한 PROPOSED |
+F07~F12/H01/F05/F06/N01~N10 및 A21 잔여 유지. A26 Push BLOCKED.
+
+
+### A27 복수 변경 및 이동 검토 추가
+- R-SCHED-A27-04: 내부 지역 그룹, CONTACT 분리, 선택적 DRIVE provider 계약 및 Mock 거리 시간/업무 충돌 2 PASS. 운영 위치/도로 검증, 실제 경로 순서 최적화 및 팀 추천 OPEN.
+- R-SCHED-A27-06: CONTACT 복수 날짜/시간 변경 API 3 PASS, 서명 preview+confirm+최신 검증, 트랜잭션 장애 롤백. 새 방문 포함 B안 및 방문 복수 재배치 OPEN, F10 동시 권한 전역 검증 OPEN.
+- R-SCHED-A27-07: 최종 backend 203/203, 이전 동일 UI tsc/build PASS; 신규 browser/독립 미실행. A21 및 F07/F08/F10/F11/F12/N01~N10 잔여 의무 유지. A26 Push BLOCKED.
+
+
+## A28 데모 자동 배포
+| ID | 요구사항 | 상태 |
+|---|---|---|
+| R-DEPLOY-A28-01 | 데모 배포 승인/정본, A26 격리 제한만 대체 | 정책 반영 |
+| R-DEPLOY-A28-02 | 실제 Railway source/branch/SHA/DB/환경/호환 확인 | 부분 확인: 서비스 Online 및 health; 상세 BLOCKED |
+| R-DEPLOY-A28-03 | 실제 DB 백업/복원/증분 데이터 및 FK 보존 | BLOCKED; 합성 시험을 대체 근거로 사용 금지 |
+| R-DEPLOY-A28-04 | 전체 신규 전송 Git 이력/민감정보/안전 통합 | 원본 로컬 DAG BLOCKED: 거래처 사례 명칭; 로컬 이력 보존 |
+| R-DEPLOY-A28-05 | 배포 후보 관련 QA 및 A27 브라우저 | 기존 203 backend/tsc/build, A27 신규 9/9 local Chrome PASS |
+| R-DEPLOY-A28-06 | GitHub Push/실제 Railway 배포 및 웹 검증 | BLOCKED; 미실행 |
+| R-DEPLOY-A28-07 | 후속 논리 단위 개발→QA→Commit→안전 Push/배포→실웹 | 정책 승인; A21~A27 잔여 유지 |
+이전 A26 R-DEV-A26-01의 브랜치 분리 조건만 SUPERSEDED, 보안/이력/검증 요구 유지.

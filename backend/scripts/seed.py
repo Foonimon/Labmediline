@@ -81,6 +81,8 @@ def copy_to_data_import(refresh_synthetic: bool = False):
     di = get_settings().data_import_dir
     copied = replaced = 0
     for dt, meta in DATA_TYPES.items():
+        if not meta["folder"]:  # upload-only MASTER_COMBINED has no import folder
+            continue
         dst = di / meta["folder"]
         dst.mkdir(parents=True, exist_ok=True)
         srcs = list((FIX / "integration" / meta["folder"]).glob("*")) if (FIX / "integration" / meta["folder"]).exists() else []

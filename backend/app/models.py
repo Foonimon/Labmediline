@@ -501,7 +501,7 @@ class SymptomCode(Base):
 
     __tablename__ = "symptom_codes"
     code: Mapped[str] = mapped_column(String(30), primary_key=True)
-    org_id: Mapped[uuid.UUID] = fk("orgs.org_id")
+    org_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), ForeignKey("orgs.org_id"), primary_key=True, index=True)
     label: Mapped[str] = mapped_column(String(100), nullable=False)
     synonyms: Mapped[list] = mapped_column(JSONB, nullable=False, default=list)
 
@@ -1251,3 +1251,112 @@ class SalesLine(Base):
 
 
 Index("ix_extracted_fields_key", ExtractedField.field_name, func.upper(ExtractedField.normalized_value))
+
+
+# A21 shared practical work; not an AgentRun, review candidate or calendar event.
+class PracticalTask(Base):
+    __tablename__ = "practical_tasks"
+    task_id: Mapped[uuid.UUID] = pk()
+    org_id: Mapped[uuid.UUID] = fk("orgs.org_id")
+    created_by: Mapped[uuid.UUID] = fk("users.user_id")
+    assignee_id: Mapped[uuid.UUID | None] = fk("users.user_id", nullable=True)
+    customer_id: Mapped[uuid.UUID | None] = fk("customers.customer_id", nullable=True)
+    device_id: Mapped[uuid.UUID | None] = fk("devices.device_id", nullable=True)
+    title: Mapped[str] = mapped_column(String(200), nullable=False)
+    description: Mapped[str] = mapped_column(Text, nullable=False, default="")
+    kind: Mapped[str] = mapped_column(String(20), nullable=False)
+    department: Mapped[str] = mapped_column(String(100), nullable=False, default="")
+    status: Mapped[str] = mapped_column(String(20), nullable=False, default="OPEN")
+    priority: Mapped[str] = mapped_column(String(20), nullable=False, default="NORMAL")
+    planned_date: Mapped[date | None] = mapped_column(Date)
+    due_date: Mapped[date | None] = mapped_column(Date)
+    completed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    result: Mapped[str] = mapped_column(Text, nullable=False, default="")
+    follow_up: Mapped[str] = mapped_column(Text, nullable=False, default="")
+    parent_task_id: Mapped[uuid.UUID | None] = fk("practical_tasks.task_id", nullable=True)
+    request_key: Mapped[str] = mapped_column(String(100), nullable=False)
+    revision: Mapped[int] = mapped_column(Integer, nullable=False, default=1)
+    created_at: Mapped[datetime] = created()
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now(), onupdate=func.now(), nullable=False)
+    __table_args__ = (UniqueConstraint("org_id","created_by","request_key",name="uq_practical_request"),)
+
+
+class PracticalTaskRevision(Base):
+    __tablename__ = "practical_task_revisions"
+    revision_id: Mapped[uuid.UUID] = pk()
+    task_id: Mapped[uuid.UUID] = fk("practical_tasks.task_id")
+    actor_id: Mapped[uuid.UUID] = fk("users.user_id")
+    revision: Mapped[int] = mapped_column(Integer, nullable=False)
+    snapshot: Mapped[dict] = mapped_column(JSONB, nullable=False)
+    created_at: Mapped[datetime] = created()
+    __table_args__ = (UniqueConstraint("task_id","revision",name="uq_practical_revision"),)
+
+
+class PracticalTaskLink(Base):
+    __tablename__ = "practical_task_links"
+    link_id: Mapped[uuid.UUID] = pk()
+    task_id: Mapped[uuid.UUID] = fk("practical_tasks.task_id")
+    event_id: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True), ForeignKey("team_events.event_id"), unique=True)
+    report_id: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True), ForeignKey("service_reports.report_id"), unique=True)
+    consult_id: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True), ForeignKey("consultations.consult_id"), unique=True)
+    work_record_id: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True), ForeignKey("session_work_records.work_record_id"), unique=True)
+    created_by: Mapped[uuid.UUID] = fk("users.user_id")
+    created_at: Mapped[datetime] = created()
+
+
+class PersonalAgentSetting(Base):
+    __tablename__ = "personal_agent_settings"
+    agent_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), ForeignKey("agents.agent_id"), primary_key=True)
+    briefing_enabled: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
+    briefing_time: Mapped[str] = mapped_column(String(5), nullable=False, default="08:00")
+    reminder_enabled: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
+    suggestion_enabled: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
+    chat_session_id: Mapped[uuid.UUID | None] = fk("chat_sessions.session_id", nullable=True)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now(), onupdate=func.now(), nullable=False)
+
+
+class PersonalBriefing(Base):
+    __tablename__ = "personal_briefings"
+    briefing_id: Mapped[uuid.UUID] = pk()
+    agent_id: Mapped[uuid.UUID] = fk("agents.agent_id")
+    org_id: Mapped[uuid.UUID] = fk("orgs.org_id")
+    user_id: Mapped[uuid.UUID] = fk("users.user_id")
+    briefing_date: Mapped[date] = mapped_column(Date, nullable=False)
+    scheduled_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    payload: Mapped[dict] = mapped_column(JSONB, nullable=False)
+    generated_at: Mapped[datetime] = created()
+    read_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    __table_args__ = (UniqueConstraint("agent_id","briefing_date",name="uq_personal_briefing_day"),)
+
+
+# A27: explicit source-bound visit constraint. Draft staff reports are not rules.
+class VisitConstraint(Base):
+    __tablename__ = "visit_constraints"
+    rule_id: Mapped[uuid.UUID] = pk()
+    org_id: Mapped[uuid.UUID] = fk("orgs.org_id")
+    customer_id: Mapped[uuid.UUID] = fk("customers.customer_id")
+    source_note_id: Mapped[uuid.UUID] = fk("customer_notes.note_id")
+    source_hash: Mapped[str] = mapped_column(String(64), nullable=False)
+    source_text: Mapped[str] = mapped_column(Text, nullable=False)
+    kind: Mapped[str] = mapped_column(String(20), nullable=False)
+    daypart: Mapped[str] = mapped_column(String(20), nullable=False)
+    weekdays: Mapped[list] = mapped_column(JSONB, nullable=False, default=list)
+    valid_from: Mapped[date | None] = mapped_column(Date)
+    valid_until: Mapped[date | None] = mapped_column(Date)
+    status: Mapped[str] = mapped_column(String(20), nullable=False, default="DRAFT")
+    created_by: Mapped[uuid.UUID] = fk("users.user_id")
+    approved_by: Mapped[uuid.UUID | None] = fk("users.user_id", nullable=True)
+    memory_version_id: Mapped[uuid.UUID | None] = fk("memory_versions.memory_version_id", nullable=True)
+    supersedes_id: Mapped[uuid.UUID | None] = fk("visit_constraints.rule_id", nullable=True)
+    created_at: Mapped[datetime] = created()
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now(), nullable=False)
+
+
+class EventPlanning(Base):
+    __tablename__ = "event_planning"
+    event_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), ForeignKey("team_events.event_id"), primary_key=True)
+    duration_minutes: Mapped[int] = mapped_column(Integer, nullable=False)
+    movable: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
+    confirmed_appointment: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
+    updated_by: Mapped[uuid.UUID] = fk("users.user_id")
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now(), nullable=False)
