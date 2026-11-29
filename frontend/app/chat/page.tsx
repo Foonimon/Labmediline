@@ -337,6 +337,8 @@ function Bubble({ m, selected, onSelect, onOpen, onChoice }: { m: Msg; selected:
         {b.planner_transport === "MOCK_HTTP" ? <Pill kind="p-warn">Gemini 모의 HTTP · 실제 AI 아님</Pill> : b.planner_transport === "BLOCKED" ? <Pill kind="p-warn">Gemini 요청 차단 · 외부 미호출</Pill> : b.planner_transport === "LIVE_FREE_TRIAL" ? <Pill kind="p-warn">Gemini 무료 시험 · {b.model_id}</Pill> : b.provider === "fixture" ? <DemoBadge /> : b.provider === "manual" ? <Pill kind="p-warn">수동 Claude 응답 (본인 세션)</Pill> : b.provider?.startsWith("test_") ? <Pill kind="p-warn" title="임시 시험용 외부 AI — 테스트 계정 전용, 근거 검증 적용">외부 AI 시험 · {b.model_id}</Pill> : <RuleBadge />}
         {b.execution_route === "RESTRICTED_LEGACY" && <Pill kind="p-warn" title="모델 주도 도구 계획이 아닌 기존 제한 처리 경로">제한 모드 · AI-first 미실행</Pill>}
         {b.execution_route === "DEMO_PLANNER" && <Pill kind="p-warn">모의 Planner · 실제 AI 아님</Pill>}
+        {b.execution_route === "AI_FIRST_FAILED_LEGACY_FALLBACK" && <Pill kind="p-bad" title="Gemini AI-first 를 시도했으나 실패해 기존 처리 경로가 답함">AI-first 실패({b.ai_first_failed?.reason || "사유 미상"}) → 규칙 엔진</Pill>}
+        {b.execution_route === "AI_FIRST_TRIAL" && b.planner_transport === "LIVE_FREE_TRIAL" && <Pill kind="p-ok" title="실제 Gemini 가 도구를 선택·실행">Gemini AI-first 실행</Pill>}
         {b.execution_route === "EXPLICIT_SERVER_CONFIRM" && <Pill kind="p-info">사용자 확정 · 서버 실행</Pill>}
         {b.search_mode?.selected && <Pill kind="p-ink">검색 경로: {b.search_mode.selected}</Pill>}
         {b.search_mode?.web_execution && <Pill kind="p-info">실행: {b.search_mode.web_execution}</Pill>}

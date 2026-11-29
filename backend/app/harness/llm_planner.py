@@ -28,6 +28,7 @@ MAX_CALLS=6
 MAX_SECONDS=20
 MAX_EXTERNAL_COST=0
 TRIAL_SECONDS=40  # PROPOSED; bounded by job lease and timeout
+LIVE_SECONDS=55  # Owner 승인 운영 경로(ADR-A33-LIVE-01)
 SYSTEM="""Return exactly one JSON object conforming to the supplied decision schema.
 When the user's objective involves an uploaded attachment, call get_session_attachments
 before unrelated searches. Preserve the source document/message and candidate IDs.
@@ -185,7 +186,9 @@ def owns_trial(db,run,attempt,*,lock=False):
 def run_loop(db,user,sess,run,task,rule_plan,allowed,initial,*,on_event=None,provider="fixture"):
     start=time.monotonic()
     external=provider=="test_gemini"
-    deadline=start+(TRIAL_SECONDS if external else MAX_SECONDS)
+    live=external and get_settings().llm_planner_live_enabled
+    # 운영 실제 모델은 2~3회 왕복에 40초가 부족 → 작업 lease(60초) 안에서 55초. 아래에서 lease·작업 시한으로 다시 제한된다.
+    deadline=start+(LIVE_SECONDS if live else TRIAL_SECONDS if external else MAX_SECONDS)
     native_mode=external and get_settings().llm_planner_native_enabled
     protocol=native.NATIVE_PROTOCOL if native_mode else native.JSON_PROTOCOL
     declared=tools.tool_schemas() if native_mode else []
@@ -202,6 +205,7 @@ def run_loop(db,user,sess,run,task,rule_plan,allowed,initial,*,on_event=None,pro
     model_receipts=[]
     transport="BLOCKED" if external else "DEMO"
     results=list(initial)
+    normalized=[]  # 운영 경로에서 서버가 보정한 모델 형식 실수(감사 기록)
     decisions=[]
     required={r["ref"] for r in initial}
     seen=set()
@@ -221,7 +225,7 @@ def run_loop(db,user,sess,run,task,rule_plan,allowed,initial,*,on_event=None,pro
                 "task_id":task["task_id"],"status":status,"reason":reason,
                 "decisions":decisions,"results":results,"calls_executed":executed,
                 "model_receipts":model_receipts,"lease_attempt":attempt,"plan_protocol":protocol,
-                "source_scope":source_policy,
+                "source_scope":source_policy,"format_normalized":list(normalized),
                 **({"native_call_audit":[{"round":x["round"],"calls":[{k:deepcopy(v) for k,v in c.items() if k!="args"} for c in x["calls"]]} for x in native_audit]} if native_mode else {}),
                 **({"scope_ids":sorted(str(i) for i in allowed)} if external else {}),**extra}
 
@@ -445,8 +449,16 @@ def run_loop(db,user,sess,run,task,rule_plan,allowed,initial,*,on_event=None,pro
                     checked=verifier.verify(d.answer,{},conversational=True)
                     return finish("GENERAL","NO_READ_REQUIRED",answer=checked["text"],verification=checked)
                 return finish("GENERAL","NO_READ_REQUIRED")
+            if live and d.answer and d.final_response:
+                d=d.model_copy(update={"answer":None}); normalized.append("DROP_PROSE_WITH_FINAL_RESPONSE")
             if d.answer:
                 return finish("FAILED","UNVERIFIED_READ_ANSWER")
+            if live and results and set(d.answer_refs)<= {r["ref"] for r in results}:
+                # 운영 실제 모델의 형식 실수만 서버가 보정: 실행된 결과를 빠뜨렸거나 최종 결과 참조를 잘못 고른 경우.
+                # 존재하지 않는 참조(위조)는 보정하지 않고 아래에서 그대로 실패시킨다.
+                ar=list(dict.fromkeys([*d.answer_refs,*sorted(required),results[-1]["ref"]]))
+                if ar!=d.answer_refs or d.result_ref!=results[-1]["ref"]:
+                    d=d.model_copy(update={"answer_refs":ar,"result_ref":results[-1]["ref"]}); normalized.append("REFS_TO_EXECUTED_RESULTS")
             if external:
                 # Existing deterministic required reads remain mandatory; model
                 # decides their order and any additional calls. No keyword rules added.
@@ -502,6 +514,9 @@ def run_loop(db,user,sess,run,task,rule_plan,allowed,initial,*,on_event=None,pro
                           final_response_status="DETERMINISTIC_FALLBACK",final_response_reason=checked.get("reason"),
                           final_response_validation={"status":"BLOCKED","reason":checked.get("reason")},
                           final_response_audit=final_audit)
+        if live and d.calls and (d.intent!="READ" or d.answer_refs or d.question or d.answer or d.final_response):
+            d=d.model_copy(update={"intent":"READ","answer_refs":[],"question":None,"answer":None,"final_response":None})
+            normalized.append("CALL_EXTRA_FIELDS_DROPPED")
         if d.intent!="READ" or not d.calls or d.answer_refs or d.question or d.answer or d.final_response:
             return finish("FAILED","INVALID_CALL_PLAN")
         response_parts=[]

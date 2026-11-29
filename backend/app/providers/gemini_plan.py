@@ -146,7 +146,7 @@ def _body(req, model):
     contents[-1]["parts"] += [{"text":encode(req.evidence).decode("utf-8")},
                                {"text":encode(req.memories).decode("utf-8")}]
     body={"systemInstruction":{"parts":[{"text":NATIVE_POLICY if is_native else TRIAL_POLICY},{"text":req.system}]},
-          "contents":contents,"generationConfig":{"maxOutputTokens":LOCAL_OUTPUT,"candidateCount":1}}
+          "contents":contents,"generationConfig":{"maxOutputTokens":LOCAL_OUTPUT,"candidateCount":1,**_live_cfg(model)}}
     if is_native:
         body["tools"]=[{"functionDeclarations":native.declarations(req.tools)}]
         body["toolConfig"]={"functionCallingConfig":{"mode":"AUTO"}}
@@ -156,6 +156,15 @@ def _body(req, model):
     else:
         body["generationConfig"]["responseMimeType"]="application/json"
     return body
+
+LOW_THINKING_MODELS={"gemini-3.8-flash","gemini-3.6-flash"}
+
+def _live_cfg(model):
+    """Owner 승인 운영 경로: 응답 지연(생각 시간) 단축을 위해 thinkingLevel=low (2026-11-29 실측: 3.6-flash 약 10초)."""
+    t=trial_context.get()
+    if isinstance(t,Trial) and isinstance(t.free_proof,OwnerLiveApproval) and model in LOW_THINKING_MODELS:
+        return {"thinkingConfig":{"thinkingLevel":"low"}}
+    return {}
 
 def seal(req,model):
     # Compare the decoded outgoing bytes to the immutable originals, including
@@ -174,7 +183,7 @@ def seal(req,model):
         if set(d)!=expected_keys:raise ValueError()
         if d["systemInstruction"]!={"parts":[{"text":NATIVE_POLICY if is_native else TRIAL_POLICY},{"text":source["system"]}]}:
             raise ValueError()
-        cfg={"maxOutputTokens":LOCAL_OUTPUT,"candidateCount":1}
+        cfg={"maxOutputTokens":LOCAL_OUTPUT,"candidateCount":1,**_live_cfg(model)}
         if is_native:
             if (d["tools"]!=[{"functionDeclarations":native.declarations(source["tools"])}]
                     or d["toolConfig"]!={"functionCallingConfig":{"mode":"AUTO"}} or d["store"] is not False):
@@ -248,7 +257,9 @@ async def _run(req,t,receipts,usage):
     wire,count_wire=seal(req,t.model)
     path="/models/"+t.model
     async with httpx.AsyncClient(headers={"x-goog-api-key":t.key,"Content-Type":"application/json"},
-          transport=t.transport,trust_env=False,follow_redirects=False,timeout=httpx.Timeout(10.0)) as c:
+          transport=t.transport,trust_env=False,follow_redirects=False,
+          # 운영 승인 경로: 모델 응답(생각 포함)은 10초를 넘기 쉽다 → 읽기 대기는 남은 계획 시간까지(전체는 wait_for 가 상한)
+          timeout=httpx.Timeout(10.0,read=max(10.0,remaining(req))) if isinstance(t.free_proof,OwnerLiveApproval) else httpx.Timeout(10.0)) as c:
         spec=await _request(c,req,t,"GET",path,None,receipts)
         inp,out=spec.get("inputTokenLimit"),spec.get("outputTokenLimit")
         if (spec.get("name")!="models/"+t.model or not positive(inp) or not positive(out)
@@ -310,6 +321,30 @@ async def _run(req,t,receipts,usage):
         return text,content if req.plan_protocol==native.NATIVE_PROTOCOL else None,calls
 
 def generate(req):
+    """Owner 승인 운영 경로(OwnerLiveApproval)는 HTTP 503/429(서버가 처리 전 거절 — 재전송 안전)에 한해
+    LLM_PLANNER_LIVE_FALLBACK 순서로 다음 무료 모델을 시도한다. 시간 초과·네트워크 불명확 오류는 재전송하지 않는다."""
+    t0=trial_context.get()
+    if not (isinstance(t0,Trial) and isinstance(t0.free_proof,OwnerLiveApproval)):
+        return _generate_once(req)
+    from dataclasses import replace
+    from ..config import get_settings
+    chain=[t0.model]+[m.strip() for m in (get_settings().llm_planner_live_fallback or "").split(",")
+                      if m.strip() and m.strip()!=t0.model and m.strip() in FREE_MODELS]
+    tried=[]
+    for i,model in enumerate(chain):
+        t=replace(t0,model=model,free_proof=OwnerLiveApproval(model,t0.free_proof.key_sha256))
+        token=trial_context.set(t)
+        try:
+            res=_generate_once(req)
+        finally:
+            trial_context.reset(token)
+        tried.append(f"{model}:{res.error_code or res.status}")
+        if res.status=="COMPLETED" or res.error_code not in ("PLAN_HTTP_503","PLAN_HTTP_429") or i==len(chain)-1:
+            res.usage={**(res.usage or {}),"model_chain":tried}
+            return res
+    return res
+
+def _generate_once(req):
     receipts=[]
     usage={"transport":"BLOCKED","http_receipts":receipts,"remote_cancel_guaranteed":False}
     t=None

@@ -144,6 +144,14 @@ def _assistant(db: Session, run: AgentRun, sess: ChatSession, text: str, blocks:
     blocks={**blocks}
     if "execution_route" not in blocks:
         blocks["execution_route"]=(run.plan or {}).get("execution_route") or "RESTRICTED_LEGACY"
+    failed=(run.plan or {}).get("ai_first_failed")
+    if failed and blocks.get("execution_route")=="AI_FIRST_FAILED_LEGACY_FALLBACK":
+        # AI-first 를 시도했다가 실패해 규칙 엔진·기존 대화가 답한 모든 경로에 사유를 표시한다(실사이트 QA 구분용).
+        blocks["ai_first_failed"]={"reason":failed.get("reason"),"calls_executed":failed.get("calls_executed",0)}
+        if text and not text.startswith("[제한 모드"):
+            who="기존 Gemini 대화 경로가" if str(blocks.get("provider") or "").startswith("test_") else "규칙 엔진이"
+            text=(f"[제한 모드 · AI-first 실행 실패({failed.get('reason')}) → {who} 답변합니다. "
+                  "AI 업무 실행 성공으로 집계하지 않습니다.]\n"+text)
     m = Message(session_id=sess.session_id, seq=_next_seq(db, sess.session_id), role="assistant", content=text, content_blocks=blocks, run_id=run.run_id, status=status)
     db.add(m)
     db.flush()
@@ -1012,10 +1020,7 @@ def _blocks(run, evidence, verification, provider, is_demo, rec) -> dict:
 
 
 def complete_with_text(db, run, sess, text, provider, is_demo, evidence, findings, rec, t0, manual=False):
-    failed = (run.plan or {}).get("ai_first_failed")
-    if failed and text and not text.startswith("[제한 모드"):
-        text = (f"[제한 모드 · AI-first 실행 실패({failed.get('reason')}) → 기존 Gemini 대화 경로로 답변합니다. "
-                "AI 업무 실행 성공으로 집계하지 않습니다.]\n" + text)
+    # [제한 모드] 표시는 검증 이후 _assistant 에서 붙인다(검증기가 표시 문장을 회사 사실로 오인해 잘라내지 않게).
     _status(db, run, "VERIFYING")
     v = verifier.verify(text, {k: v for k, v in evidence.items() if k != "web"} | {"web": evidence.get("web")},
                         conversational=str(provider or "").startswith("test_"))  # 외부 AI 대화형: 회사 사실 문장만 엄격 검증

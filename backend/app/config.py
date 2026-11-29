@@ -77,6 +77,7 @@ class Settings(BaseSettings):
     # llm_planner_gemini_enabled 와 함께 켜야 하며, 실패 시 기존 Gemini 채팅으로 [제한 모드] 표시 후 응답한다.
     llm_planner_live_enabled: bool = False
     llm_planner_live_model: str = "gemini-3.8-flash"  # FREE_MODELS 중 하나(정확한 이름)
+    llm_planner_live_fallback: str = "gemini-3.6-flash,gemini-3.5-flash-lite"  # 503/429 거절 시 순서대로(운영 승인 경로만)
     personal_agent_scheduler_enabled: bool = False  # code approved; activation separate
 
     # 하네스 정책 (제안값, policy_version 으로 버전 관리)

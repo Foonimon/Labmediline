@@ -23,6 +23,7 @@ def _enable(monkeypatch, d, live=True):
     monkeypatch.setattr(s, "llm_planner_gemini_enabled", True)
     monkeypatch.setattr(s, "llm_planner_live_enabled", live)
     monkeypatch.setattr(s, "llm_planner_live_model", MODEL)
+    monkeypatch.setattr(s, "llm_planner_live_fallback", "")  # 모델 전환 없이 단일 모델로 고정(전환은 별도 확인)
     monkeypatch.setattr(s, "test_ai_enabled", True)
     monkeypatch.setattr(s, "test_ai_gemini_api_key", KEY)
     monkeypatch.setattr(s, "test_ai_users", f"h01-staff-{d['suffix']}@demo.local")

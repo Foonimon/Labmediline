@@ -391,7 +391,8 @@ def verify(payload, *, results, answer_refs, source_scope, execution_status,
         tool = item["tool"]
         if not tool_citable(source_scope, tool):
             return {"status": "BLOCKED", "reason": "FINAL_RESPONSE_CLAIM_SOURCE_SCOPE_VIOLATION"}
-        if result.get("status") != "OK":
+        # 빈 결과에서도 결과 수준 필드(total_count 등 SQL 사실)는 인용 가능. 행 단위 주장은 실제 행이 있어야 한다.
+        if result.get("status") != "OK" and not (c.kind == "RESULT_FIELD" and result.get("status") in ("EMPTY", "NO_MATCH")):
             return {"status": "BLOCKED", "reason": "FINAL_RESPONSE_CLAIM_SOURCE_EMPTY"}
         if c.kind == "ROW_FIELD":
             if not c.record_id_field or c.record_id_field not in ID_FIELDS or not c.record_id:

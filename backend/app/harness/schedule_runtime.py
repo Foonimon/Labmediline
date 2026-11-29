@@ -343,7 +343,8 @@ def handle(db,user,sess,umsg,text,choice=None):
     try:rows,rng=query(db,user,a)
     except ValueError as e:return finish("schedule_list","NEEDS_INPUT","일정 조회 조건을 확인해 주세요.",reason=str(e))
     lines=[f"{rng.start} ~ {rng.end} · {'팀 공유' if team else '내'} 일정 {len(rows)}건"]
-    lines.extend(f"{i}. {r['start_date']} {r['start_time'] or '시간 미정'} · {r['title']} · {r['status']}" for i,r in enumerate(rows,1))
+    lines.extend(f"{i}. {r['start_date']} {r['start_time'] or '시간 미정'} · {r['title']} · 담당 "
+                 f"{', '.join(p.get('name') or '?' for p in r.get('assignees') or []) or '미지정'} · {r['status']}" for i,r in enumerate(rows,1))
     return finish("schedule_list","COMPLETED","\n".join(lines),schedule_refs=[{k:r[k] for k in ("event_id","fingerprint")} for r in rows],schedule_rows=rows,
                   source="POSTGRESQL_TEAM_EVENTS")
 

@@ -2,6 +2,7 @@
 import { useEffect, useState, type FormEvent } from "react";
 import { api } from "@/lib/api";
 import { errMsg } from "@/components/ui";
+import { markLoginNotice } from "@/components/LoginNotice";
 
 export default function LoginPage() {
   const [email, setEmail] = useState("");
@@ -16,6 +17,7 @@ export default function LoginPage() {
     setErr(null);
     try {
       await api.post("/api/auth/login", { email, password: pw });
+      markLoginNotice();
       const next = new URLSearchParams(location.search).get("next") || "/";
       location.href = next.startsWith("/") ? next : "/";
     } catch (e) {

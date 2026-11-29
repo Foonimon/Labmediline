@@ -334,3 +334,11 @@ A31 postdeploy dynamic six tables의 row count가 증가했으나 개별 기존 
 - 향후 총괄 AI 오케스트레이터를 통한 Owner DB 수정 요청 의도 기록: 05_DECISIONS OWNER-INTENT-A33-ORCH-01 (미구현).
 - 운영 AI-first 실제 Gemini 실행 경로 추가(ADR-A33-LIVE-01, 스위치 2개 기본 꺼짐). 시험: 신규 4 + 전체 281/281 PASS(격리 PG18, 네트워크는 MockTransport).
 - AI 업무 쓰기 도구 2종(A33-AI-03·A33-ROLE-05·R-DATA32-01): draft_master_change(장비·거래처 정정/교체/신규 장비 → 정정 요청 DRAFT, 정본 무변경, 채팅 카드 확인·관리자 승인), propose_record_registration(첨부 추출 QC·Cal·서비스리포트 후보 등록 가능 여부, 저장은 직원 'DB 직접 등록' 버튼). Native 허용 목록 19개로 갱신. 시험 신규 4 + 전체 285/285 PASS. 주의: 모의 모델(fixture-demo) 문맥 한도 12000 에 장시간 대화 시험이 근접 — 도구 추가 시 PLAN_CONTEXT_BUDGET 재발 가능.
+
+
+## 2026-11-29 22시 실측(실제 Gemini, 합성 DB — Claude 세션) — Codex 최우선 과제
+- 운영 첫 QA 실패 원인: gemini-3.8-flash 503(혼잡)·429(무료 할당량 초과) → AI-first 실패 후 규칙 엔진이 '표시 없이' 답함. 수정: 모든 대체 경로에 '[제한 모드 · AI-first 실행 실패(사유)]' + 화면 배지, 503/429 시 3.6-flash → 3.5-flash-lite 자동 전환(LLM_PLANNER_LIVE_FALLBACK), 운영 경로 thinkingLevel=low, HTTP 읽기 대기 10초 고정 해제, 계획 시간 55초, 서버 형식 보정(참조 누락·CALL 여분 필드, format_normalized 기록), 빈 결과의 결과 필드 인용 허용.
+- 남은 핵심 문제(실측): gemini-3.6-flash(low)도 계획 1회 왕복 10~50초 → 2~3회 왕복 시 TIME_BUDGET 초과가 잦음. 3.5-flash-lite 는 1~3초로 빠르나 계획 형식 오류가 잦음(보정으로 일부 해결).
+  권장 순서: ① planner_contract 축소(도구 스키마·calendar_state·current_state 중복 제거, 매 라운드 GET models·countTokens 캐시) ② 라운드 수 줄이기(첫 라운드에 필요한 조회를 2개까지 한 번에) ③ 작업 lease(60초) 연장 또는 계획 중 lease 갱신 후 LIVE_SECONDS 상향 ④ 그래도 느리면 운영 기본 모델을 3.5-flash-lite 로 두고 형식 보정 강화.
+- 재현 방법: 격리 DB + JOB_LOOP_IN_API=true + LLM_PLANNER_GEMINI_ENABLED/LIVE_ENABLED=true + TEST_AI_ENABLED=true + TEST_AI_USERS=staff.a@demo.local + TEST_AI_GEMINI_API_KEY(키는 Owner 제공, 커밋 금지)로 /api/v1/agent/runs 에 provider=test_gemini 요청. 샌드박스에 HTTPS 프록시가 있으면 gemini_plan 클라이언트(trust_env=False)가 연결 못 함(PLAN_NETWORK_REMOTE_UNKNOWN) — 시험 스크립트에서만 trust_env/CA 패치.
+- 로그인 안내 팝업(components/LoginNotice.tsx): 이미지 파일 frontend/public/demo-status.png 가 아직 없음(Owner 가 이미지 제공 예정). 파일이 없으면 팝업이 뜨지 않음.
