@@ -61,3 +61,7 @@
 
 ### A27 추가
 복수 CONTACT 일정의 명시 승인 원자 변경 및 최신 검증, 지역 그룹/선택적 DRIVE 검토. backend 최종 203 PASS. 실제 외부/Push/운영 차단.
+
+
+## A29 — EventPlanning dashboard
+선택적 신규 일정 계획 조건 원자 저장, 기존 본인 일정의 계획 조건/연결 업무 읽기, 최신 timestamp 비교 편집, 실제 task 긴급도/기한/장비 재사용. 206 backend PASS, tsc/build PASS, 5 new Chrome PASS. 실DB 백업/복원 미검증으로 배포만 차단.

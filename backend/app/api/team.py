@@ -17,6 +17,7 @@ from ..db import get_db
 from ..models import Customer, TeamEvent, TeamMember, User
 from ..security import current_user, require_admin, allowed_customer_ids
 from .common import err, parse_uuid
+from .schedule_opt import PlanningIn, save_planning
 
 router = APIRouter(tags=["team"])
 KINDS = {"VISIT", "CONTACT", "ETC", "TASK", "MEETING", "LEAVE"}  # 화면 선택지: 방문·연락·기타 (나머지는 이전 데이터 호환)
@@ -127,10 +128,11 @@ class EventIn(BaseModel):
     assignee_ids: list[str] | None = None
     customer_id: str | None = None
     status: str | None = None
+    planning: PlanningIn | None = None
 
 
 def _apply(db: Session, user: User, e: TeamEvent, body: EventIn) -> None:
-    d = body.model_dump(exclude_unset=True)
+    d = body.model_dump(exclude_unset=True,exclude={"planning"})
     if "kind" in d and d["kind"] not in KINDS:
         raise err(400, "BAD_KIND", "유형 오류")
     if "status" in d and d["status"] not in ("TODO", "DONE"):
@@ -167,10 +169,11 @@ def create_event(body: EventIn, user: User = Depends(current_user), db: Session 
     _apply(db, user, e, body)
     if e.kind=="VISIT" and e.customer_id:
         from ..harness.schedule_optimize import check_visit
-        _,reason=check_visit(db,user,e.customer_id,e.start_date,e.start_time)
+        _,reason=check_visit(db,user,e.customer_id,e.start_date,e.start_time,body.planning.duration_minutes if body.planning else None)
         if reason:raise err(409,reason,"방문 조건을 확인해 주세요")
     db.add(e)
     db.flush()
+    if body.planning:save_planning(db,user,e,body.planning)
     audit(db, org_id=user.org_id, actor_id=user.user_id, action="team_event.create", target_type="team_event", target_id=e.event_id)
     db.commit()
     return _e(e)
@@ -188,6 +191,8 @@ def update_event(event_id: str, body: EventIn, user: User = Depends(current_user
     from ..harness.schedule_runtime import calendar_lock
     calendar_lock(db,user.org_id)
     e = _get(db, user, event_id)
+    if "planning" in body.model_fields_set:
+        raise err(400,"PLANNING_SEPARATE","기존 일정 계획은 전용 API에서 변경해 주세요")
     _apply(db, user, e, body)
     if e.kind=="VISIT" and e.customer_id and set(body.model_fields_set)&{"start_date","start_time","end_date","customer_id","kind"}:
         from ..harness.schedule_optimize import check_visit

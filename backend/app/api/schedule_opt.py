@@ -84,23 +84,52 @@ class PlanningIn(BaseModel):
     duration_minutes:int=Field(ge=1,le=1440)
     movable:bool=False
     confirmed_appointment:bool=True
+    expected_updated_at:datetime|None=None
+
+def planning_allowed(db,user,e):
+    return bool(practical.event_visible(db,user,e) and not (set(e.assignee_ids or [])-practical.own_member_ids(db,user)))
+
+def planning_view(db,user,e):
+    if not planning_allowed(db,user,e):raise err(404,"NOT_FOUND","변경 가능한 본인 일정 없음")
+    m=db.get(EventPlanning,e.event_id,populate_existing=True)
+    t=opt.linked_task(db,user,e)
+    from ..models import Device
+    device=db.get(Device,t.device_id) if t and t.device_id else None
+    if device and (device.org_id!=user.org_id or device.customer_id!=e.customer_id):device=None
+    return jsonable({"event_id":e.event_id,"kind":e.kind,"customer_id":e.customer_id,
+        "planning":{k:getattr(m,k) for k in ("duration_minutes","movable","confirmed_appointment","updated_at")} if m else None,
+        "task":{k:getattr(t,k) for k in ("task_id","priority","due_date","status","device_id","revision")} if t else None,
+        "device_model":device.model if device else None})
+
+def save_planning(db,user,e,body):
+    # All callers hold the same organization calendar lock; no commit here.
+    if not planning_allowed(db,user,e):raise err(404,"NOT_FOUND","변경 가능한 본인 일정 없음")
+    m=db.get(EventPlanning,e.event_id,populate_existing=True)
+    if "expected_updated_at" in body.model_fields_set and (m.updated_at if m else None)!=body.expected_updated_at:
+        raise err(409,"PLANNING_STALE","일정 계획이 변경되었습니다. 다시 조회해 주세요")
+    data=body.model_dump(exclude={"expected_updated_at"})
+    if not m:
+        m=EventPlanning(event_id=e.event_id,updated_by=user.user_id,**data);db.add(m)
+    else:
+        for k,v in data.items():setattr(m,k,v)
+        m.updated_by=user.user_id;m.updated_at=datetime.now(timezone.utc)
+    db.flush()
+    audit(db,org_id=user.org_id,actor_id=user.user_id,action="team_event.planning",target_type="team_event",target_id=e.event_id,
+          detail=data)
+    return m
+
+@router.get("/api/schedule/events/{event_id}/planning")
+def get_planning(event_id:str,user:User=Depends(current_user),db:Session=Depends(get_db)):
+    return planning_view(db,user,db.get(TeamEvent,parse_uuid(event_id),populate_existing=True))
 
 @router.put("/api/schedule/events/{event_id}/planning")
 def planning(event_id:str,body:PlanningIn,user:User=Depends(current_user),db:Session=Depends(get_db)):
     schedule_runtime.calendar_lock(db,user.org_id)
     e=db.get(TeamEvent,parse_uuid(event_id),populate_existing=True)
-    if not practical.event_visible(db,user,e) or set(e.assignee_ids or [])-practical.own_member_ids(db,user):
-        raise err(404,"NOT_FOUND","변경 가능한 본인 일정 없음")
-    m=db.get(EventPlanning,e.event_id,populate_existing=True)
-    if not m:
-        m=EventPlanning(event_id=e.event_id,updated_by=user.user_id,**body.model_dump());db.add(m)
-    else:
-        for k,v in body.model_dump().items():setattr(m,k,v)
-        m.updated_by=user.user_id;m.updated_at=datetime.now(timezone.utc)
-    audit(db,org_id=user.org_id,actor_id=user.user_id,action="team_event.planning",target_type="team_event",target_id=e.event_id,
-          detail=body.model_dump())
+    m=save_planning(db,user,e,body)
     db.commit()
-    return jsonable({"event_id":e.event_id,**body.model_dump(),"updated_at":m.updated_at})
+    return jsonable({"event_id":e.event_id,"duration_minutes":m.duration_minutes,"movable":m.movable,
+                     "confirmed_appointment":m.confirmed_appointment,"updated_at":m.updated_at})
 
 @router.get("/api/schedule/recommend/{customer_id}")
 def recommend(customer_id:str,start:date,days:int=14,urgent:bool=False,user:User=Depends(current_user),db:Session=Depends(get_db)):

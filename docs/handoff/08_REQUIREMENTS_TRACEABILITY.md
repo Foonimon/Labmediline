@@ -254,3 +254,16 @@ F07~F12/H01/F05/F06/N01~N10 및 A21 잔여 유지. A26 Push BLOCKED.
 | R-DEPLOY-A28-06 | GitHub Push/실제 Railway 배포 및 웹 검증 | BLOCKED; 미실행 |
 | R-DEPLOY-A28-07 | 후속 논리 단위 개발→QA→Commit→안전 Push/배포→실웹 | 정책 승인; A21~A27 잔여 유지 |
 이전 A26 R-DEV-A26-01의 브랜치 분리 조건만 SUPERSEDED, 보안/이력/검증 요구 유지.
+
+
+### A28 배포 후보 추가 증적
+R-DEPLOY-A28-04: 원본 history 차단, 비식별 별도 local v2 58151d7d0dad4b1cb3a2b2febabca5ddb3cac90c; 신규 전송 패턴/경로/binary 검사 통과, 앱 tree 동일. 실제 배포 gate 미입증. R-DEPLOY-A28-02/03/06 BLOCKED 유지, R-DEPLOY-A28-05 local QA PASS(기존 203 및 신규 browser 9).
+
+
+### A29 추적 추가
+| ID | 요구사항 | 상태 |
+|---|---|---|
+| R-DEPLOY-A29-01 | 실제 Railway source/deploy 확인 및 별도 프로젝트 영향 | 직접 조회 PASS; 비용 총액 미확인 |
+| R-DEPLOY-A29-02 | PostgreSQL 18 및 원본 볼륨 backup/restore/revision | BLOCKED: account tools disabled, TCP 없음, authenticated CLI 없음 |
+| R-DEPLOY-A29-03 | 비식별 release history 대응/Push/실배포 QA | 대응 기록 유지; 실제 배포 BLOCKED |
+| R-SCHED-A29-01 | EventPlanning 생성/편집 대시보드 및 공통 업무 정보 | 신규 API/Chrome 검증 PASS (상세 QA); 범용 재배치 등 A27 잔여 유지 |

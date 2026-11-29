@@ -1,0 +1,18 @@
+{
+  "policy": "A29",
+  "source_checkpoint": "c7bb8f61c64896de4de760881ccbd914142dce86",
+  "first_release_parent": "58151d7d0dad4b1cb3a2b2febabca5ddb3cac90c",
+  "actual_remote_base": "09363bf72ec852e00dcee184290161b54db509fe",
+  "source_previous": "97da77e78addbc37ba948a5428c0e7ffb6a2b1ab",
+  "backend_tree": "9cb788e6b552c68fe0de5ca9e6ab73105f5922dc",
+  "frontend_tree": "2e96af3d8b244d98439eb62c3266f619573db9b2",
+  "tests": {
+    "backend": "206/206 PASS",
+    "chrome_new": "5/5 PASS",
+    "tsc": "PASS",
+    "next_build": "PASS"
+  },
+  "actual_railway_backup_restore": "BLOCKED",
+  "push": "NOT_EXECUTED",
+  "deployment": "NOT_EXECUTED"
+}

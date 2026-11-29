@@ -19,7 +19,7 @@ PW = "H01-synthetic-only!"
 def scenario():
     settings = get_settings()
     assert settings.model_provider == "fixture" and not settings.test_ai_enabled and not settings.allow_paid_api
-    assert settings.db_url().endswith(("@127.0.0.1:55439/labmediline_qa_f09", "@127.0.0.1:55439/labmediline_qa_full", "@127.0.0.1:55439/labmediline_qa_full2", "@127.0.0.1:55439/labmediline_qa_full3", "@127.0.0.1:55439/labmediline_qa_full4", "@127.0.0.1:55439/labmediline_qa_full5", "@127.0.0.1:55439/labmediline_qa_full6", "@127.0.0.1:55439/labmediline_qa_full7", "@127.0.0.1:55439/labmediline_qa_full8"))
+    assert settings.db_url().endswith(("@127.0.0.1:55439/labmediline_qa_f09", "@127.0.0.1:55439/labmediline_qa_full", "@127.0.0.1:55439/labmediline_qa_full2", "@127.0.0.1:55439/labmediline_qa_full3", "@127.0.0.1:55439/labmediline_qa_full4", "@127.0.0.1:55439/labmediline_qa_full5", "@127.0.0.1:55439/labmediline_qa_full6", "@127.0.0.1:55439/labmediline_qa_full7", "@127.0.0.1:55439/labmediline_qa_full8", "@127.0.0.1:55439/labmediline_qa_full9"))
     suffix = uuid.uuid4().hex[:8]
     with SessionLocal() as db:
         org = Org(name="S-014 synthetic " + suffix)

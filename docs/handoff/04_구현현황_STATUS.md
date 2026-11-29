@@ -208,5 +208,13 @@ A27 미검증 브라우저: 격리 UI28 9/9 PASS, 실제 Chrome, local API/Next,
 A28 신규 history 255 blobs/5,560,112 bytes, 신규 binary 0/금지 경로 0/주요 비밀키 지표 0. 거래처 예시 식별 문자열 29 hit(반복된 이전 blob 포함), docs/handoff/03 current tip 4 occurrences. 원본 local history 그대로 Push 금지. 실제 DB backup/restore gate BLOCKED: Railway 연결 app 미연결, CLI/인증 config 확인되지 않음. 독립 합성 누적 백업 시험 실행 도구 요청 차단, NOT_TESTED. 원격/배포/DB 변경 0. A28 승인 상태 유지, 배포만 차단. 신규 외부/팀장/일정/하네스 잔여 계속.
 
 
-### A28 배포 후보 (로컬 비식별 사본)
-기존 원격 HEAD를 부모로 한 검증된 소스 스냅샷. 원본 개발 branch와 전체 커밋은 로컬에 보존한다. 원본 DAG를 merge하면 이전 식별정보 blob이 전송되므로 금지. backend/frontend 트리 동일성 검사, QA manifest 참조. 배포 전 실제 Railway DB 백업/복원 및 상세 상태 확인 필요. 후보는 아직 미배포.
+### A28 로컬 배포 후보 확정 (미배포)
+원본 누적 개발 checkpoint 4eef3bff1f965493c3e45847e9e25e8b1a12e241 및 모든 기존 커밋 보존. 별도 Worktree C:/Users/USER/Labmediline-demo-release-a28, branch local/demo-release-a28-v2, candidate SHA 58151d7d0dad4b1cb3a2b2febabca5ddb3cac90c, parent 실제 remote 09363bf72ec852e00dcee184290161b54db509fe. 첫 candidate 0291ddf53dfe7a727fa7bf2513d2e01a6ab293a4는 문서 내 시험계정 이메일 예시 지표로 제외, local 보존. 원본 history 및 v1을 v2에 merge 금지. A27 검증 소스와 backend/frontend 트리 동일. 신규 전송 106 blob/1,380,970 bytes, 검사 대상 지표/금지경로/신규 binary 0. 전수 개인정보 보장 아님. 실제 Railway 상세 source/SHA/revision/backup/restore 접근 미확보 → Push 및 배포 BLOCKED. 재승인 필요 없음, 인증된 Railway 접근과 안전 검증 필요. UI28 서버 정상 종료, 기존 격리 PostgreSQL/시험 DB 보존. 실제 외부/운영 변경 없음.
+
+
+## A29 실제 Railway 조회 및 독립 일정 UI
+secure-consideration production API/Web source Foonimon/Labmediline wip/mvp-stage1-4, root /backend,/frontend, current deployed SHA 09363bf72ec852e00dcee184290161b54db509fe SUCCESS. PG18/PG 및 원본 API volume 각500MB, staged 없음. DB/volume backup 도구 응답: The database tools are not enabled for this account yet. PG TCP proxies 0, 인증된 로컬 Railway CLI 미확보. 실제 DB revision/백업/복원 BLOCKED; 기존 health/203 synthetic와 혼동 금지. PG16 pg_dump는 PG18 미지원, PG18 client/restore 권장. https://www.postgresql.org/docs/18/app-pgdump.html. enchanting-success 동일 repo/branch, 최근 5 FAILED, 최근24h CPU/MEM 0, 빌드 비용 미확인; 변경 없음.
+EventPlanning 신규 일정 optional atomic 등록, 본인 전용 planning view/explicit PUT optimistic timestamp, 공통 task priority/due/id/device 읽기. 미입력/연결 없음 명시, 기존 업무 완료 처리 없음. 관련 26/26 PASS(최초25+1 fixture 오류, admin user ID로 수정), tsc/build PASS, Chrome 5/5 PASS. 전체 시험 별도 증적. A28 최초 release v2 58151d7 보존, 원본 DAG Push 금지. A27/A21/F/N 잔여 유지.
+
+
+A29 final full regression: 206/206 PASS, 127.21초, isolated full9 fresh seed; code build PASS; Chrome P01~P05 PASS. A28 first release candidate preserved; new A29 source commit to be mapped separately. No deployment.

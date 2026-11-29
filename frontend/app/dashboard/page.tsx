@@ -7,7 +7,13 @@ import { errMsg, Modal, useToast } from "@/components/ui";
 
 type Member = { member_id: string; name: string; title: string; color: string; user_id: string | null; active: boolean };
 type Ev = { event_id: string; title: string; note: string; kind: string; start_date: string | null; end_date: string | null; start_time: string;
-  assignee_ids: string[]; status: string; customer_name?: string | null };
+  assignee_ids: string[]; status: string; customer_id?: string | null; customer_name?: string | null; task_id?: string | null };
+
+type PlanningDraft = { duration: string; movable: boolean; confirmed: boolean };
+type PlanningView = { event_id: string; kind: string; customer_id: string | null; planning: { duration_minutes: number; movable: boolean; confirmed_appointment: boolean; updated_at: string } | null; task: { task_id: string; priority: string; due_date: string | null; status: string; device_id: string | null; revision: number } | null; device_model: string | null };
+const blankPlanning = (): PlanningDraft => ({duration: "", movable: false, confirmed: true});
+const durationValid = (p: PlanningDraft) => /^\d+$/.test(p.duration) && Number(p.duration) >= 1 && Number(p.duration) <= 1440;
+const planningBody = (p: PlanningDraft) => ({duration_minutes: Number(p.duration), movable: p.movable, confirmed_appointment: p.confirmed});
 
 const KINDS: Record<string, string> = { VISIT: "방문", CONTACT: "연락", ETC: "기타" };
 const KIND_LABEL: Record<string, string> = { ...KINDS, TASK: "할 일", MEETING: "회의", LEAVE: "휴가·부재" };  // 이전 데이터 표시용
@@ -34,6 +40,9 @@ export default function Dashboard() {
   const [overDay, setOverDay] = useState<string | null>(null);
   const blank = { title: "", customer_id: "", kind: "VISIT", note: "", start_time: "", assignee_ids: [] as string[] };
   const [form, setForm] = useState(blank);
+  const [withPlanning, setWithPlanning] = useState(false);
+  const [creationPlanning, setCreationPlanning] = useState<PlanningDraft>(blankPlanning);
+  const [creating, setCreating] = useState(false);
 
   const days = useMemo(() => {
     const first = new Date(month);
@@ -63,13 +72,18 @@ export default function Dashboard() {
     catch (e) { toast(errMsg(e), true); load(); }
   };
   const create = async () => {
+    if (creating) return;
     if (!form.customer_id) return toast("병원을 목록에서 선택하세요", true);
+    if (withPlanning && !durationValid(creationPlanning)) return toast("소요시간은 1~1440분으로 입력하세요", true);
+    setCreating(true);
     try {
-      const r = await api.post("/api/team/events", { ...form, start_date: null });
+      const r = await api.post("/api/team/events", { ...form, start_date: null, ...(withPlanning ? {planning: planningBody(creationPlanning)} : {}) });
       setEvents((xs) => [...xs, r]);
       setForm({ ...blank, kind: form.kind });
+      setWithPlanning(false); setCreationPlanning(blankPlanning());
       toast("만들었습니다 — ‘날짜 미정’에서 캘린더 날짜로 끌어다 놓으세요");
     } catch (e) { toast(errMsg(e), true); }
+    finally { setCreating(false); }
   };
   // 끌어다 놓기: 일정(ev:) → 날짜 지정/이동, 담당자(mem:) → 일정에 담당자 추가
   const dropDay = (d: string, dt: DataTransfer) => {
@@ -163,7 +177,9 @@ export default function Dashboard() {
             })}
             {active.length === 0 && <span className="note">팀원 명단 등록 후 선택할 수 있습니다</span>}
           </fieldset>
-          <button className="btn pri" onClick={create}>추가 → 날짜 미정 목록</button>
+          <label className="row"><input type="checkbox" checked={withPlanning} onChange={e => setWithPlanning(e.target.checked)} /> 업무 소요시간 및 변경 조건 입력(선택)</label>
+          {withPlanning ? <PlanningFields value={creationPlanning} onChange={setCreationPlanning} prefix="신규 일정" /> : <div className="note">미입력 시 소요시간·변경 가능 여부는 미확인 상태이며 자동 재배치 대상이 아닙니다.</div>}
+          <button className="btn pri" disabled={creating || (withPlanning && !durationValid(creationPlanning))} onClick={create}>추가 → 날짜 미정 목록</button>
 
           <h3 style={{ margin: "8px 0 0" }}>날짜 미정 <span className="note">{undated.length}건 · 캘린더 날짜로 끌어다 놓으세요</span></h3>
           <div className="undated">{undated.map((e) => <Chip key={e.event_id} e={e} />)}{undated.length === 0 && <div className="note">없음</div>}</div>
@@ -209,9 +225,64 @@ function EventEditor({ ev, members, onClose, onSave, onDelete }: { ev: Ev; membe
         </div>
         <textarea className="input" rows={3} aria-label="메모" value={f.note} onChange={(e) => setF({ ...f, note: e.target.value })} />
         <label className="row"><input type="checkbox" checked={f.status === "DONE"} onChange={(e) => setF({ ...f, status: e.target.checked ? "DONE" : "TODO" })} /> 완료</label>
+        <EventPlanningEditor key={ev.event_id} eventId={ev.event_id} />
       </div>
     </Modal>
   );
+}
+
+function PlanningFields({value, onChange, prefix}: {value: PlanningDraft; onChange: (v: PlanningDraft) => void; prefix: string}) {
+  return <fieldset className="mem-pick" style={{display:"flex",flexDirection:"column",gap:8}}>
+    <legend className="note">일정 계획 조건</legend>
+    <label className="note">예상 업무 소요시간(분) <input className="input" aria-label={prefix+" 소요시간(분)"} type="number" min={1} max={1440} step={1} value={value.duration} onChange={e=>onChange({...value,duration:e.target.value})}/></label>
+    <label className="row"><input type="checkbox" checked={value.movable} onChange={e=>onChange({...value,movable:e.target.checked})}/> 변경 가능</label>
+    <label className="row"><input type="checkbox" checked={value.confirmed} onChange={e=>onChange({...value,confirmed:e.target.checked})}/> 확정 약속 / 변경 보호</label>
+    <div className="note">확정 약속은 보호합니다. 변경 가능으로 표시해도 자동 이동하지 않습니다.</div>
+  </fieldset>
+}
+
+function EventPlanningEditor({eventId}: {eventId:string}) {
+  const toast=useToast();
+  const [data,setData]=useState<PlanningView|null>(null);
+  const [value,setValue]=useState<PlanningDraft>(blankPlanning);
+  const [loading,setLoading]=useState(true);
+  const [saving,setSaving]=useState(false);
+  const [error,setError]=useState("");
+  const path="/api/schedule/events/"+eventId+"/planning";
+  const read=useCallback(async()=>{
+    setLoading(true);setError("");setData(null);
+    try {
+      const v=await api.get<PlanningView>(path);
+      setData(v);
+      setValue(v.planning?{duration:String(v.planning.duration_minutes),movable:v.planning.movable,confirmed:v.planning.confirmed_appointment}:blankPlanning());
+    }catch(e){setError(errMsg(e));}
+    finally{setLoading(false);}
+  },[path]);
+  useEffect(()=>{void read()},[read]);
+  const save=async()=>{
+    if(!data||saving||!durationValid(value))return;
+    setSaving(true);
+    try{
+      await api.put(path,{...planningBody(value),expected_updated_at:data.planning?.updated_at??null});
+      toast("일정 계획 조건을 저장했습니다");
+      await read();
+    }catch(e){setError(errMsg(e));}
+    finally{setSaving(false);}
+  };
+  return <section aria-label="일정 계획 상세" className="panel" style={{padding:12,gap:8}}>
+    <header><h3 style={{margin:0}}>일정 계획 및 연결 업무</h3></header>
+    <div className="note">일정 날짜·담당자 저장과 별개입니다. 본인 일정만 계획 조건을 조회·수정할 수 있습니다.</div>
+    {loading&&<div className="note">조회 중…</div>}
+    {error&&<div role="alert" className="note">{error} <button type="button" className="btn sm" disabled={loading||saving} onClick={()=>void read()}>다시 조회</button></div>}
+    {data&&<>
+      <div className="note">업무 유형: {KIND_LABEL[data.kind]||data.kind}</div>
+      {data.customer_id&&<div className="note">거래처 ID: {data.customer_id}</div>}
+      {data.task?<div className="note">연결 업무 ID: {data.task.task_id}<br/>긴급도: {data.task.priority} · 처리 기한: {data.task.due_date||"미정"} · 상태: {data.task.status}<br/>관련 장비: {data.device_model||"미확인"}{data.task.device_id?" · "+data.task.device_id:""}<br/>업무 긴급도·기한 변경은 업무 현황에서 관리합니다.</div>:<div className="note">연결된 본인 업무 없음 또는 조회 권한 없음 — 긴급도·기한을 추정하지 않습니다.</div>}
+      {!data.planning&&<div className="note">기존 소요시간 및 변경 조건 미확인</div>}
+      <PlanningFields prefix="기존 일정" value={value} onChange={setValue}/>
+      <button type="button" className="btn" disabled={saving||loading||!durationValid(value)} onClick={()=>void save()}>계획 조건만 저장</button>
+    </>}
+  </section>
 }
 
 // 병원명 자동완성: 입력 즉시 앞부분 일치 > 이름 포함 > 별칭 포함 > 초성 순으로 나열, ↑↓·Enter 선택. 목록에 있는 거래처만 선택 가능.

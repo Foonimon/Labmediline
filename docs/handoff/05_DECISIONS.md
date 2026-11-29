@@ -125,3 +125,7 @@ A21 일정/개인 기능 확장. 직접 명확한 본인 요청은 반복 확인
 SUPERSEDED (데모 단계 한정): A26 개발 전용 원격 브랜치만 Push, 운영 배포 격리 입증을 Push 선행 조건으로 삼는 제한, 이전 자동 배포 전면 금지. 유지: 실제 시험, 전체 전송 이력 보안, 원본/DB/볼륨/참조 보존, 자격 증명/비용/실직원 권한·신규기능 무단 활성 금지, force push 금지, 독립 QA 및 A21~A27 잔여.
 현재 기존 데모 자동 Push/배포/검증된 증분 migration/호환 복구 승인. 반복 Owner 승인 불필요. 실제 Railway 백업/복원/현재 revision/배포 SHA·API/Web 호환 확인 및 실사이트 확인 필수. 데이터 보존이나 보안 미확인은 해당 배포만 BLOCKED. 기존 정책 원문은 역사로 보존.
 A28 preflight: 누적 원본 로컬 history의 실제 거래처 식별 사례가 docs/handoff/03에 존재하므로 해당 DAG 그대로 원격 전송하지 않음. 원본 로컬 branch 유지, 안전한 별도 배포 후보 가능. 아직 배포 없음.
+
+
+### A29 — Owner 확정: 비식별 release 이력 관리 및 실제 DB 안전 gate
+A28 승인 유지. 원본 private dev DAG와 비식별 release DAG 분리, 기존 remote history 보존. 이후 release는 마지막 검증된 비식별 후보/실제 remote를 부모로 코드 스냅샷/필요한 변경만 반영; 원본 DAG 직접 merge/push 금지. 매 후보 전체 전송 객체 검사, 검증된 backend/frontend 트리 일치, source checkpoint/후보/remote/실배포 SHA 대응. DB18 backup/restore 및 API 원본 volume 보존/검증 전 실제 Push 차단. 별도 enchanting-success는 현 설정 보존. 기존 명시적 일정 metadata 입력만, 미입력은 미확인/보호; 신규 일정+metadata 단일 transaction, 기존 metadata 독립 명시 저장, 연결 업무 정보는 기존 공통 업무를 읽기 전용 재사용. 타인/공동담당 권한 확대 없음.

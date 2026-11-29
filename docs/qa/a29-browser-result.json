@@ -1,0 +1,31 @@
+{
+  "results": [
+    {
+      "id": "P01",
+      "status": "PASS",
+      "detail": "calendar creation and planning atomic save"
+    },
+    {
+      "id": "P02",
+      "status": "PASS",
+      "detail": "linked task priority deadline identity read"
+    },
+    {
+      "id": "P03",
+      "status": "PASS",
+      "detail": "update metadata only, task remains open"
+    },
+    {
+      "id": "P04",
+      "status": "PASS",
+      "detail": "new planning editor fits mobile viewport"
+    },
+    {
+      "id": "P05",
+      "status": "PASS",
+      "detail": "no page exceptions or HTTP 5xx"
+    }
+  ],
+  "errors": [],
+  "bad": []
+}

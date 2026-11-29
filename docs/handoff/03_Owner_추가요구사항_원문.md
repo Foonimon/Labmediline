@@ -4351,5 +4351,11 @@ A27 최신 개발 HEAD `d4035eae6e056bacbcec4a6f4d4e5440588cda5b` 및 전체 백
 지금부터 최초 누적 개발 결과의 실제 배포를 시작하라.
 
 
-## A28 배포용 비식별 사본
-원문과 누적 개발 이력은 별도 로컬 개발 브랜치에 보존. 실제 거래처 식별 가능 예시 명칭만 합성 명칭으로 바꾸었으며 요구사항과 시험 의미는 유지. 원본 이력을 이 브랜치로 merge하지 않는다.
+## A29 — 실제 Railway 배포 검증 및 최초 누적 배포 실행
+Owner는 A28 자동 배포 승인과 기존 A21~A28 요구사항을 유지한다. 독립 검수에서 secure-consideration production API/Web Foonimon/Labmediline wip/mvp-stage1-4 SHA 09363bf72ec852e00dcee184290161b54db509fe SUCCESS, PG postgres-ssl:18/500MB 및 API 원본 볼륨 500MB, staged 변경 없음 확인. 별도 enchanting-success 동일 브랜치 FAILED: 자동 배포 영향 및 비용 확인, 임의 삭제/설정 변경 금지.
+기존 개발 HEAD 97da77e78addbc37ba948a5428c0e7ffb6a2b1ab, 비식별 후보 58151d7d0dad4b1cb3a2b2febabca5ddb3cac90c, C:/Users/USER/Labmediline-demo-release-a28, backend 203/203, Chrome 9/9, tsc/build PASS. DB 관리 도구 비활성화는 전체 개발 차단 사유 아님. 기존 Railway 백업/인증 CLI/기존 DB 접속 pg_dump/보호된 로컬 백업/격리 pg_restore 및 migration 보존 검증 대안 검토. PostgreSQL 18/기존 16 호환 확인, 원본 볼륨 별도 검토. 비밀·실자료 채팅/GitHub 노출 및 새 유료 서비스/결제/DB 공개 접근 변경 금지.
+실제 DB revision, backup/restore 및 보존 확인 후 비식별 후보만 기존 브랜치에 안전 반영, 이후 SHA/API/Web/migration/데이터/로그인/조회/개인 에이전트/실무 업무/채팅 일정/추천/실웹 오류 검증. Owner 메뉴/시험 안내. 원본 개발 이력과 release DAG 대응 유지, 기존 민감 history 후속 Push 유입 금지. 후보 생성→전체 history 보안→코드 동일성→Push→실배포/웹 검증.
+백업 기술 차단 시 해당 배포만 보류. 독립 개발 지속: EventPlanning 대시보드 UI, 신규 방문+기존 이동 원자 실행, 범용 LLM 일정 tools, 영속 재검토/선제 알림, 팀장 최적화, F05~F12/N01~N10 잔여 및 전체 QA. 무료 Gemini/지도 실제 시험 차단 유지. 환경 조회 반복 종료 금지. 원문 전체는 Owner A29 대화 참조.
+
+
+A29 비식별 사본: 예시 식별정보만 합성으로 대체. 원본 개발 history와 원문은 별도 private local branch에 보존. 원본 DAG를 이 release에 merge/push하지 않는다.

@@ -150,3 +150,7 @@ API_INTERNAL_URL=http://${{api.RAILWAY_PRIVATE_DOMAIN}}:8000
 
 ## A28 데모 단계 최신 정책 (이전 배포 금지/격리 요구만 SUPERSEDED)
 기존 API/Web/Postgres와 volume 사용, 새로운 서비스/요금제 금지. 배포 전 실제 source/branch/deployed SHA/revision/backup 및 복원 가능성, 원본/참조 보존, 기존 env 활성 범위, 신규 전송 history 보안 확인. 기존 start.sh가 시작 시 alembic upgrade head를 실행하므로 Push 이전 검증 필수. 기존 사이트 /api/health ok/db ok/0.4.0-mvp 실제 확인, 배포 SHA 아님. 현재 actual DB revision 및 backup/restore 미확인, 최초 A28 배포 BLOCKED. 과거 문서의 백업 미설정은 당시 상태이며 현재 미확인. 실모델/지도 BLOCKED 유지. 코드 복구 시 DB 호환 검증; 자동 downgrade 금지.
+
+
+### A29 실제 DB 접근 gate
+실제 service source API/Web /backend,/frontend, 기존 remote SHA SUCCESS. PG postgres-ssl:18, api-volume /data/storage 및 PG volume 500MB. actual backups/revision/restore 미확인: DB/volume backup tool account disabled, PG TCP proxy 0, existing authenticated CLI 미확보. 공개 DB 설정/요금제 변경 금지. 정상적인 기존 계정 CLI 인증 및 Railway SSH/보호된 local PG18 검증 접근이 필요; credentials/dump는 chat/GitHub로 가져오지 않음. 기존 PG16 client로 PG18 dump 불가, 다운버전 restore 미보장. PG18 복원 환경 별도 준비 및 DB/원본 volume의 복구 가능성 확인 전 Push 금지. enchanting-success 동일 source/branch의 failed build 자동 실행 영향 가능, 변경 금지.

@@ -303,3 +303,19 @@ A19 §12 신규 필수 QA는 추적표 §5 및 개발 정본 §17.8로 등록, �
 - A27 미검증 browser: 별도 synthetic labmediline_qa_ui28, 0001~0016, API 127.0.0.1:58007/Next 127.0.0.1:53007, Chrome/Playwright. B01~09 전체 PASS, 45.66초, exit 0. 기존 로그인/거래처/메뉴, 직접 날짜 변경 ID/시각/메모, 대시보드, 방문 제약 승인과 A안 비자동, 개인 이슈, 서버 브리핑, 모바일, SELF_ONLY, 5xx/uncaught 0. 스케줄러 합성 DB 00:00 trigger 시험이며 실제 08시 벽시계 장기 운영/실사이트 아님. 신규 앱 변경 없음, 이전 203 backend/tsc/build 재사용. 증적 JSON/재현 스크립트(합성 비밀번호 외부화) 보존. 실제 원본 script/screenshots/log는 격리 runtime.
 - 누적 Git objects scan: 255 신규 blob/5,560,112 bytes, 신규 binary/금지 경로/주요 비밀키 패턴 0. 과거 실제 거래처 사례 문구 29 hit(여러 blob 중복), 현재 tip 4회, 03 문서. 원본 history Push BLOCKED; 식별정보 제거 배포 후보 준비. 전체 개인정보 감사 보장 아님.
 - 실제 Railway overview API/Web/PG Online, volume 2. 공개 웹 GET /api/health status/db ok, version 0.4.0-mvp. 실제 deploy SHA/DB revision/백업·복원/env/source 미확인. Railway 연결 필요. 합성 누적 백업·복원 실행 도구 요청 차단, 미실행. 실제 DB backup/restore/upgrade/remote Push/deploy/실웹 신규 기능 NOT_TESTED/BLOCKED. 운영 data/권한/credentials 변경, 유료 호출 0.
+
+
+### A28 비식별 release candidate 검증
+- 원본 4eef3bf 및 기존 20개 개발 커밋 유지. local/demo-release-a28-v2 candidate 58151d7d0dad4b1cb3a2b2febabca5ddb3cac90c의 유일 parent는 기존 실제 원격 09363bf. 원본 및 v1 history를 merge하지 않음. v1의 기존 시험계정 이메일 예시 지표를 수정한 v2. Backend tree f04468da0ca4bb680c84e53416f23713766d6d49 및 frontend tree 3554175341a4fd54ed48a426d2745d0cd09eb5cb는 A27 검증 코드와 동일.
+- a28-release-v2-history-scan.json: 신규 전송 106 blob/1,380,970 bytes, pattern hits/forbidden paths/new binaries 0. 원본 식별 문구 및 문서 내 시험계정 주소를 합성/placeholder 처리. 기존 repository 전체 개인정보 감사 보장 아님. 실DB backup/restore 및 actual deployed SHA/source/revision 미확인. Push/deploy 미실행.
+- 합성 browser 시험 API/Next loopback 58007/53007 PID identity 확인 후 종료 및 listener 없음 확인. 격리 DB 보존. 실제 Railway DB/credentials/계정/권한/볼륨 변경 없음.
+
+
+## A29 EventPlanning 대시보드 통합 QA
+- a29-planning-first.log: 25 PASS/1 FAIL, 37.79초. 새 test_create_other_assignee_planning_is_rolled_back fixture에서 agent ID를 user ID로 사용해 FK violation. 실제 admin user ID를 org/role로 조회하도록 신규 fixture만 수정, 기대값/기존 테스트 의미 변경 없음.
+- a29-planning-final.log: 26/26 PASS, 37.49초, exit0. 신규3개+관련 기존23개. atomic 생성/실패 rollback, unknown legacy, 본인만 metadata 접근, 기존 수정 최신 updated_at, task linkage/장비/기한/우선순위, 기존 기대값 유지. H01 격리 DB allowlist full9만 추가.
+- tsc --noEmit --incremental false 및 Next.js production build PASS (30.68초 통합 실행). 실제 Chrome UI28 synthetic, P01~05 PASS 5.38초 exit0. 실제 폼 생성/연결 task 표시/계획 수정/업무 OPEN 유지/모바일 새 편집 영역/5xx 및 pageerror0. 전체 대시보드 모바일 재설계 검증 아님. 스크린샷 runtime에 보존, 실사이트 아님.
+- 실제 Railway direct service/deploy 조회: API/Web SUCCESS old SHA, DB/volume backup 도구 disabled, PG TCP proxies 없음; actual backup/revision/restore 미실행. PG18 official docs cross-major. 별도 failed project metrics runtime CPU/MEM0, 빌드 비용 미확인, no changes. 최초 후보 그대로 보존. 유료/실외부/운영 변경/Push 0.
+
+
+- a29-full9-backend.log: 전체 206/206 PASS, 127.21초, 1 existing Starlette warning, exit 0. Isolated fresh labmediline_qa_full9, 0001~0016, synthetic fixture seed, dedicated QA worker. 기존203+신규3, H01 allowlist 추가 외 기존 기대값 변경 없음.

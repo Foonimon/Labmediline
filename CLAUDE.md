@@ -41,3 +41,7 @@ cd ../frontend && npm run dev   # http://127.0.0.1:3000  · 계정 admin@demo.lo
 실제 백업/복원 또는 보안/필수 QA 미입증이면 그 배포만 BLOCKED, 독립 개발·로컬 커밋 지속. 실제 외부 모델/지도 차단 유지. 배포 후 local/remote/Railway SHA 및 실제 웹 결과 구분, 코드 롤백≠DB 롤백.
 현재 A28: d4035ea 코드 backend 203 PASS/tsc/build, A27 신규 로컬 Chrome 9 PASS. 실제 Railway DB revision/백업·복원·source/deploy SHA 미확인. 기존 원격 이후 전송 역사에 거래처 식별 사례 문구 발견: 원본 로컬 이력 보존, 무단 전송 금지. 개인정보 제거 별도 배포 후보만 고려. 원격 Push/배포 아직 BLOCKED.
 위 기존 실행 예시는 운영과 DB/원본/비밀/볼륨이 분리된 합성 환경임을 증명하기 전 실행 금지. Docker 자동 재시작 위험 확인 전 기동 금지. GPT/Codex에서 Claude Hook 자동 실행을 가정하지 않는다.
+
+
+## A29 배포 이력 계승
+원본 local/f09-stabilization-20261129을 remote에 직접 push/merge하지 않는다. 마지막 비식별 release (A28 v2 58151d7) 또는 실제 원격 SHA를 부모로 다음 안전 후보를 만들고, backend/frontend tree와 검증된 소스 checkpoint 일치/신규 전송 전체 history 검사/민감정보 제거/manifest 보존. 기존 remote fast-forward만 안전 확인 후 수행. 실제 PG18 DB backup/restore/revision 및 원본 volume gate 유지. A28 첫 release 별도 보존, 이후 코드 변경은 새 후보로 관리. DB 공개 설정/새 서비스/결제/직원 권한 임의 변경 금지.

@@ -205,3 +205,7 @@ A21 확장으로 R-SCHED-A27-01~07 등록. Owner 요구사항은 03 원문 기�
 
 ## A28 데모 배포 관리
 기존 A26의 개발 전용 브랜치 및 배포 격리 조건/자동 배포 금지 부분만 데모 단계 SUPERSEDED. Owner 단독 기존 Railway 데모에 검증된 논리 단위별 Commit/Push/자동 배포, 데이터 보존형 증분 migration 및 스키마 호환 복구 승인. 최초/각 배포의 실제 환경, 백업/복원, 전체 신규 전송 이력 보안, 관련 QA, API/Web 호환, 실배포 SHA/실사이트 검증 필수. 개인정보·실자료·비밀·DB 초기화·볼륨/원본 삭제·force push·직원 권한/기능 무단 변경·유료 API/요금제 변경 금지 유지. A21~A27 잔여 및 독립 QA 유지. 상세 A28 원문/CLAUDE/QA_REPORT.
+
+
+### A29 배포 계승 및 대시보드 계획 조건
+A28 자동 배포 유지. 실제 Railway DB18 백업/복원 및 원본 volume 보호 gate; 미입증 시 해당 배포만 보류. 비식별 후보는 원본 DAG와 분리하고 각 소스 checkpoint와 release parent/tree/SHA 대응, 전송 객체 검사 필수. 일정 등록 시 명시적 EventPlanning을 동일 transaction으로 저장, 기존 조건은 본인 전용 GET/PUT 및 화면의 updated_at 대조, 연결된 PracticalTask의 ID/긴급도/기한/장비 읽기 전용. 미입력 조건 추정 금지. 기존 권한 정책/미완료 업무 상태 보존.
