@@ -2,4 +2,18 @@
 import Link from "next/link";
 import { Guard, useApi } from "@/components/ui";
 import { TaskBoard, TaskSummary } from "@/components/PracticalTasks";
-export default function WorkOverview(){const q=useApi<any>("/api/practical/team");return <><div className="head"><div><h1>업무 현황</h1><p>공통 실무 업무 데이터 · PostgreSQL 기준</p></div><div className="row"><Link href="/personal-agent" className="btn pri">내 업무 관리</Link><Link href="/dashboard" className="btn">팀 캘린더</Link><Link href="/" className="btn">기존 데이터 현황</Link></div></div><Guard q={q}>{d=><><p className="note">현재 조회 범위: 본인 업무. 팀장 권한 및 팀별 열람 범위는 Owner 결정 전이므로 다른 직원 업무는 노출하지 않습니다.</p><TaskSummary summary={d.summary}/><TaskBoard items={d.items} reload={q.reload}/></>}</Guard></>}
+import { TeamDays } from "@/components/TeamDays";
+
+// 업무 현황(Owner 요청 2026-11-30): 팀원별 한 줄 D-1 / D-day / D+1 일정 + 아래에 본인 실무 업무
+export default function WorkOverview() {
+  const q = useApi<any>("/api/practical/team");
+  return (
+    <>
+      <div className="head"><div><h1>업무 현황</h1><p>팀원별 어제·오늘·내일 일정 · 캘린더와 같은 PostgreSQL 일정 데이터</p></div>
+        <div className="row"><Link href="/personal-agent" className="btn pri">내 업무 관리</Link><Link href="/dashboard" className="btn">캘린더</Link></div></div>
+      <TeamDays />
+      <h2 className="t" style={{ marginTop: 8 }}>내 실무 업무</h2>
+      <Guard q={q}>{(d: any) => <><p className="note">개인 실무 업무는 본인 것만 표시합니다(팀장 열람 범위는 팀장 역할 도입 후 별도 적용).</p><TaskSummary summary={d.summary} /><TaskBoard items={d.items} reload={q.reload} /></>}</Guard>
+    </>
+  );
+}

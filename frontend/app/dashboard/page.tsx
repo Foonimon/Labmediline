@@ -123,7 +123,7 @@ export default function Dashboard() {
 
   return (
     <>
-      <div className="head"><div><h1>대시보드</h1><p>팀 일정·할 일 공유 · 우측에서 만들고 캘린더 날짜로 끌어다 놓은 뒤 담당자 지정 · 담당자 이름을 일정 위로 끌어다 놓아도 배정됩니다</p></div></div>
+      <div className="head"><div><h1>캘린더</h1><p>팀 일정·할 일 공유 · 우측에서 만들고 캘린더 날짜로 끌어다 놓은 뒤 담당자 지정 · 담당자 이름을 일정 위로 끌어다 놓아도 배정됩니다</p></div></div>
       <div className="dash">
         <section className="panel">
           <header>

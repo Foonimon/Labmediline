@@ -24,7 +24,7 @@ export const closeDrawer = () => document.documentElement.removeAttribute("data-
 const NAV: { href: string; label: string; icon: string; admin?: boolean; group?: string }[] = [
   { href: "/chat", label: "AI 업무 채팅", icon: "M4 5h16v11H8l-4 4z" },
   { href: "/personal-agent", label: "개인 에이전트", icon: "M12 12a4 4 0 1 0 0-8 4 4 0 0 0 0 8zM5 20c0-3 3-6 7-6s7 3 7 6" },
-  { href: "/dashboard", label: "대시보드", icon: "M4 6h16v14H4zM4 10h16M8 3v4m8-4v4" },
+  { href: "/dashboard", label: "캘린더", icon: "M4 6h16v14H4zM4 10h16M8 3v4m8-4v4" },
   { href: "/practical-team", label: "업무 현황", icon: "M4 13h6V4H4zm10 7h6V4h-6zM4 20h6v-4H4z" },
   { href: "/", label: "기존 데이터 현황", icon: "M4 5h16v14H4zM4 10h16" },
   { href: "/records", label: "거래처·장비 이력", icon: "M5 4h14v16H5zM8 8h8M8 12h8M8 16h5", group: "업무 이력" },
@@ -91,12 +91,14 @@ export function Shell({ children }: { children: ReactNode }) {
           <div className="scrim" onClick={closeDrawer} aria-hidden="true" />
           <nav className="side" aria-label="주 메뉴" data-size="side-w">
             <div className="brand"><span className="mark" aria-hidden="true" />Labmediline<small>통합 AI 업무지원 · MVP</small></div>
+            <div className="nav-links">
             {NAV.filter((n) => !n.admin || me.role === "ADMIN").map((n) => (
-              <div key={n.href} style={{ display: "contents" }}>
-                {n.group && <div className="grp">{n.group}</div>}
-                <Link href={n.href} className={isOn(n.href) ? "on" : ""}><Ico d={n.icon} />{n.label}</Link>
-              </div>
-            ))}
+                <div key={n.href} style={{ display: "contents" }}>
+                  {n.group && <div className="grp">{n.group}</div>}
+                  <Link href={n.href} className={isOn(n.href) ? "on" : ""}><Ico d={n.icon} />{n.label}</Link>
+                </div>
+              ))}
+            </div>
             <Splitter k="slot-h" axis="y" invert className="inflow" label="메뉴와 대화 목록 경계 높이 조절" />
             <div id="side-slot" className="side-slot" data-size="slot-h" />
             <Splitter k="side-w" axis="x" label="좌측 메뉴 너비 조절" />

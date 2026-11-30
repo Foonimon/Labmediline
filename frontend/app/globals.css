@@ -333,3 +333,20 @@ body.resizing{user-select:none;cursor:col-resize}
 .combo-list li{padding:6px 8px;border-radius:6px;display:flex;flex-direction:column;gap:2px;cursor:pointer}
 .combo-list li.on{background:var(--sunk)}
 .combo-list li.note{cursor:default}
+/* 대화 삭제 버튼(Owner 요청 2026-11-30) */
+.sessions .sess-row{display:flex;align-items:stretch;gap:2px;min-width:0}
+.sessions .sess-row>button:first-child{flex:1 1 auto;min-width:0}
+.sessions .sess-del{flex:none;min-height:0;width:28px;align-items:center;justify-content:center;font-size:1rem;color:var(--faint);opacity:0}
+.sessions .sess-row:hover .sess-del,.sessions .sess-del:focus-visible,.sessions .sess-row>button.on+.sess-del{opacity:1}
+.sessions .sess-del:hover{color:var(--bad);background:var(--sunk)}
+@media (hover:none){.sessions .sess-del{opacity:1}}
+/* 좌측 메뉴 목록(상단)도 독립 스크롤(Owner 요청 2026-11-30) */
+.nav-links{display:flex;flex-direction:column;gap:1px;min-height:0}
+@media (min-width:992px){nav.side>div.nav-links{flex:1 1 auto;overflow-y:auto;min-height:96px;overscroll-behavior:contain}}
+/* 업무 현황 D-1/D-day/D+1 */
+.teamdays table{table-layout:fixed;min-width:640px}
+.teamdays th:first-child{width:150px}
+.teamdays td{vertical-align:top}
+.td-ev{font-size:.82rem;line-height:1.35;padding:2px 0;overflow-wrap:anywhere}
+.td-ev.done{opacity:.65}
+.td-ev.late{color:var(--bad)}

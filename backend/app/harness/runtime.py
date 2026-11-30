@@ -299,6 +299,87 @@ def _finish_planner(db,run,sess,task,evidence,outcome,findings,t0,*,external=Fal
     return True
 
 
+def _multi_customer_schedule(db, run, sess, user, umsg, text, allowed, findings, t0) -> bool:
+    """'오늘 내 일정에 A, B, C 등록해줘' — 한 문장에 거래처가 여럿이면 거래처마다 일정 1건(Owner 실사이트 실패 사례 2026-11-30).
+
+    동명(복수 후보)·권한 밖·미확인 거래처는 등록하지 않고 사유를 알린다. 재시도 중복은 메시지 표식으로 차단.
+    """
+    from .. import schedule_chat as sch
+    from ..identify import find_customer_mentions
+    from ..models import TeamEvent, TeamMember
+    from . import schedule_runtime as calendar
+
+    mentions = find_customer_mentions(db, user.org_id, text)
+    if len(mentions) < 2:
+        return False
+    d = sch.parse_date(text)
+    if sch.invalid_explicit_time(text):
+        _assistant(db, run, sess, "시간 표현을 확인해 주세요. 일정을 등록하지 않았습니다.",
+                   {"provider": "system", "is_demo": False, "kind": "schedule_action"}, status="NEEDS_INPUT")
+        _finish(db, run, sess, findings, t0, status="NEEDS_INPUT")
+        return True
+    kind = sch.parse_kind(text)
+    ids, notes = sch.assignees(db, user, text)
+    hhmm = sch.parse_time(text)
+    created, skipped, refs = [], [], []
+    body = re.sub(r"\s+", " ", text).strip()[:300]
+    for i, m in enumerate(mentions):
+        visible = [c for c in m["customers"] if c.customer_id in allowed]
+        label = m["customers"][0].canonical_name if m["customers"] else m["alias"]
+        if not visible:
+            skipped.append(f"{label}: 접근 권한 범위 밖이라 등록하지 않음")
+            continue
+        if len(visible) > 1:
+            skipped.append(f"{label}: 같은 이름의 거래처가 {len(visible)}곳이라 등록하지 않음 — 지역을 붙여 다시 요청해 주세요")
+            continue
+        cust = visible[0]
+        marker = f"[msg:{umsg.message_id}#{i}]"
+        ev = db.scalar(select(TeamEvent).where(TeamEvent.org_id == user.org_id, TeamEvent.note.like(f"%{marker}%")))
+        if ev is None:
+            if kind == "VISIT":
+                from . import schedule_optimize as opt
+                _, reason = opt.check_visit(db, user, cust.customer_id, d, hhmm)
+                if reason:
+                    skipped.append(f"{cust.canonical_name}: 방문 조건 확인 필요({reason})")
+                    continue
+            ev = TeamEvent(org_id=user.org_id, title=cust.canonical_name, kind=kind, start_date=d, start_time=hhmm,
+                           assignee_ids=ids, customer_id=cust.customer_id, note=body + f" {marker}", created_by=user.user_id)
+            db.add(ev)
+            db.flush()
+            audit(db, org_id=user.org_id, actor_id=user.user_id, action="team_event.create", target_type="team_event",
+                  target_id=ev.event_id, detail={"source": "chat", "multi": True})
+        created.append(ev)
+        refs.append(calendar.ref(ev))
+    names = [m.name for m in db.scalars(select(TeamMember).where(TeamMember.member_id.in_([uuid.UUID(x) for x in ids])))] if ids else []
+    kname = {"VISIT": "방문", "CONTACT": "연락"}.get(kind, "기타")
+    when = f"{d.month}/{d.day}({'월화수목금토일'[d.weekday()]})" if d else "날짜 미정"
+    lines = []
+    if created:
+        lines.append(f"팀 일정에 {len(created)}건 등록했습니다 — {when}{(' ' + hhmm) if hhmm else ''} [{kname}] · 담당 {', '.join(names) if names else '미지정'}")
+        lines += [f"· {e.title}" for e in created]
+        lines.append("캘린더에서 팀 전체가 볼 수 있습니다. 유형·시간이 다르면 캘린더에서 수정하세요.")
+    else:
+        lines.append("등록한 일정이 없습니다.")
+    if skipped:
+        lines.append("등록하지 않은 대상:")
+        lines += [f"· {x}" for x in skipped]
+    seg = [x for x in re.split(r"\s*(?:,|，|、|및|그리고|랑|하고)\s*", text) if x.strip()]
+    if len(seg) > len(mentions):
+        lines.append("· 문장의 다른 병원명은 거래처 목록에서 찾지 못해 등록하지 않았습니다 — 등록된 거래처명으로 다시 알려 주세요.")
+    lines += [f"· {n}" for n in notes]
+    if not d:
+        lines.append("· 날짜를 문장에서 찾지 못해 '날짜 미정'에 넣었습니다 — 캘린더에서 날짜로 끌어다 놓으세요.")
+    if created:
+        jobs.checkpoint(db, "schedule_mutation", {"event_ids": [str(e.event_id) for e in created], "operation": "CREATE",
+                                                  "message_id": str(umsg.message_id)})
+    status = "COMPLETED" if created else "NEEDS_INPUT"
+    _assistant(db, run, sess, "\n".join(lines), {"provider": "system", "is_demo": False, "kind": "team_event",
+               "schedule_refs": refs, "event_ids": [r["event_id"] for r in refs]}, status="COMPLETE" if created else "NEEDS_INPUT")
+    run.finished_at = datetime.now(timezone.utc)
+    _status(db, run, status)
+    return True
+
+
 def execute_run(run_id) -> None:
     """업무 큐에서 호출. 예외는 jobs.process 로 전달되어 재시도/격리를 결정한다."""
     db = SessionLocal()
@@ -509,6 +590,9 @@ def execute_run(run_id) -> None:
             allowed=allowed_customer_ids(db,user)
 
             calendar.calendar_lock(db,user.org_id)
+            multi = _multi_customer_schedule(db, run, sess, user, umsg, text, allowed, findings, t0)
+            if multi:
+                return
             ev = db.scalar(select(TeamEvent).where(TeamEvent.org_id == user.org_id, TeamEvent.note.like(f"%[msg:{umsg.message_id}]%")))
             notes: list[str] = []
             if ev is None:  # 재시도 시 중복 생성 방지(메모 끝 메시지 표식)
@@ -550,8 +634,8 @@ def execute_run(run_id) -> None:
             kind = {"VISIT": "방문", "CONTACT": "연락"}.get(ev.kind, "기타")
             when = (f"{ev.start_date.month}/{ev.start_date.day}({'월화수목금토일'[ev.start_date.weekday()]})" if ev.start_date else "날짜 미정")
             msg = (f"팀 일정에 등록했습니다 — {when}{(' ' + ev.start_time) if ev.start_time else ''} [{kind}] {ev.title}"
-                   f" · 담당 {', '.join(names) if names else '미지정'}\n대시보드에서 팀 전체가 볼 수 있습니다. 날짜·담당자가 틀리면 대시보드에서 끌어다 옮기거나 수정하세요."
-                   + ("".join(f"\n· {n}" for n in notes)) + ("" if ev.start_date else "\n· 날짜를 문장에서 찾지 못해 '날짜 미정'에 넣었습니다 — 대시보드에서 날짜로 끌어다 놓으세요"))
+                   f" · 담당 {', '.join(names) if names else '미지정'}\n캘린더에서 팀 전체가 볼 수 있습니다. 날짜·담당자가 틀리면 캘린더에서 끌어다 옮기거나 수정하세요."
+                   + ("".join(f"\n· {n}" for n in notes)) + ("" if ev.start_date else "\n· 날짜를 문장에서 찾지 못해 '날짜 미정'에 넣었습니다 — 캘린더에서 날짜로 끌어다 놓으세요"))
             jobs.checkpoint(db,"schedule_mutation",{"event_id":str(ev.event_id),"operation":"CREATE","message_id":str(umsg.message_id)})
             _assistant(db, run, sess, msg, {"provider": "system", "is_demo": False, "kind": "team_event",
                        "event_id": str(ev.event_id),"schedule_ref":calendar.ref(ev)})

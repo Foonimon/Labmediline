@@ -54,7 +54,10 @@ def parse_roster(text: str) -> list[tuple[str, str]]:
 @router.get("/api/team/members")
 def members(user: User = Depends(current_user), db: Session = Depends(get_db)):
     rows = db.scalars(select(TeamMember).where(TeamMember.org_id == user.org_id).order_by(TeamMember.sort_order, TeamMember.created_at)).all()
-    return {"items": [_m(m) for m in rows]}
+    # 업무 현황 팀원 행 그룹용: 연결된 계정의 부서(같은 조직만). 계정 미연결이면 null.
+    ids = [m.user_id for m in rows if m.user_id]
+    dept = dict(db.execute(select(User.user_id, User.department).where(User.user_id.in_(ids), User.org_id == user.org_id)).all()) if ids else {}
+    return {"items": [_m(m) | {"department": dept.get(m.user_id)} for m in rows]}
 
 
 class RosterIn(BaseModel):

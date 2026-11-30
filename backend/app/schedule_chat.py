@@ -15,7 +15,9 @@ from .models import TeamMember, User
 INTENT_RE = re.compile(
     r"(?:일정|스케[줄쥴]|약속|예약|방문|통화|연락|미팅|회의|점검|교체|설치|출장)\s*(?:을|를|좀|으로|로)?\s*(?:하나\s*)?"
     r"(?:잡아|잡을|잡자|등록|추가|넣어|만들어|올려|생성|예약해|예약\s*잡|걸어)"
-    r"|(?:캘린더|대시보드|달력)\s*(?:에|에다)?\s*(?:넣어|등록|추가|올려|표시)")
+    r"|(?:캘린더|대시보드|달력)\s*(?:에|에다)?\s*(?:넣어|등록|추가|올려|표시)"
+    # '내 일정에 A, B, C 등록해줘' 처럼 대상이 사이에 오는 형태(Owner 실사이트 실패 사례 2026-11-30)
+    r"|(?:일정|스케[줄쥴]|캘린더|대시보드|달력)\s*(?:에|에다|으로|로)\s+[^?？\n]{1,120}?(?:등록|추가|넣어|잡아|올려)(?:해|줘|주|하|$)")
 WD = "월화수목금토일"
 
 
@@ -103,10 +105,10 @@ def assignees(db: Session, user: User, text: str) -> tuple[list[str], list[str]]
     for m in members:
         if m.name and m.name in text:
             ids.append(str(m.member_id))
-    if re.search(r"내가|제가|나\s|본인|저\s", text):
+    if re.search(r"내가|제가|나\s|본인|저\s|내\s*(?:일정|스케[줄쥴]|캘린더|달력)|나의\s*일정", text):
         me = next((m for m in members if m.user_id == user.user_id), None) or next((m for m in members if m.name == user.name), None)
         if me:
             ids.append(str(me.member_id))
         else:
-            notes.append(f"'{user.name}' 계정이 팀원 명단과 연결되지 않아 담당자를 비워 두었습니다(관리자: 대시보드 팀원에 계정 연결)")
+            notes.append(f"'{user.name}' 계정이 팀원 명단과 연결되지 않아 담당자를 비워 두었습니다(관리자: 캘린더 팀원에 계정 연결)")
     return list(dict.fromkeys(ids)), notes

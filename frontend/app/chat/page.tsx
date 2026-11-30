@@ -168,6 +168,16 @@ export default function ChatPage() {
     if (files.length) { e.preventDefault(); stage(files); }
   };
 
+  // 대화 삭제(Owner 요청): 목록·조회에서 제거. 이미 등록된 업무 자료의 원본 출처는 서버가 감사용으로 보존한다.
+  const deleteSession = async (id: string, title: string) => {
+    if (!window.confirm(`'${title}' 대화를 삭제할까요?\n목록에서 사라지고 다시 열 수 없습니다. 이 대화로 이미 등록한 업무 기록·자료는 그대로 유지됩니다.`)) return;
+    try {
+      await api.del(`/api/sessions/${id}`);
+      const items = await loadSessions();
+      if (id === sid) { esRef.current?.close(); const next = items[0]?.session_id || null; if (next) setSid(next); else newSession(); }
+      toast("대화를 삭제했습니다.");
+    } catch (e) { toast(errMsg(e), true); }
+  };
   const send = async (msg: string, choice?: any) => {
     if (!sid) return;
     if (staged.length) {  // 첨부 먼저 올리고(메시지로 유형 판별) 이어서 메시지 실행 → AI 가 첨부 처리 결과를 근거로 답함
@@ -244,9 +254,12 @@ export default function ChatPage() {
           <button className="newbtn" onClick={() => { newSession(); closeDrawer(); }}>＋ 새 대화</button>
           <div className="lbl">최근 대화</div>
           {sessions.map((s) => (
-            <button key={s.session_id} className={s.session_id === sid ? "on" : ""} onClick={() => { setSid(s.session_id); closeDrawer(); }}>
-              <span>{s.title}</span><small>{s.code} · {kst(s.updated_at)}</small>
-            </button>
+            <div key={s.session_id} className="sess-row">
+              <button className={s.session_id === sid ? "on" : ""} onClick={() => { setSid(s.session_id); closeDrawer(); }}>
+                <span>{s.title}</span><small>{s.code} · {kst(s.updated_at)}</small>
+              </button>
+              <button className="sess-del" aria-label={`대화 삭제: ${s.title}`} title="대화 삭제" onClick={() => deleteSession(s.session_id, s.title)}>×</button>
+            </div>
           ))}
           {sessions.length === 0 && <div className="note" style={{ padding: "4px 10px" }}>세션이 없습니다.</div>}
         </div>

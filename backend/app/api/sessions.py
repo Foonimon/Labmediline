@@ -3,8 +3,9 @@
 import asyncio
 import json
 import uuid
+from datetime import datetime, timezone
 
-from fastapi import APIRouter, BackgroundTasks, Depends, Request
+from fastapi import APIRouter, BackgroundTasks, Depends, Request, Response
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, Field
 from sqlalchemy import func, select
@@ -28,6 +29,8 @@ def _session_dict(s: ChatSession) -> dict:
 
 def _own_session(db: Session, user: User, session_id: str) -> ChatSession:
     s = db.get(ChatSession, parse_uuid(session_id))
+    if s is not None and (s.settings or {}).get("deleted_at"):
+        s = None  # 삭제 처리된 세션: 본인에게도 없는 세션으로 응답(원본은 감사·출처 보존용으로만 유지)
     if not s or s.user_id != user.user_id:
         if s:
             audit(db, org_id=user.org_id, actor_id=user.user_id, action="session.access", target_type="session", target_id=s.session_id, status="DENIED")
@@ -38,7 +41,8 @@ def _own_session(db: Session, user: User, session_id: str) -> ChatSession:
 
 @router.get("/api/sessions")
 def list_sessions(q: str | None = None, archived: bool = False, user: User = Depends(current_user), db: Session = Depends(get_db)):
-    base = select(ChatSession).where(ChatSession.user_id == user.user_id, ChatSession.archived.is_(archived))
+    base = select(ChatSession).where(ChatSession.user_id == user.user_id, ChatSession.archived.is_(archived),
+                                     ChatSession.settings["deleted_at"].astext.is_(None))
     if q:
         base = base.where(ChatSession.title.ilike(f"%{q}%"))
     items = [_session_dict(s) for s in db.scalars(base.order_by(ChatSession.updated_at.desc()))]
@@ -106,6 +110,20 @@ def messages(session_id: str, before_seq: int | None = None, limit: int = 100, u
     return {"session": _session_dict(s), "items": [_message_visible(db,user,m,scope) for m in msgs],
             "next_cursor": msgs[0].seq if msgs and msgs[0].seq > 1 else None,
             "active_run": row(active, "run_id", "status", "provider", "manual_prompt") if active else None}
+
+
+@router.delete("/api/sessions/{session_id}", status_code=204)
+def delete_session(session_id: str, user: User = Depends(current_user), db: Session = Depends(get_db)):
+    """대화 삭제(Owner 요청 2026-11-30): 목록·조회·이어쓰기에서 제거. 진행 중 실행은 취소.
+    메시지·첨부·업무 기록 원본은 등록된 업무 자료의 출처와 감사 이력이므로 물리 삭제하지 않는다."""
+    s = _own_session(db, user, session_id)
+    for r in db.scalars(select(AgentRun).where(AgentRun.session_id == s.session_id, AgentRun.status.in_(runtime.ACTIVE | {"WAITING_MANUAL"}))):
+        runtime.cancel(db, r)
+    s.archived = True
+    s.settings = {**(s.settings or {}), "deleted_at": datetime.now(timezone.utc).isoformat(), "deleted_by": str(user.user_id)}
+    audit(db, org_id=user.org_id, actor_id=user.user_id, action="session.delete", target_type="session", target_id=s.session_id)
+    db.commit()
+    return Response(status_code=204)
 
 
 # ------------------------------------------------------------------ runs (통합 Agent API v1)
