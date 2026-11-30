@@ -3,6 +3,7 @@ import Link from "next/link";
 import { useEffect, useState } from "react";
 import { qs } from "@/lib/api";
 import { Guard, Pager, Pill, SqlBadge, useApi } from "@/components/ui";
+import { CustomerPicker, CustomerSel, DevicePicker, DeviceSel } from "@/components/Pickers";
 
 export default function Reports() {
   const [tab, setTab] = useState("sr");
@@ -15,8 +16,14 @@ export default function Reports() {
     ["device_id", "customer_id"].forEach((k) => p.get(k) && (init[k] = p.get(k)!));
     setF(init);
   }, []);
-  const devices = useApi<any>("/api/devices");
-  const customers = useApi<any>("/api/customers");
+  // A33 §15: 전체 거래처·장비 목록을 내려받지 않고 서버 검색형 선택 사용
+  const [cust, setCust] = useState<CustomerSel>(null);
+  const [dev, setDev] = useState<DeviceSel>(null);
+  useEffect(() => {
+    if (f.customer_id && !cust) setCust({ customer_id: f.customer_id, label: "선택된 거래처" });
+    if (f.device_id && !dev) setDev({ device_id: f.device_id, customer_id: f.customer_id || "", label: "선택된 장비" });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [f.customer_id, f.device_id]);
   const path = tab === "sr" ? "/api/reports" : tab === "qc" ? "/api/qc" : "/api/cal";
   const q = useApi<any>(path + qs({ ...f, page, page_size: 20 }));
   const set = (k: string, v: string) => { setF({ ...f, [k]: v }); setPage(1); };
@@ -28,12 +35,9 @@ export default function Reports() {
       </div>
       <section className="panel">
         <div className="row">
-          <select className="input" aria-label="거래처" value={f.customer_id || ""} onChange={(e) => set("customer_id", e.target.value)}>
-            <option value="">전체 거래처</option>{customers.data?.items.map((c: any) => <option key={c.customer_id} value={c.customer_id}>{c.canonical_name}{c.region ? ` (${c.region})` : ""}</option>)}
-          </select>
-          <select className="input" aria-label="장비" value={f.device_id || ""} onChange={(e) => set("device_id", e.target.value)}>
-            <option value="">전체 장비</option>{devices.data?.items.filter((d: any) => !f.customer_id || d.customer_id === f.customer_id).map((d: any) => <option key={d.device_id} value={d.device_id}>{d.model} {d.serial_no} · {d.customer_name}</option>)}
-          </select>
+          <CustomerPicker value={cust} onChange={(v) => { setCust(v); setF((x) => { const n = { ...x }; if (v) n.customer_id = v.customer_id; else delete n.customer_id; return n; }); setPage(1); }} />
+          <DevicePicker value={dev} customerId={cust?.customer_id} includeInactive
+            onChange={(v) => { setDev(v); setF((x) => { const n = { ...x }; if (v) n.device_id = v.device_id; else delete n.device_id; return n; }); setPage(1); }} />
           {tab === "qc" && <select className="input" aria-label="항목" value={f.analyte || ""} onChange={(e) => set("analyte", e.target.value)}><option value="">전체 항목</option>{q.data?.analytes?.map((a: string) => <option key={a}>{a}</option>)}</select>}
           <label className="note" htmlFor="df">기간</label><input id="df" className="input" type="date" value={f.date_from || ""} onChange={(e) => set("date_from", e.target.value)} />
           <span className="note">~</span><input aria-label="기간 끝" className="input" type="date" value={f.date_to || ""} onChange={(e) => set("date_to", e.target.value)} />

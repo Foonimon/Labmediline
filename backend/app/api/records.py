@@ -176,6 +176,55 @@ def devices(customer_id: str | None = None, user: User = Depends(current_user), 
     return {"items": items, "total_count": len(items)}
 
 
+# ------------------------------------------------------------------ A33 §15 검색형 선택(서버 검색·개수 제한)
+@router.get("/api/lookup/customers")
+def lookup_customers(q: str = "", limit: int = Query(20, ge=1, le=50), user: User = Depends(current_user), db: Session = Depends(get_db)):
+    """거래처명·별칭·지역 부분 검색. 권한 범위만, 최대 limit 건(전체 목록을 내려보내지 않음)."""
+    allowed = allowed_customer_ids(db, user)
+    base = select(Customer).where(Customer.org_id == user.org_id, Customer.customer_id.in_(allowed))
+    q = q.strip()
+    if q:
+        sub = select(CustomerAlias.customer_id).where(CustomerAlias.org_id == user.org_id, CustomerAlias.alias.ilike(f"%{q}%"))
+        base = base.where(or_(Customer.canonical_name.ilike(f"%{q}%"), Customer.region.ilike(f"%{q}%"), Customer.customer_id.in_(sub)))
+    total = db.scalar(select(func.count()).select_from(base.subquery()))
+    custs = db.scalars(base.order_by(Customer.canonical_name.ilike(f"{q}%").desc(), Customer.canonical_name, Customer.region).limit(limit)).all()
+    ids = [c.customer_id for c in custs]
+    n_dev = dict(db.execute(select(Device.customer_id, func.count()).where(Device.customer_id.in_(ids), Device.status == "ACTIVE").group_by(Device.customer_id)).all()) if ids else {}
+    same = {}
+    for c in custs:
+        same[c.canonical_name] = same.get(c.canonical_name, 0) + 1
+    items = [{"customer_id": str(c.customer_id), "canonical_name": c.canonical_name, "region": c.region,
+              "device_count": n_dev.get(c.customer_id, 0), "same_name": same[c.canonical_name] > 1} for c in custs]
+    return {"items": items, "total_count": total, "truncated": total > len(items)}
+
+
+@router.get("/api/lookup/devices")
+def lookup_devices(q: str = "", customer_id: str | None = None, include_inactive: bool = False, limit: int = Query(20, ge=1, le=50),
+                   user: User = Depends(current_user), db: Session = Depends(get_db)):
+    """제조사·모델·장비 종류·S/N 부분 검색. 선택 거래처 장비 우선, 과거(폐기·교체) 장비는 요청 시 상태와 함께."""
+    allowed = allowed_customer_ids(db, user)
+    base = (select(Device, Customer).join(Customer, Customer.customer_id == Device.customer_id)
+            .where(Device.org_id == user.org_id, Device.customer_id.in_(allowed)))
+    if not include_inactive:
+        base = base.where(Device.status == "ACTIVE")
+    cid = parse_uuid(customer_id) if customer_id else None
+    q = q.strip()
+    if q:
+        like = f"%{q}%"
+        base = base.where(or_(Device.model.ilike(like), Device.serial_no.ilike(like), Device.manufacturer.ilike(like),
+                              Device.attributes["category_major"].astext.ilike(like), Device.attributes["category"].astext.ilike(like)))
+    elif cid:
+        base = base.where(Device.customer_id == cid)
+    total = db.scalar(select(func.count()).select_from(base.subquery()))
+    order = [(Device.customer_id == cid).desc()] if cid else []
+    rows_ = db.execute(base.order_by(*order, (Device.status == "ACTIVE").desc(), Customer.canonical_name, Device.model, Device.serial_no).limit(limit)).all()
+    items = [{"device_id": str(d.device_id), "model": d.model, "serial_no": d.serial_no, "manufacturer": d.manufacturer,
+              "category": (d.attributes or {}).get("category_major") or (d.attributes or {}).get("category"), "status": d.status,
+              "customer_id": str(d.customer_id), "customer_name": c.canonical_name, "customer_region": c.region,
+              "in_selected_customer": bool(cid and d.customer_id == cid)} for d, c in rows_]
+    return {"items": items, "total_count": total, "truncated": total > len(items)}
+
+
 def _report_query(user, allowed, customer_id, device_id, date_from, date_to, q):
     base = select(ServiceReport).where(trusted(ServiceReport), ServiceReport.org_id == user.org_id, ServiceReport.customer_id.in_(allowed))
     if customer_id:

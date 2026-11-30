@@ -68,6 +68,15 @@
 - 결함 수정 중 발견: 메뉴 overflow:hidden 으로 경계 밖 핸들이 잘려 클릭 불가 → 안쪽 배치.
 - 검증 `e2e/a33_layout_resize.cjs`: 드래그 정확 반영, 새로고침 유지, 접기, 초기화, 모바일 핸들 0·가로 스크롤 없음. 스크롤 E2E 회귀 PASS. 백엔드 코드 변경 없음(직전 322 PASS 유지). f0cbeb4 production 배포 SUCCESS(secure-consideration). `enchanting-success` Railway 환경은 생성 이후 33회 전부 실패하는 기존 문제.
 
+### C09 — 거래처·장비 검색형 선택 (A33 §15)
+- API `/api/lookup/customers`(이름·별칭·지역, 권한 범위, 최대 50, 동명 표시), `/api/lookup/devices`(제조사·모델·종류·S/N, 선택 거래처 우선, 과거 장비 상태 표시). 기존 `/api/customers`·`/api/devices` 는 다른 화면용으로 유지.
+- `components/Pickers.tsx` CustomerPicker/DevicePicker(키보드·마우스·초기화, 거래처 변경 시 장비 초기화). SR/QC/Cal 화면에 적용 — 전체 목록 요청 0건. 다른 화면(일정 등록·업무 기록·직접 등록) 적용은 잔여.
+- 결함 수정: 새 검색어 입력 직후 이전 결과가 남아 Enter 가 옛 항목을 선택하던 문제.
+- 시험: `tests/test_c09_lookup.py` 3건, backend 325/325(새 seed), `e2e/a33_pickers.cjs` PC·모바일 PASS.
+
+### 0018 설계안 제출
+- `docs/design/0018_SCHEMA_PROPOSAL.md`(PROPOSED): 팀장 역할 이력, 공용 메모리 승인 열, 물질·Lot, A34 공통 활동. Owner 확인·백업 확보 전 구현·배포 금지. 그동안 migration 없는 태스크(C10, C15, C16 일부) 진행.
+
 ## 5. A33 원문 기준 실행 태스크 큐 (C-번호 = Claude 실행 단위, 요구 ID는 기존 WP/A33 ID 사용)
 A33 원문에도 T03~T16 번호는 없다(원문은 §0~§26·PHASE 1~6). 아래 C-번호로 실행하고 각 행을 기존 요구 ID에 연결한다.
 migration 이 필요한 항목은 한 번의 0018 묶음으로 모아 Owner 백업 확인 후 배포한다. migration 없는 항목은 검증 즉시 배포.
@@ -82,7 +91,7 @@ migration 이 필요한 항목은 한 번의 0018 묶음으로 모아 Owner 백�
 | C06 | P2/WP03 | 서비스리포트 데이터 실태 감사 스크립트(읽기 전용, 단계별 수량) | A33-AUDIT-01~02, A34-DATA-03 | 없음 · DONE(합성 DB, 운영 실행은 Owner) |
 | C07 | P3/WP04 | 채팅 자동 스크롤(전송 즉시·스트리밍 추적·위로 읽는 중 정지·새 메시지 버튼) | A33-UI-01~03 | 없음 · DONE(LOCAL 브라우저) |
 | C08 | P3/WP04 | 패널 가로/세로 크기 조절·저장·초기화·접기 | A33-LAYOUT-01~03 | 없음 · DONE(LOCAL 브라우저) |
-| C09 | P3 | 거래처·장비 서버 검색 자동완성 컴포넌트(SR/QC/Cal 화면 재사용) | A33 §15 | 없음 |
+| C09 | P3 | 거래처·장비 서버 검색 자동완성 컴포넌트(SR/QC/Cal 화면 재사용) | A33 §15 | 없음 · DONE(SR/QC/Cal 화면) |
 | C10 | P1/WP02 | 첨부 OCR 후 동일 업무 복원·동명 거래처 선택 후 최초 분석 복귀 | A33-ATT-01~03 | 없음 |
 | C11 | P4/WP05 | 역할 3구역 분류(ADR-A33-ROLE-STAFF-01) + TEAM_LEAD 역할 + 공용 메모리 팀장 승인 | A33-ROLE-01~05, A33-MEM-01~02 | 0018 |
 | C12 | P4/WP05 | 직원 신규 거래처·장비 직접 등록(중복 검사, 기존 Master 보호) | A33-MASTER-01, A33-ROLE-04 | 확인 필요 |
