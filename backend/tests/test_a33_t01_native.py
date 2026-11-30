@@ -74,7 +74,7 @@ def test_t01_01_declarations_and_function_call():
     assert o.usage["native_response"]["response_id"]=="synthetic-response"
     body=json.loads(received[2][1])
     assert body["tools"]==[{"functionDeclarations":native.declarations(tools.tool_schemas())}]
-    assert len(body["tools"][0]["functionDeclarations"])==len(tools.REGISTRY)==len(native.ALLOWED)==21  # A33 업무 초안 도구 2종 + C03/C04 CBR 읽기 도구 2종 추가
+    assert len(body["tools"][0]["functionDeclarations"])==len(tools.REGISTRY)==len(native.ALLOWED)==22  # A33 업무 초안 2종 + C03/C04 CBR 읽기 2종 + C16 방문 준비 1종
     assert body["toolConfig"]=={"functionCallingConfig":{"mode":"AUTO"}} and body["store"] is False
     assert "responseMimeType" not in body["generationConfig"]
     assert o.usage["native_response"]["content_sha256"]==hashlib.sha256(gemini_plan.encode(model)).hexdigest()

@@ -3,7 +3,7 @@ from datetime import date,datetime,time,timedelta,timezone
 import uuid
 from sqlalchemy import select,or_,func
 from sqlalchemy.dialects.postgresql import insert
-from ..models import (Agent,User,PersonalAgentSetting,PersonalBriefing,WorkJob,TeamEvent,
+from ..models import (FailureCase,Agent,User,PersonalAgentSetting,PersonalBriefing,WorkJob,TeamEvent,
     PracticalTask,Customer,Device,ServiceReport,QcResult,CalEvent,CustomerNote,RecordCandidate,MasterChangeRequest,
     AgentMemory,ChatSession,SessionWorkRecord)
 from ..security import allowed_customer_ids
@@ -101,9 +101,16 @@ def build(db,user,day,s):
         notes=[str(n.note_id) for n in db.scalars(select(CustomerNote).where(CustomerNote.org_id==user.org_id,
                CustomerNote.customer_id==e.customer_id,CustomerNote.active.is_(True))
                .order_by(CustomerNote.created_at.desc(),CustomerNote.note_id).limit(3))]
+        # C16(A33 §6.2): 같은 방문 준비 함수로 미해결 장애·타 거래처 동일 모델 사례·본인 미완료 업무·체크리스트
+        from . import tools as _tools, visit_prep
+        prep=visit_prep.prepare(_tools.ToolContext(db=db,user=user,allowed=scope,trace_id="briefing"),e.customer_id,day)
         visits.append({"event_id":str(e.event_id),"customer_id":str(e.customer_id),
             "device_ids":[str(d.device_id) for d in devices],"service_report_ids":[str(r.report_id) for r in reports],
-            "qc_ids":qc,"cal_ids":cal,"staff_note_ids":notes,"note_provenance":"STAFF_REPORTED_NOT_APPROVED"})
+            "qc_ids":qc,"cal_ids":cal,"staff_note_ids":notes,"note_provenance":"STAFF_REPORTED_NOT_APPROVED",
+            "similar_case_ids":[x["failure_case_id"] for x in prep.get("similar_cases",[])],
+            "similar_report_ids":[x["report_id"] for x in prep.get("similar_cases",[]) if x.get("report_id")],
+            "open_task_ids":[x["task_id"] for x in prep.get("open_tasks",[])],
+            "checklist":prep.get("checklist",[]),"prep_sections":prep.get("sections",{})})
     collisions=[]
     for i,e in enumerate(events):
         for other in events[i+1:]:
@@ -187,6 +194,13 @@ def visible_briefing(db,user,b):
             x=db.get(model,uuid.UUID(id))
             return bool(x and x.org_id==user.org_id and (str(x.device_id) in devices if device else x.customer_id==cid)
                         and (not note or x.active))
+        # 타 거래처 사례는 현재 권한 범위 거래처의 승인 사례·리포트만 다시 노출
+        def other_ok(model,id):
+            x=db.get(model,uuid.UUID(id))
+            return bool(x and x.org_id==user.org_id and str(x.customer_id) in scope)
+        v["similar_case_ids"]=[i for i in v.get("similar_case_ids",[]) if other_ok(FailureCase,i)]
+        v["similar_report_ids"]=[i for i in v.get("similar_report_ids",[]) if other_ok(ServiceReport,i)]
+        v["open_task_ids"]=[i for i in v.get("open_task_ids",[]) if i in tasks]
         for key,model,device,note in (("service_report_ids",ServiceReport,False,False),
             ("qc_ids",QcResult,True,False),("cal_ids",CalEvent,True,False),("staff_note_ids",CustomerNote,False,True)):
             v[key]=[i for i in v.get(key,[]) if valid_ref(model,i,device,note)]

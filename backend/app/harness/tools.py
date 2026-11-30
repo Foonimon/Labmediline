@@ -443,7 +443,8 @@ def get_session_attachments(ctx,a):
                 source_ids=[x["document_id"] for x in records],scope={"session_id":str(sess.session_id),"extraction_not_independent_review":True})
 
 from . import work_tools as _wt
-from . import cbr_tools as _cbr_tools  # noqa: E402
+from . import cbr_tools as _cbr_tools
+from . import visit_prep as _visit_prep  # noqa: E402
 from . import schedule_mutations  # noqa: E402
 
 REGISTRY = {
@@ -473,6 +474,8 @@ REGISTRY = {
         "모델 번호는 수치 아님. symptom_codes 예: LEAK(누수·물샘)"),
     "get_service_report": (_cbr_tools.ServiceReportGetIn, _cbr_tools.get_service_report,
         "서비스리포트 단건. 'n번째 사례'는 case_state rank→report_id"),
+    "prepare_visit": (_visit_prep.PrepareVisitIn, _visit_prep.prepare_visit_tool,
+        "방문 전 자료 준비(장비·최근 SR·QC/Cal·특이사항·미완료 업무·미해결 장애·타 거래처 동일 모델 사례·체크리스트). day 기본=내일"),
 }
 
 

@@ -16,7 +16,7 @@ ALLOWED=frozenset({
  # A33 업무 쓰기 도구: 초안/제안만 생성(정본·업무 테이블 무변경), 사람 확인 후 반영
  "draft_master_change","propose_record_registration",
  # A33 §4 CBR 사례 검색(읽기 전용)
- "search_failure_cases","get_service_report"
+ "search_failure_cases","get_service_report","prepare_visit"
 })
 class NativeError(ValueError):
     pass

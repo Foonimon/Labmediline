@@ -58,6 +58,19 @@ export function EvidencePanel({ ev }: { ev: any }) {
         <div className="note">{aiCases.notice}</div>
       </>) });
   }
+  // C16: 방문 전 자료 준비(AI 도구 prepare_visit) — 실제 조회한 섹션만 '준비됨'
+  const prep = (ev.llm_plan?.results || []).filter((x: any) => x.tool === "prepare_visit").slice(-1)[0]?.result;
+  if (prep) {
+    items.push({ key: "prep", title: "방문 전 준비", status: prep.status, count: prep.records?.length ?? 0, desc: prep.scope?.label || "",
+      body: (<>{(prep.records || []).map((v: any) => (
+        <div key={v.customer_id} className="src">
+          <b>{v.customer_name}</b> <span className="note">{v.date}</span>
+          <div className="note">조회 결과: {Object.entries(v.sections || {}).map(([k, st]) => `${({ devices: "장비", service_reports: "서비스리포트", qc_cal: "QC·Cal", notes: "특이사항", open_tasks: "미완료 업무", unresolved_cases: "미해결 장애", similar_cases: "타 거래처 사례" } as any)[k] || k} ${st === "OK" ? "있음" : "없음"}`).join(" · ")}</div>
+          {v.checklist?.length > 0 && <ul className="note" style={{ margin: "4px 0 0 16px" }}>{v.checklist.map((c: string, i: number) => <li key={i}>{c}</li>)}</ul>}
+          <div className="row">{(v.service_reports || []).map((r: any) => <ReportRef key={r.report_id} id={r.report_id} label={`${r.report_code} 최근 리포트`} />)}
+            {(v.similar_cases || []).filter((c: any) => c.report_id).map((c: any) => <ReportRef key={c.failure_case_id} id={c.report_id} label={`${c.report_code} ${c.customer_name}`} />)}</div>
+        </div>))}<div className="note">{prep.notice}</div></>) });
+  }
   const sh = ev.service_history;
   if (sh) {
     const r0 = sh.records?.[0];

@@ -71,6 +71,7 @@ TOOL_SOURCE_CLASS = {
     "search_service_history": "COMPANY_DB_SERVICE_REPORT",
     "search_failure_cases": "COMPANY_DB_SERVICE_REPORT",
     "get_service_report": "COMPANY_DB_SERVICE_REPORT",
+    "prepare_visit": "COMPANY_DB",
     "search_consultations": "COMPANY_DB",
     "search_manuals": "COMPANY_DB",
     "get_team_members": "COMPANY_DB",

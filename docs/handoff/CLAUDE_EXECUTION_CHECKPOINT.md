@@ -89,6 +89,13 @@
 - 업무 현황: 팀원별 한 줄 × D-1/D-day/D+1(KST, 날짜 이동·부서 필터·완료/미완료/타인 변경 표시), 캘린더와 같은 /api/team/events(권한 범위). 담당자 미지정 행 별도. 개인 실무 업무는 본인 것만.
 - 시험: tests/test_owner_multi_schedule.py 3건, e2e/owner_20261130_requests.cjs PASS(다른 시간대 브라우저에서도 KST 날짜).
 
+### C16 — 방문 전 자료 준비 (A33 §6.2 / A33-DOT-02·04)
+- `app/harness/visit_prep.py`: prepare(거래처, 날짜) — 장비·최근 SR 3건·장비별 최근 QC/Cal 일자·직원 기록 특이사항(승인 전 참고)·본인 미완료 업무·해결 확인 안 된 과거 장애·타 거래처 동일 모델 사례(search_failure_cases 재사용)·사실 기반 체크리스트. 섹션별 OK/EMPTY 로 실제 조회 여부 표시, 방문 소요·이동 시간은 미확인 고지.
+- AI 도구 `prepare_visit`(day 기본=내일 KST, 본인 VISIT 일정 또는 지정 거래처). Registry 22개, JSON 계약 예산 이내(도구 합계 약 4.4k 토큰).
+- 08시 브리핑 방문 항목에 체크리스트·타 거래처 사례·미완료 업무 추가, 열람 시 현재 권한 범위로 재필터. 개인 에이전트 화면·채팅 근거 패널 표시.
+- 시험 `tests/test_c16_visit_prep.py` 3건(도구·권한·빈 일정 / 브리핑 / Planner 경로).
+- [중요] 운영은 AI-first(LLM_PLANNER_GEMINI_ENABLED·LIVE_ENABLED)가 꺼진 제한 모드로 보임(Owner 캡처 배지). 이 경우 CBR·방문 준비 AI 도구는 채팅에서 쓰이지 않고 브리핑·규칙 경로만 동작 → Owner 판단 필요.
+
 ## 5. A33 원문 기준 실행 태스크 큐 (C-번호 = Claude 실행 단위, 요구 ID는 기존 WP/A33 ID 사용)
 A33 원문에도 T03~T16 번호는 없다(원문은 §0~§26·PHASE 1~6). 아래 C-번호로 실행하고 각 행을 기존 요구 ID에 연결한다.
 migration 이 필요한 항목은 한 번의 0018 묶음으로 모아 Owner 백업 확인 후 배포한다. migration 없는 항목은 검증 즉시 배포.
@@ -110,7 +117,7 @@ migration 이 필요한 항목은 한 번의 0018 묶음으로 모아 Owner 백�
 | C13 | P3/WP06 | QC·Cal·Reagent 물질 제품명/Lot 분리 저장 | A33-QCLOT-01~06 | 0018 |
 | C14 | 12월/A34 | 공통 활동(Activity) 스키마 확정안 → 0018 → 기술·학술·영업 자연어 보고→표→승인→저장 | A34-ACT, A34-DATA | 0018 |
 | C15 | P5/WP07 | 팀장 일정 관제(직원 행 × 날짜 축) | A33-TEAM-01~05 | 없음 예상 |
-| C16 | P5/WP08 | Dot 개인 비서 화면·방문 전 자료 준비 | A33-DOT-01~05 | 없음 예상 |
+| C16 | P5/WP08 | Dot 개인 비서 화면·방문 전 자료 준비 | A33-DOT-01~05 | 없음 · 방문 전 준비 DONE(MOCK/LOCAL), Dot 화면 개편 잔여 |
 | C17 | 12월/A34 | 활동 KPI SQL 집계·권한별 대시보드 | A34-KPI-01~03 | 미정 |
 | C18 | P2/WP09 | 총괄 AI 독립 검수(읽기 전용, PENDING_AI 표시) | A33-REV-01~05, A34-ORCH-01 | 확인 필요 |
 | BLOCKED | P1/WP10 | A31 운영 행 단위 보존 검증·API 볼륨 검증·운영 DB revision 확인 | A33-DATA-01~02 | Railway 접근 없음 — Owner |
