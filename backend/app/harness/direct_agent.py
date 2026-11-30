@@ -329,7 +329,7 @@ def _gemini(ctx, system, msgs, specs, max_rounds, trace, budget, on_text=None):
 
 
 # ------------------------------------------------------------------ Claude (공식 SDK, tool use + 서버 웹 검색)
-def _claude(ctx, system, msgs, specs, max_rounds, trace, web_on, budget):
+def _claude(ctx, system, msgs, specs, max_rounds, trace, web_on, budget, on_text=None):
     import anthropic
 
     s = get_settings()
@@ -341,15 +341,24 @@ def _claude(ctx, system, msgs, specs, max_rounds, trace, web_on, budget):
     if web_on:
         tool_defs.append({"type": "web_search_20260209", "name": "web_search", "max_uses": s.anthropic_web_search_max_uses})
     conv = list(msgs)
-    usage = {"rounds": 0, "input_tokens": 0, "output_tokens": 0}
+    usage = {"rounds": 0, "input_tokens": 0, "output_tokens": 0, "calls": []}
     web_sources = []
     for _ in range(max_rounds + 1):
         wait = budget.before_http()
         try:
-            resp = client.with_options(timeout=wait).beta.messages.create(
+            t0 = time.monotonic()
+            # 스트리밍: 답변 글자를 실시간 표시(on_text), 최종 메시지는 SDK 가 누적(get_final_message)
+            with client.with_options(timeout=wait).beta.messages.stream(
                 model=s.anthropic_chat_model, max_tokens=8000, system=system, messages=conv, tools=tool_defs,
                 output_config={"effort": s.anthropic_chat_effort},
-                betas=["server-side-fallback-2026-07-01"], fallbacks="default")
+                betas=["server-side-fallback-2026-07-01"], fallbacks="default") as stream:
+                acc = ""
+                for piece in stream.text_stream:
+                    acc += piece
+                    if on_text:
+                        on_text(acc)
+                resp = stream.get_final_message()
+            _call_log(usage, s.anthropic_chat_model, 200, t0, ctx)
         except anthropic.RateLimitError as e:
             raise AgentError("CLAUDE_RATE_LIMIT", str(e)[:200])
         except anthropic.APIStatusError as e:
@@ -402,7 +411,12 @@ def run(db, user, sess, run_obj, umsg, text, allowed, *, provider: str, allow_sc
     t0 = time.time()
     budget = Budget(ctx, s.chat_agent_deadline_seconds)
     if provider == "claude":
-        answer, model_id, usage, web_sources = _claude(ctx, system, msgs, tool_specs(names), s.chat_agent_max_rounds, trace, web_on, budget)
+        from . import live
+        try:
+            answer, model_id, usage, web_sources = _claude(ctx, system, msgs, tool_specs(names), s.chat_agent_max_rounds, trace, web_on,
+                                                           budget, on_text=lambda t: live.set_text(run_obj.run_id, t))
+        finally:
+            live.clear(run_obj.run_id)
         transport = "MOCK_HTTP" if CLAUDE_TRANSPORT is not None else "LIVE_PAID_APPROVED"
     else:
         from . import live

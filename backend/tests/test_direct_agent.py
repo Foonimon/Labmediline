@@ -333,21 +333,41 @@ def test_claude_hidden_unless_enabled(staff_a):
     assert all(x["provider"] != "claude" for x in staff_a.get("/api/auth/me").json().get("test_ai") or [])
 
 
-def test_claude_direct_tool_loop_and_web_search(staff_a, claude_on):
+def _anthropic_sse(n, stop_reason, blocks):
+    """Anthropic Messages 스트림 이벤트(SSE) 합성 — 외부 호출 없음."""
+    ev = [("message_start", {"type": "message_start", "message": {"id": f"msg_{n}", "type": "message", "role": "assistant",
+            "model": "claude-sonnet-5-5", "content": [], "stop_reason": None, "usage": {"input_tokens": 120, "output_tokens": 1}}})]
+    for i, b in enumerate(blocks):
+        if b["type"] == "text":
+            ev.append(("content_block_start", {"type": "content_block_start", "index": i, "content_block": {"type": "text", "text": ""}}))
+            for part in (b["text"][:5], b["text"][5:]):
+                ev.append(("content_block_delta", {"type": "content_block_delta", "index": i, "delta": {"type": "text_delta", "text": part}}))
+        else:
+            ev.append(("content_block_start", {"type": "content_block_start", "index": i,
+                       "content_block": {"type": "tool_use", "id": b["id"], "name": b["name"], "input": {}}}))
+            ev.append(("content_block_delta", {"type": "content_block_delta", "index": i,
+                       "delta": {"type": "input_json_delta", "partial_json": json.dumps(b["input"], ensure_ascii=False)}}))
+        ev.append(("content_block_stop", {"type": "content_block_stop", "index": i}))
+    ev += [("message_delta", {"type": "message_delta", "delta": {"stop_reason": stop_reason}, "usage": {"output_tokens": 30}}),
+           ("message_stop", {"type": "message_stop"})]
+    body = "".join(f"event: {e}\ndata: {json.dumps(d, ensure_ascii=False)}\n\n" for e, d in ev)
+    return httpx2.Response(200, headers={"content-type": "text/event-stream"}, content=body.encode())
+
+
+def test_claude_direct_tool_loop_and_web_search(staff_a, claude_on, monkeypatch):
+    from app.harness import live
+    partial = []
+    monkeypatch.setattr(live, "set_text", lambda rid, t: partial.append(t))
     seen = []
 
     def handler(req):
         body = json.loads(req.content)
         seen.append(body)
-        base = {"id": f"msg_{len(seen)}", "type": "message", "role": "assistant", "model": "claude-sonnet-5-5",
-                "usage": {"input_tokens": 120, "output_tokens": 30}}
         if len(seen) == 1:
-            return httpx2.Response(200, json=base | {"stop_reason": "tool_use", "content": [
-                {"type": "tool_use", "id": "toolu_1", "name": "resolve_customer", "input": {"query": "다온"}}]})
+            return _anthropic_sse(1, "tool_use", [{"type": "tool_use", "id": "toolu_1", "name": "resolve_customer", "input": {"query": "다온"}}])
         res = json.loads(body["messages"][-1]["content"][0]["content"])
         name = res["records"][0]["name"]
-        return httpx2.Response(200, json=base | {"stop_reason": "end_turn", "content": [
-            {"type": "text", "text": f"{name}을 찾았습니다. HbA1c 는 당화혈색소입니다."}]})
+        return _anthropic_sse(2, "end_turn", [{"type": "text", "text": f"{name}을 찾았습니다. HbA1c 는 당화혈색소입니다."}])
     direct_agent.CLAUDE_TRANSPORT = httpx2.MockTransport(handler)
     me = staff_a.get("/api/auth/me").json()
     assert me["test_ai"][0]["provider"] == "claude"  # 활성화되면 첫 선택(직원 기본 모델)
@@ -357,7 +377,8 @@ def test_claude_direct_tool_loop_and_web_search(staff_a, claude_on):
     assert a["content_blocks"]["execution_route"] == "DIRECT_AGENT" and a["content_blocks"]["provider"] == "claude"
     assert "다온의원" in a["content"]
     first = seen[0]
-    assert first["model"] == "claude-sonnet-5-5" and first["output_config"]["effort"] == "low"
+    assert first["model"] == "claude-sonnet-5-5" and first["output_config"]["effort"] == "low" and first["stream"] is True
+    assert first["fallbacks"] == "default" and partial and partial[-1].endswith("당화혈색소입니다.")  # 실시간 표시
     assert any(t.get("type") == "web_search_20260209" for t in first["tools"])
     # tool_result 는 같은 tool_use_id 로, 한 user 메시지에 모두 담겨 돌아간다
     second = seen[1]["messages"]
