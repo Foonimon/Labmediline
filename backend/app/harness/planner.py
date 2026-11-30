@@ -68,6 +68,15 @@ def keywords(text: str) -> list[str]:
     return [w for w in LEXICON if w.lower() in t]
 
 
+# 거래처가 바뀌면 초기화하는 식별 키. 업무 상태(task·승인 대기·직전 모델·조회 범위 등)는
+# 거래처 전환으로 지우지 않는다(A33 §3.2 — 복수 업무 목표·승인 대기 보존).
+ENTITY_KEYS = ("customer_id", "device_id", "chosen")
+
+
+def _switch_customer(ctx: dict, customer_id: str, **extra) -> dict:
+    return {**{k: v for k, v in ctx.items() if k not in ENTITY_KEYS}, "customer_id": customer_id, **extra}
+
+
 def plan(db: Session, org_id, allowed: set, text: str, session_ctx: dict | None, choice: dict | None = None) -> dict:
     ctx = dict(session_ctx or {})
     p = {"version": PLANNER_VERSION, "signals": {"qc": _has(text, QC_WORDS), "cal": _has(text, CAL_WORDS), "issue": _has(text, ISSUE_WORDS),
@@ -80,7 +89,7 @@ def plan(db: Session, org_id, allowed: set, text: str, session_ctx: dict | None,
         if cid not in allowed:
             p["status"] = "DENIED"
             return p
-        ctx = {"customer_id": str(cid), "chosen": True}
+        ctx = _switch_customer(ctx, str(cid), chosen=True)
     mentions = find_customer_mentions(db, org_id, text) if not (choice and choice.get("customer_id")) else []
     if not mentions and not (choice and choice.get("customer_id")):
         from ..identify import fuzzy_customer_mentions  # 대략 찾기(부분 이름·초성·오타)
@@ -141,7 +150,7 @@ def plan(db: Session, org_id, allowed: set, text: str, session_ctx: dict | None,
             return p
         cust = visible[0]
         if ctx.get("customer_id") != str(cust.customer_id):
-            ctx = {"customer_id": str(cust.customer_id)}  # 변경 신호 → 재식별 (장비 맥락 초기화)
+            ctx = _switch_customer(ctx, str(cust.customer_id))  # 변경 신호 → 재식별 (장비 맥락만 초기화)
     elif ctx.get("customer_id"):
         p["context_reused"] = True  # 앞선 턴의 확정 병원 ID 재사용
     if not ctx.get("customer_id"):

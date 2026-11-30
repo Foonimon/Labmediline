@@ -134,6 +134,9 @@ tr.click{cursor:pointer}tr.click:hover td{background:var(--side)}
 .convo-head .t{flex:1;min-width:0;font-family:var(--f-serif);font-size:.98rem;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .msgs{flex:1;overflow-y:auto;display:flex;flex-direction:column;gap:22px;padding:8px 16px 24px;min-height:0;overscroll-behavior:contain}
 .msgs>*{width:100%;max-width:760px;margin-inline:auto}
+.msgs>.jump-new{position:sticky;bottom:8px;width:auto;align-self:center;margin:0 auto;padding:6px 14px;border-radius:999px;border:1px solid var(--line,#ccc);background:var(--surface);color:var(--fg);box-shadow:0 2px 8px rgba(0,0,0,.15);cursor:pointer;font-size:13px;z-index:2}
+.send-state{font-size:11px;opacity:.75;margin-top:4px}
+.send-state.err{color:var(--bad);opacity:1}
 .msg{min-width:0;white-space:pre-wrap;overflow-wrap:anywhere}
 .msg.u{background:var(--ubub);border-radius:18px 18px 4px 18px;padding:10px 14px;align-self:flex-end;width:auto;max-width:min(85%,620px);margin-right:max(0px,calc((100% - 760px)/2))}
 .msg.a{font-family:var(--f-serif);font-size:1rem;line-height:1.75;cursor:pointer;border-radius:12px;padding:4px 0;transition:background .15s}

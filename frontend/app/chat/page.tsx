@@ -42,20 +42,37 @@ export default function ChatPage() {
   useEffect(() => { if (me?.test_ai?.length) setProvider((p) => (p === "fixture" ? me.test_ai![0].provider : p)); }, [me?.test_ai]); // 외부 AI 시험 계정은 기본으로 AI 응답
   const newOnce = useRef(false);
   const endRef = useRef<HTMLDivElement>(null);
+  // A33 §9: 하단 추적. 사용자가 위로 올려 읽는 중이면 자동 이동을 멈추고 '새 메시지' 버튼만 표시한다.
+  const listRef = useRef<HTMLDivElement>(null);
+  const followBottom = useRef(true);
+  const [hasNew, setHasNew] = useState(false);
+  const scrollToEnd = useCallback((force = false) => {
+    if (force) followBottom.current = true;
+    if (!followBottom.current) { setHasNew(true); return; }
+    setHasNew(false);
+    requestAnimationFrame(() => endRef.current?.scrollIntoView({ block: "end" }));
+  }, []);
+  const onListScroll = useCallback(() => {
+    const el = listRef.current;
+    if (!el) return;
+    const atBottom = el.scrollHeight - el.scrollTop - el.clientHeight < 80;
+    followBottom.current = atBottom;
+    if (atBottom) setHasNew(false);
+  }, []);
 
   const loadSessions = useCallback(async () => {
     const d = await api.get("/api/sessions");
     setSessions(d.items);
     return d.items as any[];
   }, []);
-  const loadMessages = useCallback(async (id: string) => {
+  const loadMessages = useCallback(async (id: string, open = false) => {
     const d = await api.get(`/api/sessions/${id}/messages`);
     if (sidRef.current !== id) return;  // 응답이 오는 사이 다른 세션으로 이동함
     setData(d);
     if (d.active_run?.status === "WAITING_MANUAL") setRun(d.active_run);
     else if (d.active_run && !TERMINAL.includes(d.active_run.status)) { setRun(d.active_run); followRef.current?.(d.active_run.run_id, id); } // 진행 중 답변 다시 이어받기
-    setTimeout(() => endRef.current?.scrollIntoView({ block: "end" }), 50);
-  }, []);
+    setTimeout(() => scrollToEnd(open), 50);  // 세션 열기·전환만 강제, 답변 갱신은 읽는 위치 존중
+  }, [scrollToEnd]);
 
   useEffect(() => {
     (async () => {
@@ -76,7 +93,7 @@ export default function ChatPage() {
     setLiveText("");
     history.replaceState(null, "", `/chat?s=${sid}`);
     setLoadErr(null); setData(null); setRun(null); setEvents([]); setSelMsg(null); // 이전 세션 내용이 남아 보이지 않도록 즉시 비움
-    loadMessages(sid).catch((e) => { setLoadErr(errMsg(e)); toast(errMsg(e), true); });
+    loadMessages(sid, true).catch((e) => { setLoadErr(errMsg(e)); toast(errMsg(e), true); });
   }, [sid, loadMessages, toast]);
 
   const newSession = useCallback(async () => {
@@ -94,11 +111,12 @@ export default function ChatPage() {
   const follow = (runId: string, runSid: string) => {
     esRef.current?.close();
     if (sidRef.current !== runSid) return;
+    setEvents([]); setLiveText("");  // 새 연결은 서버가 처음부터 재전송 — 이전 실행의 진행 단계를 누적하지 않음
     const es = new EventSource(`/api/v1/agent/runs/${runId}/events`);
     esRef.current = es;
     const push = (type: string) => (e: MessageEvent) => setEvents((x) => [...x, { type, data: JSON.parse(e.data) }]);
     ["status", "plan", "retrieval", "web", "work_record", "cbr"].forEach((t) => es.addEventListener(t, push(t) as EventListener));
-    es.addEventListener("delta", ((e: MessageEvent) => { if (sidRef.current === runSid) { setLiveText(JSON.parse(e.data).text || ""); endRef.current?.scrollIntoView({ block: "end" }); } }) as EventListener);
+    es.addEventListener("delta", ((e: MessageEvent) => { if (sidRef.current === runSid) { setLiveText(JSON.parse(e.data).text || ""); scrollToEnd(); } }) as EventListener);
     let ended = false;
     const finish = async () => {
       if (ended) return;
@@ -157,14 +175,23 @@ export default function ChatPage() {
       if (!msg.trim()) return;
     }
     if (!msg.trim()) return;
+    // 전송 즉시 사용자 메시지를 표시하고 최신 위치로 이동(서버 응답을 기다리지 않음)
+    const pendingId = "pending-" + newRequestId();
+    setData((d) => d && { ...d, items: [...d.items, { message_id: pendingId, seq: 1e9, role: "user", content: msg, content_blocks: null, status: "SENDING", created_at: new Date().toISOString() }] });
+    setText("");
+    if (taRef.current) taRef.current.style.height = "auto";
+    scrollToEnd(true);
     try {
       const r = await api.post("/api/v1/agent/runs", { session_id: sid, text: msg, request_id: newRequestId(), choice, provider });
-      setText("");
-      if (taRef.current) taRef.current.style.height = "auto";
-      setData((d) => d && { ...d, items: [...d.items, { message_id: "pending", seq: 1e9, role: "user", content: msg, content_blocks: null, status: "COMPLETE", created_at: new Date().toISOString() }] });
+      setData((d) => d && { ...d, items: d.items.map((m) => m.message_id === pendingId ? { ...m, status: "COMPLETE" } : m) });
       setRun(r);
       follow(r.run_id, sid);
-    } catch (e) { toast(errMsg(e), true); }
+    } catch (e) {
+      // 전송 실패: 말풍선에 실패 표시, 입력창에 원문 복원(재시도 가능)
+      setData((d) => d && { ...d, items: d.items.map((m) => m.message_id === pendingId ? { ...m, status: "SEND_FAILED" } : m) });
+      setText(msg);
+      toast(errMsg(e), true);
+    }
   };
 
   const submitManual = async () => {
@@ -189,6 +216,9 @@ export default function ChatPage() {
   const focus = useMemo(() => assistantMsgs.find((m) => m.message_id === selMsg) || assistantMsgs[assistantMsgs.length - 1], [assistantMsgs, selMsg]);
   const ev = focus?.content_blocks?.evidence;
   const busy = run && !["COMPLETED", "FAILED", "NEEDS_INPUT", "CANCELLED", "WAITING_MANUAL"].includes(run.status) && events.every((e) => e.type !== "done");
+  // 새 메시지·도구 진행·첨부 처리 상태가 바뀔 때 하단 추적(읽는 중이면 버튼만)
+  const itemCount = data?.items.length || 0;
+  useEffect(() => { if (itemCount) scrollToEnd(); }, [itemCount, events.length, busy, scrollToEnd]);
   const st = data?.session?.settings || {};
 
   const openTab = (k: string) => { setTab(k); setSheet(true); };
@@ -227,7 +257,7 @@ export default function ChatPage() {
             <Pill kind={provider === "fixture" ? "p-demo" : "p-warn"} title="Claude API 미연결(5단계)">{provider === "fixture" ? "DEMO" : provider.startsWith("test_") ? "외부 AI 시험" : "수동 교환"}</Pill>
           </div>
           {!sid ? <div className="msgs"><div className="state">새 대화를 시작하세요.</div></div> : (
-            <div className="msgs">
+            <div className="msgs" ref={listRef} onScroll={onListScroll}>
               {loadErr && <div className="state err" role="alert">이 대화를 열 수 없습니다 — {loadErr}</div>}
               {!data && !loadErr && <div className="state">대화를 불러오는 중…</div>}
               {data && data.items.length === 0 && (
@@ -254,6 +284,7 @@ export default function ChatPage() {
                 </div>
               )}
               <div ref={endRef} />
+              {hasNew && <button className="jump-new" onClick={() => scrollToEnd(true)} aria-label="최신 메시지로 이동">↓ 새 메시지</button>}
             </div>
           )}
           {sid && (
@@ -329,7 +360,9 @@ function Bubble({ m, selected, onSelect, onOpen, onChoice }: { m: Msg; selected:
   const b = m.content_blocks || {};
   if (m.role === "user" && b.kind === "work_record_confirmation") return <div className="msg c"><div className="meta"><Pill kind="p-info">업무 기록 확인 제출</Pill> 원본 보존용 직원 확인 메시지</div>{m.content}</div>;
   if (b.kind === "attachment") return <AttachmentCard m={m} />;
-  if (m.role === "user") return <div className="msg u">{m.content}</div>;
+  if (m.role === "user") return <div className="msg u">{m.content}
+    {m.status === "SENDING" && <div className="send-state" aria-live="polite">전송 중…</div>}
+    {m.status === "SEND_FAILED" && <div className="send-state err" role="alert">전송 실패 — 입력창의 문장을 다시 보내세요</div>}</div>;
   const v = b.verification;
   return (
     <div className={`msg a${selected ? " sel" : ""}`} onClick={onSelect}>

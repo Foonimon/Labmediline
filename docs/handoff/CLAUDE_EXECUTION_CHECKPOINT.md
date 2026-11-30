@@ -37,7 +37,43 @@
 - 전체: 새 seed + 수입 worker 기동 상태에서 backend **311/311 PASS**(208s, 기존 309 + 신규 2), frontend tsc·next build PASS, git diff --check PASS.
 - 참고(기존 결함, 미수정): `test_continuity::test_harness_change_requires_regression_and_rollback` 은 같은 DB에서 전체 시험을 반복하면 NOT_REPRODUCIBLE 로 실패(변경 전 코드도 동일) → 시험 격리 문제. 전체 시험은 새 seed 직후 1회 실행 기준. 수입 worker(`python -m app.ingest.worker`) 미기동 시 업로드 대기 시험 5건 실패.
 
-## 5. 다음 단독 태스크 (순서)
-1. C02 WP01: 세션 업무 맥락 영속 항목(목적·원 요청·ID·기간·직전 결과·사례 순번·첨부·승인 대기·영수증) 감사 및 재접속/Worker 재시작 복원 시험 보강.
-2. C03 A34-DATA: 공통 활동 스키마 확정안(기존 SessionWorkRecord/ServiceReport/Consultation/TeamEvent/PracticalTask 연결) 문서 → Owner 확인 → migration 0018(배포 전 Owner 백업 필요).
-3. C04 A34-ACT: 기술부 자연어 보고 → 활동 초안 표 → 직원 승인 → 저장 E2E(합성).
+### C02 — WP01 거래처 전환 시 업무 상태 소실 수정 (A33 §3.2 / R-AI31-03)
+- 결함(재현): planner 가 거래처 전환·후보 선택 시 세션 맥락을 `{"customer_id"}`로 통째로 교체 → 진행 중 task·일정 확인 대기(pending_calendar)·직전 모델(last_models)·모델 언급이 사라짐. 특이사항 기록(runtime) 경로도 동일.
+- 수정: 식별 키(customer_id/device_id/chosen)만 초기화하는 `planner._switch_customer`. 시험 `tests/test_wp01_context_persist.py` 2건(수정 전 2 FAIL → 2/2 PASS).
+- 원문 확인: Owner가 2026-11-30 A33 원문 제공 — SHA-256 a0db6433…cf79, 53,988 bytes, 기록값과 일치. 저장소 미포함(세션 보호 사본만).
+- Owner 결정 기록: ADR-A33-ROLE-STAFF-01(관리자·팀장 전용 구역 외 전 기능 직원 허용).
+
+### C07 — 채팅 자동 스크롤 (A33 §9 / A33-UI-01~03)
+- 전송 즉시 사용자 말풍선 표시(서버 응답 대기 전)·하단 이동, 전송 중/실패 표시(실패 시 입력창에 원문 복원), 응답·도구 진행 갱신 시 하단 추적, 사용자가 위로 읽는 중이면 자동 이동 정지 + '↓ 새 메시지' 버튼, 세션 열기/전환은 강제 하단, 직접 전송 시 하단 복귀.
+- 추가 결함 수정: 진행 단계 표시가 이전 실행들의 단계까지 누적(새 실행 추적 시 초기화 누락) → 실행마다 초기화.
+- 검증: `e2e/a33_chat_scroll.cjs` 로컬 Chromium PC(1366×800)·모바일(390×780) 전 항목 PASS(전송 직후 하단 거리 ≤24px, 읽는 중 scrollTop 유지, 버튼 표시·이동, 이전 실행 진행 줄 0). tsc·next build PASS. 실제 Railway 사이트 검증은 배포 후 Owner.
+- 전체 백엔드(C01+C02 포함, 새 seed): 313/313 PASS.
+
+## 5. A33 원문 기준 실행 태스크 큐 (C-번호 = Claude 실행 단위, 요구 ID는 기존 WP/A33 ID 사용)
+A33 원문에도 T03~T16 번호는 없다(원문은 §0~§26·PHASE 1~6). 아래 C-번호로 실행하고 각 행을 기존 요구 ID에 연결한다.
+migration 이 필요한 항목은 한 번의 0018 묶음으로 모아 Owner 백업 확인 후 배포한다. migration 없는 항목은 검증 즉시 배포.
+
+| C | PHASE/WP | 내용 | 요구 ID | migration |
+|---|---|---|---|---|
+| C01 | P1/WP01 | 권한 회수 후 과거 답변 재노출 차단 | R-AI31-03, A33-EVID-03 | 없음 · DONE |
+| C02 | P1/WP01 | 거래처 전환 시 업무 상태 보존 | R-AI31-03, A33-CBR-08 | 없음 · DONE |
+| C03 | P2/WP03 | CBR 사례 검색을 AI Planner 도구로 등록(동일 거래처→타 거래처 동일 모델→유사 증상→관련 모델, 범위 확대 표시, SQL 전체 통계 분리, 서비스 완료≠해결, 검수 상태 표시) | A33-CBR-01~07, A33-AI-03 | 없음 |
+| C04 | P2/WP03 | 사례 순번·실제 report_id 영속(“두 번째 사례”), 재접속 복원 | A33-CBR-08, A33-EVID-01 | 없음 |
+| C05 | P2/WP03 | 채팅 내 서비스리포트 원본 팝업(모달, 클릭마다 서버 ACL, 모바일, 닫아도 위치·입력 유지) | A33-EVID-01~03 | 없음 |
+| C06 | P2/WP03 | 서비스리포트 데이터 실태 감사 스크립트(읽기 전용, 단계별 수량) | A33-AUDIT-01~02, A34-DATA-03 | 없음 |
+| C07 | P3/WP04 | 채팅 자동 스크롤(전송 즉시·스트리밍 추적·위로 읽는 중 정지·새 메시지 버튼) | A33-UI-01~03 | 없음 · DONE(LOCAL 브라우저) |
+| C08 | P3/WP04 | 패널 가로/세로 크기 조절·저장·초기화·접기 | A33-LAYOUT-01~03 | 없음 |
+| C09 | P3 | 거래처·장비 서버 검색 자동완성 컴포넌트(SR/QC/Cal 화면 재사용) | A33 §15 | 없음 |
+| C10 | P1/WP02 | 첨부 OCR 후 동일 업무 복원·동명 거래처 선택 후 최초 분석 복귀 | A33-ATT-01~03 | 없음 |
+| C11 | P4/WP05 | 역할 3구역 분류(ADR-A33-ROLE-STAFF-01) + TEAM_LEAD 역할 + 공용 메모리 팀장 승인 | A33-ROLE-01~05, A33-MEM-01~02 | 0018 |
+| C12 | P4/WP05 | 직원 신규 거래처·장비 직접 등록(중복 검사, 기존 Master 보호) | A33-MASTER-01, A33-ROLE-04 | 확인 필요 |
+| C13 | P3/WP06 | QC·Cal·Reagent 물질 제품명/Lot 분리 저장 | A33-QCLOT-01~06 | 0018 |
+| C14 | 12월/A34 | 공통 활동(Activity) 스키마 확정안 → 0018 → 기술·학술·영업 자연어 보고→표→승인→저장 | A34-ACT, A34-DATA | 0018 |
+| C15 | P5/WP07 | 팀장 일정 관제(직원 행 × 날짜 축) | A33-TEAM-01~05 | 없음 예상 |
+| C16 | P5/WP08 | Dot 개인 비서 화면·방문 전 자료 준비 | A33-DOT-01~05 | 없음 예상 |
+| C17 | 12월/A34 | 활동 KPI SQL 집계·권한별 대시보드 | A34-KPI-01~03 | 미정 |
+| C18 | P2/WP09 | 총괄 AI 독립 검수(읽기 전용, PENDING_AI 표시) | A33-REV-01~05, A34-ORCH-01 | 확인 필요 |
+| BLOCKED | P1/WP10 | A31 운영 행 단위 보존 검증·API 볼륨 검증·운영 DB revision 확인 | A33-DATA-01~02 | Railway 접근 없음 — Owner |
+
+## 6. 다음 단독 태스크
+- C03부터 순서대로. 12월 데이터 목표(C14)는 0018 설계안을 C11/C13과 함께 묶어 먼저 Owner에게 보고.

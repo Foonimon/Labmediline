@@ -459,7 +459,7 @@ def execute_run(run_id) -> None:
                     db.add(note)
                     db.flush()
                     audit(db, org_id=user.org_id, actor_id=user.user_id, action="customer_note.create", target_type="customer", target_id=note.customer_id)
-                    sess.context = {"customer_id": str(note.customer_id)}
+                    sess.context = planner._switch_customer(dict(sess.context or {}), str(note.customer_id))
                 from ..models import Customer as _C
 
                 cname = db.get(_C, note.customer_id).canonical_name

@@ -396,3 +396,8 @@ T01 검증 ID T01-01~12는 A33-AI-01/03/04/05, R-AI31-02/03 및 F06/F07/F08/F10 
 - 결함: 규칙/제한 모드 경로의 과거 답변(거래처·장비·S/N 포함)이 거래처 권한 회수 후에도 메시지·실행 조회 API로 재노출.
 - 수정: `schedule_runtime.referenced_customer_ids` + `historical_visible` 경로 공통 검사. 시험 `tests/test_wp01_scope_history.py` 2건(수정 전 1 FAIL 재현 → 2/2 PASS).
 - 상태: IMPLEMENTED · LOCAL_PASS(격리 PG18). DEPLOYED/OWNER_ACCEPTED 아님.
+
+## Claude C02·C07 (2026-11-30, 기존 ID 연결)
+- C02 R-AI31-03 / A33-CBR-08: 거래처 전환·후보 선택·특이사항 기록 시 세션 업무 상태(task, pending_calendar, last_models 등) 소실 수정. `tests/test_wp01_context_persist.py` 2건(수정 전 2 FAIL). IMPLEMENTED · LOCAL_PASS.
+- C07 A33-UI-01~03: 채팅 자동 스크롤·읽는 중 정지·새 메시지 버튼·전송 실패 표시, 진행 단계 누적 결함 수정. `e2e/a33_chat_scroll.cjs` PC·모바일 LOCAL 브라우저 PASS. A33-UI 상태 NOT_IMPLEMENTED → IMPLEMENTED · LOCAL_PASS(실사이트 미검증).
+- Owner 결정 ADR-A33-ROLE-STAFF-01 등록(관리자·팀장 전용 구역 외 전 기능 직원 허용) — 구현은 C11.
