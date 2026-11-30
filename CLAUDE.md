@@ -3,6 +3,7 @@
 답변·보고는 한국어. 보고는 **된 것 / 검증한 것 / 남은 문제**. 중대 문제는 `[선제 제안]` 형식.
 
 ## 컨텍스트 절약 순서 (전체 파일을 먼저 읽지 말 것)
+0. **2026-11-30부터 Claude Code 전담** — `docs/handoff/CLAUDE_EXECUTION_CHECKPOINT.md`(현재 태스크·시험 환경·다음 작업) 먼저. 신규 요구 A34(전 부서 업무 기록·KPI)는 08 추적표 하단.
 1. `docs/handoff/04_구현현황_STATUS.md` — 판정표·실행법·알려진 문제 (먼저)
 2. `graphify-out/GRAPH_REPORT.md` — 코드 지도(커뮤니티·허브 노드). 심볼 위치는 그래프로 찾는다:
    - `graphify query "<질문>"` · `graphify explain "<심볼>"` · `graphify path "A" "B"` (graph.json BFS, LLM 호출 없음)

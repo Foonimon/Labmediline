@@ -348,9 +348,44 @@ def handle(db,user,sess,umsg,text,choice=None):
     return finish("schedule_list","COMPLETED","\n".join(lines),schedule_refs=[{k:r[k] for k in ("event_id","fingerprint")} for r in rows],schedule_rows=rows,
                   source="POSTGRESQL_TEAM_EVENTS")
 
-def historical_visible(db,user,b):
+_CUSTOMER_KEYS = ("customer_id", "customer_ids", "customer_options")
+_REQUEST_ONLY_KEYS = ("args", "arguments", "rejected_calls")
+
+
+def referenced_customer_ids(value, out=None) -> set[str]:
+    """Collect every customer reference stored in an answer block (any route).
+
+    A33 §4.5: stored evidence must not be re-shown once the customer scope is
+    revoked. Rule/restricted-mode answers embed customer rows at arbitrary depth
+    (profile.records, context, task, options), so the check walks the whole
+    block instead of trusting a route-specific shape.
+    """
+    out = set() if out is None else out
+    if isinstance(value, dict):
+        for k, v in value.items():
+            if k in _CUSTOMER_KEYS:
+                for item in (v if isinstance(v, list) else [v]):
+                    if isinstance(item, str) and item:
+                        out.add(item)
+            if k in _REQUEST_ONLY_KEYS:
+                continue  # model-requested arguments (possibly denied) are not returned data
+            if isinstance(v, (dict, list)):
+                referenced_customer_ids(v, out)
+    elif isinstance(value, list):
+        for v in value:
+            referenced_customer_ids(v, out)
+    return out
+
+
+def historical_visible(db,user,b,scope=None):
     from .agent_calendar import change_history_visible, history_visible
     from .context import digest
+    refs = referenced_customer_ids(b)
+    if refs:
+        scope = scope if scope is not None else allowed_customer_ids(db, user)
+        names = {str(i) for i in scope}
+        if not refs <= names:
+            return False
     outcome = (b.get("evidence") or {}).get("llm_plan") or {}
     expected_scope = outcome.get("customer_scope_sha256")
     if expected_scope and expected_scope != digest(sorted(str(i) for i in allowed_customer_ids(db, user))):

@@ -376,3 +376,10 @@ Owner 원문 요지: "일정 조회 등록들도 gemini 가 자체적으로 규�
 - 일정 등록·변경·취소를 감사 기록과 통지에 연결했다. 종료 일정·휴가 및 여러 담당자에게 영향을 미치는 일괄 요청은 확인 후 저장한다. 요청자와 관련 담당자의 원복은 최신 변경 이력 및 권한을 재확인한다.
 - 실제 Gemini, 응답 시간 목표, Railway 상태 및 Owner 실사이트 시나리오 판정은 보류한다.
 - 최종 회귀는 PostgreSQL 18 격리 합성 DB에서 309/309 통과했다. Gemini 네트워크 응답은 MockTransport로 대체했다. 장비 집계, 일정 후속 질의, 권한 회수 후 응답 차단, 저장 전후 취소 경합을 포함한다. 프런트엔드 타입 검사와 프로덕션 빌드도 통과했다.
+
+## 2026-11-30 Claude Code 인계 재확인 (상세: `CLAUDE_EXECUTION_CHECKPOINT.md`)
+- 기준 HEAD ebe56c8. 격리 PostgreSQL 18.7 합성 DB에서 기준선 309개 재현: 1차 304 PASS/5 FAIL(수입 worker 미기동 환경 원인), worker 기동 후 해당 5건 PASS → 309/309. 프런트엔드 tsc·next build PASS.
+- 판정: T01/T02 = IMPLEMENTED·MOCK_PASS·LOCAL_PASS(실호출 LIVE 미검증). Codex 후속(하네스 근거 채팅·장비 맥락·일정 쓰기/알림/원복) = IMPLEMENTED·LOCAL_PASS, Railway SHA/DB revision은 이 세션에서 미확인. OWNER_ACCEPTED 없음.
+- T03~T16: 저장소에 정의 없음(원문 미확보) — 추측 번호 생성 안 함, WP01~WP10 ID로 추적.
+- C01(WP01 권한): 규칙 경로 과거 답변이 권한 회수 후 재노출되던 결함 수정.
+- 신규 클라이언트 요구 A34(전 부서 업무 기록 구조화·KPI) 추적표 등록. 공통 활동 테이블 부재 → migration 0018 필요(배포 전 Owner 백업 gate).

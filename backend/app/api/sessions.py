@@ -83,11 +83,11 @@ def patch_session(session_id: str, body: SessionPatch, user: User = Depends(curr
     return _session_dict(s)
 
 
-def _message_visible(db,user,m):
+def _message_visible(db,user,m,scope=None):
     d=row(m,"message_id","seq","role","content","content_blocks","run_id","status","created_at")
     if m.role=="assistant":
         from ..harness import schedule_runtime
-        if not schedule_runtime.historical_visible(db,user,m.content_blocks or {}):
+        if not schedule_runtime.historical_visible(db,user,m.content_blocks or {},scope):
             d["content"]="현재 일정 또는 거래처 접근 범위가 변경되어 이전 조회 결과를 표시하지 않습니다."
             d["content_blocks"]={"provider":"system","kind":"scope_revoked","is_demo":False}
     return d
@@ -101,7 +101,9 @@ def messages(session_id: str, before_seq: int | None = None, limit: int = 100, u
         q = q.where(Message.seq < before_seq)
     msgs = list(db.scalars(q.order_by(Message.seq.desc()).limit(min(limit, 200))))[::-1]
     active = db.scalar(select(AgentRun).where(AgentRun.session_id == s.session_id, AgentRun.status.in_(runtime.ACTIVE | {"WAITING_MANUAL"})).order_by(AgentRun.created_at.desc()).limit(1))
-    return {"session": _session_dict(s), "items": [_message_visible(db,user,m) for m in msgs],
+    from ..security import allowed_customer_ids
+    scope = allowed_customer_ids(db, user)  # 요청당 1회: 매 답변의 저장 근거를 현재 권한과 대조(A33 §4.5)
+    return {"session": _session_dict(s), "items": [_message_visible(db,user,m,scope) for m in msgs],
             "next_cursor": msgs[0].seq if msgs and msgs[0].seq > 1 else None,
             "active_run": row(active, "run_id", "status", "provider", "manual_prompt") if active else None}
 

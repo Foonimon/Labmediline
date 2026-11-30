@@ -367,3 +367,32 @@ T01 검증 ID T01-01~12는 A33-AI-01/03/04/05, R-AI31-02/03 및 F06/F07/F08/F10 
 | A33-EVID-01 | §4.3, §5.2 | claim 단위 실제 record_id·field_path·값 결속, 허위 ID 차단 | Mock 검증 PASS; T02-04~07; 원본 팝업은 미구현 |
 | A33-CBR-05 | §4.5 L425-482 | 잘린 결과는 PARTIAL+제한 설명 필수, 전체 건수는 SQL 결과 필드 | Mock 검증 PASS; T02-16 |
 | A33-AI-03 | §3.1 L177-212 | 등록 도구 출처 분류표, 출처 전용 요청 실행·인용 분리, 미분류 도구 fail closed | Mock 검증 PASS; T02-17~20 |
+
+## A34 — 신규 클라이언트 요구: 전 부서 업무 기록 구조화·DB화·KPI 기반 (2026-11-30 등록, Claude Code 인계)
+원문: Owner 2026-11-30 최종 개발지시 §7·§8(원문 Owner 보관, 여기는 비식별 요약). 기존 A33 잔여(WP01~WP10)와 별도 추적. ID 충돌 검사: A34/R-ACT/R-KPI 기존 사용 없음.
+
+| ID | 요구 요약 | 상태 |
+|---|---|---|
+| A34-ACT-01 | 직원 자연어 보고 → AI가 실제 수행 업무만 활동 후보로 추출(단순 문의·가정·예정 일정은 실적 아님), 한 메시지 복수 활동 분리 | NOT_IMPLEMENTED (기존 SessionWorkRecord rules 추출기는 SR/상담 위주) |
+| A34-ACT-02 | 누락 정보만 질문, 미제공 값은 미확인 유지(시간·금액·해결 여부·직원 추측 금지) | NOT_IMPLEMENTED |
+| A34-ACT-03 | 편집 가능한 구조화 표 → 직원 확인/승인 → 서버 재검증 → PostgreSQL 확정 저장(관리자 사전 승인 추가 금지) | PARTIAL (SessionWorkRecord 제출 경로 존재, 공통 활동 테이블 없음) |
+| A34-ACT-04 | 처리시간 서버 계산(입력 시각 기준), 이동/대기/휴식 분리 | NOT_IMPLEMENTED |
+| A34-ACT-05 | 직원 확인·독립 검수·업무 해결 상태 분리, A32 명시형 업로드 예외와 구분 | NOT_IMPLEMENTED |
+| A34-ACT-06 | 승인된 활동을 콜/일정/SR/업무와 연결, 동일 사건 중복 실적 방지 | NOT_IMPLEMENTED |
+| A34-DATA-01 | 공통 활동 데이터 모델(활동 ID·사례/업무 ID·발생 당시 직원/부서·대면/비대면·시작/종료·원본 참조·버전 이력·공동 수행·복수 장비) — 기존 스키마 대조 후 확정안 Owner 보고 | NOT_IMPLEMENTED (설계 착수 전) |
+| A34-DATA-02 | 방문 활동 ≠ 장애 사건(1사건 N방문) 집계 단위 분리 | NOT_IMPLEMENTED |
+| A34-DATA-03 | 기존 SR/QC/Cal/콜/일정/거래처/장비/판매 자료 source inventory 대사표(파일·행·추출·후보·저장·연결·검수·검색가능·보류/실패) | NOT_TESTED (실제 자료는 Owner 제공·승인 범위만) |
+| A34-DATA-04 | 기존 레코드 수정/삭제 없는 구조화·연결, 중복 차단, 원본 보존, 재시작 복구. 전량 이관/정정은 Owner 승인 | CONFIRMED / 정책 |
+| A34-KPI-01 | 확정 활동 SQL 집계(일/주/월/분기/년/사용자 지정, KST)·상세 원본 조회·개인/팀장/경영진 권한별 | NOT_IMPLEMENTED |
+| A34-KPI-02 | 콜 접수·배정·대면/비대면 처리·해결·미해결/후속·방문·처리시간·소모품 판매 연결 | NOT_IMPLEMENTED |
+| A34-KPI-03 | 미검수·누락 별도 커버리지, NULL 시간 0 계산 금지, 분모·제외 조건·기간 기준 공개 | NOT_IMPLEMENTED |
+| A34-KPI-04 | 기술부/학술부/영업부 KPI 후보 — 가중치·목표·평가 산식은 PROPOSED(Owner/클라이언트 확정 전 구현 금지) | OWNER_DECISION_REQUIRED |
+| A34-KPI-05 | 상담≠계약, 견적≠매출. 회계/판매 시스템 전체 구축으로 확대 금지 | CONFIRMED / 정책 |
+| A34-ORCH-01 | 총괄 AI A: 독립 검수(읽기 전용, WorkJob 재사용, 이상 시 팀장·관리자 알림, 미연동 시 PENDING_AI/NOT_RUN) — 기존 A33-REV-01~05와 연결 | NOT_IMPLEMENTED |
+| A34-ORCH-02 | 총괄 AI B: KPI 분석·경영진 보고(정량 사실/AI 해석 분리, 근거 클릭, 자동 인사등급·순위·징계 금지, 법적 검토 기록) | NOT_IMPLEMENTED / 활성화는 Owner 승인 |
+| A34-ORCH-03 | 총괄 AI C: Owner 요청형 DB 관리/개발 지원 — OWNER-INTENT-A33-ORCH-01 보존, 기획·추적만, 실행 권한 활성화 금지 | CONFIRMED / 설계만 |
+
+## Claude C01 — WP01 권한 회수 후 과거 답변 근거 재노출 차단 (2026-11-30, 기존 ID 연결: R-AI31-03 · A33-EVID-03 · A33 §4.5)
+- 결함: 규칙/제한 모드 경로의 과거 답변(거래처·장비·S/N 포함)이 거래처 권한 회수 후에도 메시지·실행 조회 API로 재노출.
+- 수정: `schedule_runtime.referenced_customer_ids` + `historical_visible` 경로 공통 검사. 시험 `tests/test_wp01_scope_history.py` 2건(수정 전 1 FAIL 재현 → 2/2 PASS).
+- 상태: IMPLEMENTED · LOCAL_PASS(격리 PG18). DEPLOYED/OWNER_ACCEPTED 아님.
