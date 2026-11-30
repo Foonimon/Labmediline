@@ -307,6 +307,11 @@ pre.code{background:var(--sunk);border-radius:10px;padding:12px;font-family:var(
   .splitter.x{top:0;bottom:0;width:6px;cursor:col-resize}
   .splitter.y{left:0;right:0;height:6px;cursor:row-resize;top:-3px}
   nav.side>.splitter.x{right:0;position:absolute}
+  /* 메뉴 ↔ 대화 목록 경계(세로 조절): 흐름 안에 배치, 대화 목록이 비어 있으면 숨김 */
+  nav.side>.splitter.y.inflow{position:relative;top:auto;flex:none;height:8px;margin:2px 0 -4px;border-radius:4px}
+  nav.side>.splitter.y.inflow:has(+ .side-slot:empty){display:none}
+  :root[style*="--slot-h"] nav.side{overflow-y:auto}
+  :root[style*="--slot-h"] .side-slot{flex:0 0 var(--slot-h);min-height:0}
   .chat{position:relative}
   .chat>.splitter.x{right:calc(var(--rpanel-w,clamp(320px,30vw,440px)) - 3px)}
   :root[data-collapsed-rpanel-w] .chat>.splitter{display:none}

@@ -97,7 +97,8 @@ export function Shell({ children }: { children: ReactNode }) {
                 <Link href={n.href} className={isOn(n.href) ? "on" : ""}><Ico d={n.icon} />{n.label}</Link>
               </div>
             ))}
-            <div id="side-slot" className="side-slot" />
+            <Splitter k="slot-h" axis="y" invert className="inflow" label="메뉴와 대화 목록 경계 높이 조절" />
+            <div id="side-slot" className="side-slot" data-size="slot-h" />
             <Splitter k="side-w" axis="x" label="좌측 메뉴 너비 조절" />
             <div className="who">
               <span className="avatar" aria-hidden="true">{me.name.slice(0, 1)}</span>

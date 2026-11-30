@@ -6,8 +6,8 @@ import { PointerEvent as RPE, useCallback, useEffect } from "react";
  * 크기는 CSS 변수(--side-w, --rpanel-w, --composer-h)로 적용하고 사용자 ID별로 브라우저에 저장한다.
  * 저장소가 막혀 있어도(사생활 모드 등) 기본 레이아웃으로 정상 동작한다.
  */
-export type LayoutKey = "side-w" | "rpanel-w" | "composer-h";
-const LIMITS: Record<LayoutKey, [number, number]> = { "side-w": [200, 420], "rpanel-w": [280, 720], "composer-h": [26, 360] };
+export type LayoutKey = "side-w" | "rpanel-w" | "composer-h" | "slot-h";
+const LIMITS: Record<LayoutKey, [number, number]> = { "side-w": [200, 420], "rpanel-w": [280, 720], "composer-h": [26, 360], "slot-h": [100, 720] };
 const COLLAPSE: LayoutKey[] = ["side-w", "rpanel-w"];
 let uid = "anon";
 const storeKey = () => `lml.layout.v1.${uid}`;
@@ -40,7 +40,7 @@ export function toggleCollapse(k: LayoutKey) { setLayout(k, read()[k] === "colla
 export function resetLayout() { write({}); apply({}); }
 
 /** 드래그 핸들. axis=x 는 좌우 너비, y 는 높이. invert=true 면 오른쪽/아래 기준(끌수록 줄어듦). 키보드 화살표도 지원. */
-export function Splitter({ k, axis, invert = false, label }: { k: LayoutKey; axis: "x" | "y"; invert?: boolean; label: string }) {
+export function Splitter({ k, axis, invert = false, label, className = "" }: { k: LayoutKey; axis: "x" | "y"; invert?: boolean; label: string; className?: string }) {
   const current = useCallback(() => {
     const raw = getComputedStyle(document.documentElement).getPropertyValue(`--${k}`).trim();
     const n = parseFloat(raw);
@@ -69,7 +69,7 @@ export function Splitter({ k, axis, invert = false, label }: { k: LayoutKey; axi
     if (e.key === shrink) { e.preventDefault(); setLayout(k, current() - step); }
   };
   return (
-    <div className={`splitter ${axis}`} role="separator" aria-orientation={axis === "x" ? "vertical" : "horizontal"} aria-label={label}
+    <div className={`splitter ${axis} ${className}`.trim()} role="separator" aria-orientation={axis === "x" ? "vertical" : "horizontal"} aria-label={label}
       tabIndex={0} onPointerDown={onDown} onKeyDown={onKey} onDoubleClick={() => setLayout(k, null)} title={`${label} (더블클릭: 기본값)`} />
   );
 }
