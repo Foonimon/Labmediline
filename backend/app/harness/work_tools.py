@@ -230,3 +230,105 @@ def classify_attachment(ctx, a: ClassifyAttachmentIn):
     except HTTPException as e:
         return _out("ERROR", ctx, error=str(e.detail)[:200])
     return _out("OK", ctx, records=[st | {"next": "처리 중 — get_session_attachments 로 추출 결과 확인"}], total=1)
+
+
+def _run_and_session(ctx):
+    from ..models import AgentRun, ChatSession
+    run = ctx.db.scalar(select(AgentRun).where(AgentRun.trace_id == ctx.trace_id, AgentRun.user_id == ctx.user.user_id))
+    sess = ctx.db.get(ChatSession, run.session_id) if run else None
+    if not sess or sess.archived or sess.user_id != ctx.user.user_id:
+        return None, None
+    return run, sess
+
+
+class SaveCustomerNoteIn(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    customer_id: uuid.UUID
+    content: str = Field(min_length=2, max_length=1000)
+
+
+def save_customer_note(ctx, a: SaveCustomerNoteIn):
+    """'기억해: ○○병원은 …' → 거래처 공용 특이사항. 권한 범위 거래처만, 같은 메시지 재시도는 중복 저장 안 함."""
+    from .tools import _out
+    from ..audit import audit
+    from ..models import CustomerNote
+    db, user = ctx.db, ctx.user
+    cust = db.get(Customer, a.customer_id)
+    if not cust or cust.org_id != user.org_id or cust.customer_id not in ctx.allowed:
+        return _out("DENIED", ctx, error="CUSTOMER_SCOPE_DENIED")
+    run, sess = _run_and_session(ctx)
+    if not run:
+        return _out("DENIED", ctx, error="SESSION_NOT_BOUND")
+    note = db.scalar(select(CustomerNote).where(CustomerNote.source_message_id == run.user_message_id,
+                                                CustomerNote.customer_id == cust.customer_id))
+    if note is None:
+        note = CustomerNote(org_id=user.org_id, customer_id=cust.customer_id, content=a.content.strip(), created_by=user.user_id,
+                            source_message_id=run.user_message_id)
+        db.add(note)
+        db.flush()
+        audit(db, org_id=user.org_id, actor_id=user.user_id, action="customer_note.create", target_type="customer",
+              target_id=cust.customer_id, trace_id=ctx.trace_id, detail={"by": "AI"})
+    return _out("OK", ctx, records=[{"note_id": str(note.note_id), "customer": cust.canonical_name, "content": note.content,
+                                     "visibility": "권한 있는 모든 직원(공용)"}], total=1)
+
+
+class UpdateWorkRecordIn(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    record_type: Literal["SERVICE_EVENT", "QC_ISSUE", "CONSULTATION", "OTHER"] | None = None
+    customer_id: uuid.UUID | None = None
+    device_id: uuid.UUID | None = None
+    fields: dict[str, str] = Field(default_factory=dict, description="customer, device_model, serial_no, symptom, suspected_cause, confirmed_cause, action, outcome, follow_up, staff, occurred_at")
+
+
+def update_work_record(ctx, a: UpdateWorkRecordIn):
+    """대화에서 업무 보고(증상·원인·조치·결과 등)를 들으면 이 세션의 업무 기록(Staging)을 갱신. 직원이 직접 고친 칸은 덮어쓰지 않는다.
+    제출·승인은 기존 화면 절차(직원 제출 → 검증)."""
+    from .tools import _out
+    from . import work_records as wr
+    from ..models import Device, SessionWorkRecordRevision
+    db, user = ctx.db, ctx.user
+    bad = [k for k in a.fields if k not in wr.FIELD_LABELS]
+    if bad:
+        return _out("ERROR", ctx, error="UNKNOWN_FIELDS", detail=", ".join(bad))
+    if a.customer_id:
+        c = db.get(Customer, a.customer_id)
+        if not c or c.org_id != user.org_id or c.customer_id not in ctx.allowed:
+            return _out("DENIED", ctx, error="CUSTOMER_SCOPE_DENIED")
+    if a.device_id:
+        d = db.get(Device, a.device_id)
+        if not d or d.org_id != user.org_id or d.customer_id not in ctx.allowed:
+            return _out("DENIED", ctx, error="DEVICE_SCOPE_DENIED")
+    run, sess = _run_and_session(ctx)
+    if not run:
+        return _out("DENIED", ctx, error="SESSION_NOT_BOUND")
+    rec = wr._open_record(db, sess)
+    data = wr.WorkRecordData.model_validate(rec.data).model_dump()
+    changed = []
+    for k, v in a.fields.items():
+        if (data.get(k) or {}).get("status") == "STAFF_EDITED":
+            continue
+        new = wr.FieldValue(value=v.strip()[:1000] or None, status="CONFIRMED" if v.strip() else "UNCONFIRMED",
+                            source_message_ids=[str(run.user_message_id)] if v.strip() else [], note="AI 대화 추출").model_dump()
+        if new != data.get(k):
+            data[k] = new
+            changed.append(k)
+    if a.record_type and a.record_type != data.get("record_type"):
+        data["record_type"] = a.record_type
+        changed.append("record_type")
+    if a.customer_id:
+        data["customer_id"] = str(a.customer_id)
+    if a.device_id:
+        data["device_id"] = str(a.device_id)
+    if (data.get("outcome") or {}).get("value"):
+        data["outcome_verification"] = "STAFF_REPORTED"
+    data["raw_message_ids"] = sorted(set(data.get("raw_message_ids") or []) | {str(run.user_message_id)})
+    wr.WorkRecordData.model_validate(data)
+    if changed or rec.version == 0:
+        rec.version += 1
+        rec.data = data
+        rec.extractor, rec.extractor_is_mock = "ai-direct-agent", False
+        db.add(SessionWorkRecordRevision(work_record_id=rec.work_record_id, version=rec.version, actor="EXTRACTOR", run_id=run.run_id,
+                                         data=data, changed_fields=changed, note="AI 대화 추출"))
+    db.flush()
+    return _out("OK", ctx, records=[{"work_record_id": str(rec.work_record_id), "version": rec.version, "changed": changed,
+                                     "status": rec.status, "note": "업무 기록(Staging)에 반영 — 직원이 패널에서 확인·제출"}], total=1)

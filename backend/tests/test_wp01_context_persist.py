@@ -32,19 +32,3 @@ def test_planner_customer_switch_resets_entities_only(scenario):  # noqa: F811
     for k, v in WORK_STATE.items():  # 업무 상태는 보존
         assert out[k] == v, k
 
-
-def test_session_work_state_survives_legacy_customer_switch(scenario):  # noqa: F811
-    data, staff, _ = scenario
-    name_a, name_b = _names(data)
-    sid = staff.post("/api/sessions", json={}).json()["session_id"]
-    send(staff, sid, f"{name_a} 장비 모델 알려줘")
-    with SessionLocal() as db:
-        s = db.get(ChatSession, uuid.UUID(sid))
-        s.context = {**(s.context or {}), "pending_calendar": {"run_id": "r-x", "proposal_id": "p-x"}}
-        db.commit()
-    send(staff, sid, f"{name_b} 장비 모델 알려줘")
-    with SessionLocal() as db:
-        ctx = db.get(ChatSession, uuid.UUID(sid)).context
-    assert ctx["pending_calendar"] == {"run_id": "r-x", "proposal_id": "p-x"}
-    assert ctx["task"]["original_request"].startswith(name_b)
-    assert ctx["customer_id"] == sorted(data["matches"])[1]

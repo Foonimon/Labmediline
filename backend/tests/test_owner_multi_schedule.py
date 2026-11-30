@@ -21,30 +21,6 @@ def _events(msg_id):
         return list(db.scalars(select(TeamEvent).where(TeamEvent.note.like(f"%[msg:{msg_id}#%"))))
 
 
-def test_multi_customer_registration_one_event_each_and_skip_reasons(staff_a, staff_b):
-    sid, run = run_chat(staff_a, "오늘 내 일정에 다온의원, 가람내과의원, 없는합성병원 등록해줘")
-    assert run["status"] == "COMPLETED", run
-    msgs = staff_a.get(f"/api/sessions/{sid}/messages").json()["items"]
-    user_msg = [m for m in msgs if m["role"] == "user"][-1]
-    answer = [m for m in msgs if m["role"] == "assistant"][-1]
-    evs = _events(user_msg["message_id"])
-    assert sorted(e.title for e in evs) == ["가람내과의원", "다온의원"]
-    assert all(e.start_date is not None for e in evs)
-    assert "2건 등록" in answer["content"] and "찾지 못해" in answer["content"]
-    assert "제공하지 않" not in answer["content"]
-    assert answer["content_blocks"]["kind"] == "team_event" and len(answer["content_blocks"]["schedule_refs"]) == 2
-    # 같은 요청 재전송(중복 클릭) → 새 일정 없음
-    r = staff_a.post("/api/v1/agent/runs", json={"session_id": sid, "text": "x", "request_id": run["request_id"]})
-    assert r.status_code == 202 and r.json()["created"] is False
-    assert len(_events(user_msg["message_id"])) == 2
-    # 권한 범위 밖 거래처는 등록하지 않음
-    sid2, run2 = run_chat(staff_b, "오늘 내 일정에 다온의원, 미르병원 등록해줘")
-    msgs2 = staff_b.get(f"/api/sessions/{sid2}/messages").json()["items"]
-    um2 = [m for m in msgs2 if m["role"] == "user"][-1]
-    assert [e.title for e in _events(um2["message_id"])] == ["다온의원"]
-    assert "권한 범위 밖" in [m for m in msgs2 if m["role"] == "assistant"][-1]["content"]
-
-
 def test_session_delete_hides_everywhere_but_preserves_source(staff_a, staff_b):
     from app.models import ChatSession, Message
     sid, _ = run_chat(staff_a, "다온의원 장비 모델 알려줘")

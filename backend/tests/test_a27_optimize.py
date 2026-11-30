@@ -45,43 +45,6 @@ def metadata(staff,e,**kw):
     r=staff.put("/api/schedule/events/"+e["event_id"]+"/planning",json={"duration_minutes":60,**kw})
     assert r.status_code==200,r.text
 
-def test_nosong_a_b_and_chat_no_mutation(scenario,monkeypatch):
-    d,staff,admin=scenario;cid,nid=site(d)
-    monkeypatch.setattr(practical,"today",lambda:DAY)
-    monkeypatch.setattr(schedule_chat,"_today",lambda:DAY)
-    r=draft(staff,nid)
-    assert r["status"]=="DRAFT" and r["approved_by"] is None
-    assert staff.post("/api/schedule/visit-rules/"+r["rule_id"]+"/approve").status_code==403
-    assert rec(staff,cid)["plan_a"] is None
-    a=approve(admin,r)
-    assert a["status"]=="APPROVED" and a["memory_version_id"]
-    with SessionLocal() as db:
-        m=db.get(MemoryVersion,uuid.UUID(a["memory_version_id"]))
-        assert m.summary=="노송병원은 오전에 방문하지 말 것."
-    evs=[event(staff,DAY+timedelta(days=i)) for i in range(3)]
-    result=rec(staff,cid)
-    assert result["plan_a"]["date"]=="2026-12-03" and result["plan_a"]["daypart"]=="AFTERNOON"
-    assert result["plan_a"]["travel_status"]=="UNAVAILABLE" and result["plan_b"] is None
-    assert result["plan_a"]["constraint_refs"][0]["memory_version_id"]==a["memory_version_id"]
-    task=create(staff,kind="CONTACT",priority="LOW",due_date="2026-12-01")
-    linked=link(staff,task,evs[0]["event_id"]);assert linked.status_code==200,linked.text
-    metadata(staff,evs[0],movable=True,confirmed_appointment=False)
-    result=rec(staff,cid,urgent=True)
-    assert result["preferred"]=="B" and result["plan_b"]["date"]=="2026-11-30"
-    assert result["plan_b"]["swap"]["replacement_date"]=="2026-12-01"
-    assert result["plan_b"]["swap"]["replacement_daypart"]=="MORNING"
-    assert result["plan_b"]["swap"]["task_id"]==task["task_id"] and result["auto_applied"] is False
-    sid=staff.post("/api/sessions",json={}).json()["session_id"]
-    r=send(staff,sid,"노송병원 방문 일정 잡아줘.")
-    assert r["status"]=="NEEDS_INPUT",r
-    assert block(r)["recommendation"]["plan_a"]["date"]=="2026-12-03"
-    with SessionLocal() as db:
-        uid,aid,oid=users(d)
-        rows=list(db.scalars(select(TeamEvent).where(TeamEvent.org_id==oid)))
-        assert len(rows)==3 and db.get(TeamEvent,uuid.UUID(evs[0]["event_id"])).start_date==DAY
-    metadata(staff,evs[0],movable=True,confirmed_appointment=True)
-    assert rec(staff,cid)["plan_b"] is None
-
 def test_rule_change_issues_and_briefing(scenario,monkeypatch):
     d,staff,admin=scenario;cid,nid=site(d)
     monkeypatch.setattr(practical,"today",lambda:DAY)

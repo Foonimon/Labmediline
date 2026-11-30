@@ -206,14 +206,6 @@ class TestAIProvider:
         return ((d.get("choices") or [{}])[0].get("message") or {}).get("content") or "", d.get("usage") or {}
 
     def generate(self, req: ModelRequest) -> ModelResponse:
-        if req.purpose == "PLAN":
-            from . import gemini_plan
-            return gemini_plan.generate(req)
-        if get_settings().llm_planner_gemini_enabled and not (get_settings().llm_planner_live_enabled or req.purpose == "LIVE_FALLBACK"):
-            # Do not let a trial route accidentally use the legacy chat key
-            # or send production evidence when PLAN cannot handle a request.
-            return ModelResponse(status="ERROR",provider=self.name,error_code="PLAN_TRIAL_ANSWER_DISABLED",
-                                 error="Planner 시험 중 기존 외부 답변 경로 비활성")
         receipts = []
         # Immutable-in-practice request snapshot for all primary/retry/fallback attempts.
         req = deepcopy(req)

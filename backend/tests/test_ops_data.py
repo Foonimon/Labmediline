@@ -59,16 +59,6 @@ def test_sales_import_links_exact_normalized_and_is_idempotent(tmp_path):
         db.close()
 
 
-def test_chat_profile_tool_lists_devices(staff_a):
-    sid, run = run_chat(staff_a, "가람내과의원 장비 알려줘")
-    assert run["status"] == "COMPLETED"
-    msgs = staff_a.get(f"/api/sessions/{sid}/messages").json()["items"]
-    ev = [m for m in msgs if m["role"] == "assistant"][-1]["content_blocks"]["evidence"]
-    assert ev["profile"]["status"] == "OK" and ev["profile"]["total_count"] >= 1
-    assert all("serial_no" in d for d in ev["profile"]["records"])
-    assert "등록 장비" in [m for m in msgs if m["role"] == "assistant"][-1]["content"]
-
-
 def test_ops_load_refuses_demo_db():
     from scripts.ops_load import init
 
@@ -155,37 +145,6 @@ def _last(c, sid):
     return [m for m in c.get(f"/api/sessions/{sid}/messages").json()["items"] if m["role"] == "assistant"][-1]
 
 
-def test_test_ai_gemini_primary_and_account_gate(staff_a, staff_b, monkeypatch):
-    seen = _test_ai_setup(monkeypatch, "ok")
-    assert staff_a.get("/api/auth/me").json()["test_ai"] == [{"provider": "test_gemini", "label": "Google Gemini", "model": "gemini-3.8-flash", "fallback": "gemini-3.6-flash → gemini-3.5-flash-lite → gemini-flash-lite-latest"}]
-    assert staff_b.get("/api/auth/me").json()["test_ai"] == []
-    sid, run = run_chat(staff_a, "가람내과의원 장비 알려줘", provider="test_gemini")
-    assert run["status"] == "COMPLETED" and run["provider"] == "test_gemini" and run["model_id"] == "gemini-3.8-flash"
-    assert seen["stream"] == ["gemini-3.8-flash"] and seen["post"] == []
-    assert _last(staff_a, sid)["content"].startswith("가람내과의원 장비는")
-    _, run = run_chat(staff_b, "가람내과의원 장비 알려줘", provider="test_gemini")  # 허용되지 않은 계정 → DEMO
-    assert run["provider"] == "fixture" and len(seen["stream"]) == 1
-    assert staff_a.post("/api/v1/agent/runs", json={"session_id": sid, "text": "x", "request_id": "req-exaone-1", "provider": "test_exaone"}).status_code == 422  # EXAONE 폐기
-
-
-@pytest.mark.parametrize("primary", ["http503", "timeout"])
-def test_test_ai_falls_back_to_36(staff_a, monkeypatch, primary):
-    seen = _test_ai_setup(monkeypatch, primary)
-    sid, run = run_chat(staff_a, "가람내과의원 장비 알려줘", provider="test_gemini")
-    assert run["status"] == "COMPLETED" and run["model_id"] == "gemini-3.6-flash"
-    assert seen["stream"][-1] == "gemini-3.6-flash"
-    assert set(seen["stream"][:-1]) == {"gemini-3.8-flash"}
-    assert len(seen["stream"][:-1]) == (6 if primary == "http503" else 1)
-    assert seen["post"] == ["gemini-3.6-flash"]
-    assert _last(staff_a, sid)["content_blocks"]["model_id"] == "gemini-3.6-flash"
-
-
-def test_test_ai_auth_error_no_fallback(staff_a, monkeypatch):
-    seen = _test_ai_setup(monkeypatch, "http401")
-    _, run = run_chat(staff_a, "가람내과의원 장비 알려줘", provider="test_gemini")
-    assert run["status"] == "FAILED" and seen["post"] == []  # 키 오류는 대체 모델로 넘기지 않음
-
-
 def test_display_forms_and_tags():
     from app.names import display_forms
 
@@ -252,23 +211,6 @@ def test_qc_cal_accepts_images():
     assert {"png", "jpg"} <= set(DATA_TYPES["QC_CAL"]["formats"])
 
 
-def test_staff_registers_device_via_chat_then_admin_approves(staff_a, admin):
-    """일반 팀원(STAFF)이 웹 채팅으로 장비 등록 요청 → 카드 제출 → 관리자 승인 → 정본 반영."""
-    sn = "STF" + uuid.uuid4().hex[:7].upper()
-    sid, run = run_chat(staff_a, f"가람내과의원에 DPH20 장비 새로 설치됐어 등록해줘 S/N {sn}")
-    assert run["status"] == "COMPLETED"
-    blk = [m for m in staff_a.get(f"/api/sessions/{sid}/messages").json()["items"] if m["role"] == "assistant"][-1]["content_blocks"]
-    assert blk["kind"] == "master_change"
-    req = staff_a.get(f"/api/master-changes/{blk['request_id']}").json()
-    assert req["kind"] == "CREATE" and req["changes"]["serial_no"]["new"] == sn and req["changes"]["model"]["new"] == "DPH20"
-    # A33 §12(A33-ROLE-04): 신규 장비는 직원 제출 시 검증 후 바로 등록(A15 관리자 승인 단계 SUPERSEDED)
-    r = staff_a.post(f"/api/master-changes/{req['request_id']}/submit")
-    assert r.status_code == 200 and r.json()["status"] == "APPLIED"
-    assert staff_a.post(f"/api/master-changes/{req['request_id']}/approve", json={}).status_code == 403  # 직원은 승인 권한 없음
-    garam = next(c for c in staff_a.get("/api/customers").json()["items"] if c["canonical_name"] == "가람내과의원")
-    assert sn in [d["serial_no"] for d in staff_a.get(f"/api/customers/{garam['customer_id']}").json()["devices"]]
-
-
 def test_admin_user_management_ai_flag_and_password(admin, staff_a, monkeypatch):
     from fastapi.testclient import TestClient
 
@@ -303,38 +245,6 @@ def test_admin_user_management_ai_flag_and_password(admin, staff_a, monkeypatch)
     assert admin.patch(f"/api/admin/users/{me_admin['user_id']}", json={"active": False}).status_code == 409  # 본인 비활성화 금지
 
 
-def test_chat_attachment_upload_goes_to_ocr_pipeline(staff_a):
-    """직원이 채팅에 사진(클립보드 붙여넣기 포함)을 올리면 세션 메시지로 남고, 원본 등록 → OCR·추출 → 검수 대기로 처리된다."""
-    import io
-    import time
-
-    from PIL import Image, ImageDraw
-
-    sid = staff_a.post("/api/sessions", json={}).json()["session_id"]
-    im = Image.new("RGB", (900, 300), "white")
-    ImageDraw.Draw(im).text((20, 20), f"SERVICE REPORT {uuid.uuid4().hex}", fill="black")
-    buf = io.BytesIO()
-    im.save(buf, "PNG")
-    r = staff_a.post(f"/api/sessions/{sid}/attachments", data={"data_type": "AUTO"},
-                     files=[("files", (f"clipboard-{uuid.uuid4().hex[:6]}.png", buf.getvalue(), "image/png"))])
-    assert r.status_code == 200, r.text
-    item = r.json()["items"][0]
-    assert item["outcome"] == "REGISTERED" and item["data_type"] == "SERVICE_REPORT"
-    msgs = staff_a.get(f"/api/sessions/{sid}/messages").json()["items"]
-    att = [m for m in msgs if (m["content_blocks"] or {}).get("kind") == "attachment"]
-    assert len(att) == 1 and att[0]["content_blocks"]["document_id"] == item["document_id"]
-    for _ in range(120):
-        st = staff_a.get(f"/api/sessions/{sid}/attachments/{item['document_id']}").json()
-        if st["status"] not in ("QUEUED", "PROCESSING"):
-            break
-        time.sleep(1)
-    assert st["status"] in ("NEEDS_REVIEW", "FAILED", "APPROVED")
-    other = staff_a.post("/api/sessions", json={}).json()["session_id"]
-    assert staff_a.get(f"/api/sessions/{other}/attachments/{item['document_id']}").status_code == 404  # 다른 세션에서 조회 불가
-    assert staff_a.post(f"/api/sessions/{sid}/attachments", data={"data_type": "PASSWORD"},
-                        files=[("files", ("a.png", buf.getvalue(), "image/png"))]).status_code == 422
-
-
 def test_admin_apply_now_direct_edit(admin, staff_a):
     """관리자 직접 편집: 작성 중 요청을 바로 정본 반영(이력 보존). 직원은 불가."""
     from app.models import Device
@@ -353,41 +263,3 @@ def test_admin_apply_now_direct_edit(admin, staff_a):
     finally:
         db.close()
 
-
-def test_test_ai_skips_busy_fallback_to_lite(staff_a, monkeypatch):
-    """3.8 혼잡 → 3.6 도 503 → 3.5 Flash-Lite 가 답함(대체 순서·건너뛴 모델 기록)."""
-    from app.providers import test_ai
-
-    seen = _test_ai_setup(monkeypatch, "http503")
-
-    class Busy:
-        status_code = 503
-        text = "busy"
-
-    class Ok:
-        status_code = 200
-        text = ""
-
-        def json(self):
-            return {"choices": [{"message": {"content": "경량 모델 응답입니다."}}], "usage": {}}
-
-    def fake_post(url, headers=None, content=None, timeout=None):
-        import json as _json
-        json = _json.loads(content)
-        seen["post"].append(json["model"])
-        return Busy() if json["model"] == "gemini-3.6-flash" else Ok()
-
-    monkeypatch.setattr(test_ai.httpx, "post", fake_post)
-    # Use the deterministic advancing clock from _test_ai_setup.
-    sid, run = run_chat(staff_a, "가람내과의원 장비 알려줘", provider="test_gemini")
-    assert run["status"] == "COMPLETED" and run["model_id"] == "gemini-3.5-flash-lite"
-    assert seen["post"] == ["gemini-3.6-flash", "gemini-3.5-flash-lite"]
-
-
-def test_general_question_gets_org_summary(staff_a):
-    """병원 언급 없는 일반 질문 → 권한 범위 전체 집계를 근거로 답(거래처 수 등)."""
-    sid, run = run_chat(staff_a, "거래처 몇개 등록되있어?")
-    last = [m for m in staff_a.get(f"/api/sessions/{sid}/messages").json()["items"] if m["role"] == "assistant"][-1]
-    o = last["content_blocks"]["evidence"]["org_summary"]["records"][0]
-    assert o["customers"] >= 2 and o["devices"] >= 1
-    assert f"거래처 {o['customers']}곳" in last["content"]

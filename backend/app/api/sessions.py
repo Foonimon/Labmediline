@@ -220,22 +220,6 @@ def cancel_run(run_id: str, user: User = Depends(current_user), db: Session = De
     return _run_dict(db, user, r)
 
 
-class ManualIn(BaseModel):
-    text: str = Field(min_length=1, max_length=20000)
-
-
-@router.post("/api/v1/agent/runs/{run_id}/manual-result")
-def manual_result(run_id: str, body: ManualIn, user: User = Depends(current_user), db: Session = Depends(get_db)):
-    r = _own_run(db, user, run_id)
-    try:
-        runtime.submit_manual_result(db, r, body.text)
-    except runtime.RunError as e:
-        raise err(e.status, e.code, e.message)
-    audit(db, org_id=user.org_id, actor_id=user.user_id, action="agent.manual_result", target_type="run", target_id=r.run_id, trace_id=r.trace_id)
-    db.commit()
-    return get_run(run_id, user, db)
-
-
 # ------------------------------------------------------------------ 업무 기록 Staging
 def _validation(db, rec) -> dict | None:
     """제출된 기록의 최신 검증 결과 — 새로고침·재로그인 후에도 같은 상태를 보여 주기 위해 조회 응답에 포함."""

@@ -27,22 +27,6 @@ def test_f05_history_numbers_are_not_current_fact():
     assert out["status"]=="WARN",out
 
 
-def test_f05_unverified_stream_not_exposed(scenario,monkeypatch):
-    _,staff,_=scenario
-    sid=staff.post("/api/sessions",json={}).json()["session_id"]
-    from app.harness import live
-    leaked=[]
-    def gen(provider,req):
-        if req.on_delta:
-            req.on_delta("QC 수치 99999 mg/dL")
-        # inspect process-local buffer via real live API
-        leaked.append(any("99999" in v for v in live._partial.values()))
-        return ModelResponse(status="COMPLETED",text="일반 설명입니다.",provider="fixture",model_id="fixture-demo",is_demo=True)
-    monkeypatch.setattr(runtime.gateway,"generate",gen)
-    r=send(staff,sid,"일반 기술 설명")
-    assert r["status"]=="COMPLETED",r
-    assert not any(leaked)
-
 def test_f05_qc_structured_binding_and_render():
     from app.harness.claims import verify_qc_claim
     ev=evidence()

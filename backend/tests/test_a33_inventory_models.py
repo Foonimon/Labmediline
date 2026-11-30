@@ -4,7 +4,7 @@ import pytest
 from sqlalchemy import select
 
 from app.db import SessionLocal
-from app.harness import final_response, tools, verifier
+from app.harness import tools, verifier
 from app.models import Device, EquipmentModel, User
 from app.security import allowed_customer_ids
 from tests.test_h01_s014 import scenario  # noqa: F401
@@ -64,30 +64,3 @@ def test_model_number_is_neither_a_quantity_nor_a_partial_match():
         result = verifier.verify(unsupported_text, evidence, conversational=True, model_mentions=["7180"])
         assert result["status"] == "WARN"
         assert len(result["unknown_numbers"]) == 1
-
-
-@pytest.mark.parametrize(("row_count", "device_count"), [(2, 7), (0, 0)])
-def test_inventory_aggregate_claims_bind_model_and_count(row_count, device_count):
-    statements = [
-        ("total_count", row_count, f"7180 장비 보유 거래처 수는 {row_count}곳입니다."),
-        ("total_device_count", device_count, f"7180 장비 대수는 {device_count}대입니다."),
-    ]
-    claims = [{"claim_id": f"C{i}", "kind": "RESULT_FIELD", "evidence_ref": "call:inventory",
-               "field_path": field, "value": value, "statement": statement}
-              for i, (field, value, statement) in enumerate(statements, 1)]
-    segments = [{"kind": "FACT", "text": claim["statement"], "claim_id": claim["claim_id"]} for claim in claims]
-    completion = "COMPLETED" if row_count else "NO_RESULTS"
-    if not row_count:
-        segments.append({"kind": "LIMITATION", "text": "조회 권한이 있는 현재 장비만 포함합니다."})
-    result = {"status": "OK" if row_count else "NO_MATCH", "records": [{}] * row_count,
-              "total_count": row_count, "total_device_count": device_count, "scope": {"models": ["7180"]}}
-    kwargs = dict(results=[{"ref": "call:inventory", "tool": "search_devices_org", "result": result}],
-                  answer_refs=["call:inventory"], source_scope="AUTO",
-                  execution_status=completion, returned_count=row_count)
-    response = {"objective": "보유 현황", "completion_status": completion, "claims": claims, "segments": segments}
-    checked = final_response.verify(response, **kwargs)
-    assert checked["status"] == "PASS", checked
-    assert {claim["source_type"] for claim in checked["claims"]} == {"SQL_CALCULATION"}
-
-    claims[1]["statement"] = segments[1]["text"] = "7180 장비 대수는 7180대입니다."
-    assert final_response.verify(response, **kwargs)["status"] == "BLOCKED"

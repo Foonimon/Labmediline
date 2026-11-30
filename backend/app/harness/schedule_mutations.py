@@ -1,21 +1,18 @@
 """Server-validated calendar changes selected by the live Gemini planner."""
 from dataclasses import dataclass
 from datetime import date, datetime, timedelta, timezone
-import re
 from typing import Literal
 from uuid import UUID, uuid4
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
-from sqlalchemy import func, or_, select
+from sqlalchemy import select
 from sqlalchemy.dialects.postgresql import distinct_on
 
-from .. import jobs, schedule_chat
-from ..config import get_settings
+from .. import jobs
 from ..models import (
     Agent, AgentRun, AuditLog, ChatSession, Customer, EventPlanning, Message,
     Outbox, PracticalTask, PracticalTaskLink, TeamEvent, TeamMember, User,
 )
-from ..providers.test_ai import user_allowed
 from ..security import allowed_customer_ids
 from . import practical, schedule_optimize, schedule_runtime as cal
 
@@ -24,19 +21,6 @@ UNDO = "team_event.gemini_undo"
 NOTICE = "PERSONAL_SCHEDULE_CHANGED"
 PENDING = "pending_schedule_mutation"
 TTL_SECONDS = 600
-DATE_HINT = (
-    r"(?:다다음\s*주|다음\s*주|이번\s*주|담주)?\s*[월화수목금토일]요일"
-    r"|(?:(?:\d{4})\s*[년./-]\s*)?\d{1,2}\s*(?:월|/|\.|-)\s*\d{1,2}\s*일?"
-    r"|오늘|내일|모레|(?<!\d)\d{1,2}\s*일(?!\s*(?:간|동안|정도))"
-)
-TIME_HINT = r"(?:오전|오후|아침|저녁|밤)?\s*\d{1,2}\s*(?:\:\s*\d{2}|시\s*(?:반|\d{1,2}\s*분)?)"
-POLITE = r"(?:\s*(?:줘|주라|주세요))?"
-CREATE = r"(?:잡아|넣어|만들어|올려|걸어)" + POLITE + r"|(?:등록|추가|생성|예약)\s*해" + POLITE
-UPDATE = r"(?:옮겨|미뤄|바꿔|(?:변경|수정|이동|재배정)\s*해)" + POLITE
-CANCEL = r"(?:취소|삭제)\s*해" + POLITE
-COMMAND_TAIL = r"(?=\s*(?:[.!]|\([^)]*\)\s*[.!]?$|[,;]|그리고|$))"
-AMBIGUOUS_INTENT = re.compile(r"하지\s*(?:마|말|않)|말고|대신|안\s*(?:잡|등록|변경|취소|삭제)|가능한지|가능해|방법|예시|시뮬레이션|한다면|해도|하면|할 수|하려면")
-EXPLICIT_REF = re.compile(r"(?:그|이|아까\s*(?:본|조회한))\s*일정|\d+\s*번째|(?:첫|두|세|네|다섯)\s*번째")
 
 
 class MutationIn(BaseModel):
@@ -91,40 +75,6 @@ class Change:
     operation: str
     protected: bool
     recipients: list[Agent]
-
-
-def _mention(text, value):
-    if not value:
-        return False
-    return bool(re.search(r"(?<![\w])" + re.escape(value) + r"(?![A-Za-z0-9])", text, re.I))
-
-
-def _matches_verb(text, operation):
-    verb = {"CREATE": CREATE, "UPDATE": UPDATE, "CANCEL": CANCEL}[operation]
-    return bool(re.search(f"(?:{verb}){COMMAND_TAIL}", text))
-
-
-def _date_hints(text, today):
-    return {d for m in re.finditer(DATE_HINT, text) if (d := schedule_chat.parse_date(m.group(), today))}
-
-
-def _original_request_matches(a, text, today):
-    if AMBIGUOUS_INTENT.search(text) or cal.NEGATE.search(text) or not _matches_verb(text, a.operation):
-        raise ValueError("EXPLICIT_SCHEDULE_REQUEST_REQUIRED")
-    if a.start_date:
-        candidates = _date_hints(text, today)
-        if a.operation == "UPDATE" and len(candidates) > 1:
-            candidates = _date_hints(" ".join(
-                m.group() for m in re.finditer(f"(?:{DATE_HINT})(?=\\s*(?:으)?로)", text)
-            ), today)
-        if a.start_date not in candidates:
-            raise ValueError("SCHEDULE_DATE_NOT_IN_REQUEST")
-    if a.start_time:
-        times = {schedule_chat.parse_time(m.group()) for m in re.finditer(TIME_HINT, text)}
-        if a.start_time not in times:
-            raise ValueError("SCHEDULE_TIME_NOT_IN_REQUEST")
-    if any(v and not _mention(text, v.strip()) for v in (a.title, a.note)):
-        raise ValueError("SCHEDULE_TEXT_NOT_IN_REQUEST")
 
 
 def _agents_for_members(db, actor, event, ids):
@@ -188,25 +138,13 @@ def _customer(db, actor, customer_id):
     return c
 
 
-def _new_assignee(db, actor, member_id, text, interp=True):
+def _new_assignee(db, actor, member_id):
+    """담당자 지정: 같은 조직의 활성 팀원만(요청 해석은 AI 몫)."""
     if not member_id:
         return None
     m = db.get(TeamMember, member_id, populate_existing=True)
     if not m or not m.active or m.org_id != actor.org_id:
         raise ValueError("SCHEDULE_MEMBER_DENIED")
-    if not interp:
-        return str(m.member_id)
-    if str(m.member_id) in text or (m.user_id == actor.user_id and re.search(r"내가|제가|본인|나에게|저에게", text)):
-        return str(m.member_id)
-    if not _mention(text, m.name):
-        raise ValueError("SCHEDULE_ASSIGNEE_NOT_IN_REQUEST")
-    matches = list(db.scalars(select(TeamMember).where(
-        TeamMember.org_id == actor.org_id, TeamMember.active.is_(True),
-        func.lower(TeamMember.name) == m.name.lower(),
-    )))
-    if len(matches) > 1 and [x.member_id for x in matches
-                             if x.title and _mention(text, f"{x.name} {x.title}")] != [m.member_id]:
-        raise ValueError("SCHEDULE_ASSIGNEE_AMBIGUOUS")
     return str(m.member_id)
 
 
@@ -217,36 +155,14 @@ def _state_for_changes(event, **values):
 
 
 def _prepare(db, actor, a, message, today, new_id=None):
-    text = message.content
     # Owner 2026-12-01: AI 직접 대화에서는 요청 해석(동사·날짜·이름이 원문에 있는지 정규식 대조)을 AI 가 맡는다.
     # 서버는 권한·거래처 범위·과거 날짜·동시 변경(fingerprint)·완료/휴가 확인만 강제한다. planner 롤백 경로는 기존 대조 유지.
-    interp = get_settings().chat_agent_mode != "direct"
-    if interp:
-        _original_request_matches(a, text, today)
     if a.start_date and a.start_date < practical.today():
         raise ValueError("DESTINATION_PAST")
-    member_id = _new_assignee(db, actor, a.member_id, text, interp)
-    if interp and a.operation == "UPDATE" and member_id and not re.search(r"담당|배정", text):
-        raise ValueError("SCHEDULE_REASSIGNMENT_NOT_IN_REQUEST")
-    if interp and a.operation == "CREATE" and not member_id and re.search(r"담당|배정", text):
-        raise ValueError("SCHEDULE_ASSIGNEE_REQUIRED")
+    member_id = _new_assignee(db, actor, a.member_id)
     meta = None
     if a.operation == "CREATE":
-        kind = schedule_chat.parse_kind(text)
-        if interp and kind in ("VISIT", "CONTACT") and kind != a.kind:
-            raise ValueError("SCHEDULE_TARGET_KIND_MISMATCH")
         customer = _customer(db, actor, a.customer_id)
-        if interp and customer and str(customer.customer_id) not in text:
-            from ..identify import find_customer_mentions
-            matches = find_customer_mentions(db, actor.org_id, text)
-            matched_ids = {c.customer_id for match in matches for c in match["customers"]}
-            if _mention(text, customer.canonical_name) and not matched_ids:
-                matched_ids = set(db.scalars(select(Customer.customer_id).where(
-                    Customer.org_id == actor.org_id, Customer.active.is_(True),
-                    Customer.canonical_name == customer.canonical_name,
-                )))
-            if matched_ids != {a.customer_id}:
-                raise ValueError("SCHEDULE_CUSTOMER_NOT_IN_REQUEST")
         event = TeamEvent(
             event_id=new_id or uuid4(), org_id=actor.org_id, created_by=actor.user_id,
             title=customer.canonical_name if customer else a.title.strip(), note=a.note or "",
@@ -264,8 +180,6 @@ def _prepare(db, actor, a, message, today, new_id=None):
             raise ValueError("EVENT_CHANGED_REQUERY_REQUIRED")
         before = cal.event_snapshot(event)
         meta = db.get(EventPlanning, event.event_id, populate_existing=True)
-        if interp:
-            _target_matches(db, actor, event, customer, a, message, today)
         if a.operation == "CANCEL":
             proposed = _state_for_changes(event, active=False)
         else:
@@ -288,71 +202,6 @@ def _prepare(db, actor, a, message, today, new_id=None):
     protected = bool(before and (event.status == "DONE" or event.kind == "LEAVE"
                                 or (meta and (meta.confirmed_appointment or not meta.movable))))
     return Change(event, before, after, a.operation, protected, recipients)
-
-
-def _matches_previous_selection(db, actor, event, message):
-    session = db.get(ChatSession, message.session_id)
-    previous = cal.last_assistant(db, session, message) if session else None
-    blocks = previous.content_blocks or {} if previous else {}
-    plan = (blocks.get("evidence") or {}).get("llm_plan") or {}
-    from .agent_calendar import history_visible
-    if plan and not history_visible(db, actor, plan):
-        return False
-    queries = [r for r in plan.get("results", []) if r["tool"] in ("get_schedule", "get_schedule_event")]
-    prior = queries[-1]["result"].get("records") or [] if queries else cal.previous_refs(blocks)
-    references = [r for r in prior if r.get("event_id") and r.get("fingerprint")]
-    ordinal = re.search(r"(\d+|첫|두|세|네|다섯)\s*번째", message.content)
-    n = cal.ORDINAL.get(ordinal[1]) or int(ordinal[1]) if ordinal else 1 if len(references) == 1 else None
-    if not n or not 1 <= n <= len(references):
-        return False
-    found = references[n - 1]
-    return found["event_id"] == str(event.event_id) and found["fingerprint"] == cal.fingerprint(event)
-
-
-def _target_matches(db, actor, event, customer, a, message, today):
-    text = message.content
-    ids = [UUID(i) for i in event.assignee_ids or []]
-    members = list(db.scalars(select(TeamMember).where(TeamMember.org_id == actor.org_id,
-        TeamMember.active.is_(True), TeamMember.member_id.in_(ids))))
-    member_ids = {m.member_id for m in members if _mention(text, m.name)}
-    own = practical.event_visible(db, actor, event)
-    exact = str(event.event_id) in text
-    if EXPLICIT_REF.search(text):
-        if not exact and not _matches_previous_selection(db, actor, event, message):
-            raise ValueError("SCHEDULE_TARGET_AMBIGUOUS")
-        exact = True
-    named = _mention(text, event.title) or (customer and _mention(text, customer.canonical_name))
-    source_dates = _date_hints(text, today)
-    if a.start_date:
-        source_dates.discard(a.start_date)
-    if source_dates and event.start_date not in source_dates:
-        raise ValueError("SCHEDULE_SOURCE_DATE_MISMATCH")
-    kind = schedule_chat.parse_kind(text)
-    if kind in ("VISIT", "CONTACT") and event.kind != kind:
-        raise ValueError("SCHEDULE_TARGET_KIND_MISMATCH")
-    if not (exact or named or member_ids or (own and source_dates)):
-        raise ValueError("SCHEDULE_TARGET_NOT_IN_REQUEST")
-    if exact:
-        return
-    # Names identify people/customers and may still match multiple calendar rows.
-    scope = allowed_customer_ids(db, actor)
-    q = select(TeamEvent).where(
-        TeamEvent.org_id == actor.org_id, TeamEvent.active.is_(True), TeamEvent.kind == event.kind,
-        or_(TeamEvent.customer_id.is_(None), TeamEvent.customer_id.in_(scope)),
-    )
-    if source_dates:
-        q = q.where(TeamEvent.start_date.in_(source_dates))
-    if named:
-        q = q.where(TeamEvent.customer_id == event.customer_id) if customer else q.where(TeamEvent.title == event.title)
-    if member_ids:
-        names = {str(i) for i in member_ids}
-        matching = [x.event_id for x in db.scalars(q) if names & set(x.assignee_ids or [])]
-    elif named:
-        matching = [x.event_id for x in db.scalars(q)]
-    else:
-        matching = [x.event_id for x in db.scalars(q) if practical.event_visible(db, actor, x)]
-    if matching != [event.event_id]:
-        raise ValueError("SCHEDULE_TARGET_AMBIGUOUS")
 
 
 def _record(db, actor, change, source_run_id, request, *, trigger_run_id=None, undoes=None):
@@ -423,19 +272,6 @@ def _affected_people(db, changes):
     return people
 
 
-def _requires_batch_confirmation(db, actor, changes, request):
-    explicit_bulk = re.search(r"일괄|여러\s*(?:명|사람)|전원|(?:일정|방문).{0,10}(?:모두|전부)", request)
-    members = db.scalars(select(TeamMember).where(
-        TeamMember.org_id == actor.org_id, TeamMember.active.is_(True), TeamMember.user_id.is_not(None),
-    ))
-    named = {str(m.user_id) for m in members if _mention(request, m.name) or str(m.member_id) in request}
-    if explicit_bulk or (len(named) > 1 and not re.search(r"담당|배정", request)):
-        if len(changes) < 2 or not named <= _affected_people(db, changes):
-            raise ValueError("SCHEDULE_BATCH_REQUEST_INCOMPLETE")
-        return True
-    return len(changes) > 1 and len(_affected_people(db, changes)) > 1
-
-
 def _authorization(db, actor, run_id):
     job = jobs.fenced_job(db)
     run = db.get(AgentRun, run_id, populate_existing=True)
@@ -455,9 +291,7 @@ def _authorization(db, actor, run_id):
 
 def apply_tool(ctx, args):
     from .tools import _out
-    config = get_settings()
-    direct = config.chat_agent_mode == "direct"
-    if not (ctx.calendar_run_id and (direct or (config.llm_planner_gemini_enabled and config.llm_planner_live_enabled))):
+    if not ctx.calendar_run_id:
         return _out("DENIED", ctx, error="SCHEDULE_TOOL_NOT_AUTHORIZED")
     try:
         run, session, message = _authorization(ctx.db, ctx.user, ctx.calendar_run_id)
@@ -467,7 +301,7 @@ def apply_tool(ctx, args):
             return _out("ERROR", ctx, error="SCHEDULE_ALREADY_MUTATED")
         changes = _prepare_all(db, actor, args, message)
         # Owner 2026-12-01: AI 직접 대화는 요청 그대로 바로 등록(여러 명·여러 건 포함). 완료·휴가 일정 변경만 확인을 받는다.
-        if any(x.protected for x in changes) or (not direct and _requires_batch_confirmation(db, actor, changes, message.content)):
+        if any(x.protected for x in changes):
             proposal_id = str(uuid4())
             preview = {
                 "status": "AWAITING_CONFIRMATION", "proposal_id": proposal_id,
@@ -478,7 +312,7 @@ def apply_tool(ctx, args):
                 "expires_at": (datetime.now(timezone.utc) + timedelta(seconds=TTL_SECONDS)).isoformat(),
                 "args": args.model_dump(mode="json"), "preview": preview,
             }}
-            return _out("AWAITING_CONFIRMATION" if direct else "OK", ctx, records=[preview], total=1,
+            return _out("AWAITING_CONFIRMATION", ctx, records=[preview], total=1,
                         detail="아직 등록되지 않았습니다. 완료·휴가 일정 변경이라 사용자가 채팅의 '확정' 버튼을 눌러야 반영됩니다.")
         rows = [_record(db, actor, x, run.run_id, message.content) for x in changes]
         jobs.checkpoint(db, "schedule_mutation", {"calendar_receipts": rows})

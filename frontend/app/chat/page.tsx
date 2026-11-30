@@ -28,7 +28,6 @@ export default function ChatPage() {
   const [events, setEvents] = useState<{ type: string; data: any }[]>([]);
   const [tab, setTab] = useState("wr");
   const [wrVer, setWrVer] = useState(0);
-  const [manualText, setManualText] = useState("");
   const [selMsg, setSelMsg] = useState<string | null>(null);
   const [sheet, setSheet] = useState(false);
   const [loadErr, setLoadErr] = useState<string | null>(null);
@@ -206,15 +205,7 @@ export default function ChatPage() {
     }
   };
 
-  const submitManual = async () => {
-    if (!run) return;
-    try {
-      await api.post(`/api/v1/agent/runs/${run.run_id}/manual-result`, { text: manualText });
-      setManualText(""); setRun(null);
-      if (sid) await loadMessages(sid);
-      setWrVer((v) => v + 1);
-    } catch (e) { toast(errMsg(e), true); }
-  };
+
 
   const patchSettings = async (p: any) => {
     if (!sid) return;
@@ -307,17 +298,6 @@ export default function ChatPage() {
           {sid && (
             <div className="composer-wrap">
               <Splitter k="composer-h" axis="y" invert label="메시지 입력 영역 높이 조절" />
-              {run?.status === "WAITING_MANUAL" && (
-                <div className="manual">
-                  <b>수동 Claude 교환 — 서버는 모델을 호출하지 않았습니다</b>
-                  <div className="note">아래 요청을 복사해 <b>본인의 공식 Claude 세션</b>에서 직접 질의하고 응답을 붙여넣으세요. 합성·승인된 정보만 사용하세요. 붙여넣은 응답은 근거 대조 검증 후 표시됩니다.</div>
-                  <pre className="code">{run.manual_prompt}</pre>
-                  <div className="row"><button className="btn sm" onClick={() => navigator.clipboard.writeText(run.manual_prompt || "").then(() => toast("복사됨")).catch(() => toast("복사 실패 — 직접 선택해 복사하세요", true))}>수동 Claude 요청 복사</button></div>
-                  <label className="note" htmlFor="manual">결과 가져오기</label>
-                  <textarea id="manual" className="input" rows={4} value={manualText} onChange={(e) => setManualText(e.target.value)} />
-                  <div className="row"><button className="btn pri sm" disabled={!manualText.trim()} onClick={submitManual}>결과 가져오기</button></div>
-                </div>
-              )}
               <div className="sheetbar" role="group" aria-label="패널 열기">
                 {TABS.map(([k, l]) => <button key={k} className="chip" onClick={() => openTab(k)}>{l}</button>)}
               </div>
@@ -348,7 +328,7 @@ export default function ChatPage() {
                   </button>
                 </div>
               </form>
-              <div className="foot-note">DEMO 응답은 실제 AI가 아닙니다<span className="opt"> · 수치·기록 ID는 SQL 근거와 대조 검증됩니다 · 음성 입력은 7단계 예정</span></div>
+              <div className="foot-note">AI 답변은 틀릴 수 있습니다<span className="opt"> · 등록·변경은 “실제 반영” 표시가 있을 때만 완료입니다</span></div>
             </div>
           )}
         </section>

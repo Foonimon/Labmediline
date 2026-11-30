@@ -58,19 +58,15 @@ def test_briefing_visit_has_checklist_and_similar_cases():
 
 
 from tests.test_h01_s014 import scenario  # noqa: E402,F401
-from tests.test_llm_planner import call, install, outcome, run  # noqa: E402
 
 
-def test_planner_calls_prepare_visit(scenario, monkeypatch):  # noqa: F811
+def test_direct_agent_calls_prepare_visit(scenario, monkeypatch):  # noqa: F811
+    from tests.direct_mock import call, install, run, text
     d, staff, _ = scenario
-
-    def script(c, n):
-        if n == 1:
-            return call("prepare_visit", {"customer_id": d["ref"]})
-        refs = [r["ref"] for r in c["results"]]
-        return dict(action="DONE", intent="READ", objective="방문 준비", answer_refs=refs, result_ref=refs[-1])
-    install(monkeypatch, script)
-    _, r = run(staff, "내일 방문할 예정이니까 관련 자료 준비해줘")
-    res = [x for x in outcome(r)["results"] if x["tool"] == "prepare_visit"][0]["result"]
+    install(monkeypatch, f"h01-staff-{d['suffix']}@demo.local",
+                   lambda n, last: call("prepare_visit", {"customer_id": d["ref"]}) if n == 1 else text("방문 자료를 준비했습니다."))
+    _, r, b = run(staff, "내일 방문할 예정이니까 관련 자료 준비해줘")
+    assert r["status"] == "COMPLETED", r
+    res = [t for t in b["evidence"]["direct_tools"] if t["tool"] == "prepare_visit"][0]["result"]
     assert res["status"] == "OK" and res["records"][0]["customer_id"] == d["ref"]
     assert res["records"][0]["sections"]["devices"] == "OK"

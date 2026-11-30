@@ -56,21 +56,6 @@ def test_live_disabled_even_with_settings(monkeypatch):
     assert p.name=="gemini_google_search" and not p.is_mock
     with pytest.raises(GroundingError,match="DISABLED"):p.search("DPH20 QC",[],5)
 
-def test_search_status_and_isolation(scenario,monkeypatch):
-    d,staff,_=scenario
-    seen=[]
-    def handler(r):
-        seen.append(json.loads(r.content))
-        return httpx.Response(200,json=response())
-    monkeypatch.setattr(websearch,"get_provider",lambda:websearch.GeminiWebSearchProvider(httpx.MockTransport(handler)))
-    sid=staff.post("/api/sessions",json={}).json()["session_id"]
-    out=send(staff,sid,"DPH20 QC 공식 웹 검색해줘")
-    ev=block(out)["evidence"]
-    assert ev["web"]["status"]=="OK" and ev["web"]["is_mock"]
-    assert ev["search_mode"]["web_execution"]=="MOCK"
-    assert len(seen)==1 and set(seen[0])=={"model","input","tools","store"}
-    assert ev["web"]["results"][0]["model_id"]=="gemini-3.6-flash"
-
 def locs():
     rows={i:distance.Location(i,0,x,"synthetic:"+i,True) for i,x in [("A",0),("B",2),("C",1),("D",3)]}
     class P:

@@ -1,4 +1,4 @@
-"""A33 AI 업무 쓰기 도구: AI 는 초안/제안만 만들고 정본·업무 테이블은 바뀌지 않는다(DEMO Planner + 격리 PG 합성 데이터)."""
+"""A33 AI 업무 쓰기 도구: 초안/제안 도구는 정본·업무 테이블을 바꾸지 않는다(R1 이후 direct 에이전트 + Mock Gemini, 격리 PG 합성 데이터)."""
 import uuid
 
 from sqlalchemy import select
@@ -6,13 +6,25 @@ from sqlalchemy import select
 from app.db import SessionLocal
 from app.models import Device, MasterChangeRequest, RecordCandidate, User, ChatSession
 from tests.test_h01_s014 import scenario  # noqa: F401
-from tests.test_llm_planner import call, install, outcome, run
-from tests.test_h01_s014 import block
+from tests.direct_mock import call, install as _install, run as _run, text, tool_status
 
 
-def _done(c):
-    refs = [r["ref"] for r in c["results"]]
-    return dict(action="DONE", intent="READ", objective="업무 초안", answer_refs=refs, result_ref=refs[-1])
+def _done(*_):
+    return text("처리했습니다.")
+
+
+def install(monkeypatch, d, step):
+    return _install(monkeypatch, _email(d), lambda n, last: step(last, n))
+
+
+def run(staff, msg="요청"):
+    _, r, b = _run(staff, msg)
+    r["_blocks"] = b
+    return None, r
+
+
+def block(r):
+    return r["_blocks"]
 
 
 def _drafts(staff_email):
@@ -27,7 +39,7 @@ def _email(d):
 
 def test_replace_device_creates_two_drafts_without_touching_master(scenario, monkeypatch):  # noqa: F811
     d, staff, _ = scenario
-    install(monkeypatch, lambda c, n: call("draft_master_change", {"operation": "REPLACE_DEVICE", "device_id": d["old"],
+    install(monkeypatch, d, lambda c, n: call("draft_master_change", {"operation": "REPLACE_DEVICE", "device_id": d["old"],
                                                                     "new_model": "AU480", "reason": "합성 교체 보고"}) if n == 1 else _done(c))
     _, r = run(staff, "기준 병원 3100 장비를 AU480으로 교체했어")
     assert r["status"] == "COMPLETED", r
@@ -45,7 +57,7 @@ def test_replace_device_creates_two_drafts_without_touching_master(scenario, mon
 
 def test_update_serial_draft_records_old_value(scenario, monkeypatch):  # noqa: F811
     d, staff, _ = scenario
-    install(monkeypatch, lambda c, n: call("draft_master_change", {"operation": "UPDATE_DEVICE", "device_id": d["old"],
+    install(monkeypatch, d, lambda c, n: call("draft_master_change", {"operation": "UPDATE_DEVICE", "device_id": d["old"],
                                                                     "changes": {"serial_no": "SYN-NEW-1"}, "reason": "명판 확인"}) if n == 1 else _done(c))
     _, r = run(staff, "기준 병원 3100 시리얼 잘못됐어 실제는 SYN-NEW-1이야")
     assert r["status"] == "COMPLETED", r
@@ -59,11 +71,12 @@ def test_forbidden_device_and_invalid_field_create_nothing(scenario, monkeypatch
     d, staff, _ = scenario
     with SessionLocal() as db:
         forbidden_dev = db.scalar(select(Device.device_id).where(Device.customer_id == uuid.UUID(d["forbidden"])))
-    install(monkeypatch, lambda c, n: call("draft_master_change", {"operation": "UPDATE_DEVICE", "device_id": str(forbidden_dev),
-                                                                    "changes": {"serial_no": "X"}, "reason": "권한 밖"}))
+    install(monkeypatch, d, lambda c, n: call("draft_master_change", {"operation": "UPDATE_DEVICE", "device_id": str(forbidden_dev),
+                                                                    "changes": {"serial_no": "X"}, "reason": "권한 밖"}) if n == 1 else _done(c))
     _, r = run(staff)
-    assert r["status"] == "FAILED" and outcome(r)["calls_executed"] == 0, outcome(r)
-    install(monkeypatch, lambda c, n: call("draft_master_change", {"operation": "UPDATE_DEVICE", "device_id": d["old"],
+    assert tool_status(block(r), "draft_master_change") == ["DENIED"], block(r)  # 권한 밖 장비: 도구가 거부, 초안 없음
+    assert not _drafts(_email(d))
+    install(monkeypatch, d, lambda c, n: call("draft_master_change", {"operation": "UPDATE_DEVICE", "device_id": d["old"],
                                                                     "changes": {"org_id": "X"}, "reason": "잘못된 항목"}) if n == 1 else _done(c))
     _, r = run(staff)
     assert not _drafts(_email(d))
@@ -79,7 +92,7 @@ def test_registration_proposal_does_not_register(scenario, monkeypatch):  # noqa
                             schema_version="t", extractor_version="t", customer_id=dev.customer_id, device_id=dev.device_id,
                             session_id=uuid.UUID(sid), created_by=u.user_id)
         db.add(c); db.commit(); cid = str(c.candidate_id)
-    install(monkeypatch, lambda c, n: call("propose_record_registration", {"candidate_id": cid}) if n == 1 else _done(c))
+    install(monkeypatch, d, lambda c, n: call("propose_record_registration", {"candidate_id": cid}) if n == 1 else _done(c))
     _, r = run(staff, "방금 올린 Cal 결과 DB에 등록해줘")
     assert r["status"] == "COMPLETED", r
     prop = block(r)["registration_proposals"][0]

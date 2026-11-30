@@ -521,6 +521,10 @@ REGISTRY = {
 
 
 LIVE_REGISTRY = {
+    "save_customer_note": (_wt.SaveCustomerNoteIn, _wt.save_customer_note,
+        "'기억해: ○○병원은 …' 같은 거래처 공용 특이사항 저장(권한 있는 모든 직원에게 보임). 사용자가 기억·메모를 요청할 때만."),
+    "update_work_record": (_wt.UpdateWorkRecordIn, _wt.update_work_record,
+        "대화 중 업무 보고(증상·원인·조치·결과·추가 조치·발생 일시 등)를 이 세션의 업무 기록(Staging)에 반영. 말한 내용만 넣고 지어내지 않는다."),
     "classify_attachment": (_wt.ClassifyAttachmentIn, _wt.classify_attachment,
         "채팅 첨부(사진·PDF)를 서비스리포트·QC/Cal·상담·매뉴얼로 처리해 등록 후보를 만든다. 사용자가 그 자료를 업무 기록으로 등록하려 할 때만."),
     "submit_master_change": (_wt.SubmitMasterChangeIn, _wt.submit_master_change,
