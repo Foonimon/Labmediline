@@ -414,24 +414,26 @@ def run_loop(db,user,sess,run,task,rule_plan,allowed,initial,*,on_event=None,pro
                                                      AgentMemory.active.is_(True))))
         names=[(rule_plan.get("customer") or {}).get("name"),*[d.get("model") for d in rule_plan.get("devices",[])]]
         mems,_=context.select_memories(mems,task["original_request"],names)
-        from . import agent_calendar
+        from . import agent_calendar, cbr_tools
         if harness_mode:
             remaining_calls = 2 if round_index == 0 else 0
-            available_tools = [s for s in tools.tool_schemas(live=True) if s["name"] in work["tools"]
+            available_tools = [s for s in tools.tool_schemas(live=True, compact=True) if s["name"] in work["tools"]
                                and final_response.tool_allowed(source_policy, s["name"])] if remaining_calls else []
             contract = {"schema": Decision.model_json_schema(), "tools": available_tools,
                         "task": {"task_id": task["task_id"], "original_request": task["original_request"]},
                         "harness_context": {"models": model_mentions, "mock_web": work.get("mock_web", False),
                                             **work.get("hints", {})},
                         "calendar_state": work.get("calendar_state") or {},
+                        "case_state": cbr_tools.case_state(db, user, sess, allowed),
                         "tool_errors": tool_errors,
                         "results": results, "required_refs": sorted(required),
                         "remaining_calls": min(remaining_calls, len(available_tools)),
                         "requested_count": _asked_count(task["original_request"]), "source_scope": source_policy}
         else:
             calendar_state = agent_calendar.state(db,user,sess,run)
-            contract = {"schema":Decision.model_json_schema(),"tools":tools.tool_schemas(),
-                        "task":task,"current_state":state,"calendar_state":calendar_state,"rule_plan":rule_plan,
+            contract = {"schema":Decision.model_json_schema(),"tools":tools.tool_schemas(compact=True),
+                        "task":task,"current_state":state,"calendar_state":calendar_state,
+                        "case_state":cbr_tools.case_state(db,user,sess,allowed),"rule_plan":rule_plan,
                         "results":results,"required_refs":sorted(required),
                         "remaining_calls":MAX_CALLS-executed,
                         "requested_count":_asked_count(task["original_request"]), "source_scope":source_policy}

@@ -442,7 +442,8 @@ def get_session_attachments(ctx,a):
     return _out("OK" if records else "EMPTY",ctx,records=records,total=len(records),
                 source_ids=[x["document_id"] for x in records],scope={"session_id":str(sess.session_id),"extraction_not_independent_review":True})
 
-from . import work_tools as _wt  # noqa: E402
+from . import work_tools as _wt
+from . import cbr_tools as _cbr_tools  # noqa: E402
 from . import schedule_mutations  # noqa: E402
 
 REGISTRY = {
@@ -467,6 +468,11 @@ REGISTRY = {
     "search_service_history": (ServiceHistoryIn, search_service_history, "승인 서비스리포트 사례·조치·확정 여부·기록 ID"),
     "draft_master_change": (_wt.DraftMasterChangeIn, _wt.draft_master_change, "장비·거래처 정정/교체/신규 장비의 요청 초안만 생성(정본 무변경, 직원 확인·관리자 승인 필요)"),
     "propose_record_registration": (_wt.ProposeRegistrationIn, _wt.propose_record_registration, "첨부 추출 QC·Cal·서비스리포트 후보의 등록 가능 여부(저장은 직원 버튼)"),
+    "search_failure_cases": (_cbr_tools.FailureCaseSearchIn, _cbr_tools.search_failure_cases,
+        "장애 상황이면 요청 없어도 호출: 과거 서비스 사례(동일 거래처→타 거래처 동일 모델→범위 확대 표시), stats=전체 SQL 집계. "
+        "모델 번호는 수치 아님. symptom_codes 예: LEAK(누수·물샘)"),
+    "get_service_report": (_cbr_tools.ServiceReportGetIn, _cbr_tools.get_service_report,
+        "서비스리포트 단건. 'n번째 사례'는 case_state rank→report_id"),
 }
 
 
@@ -479,9 +485,26 @@ LIVE_REGISTRY = {
 }
 
 
-def tool_schemas(*, live: bool = False) -> list[dict]:
-    """Claude Tool Use 형식의 도구 정의 (5단계에서 사용)."""
-    return [{"name": n, "description": desc, "input_schema": m.model_json_schema()} for n, (m, _, desc) in (REGISTRY | LIVE_REGISTRY if live else REGISTRY).items()]
+def compact_schema(x):
+    """계약 크기 축소: title·기본값 None 제거, Optional(anyOf null)은 JSON Schema type 배열로. 도구·인수는 그대로."""
+    if isinstance(x, dict):
+        any_of = x.get("anyOf")
+        if isinstance(any_of, list) and len(any_of) == 2 and {"type": "null"} in any_of:
+            other = compact_schema(next(a for a in any_of if a != {"type": "null"}))
+            base = {k: compact_schema(v) for k, v in x.items() if k not in ("anyOf", "title") and not (k == "default" and v is None)}
+            if isinstance(other.get("type"), str) and set(other) <= {"type", "format", "maxLength", "minLength", "maximum", "minimum", "enum", "pattern"}:
+                return {**base, **other, "type": [other["type"], "null"]}
+            return {**base, "anyOf": [other, {"type": "null"}]}
+        return {k: compact_schema(v) for k, v in x.items() if k != "title" and not (k == "default" and v is None)}
+    if isinstance(x, list):
+        return [compact_schema(v) for v in x]
+    return x
+
+
+def tool_schemas(*, live: bool = False, compact: bool = False) -> list[dict]:
+    """도구 정의. compact=True 는 JSON 계획 계약용(Native 선언은 원형 유지)."""
+    return [{"name": n, "description": desc, "input_schema": compact_schema(m.model_json_schema()) if compact else m.model_json_schema()}
+            for n, (m, _, desc) in (REGISTRY | LIVE_REGISTRY if live else REGISTRY).items()]
 
 
 def execute(ctx: ToolContext, name: str, args: dict) -> dict:

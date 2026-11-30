@@ -210,6 +210,8 @@ def _finish_planner(db,run,sess,task,evidence,outcome,findings,t0,*,external=Fal
         if options:
             task["customer_options"]=[x["customer_id"] for x in options]
     h01.put_task(sess,task,pending=bool(options))
+    from . import cbr_tools
+    cbr_tools.remember_cases(sess, run.run_id, outcome.get("results"))  # C04: 사례 순번·report_id 영속
     run.plan={**run.plan,"task":task}
     # If scope changed do not return potentially revoked tool rows to the user.
     if external and outcome["reason"] in ("SCOPE_CHANGED","PLAN_EXECUTION_REVOKED","PLAN_LEASE_LOST"):

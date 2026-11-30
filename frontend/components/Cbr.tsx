@@ -1,4 +1,5 @@
 "use client";
+import { ReportRef } from "./ReportPopup";
 import Link from "next/link";
 import { DemoBadge, Pill, RuleBadge, SqlBadge, St } from "./ui";
 
@@ -8,7 +9,7 @@ const STANCE: Record<string, [string, string]> = { RECOMMENDED: ["p-ok", "제조
 function SrcTag({ s }: { s: any }) {
   if (!s) return null;
   const label = s.sheet ? `${s.filename || "xlsx"} · ${s.sheet}!R${s.row}` : s.page ? `${s.code} · p.${s.page}` : s.code;
-  return <Link className="tag" href={`/reports/${s.report_id}`}>{label}</Link>;
+  return <ReportRef id={s.report_id} label={label} />;
 }
 
 export function CbrPanel({ cbr }: { cbr: any }) {

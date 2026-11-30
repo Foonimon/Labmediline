@@ -69,6 +69,8 @@ TOOL_SOURCE_CLASS = {
     "get_qc_history": "COMPANY_DB",
     "get_cal_history": "COMPANY_DB",
     "search_service_history": "COMPANY_DB_SERVICE_REPORT",
+    "search_failure_cases": "COMPANY_DB_SERVICE_REPORT",
+    "get_service_report": "COMPANY_DB_SERVICE_REPORT",
     "search_consultations": "COMPANY_DB",
     "search_manuals": "COMPANY_DB",
     "get_team_members": "COMPANY_DB",
@@ -292,6 +294,9 @@ def _source_type(tool, result, row=None):
         if row and row.get("approval_status") == "APPROVED":
             return "APPROVED_TECHNICAL"
         return "UNVERIFIED"
+    if tool in ("search_failure_cases", "get_service_report"):  # 승인 사례·승인 리포트만 확정 사실, 나머지는 참고
+        approved = (result.get("scope") or {}).get("approved_only") is True and (row or {}).get("review_status") == "APPROVED"
+        return "COMPANY_FACT" if approved else "UNVERIFIED"
     if tool in ("get_qc_history", "get_cal_history", "search_service_history", "get_customer_profile"):
         checked = _typed_row_status(tool, result, row or {})
         return "COMPANY_FACT" if checked.get("status") == "VERIFIED" else "UNVERIFIED"

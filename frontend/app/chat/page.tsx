@@ -1,5 +1,6 @@
 "use client";
 import { DirectSourcePanel } from "@/components/DirectSourcePanel";
+import { ReportPopupProvider } from "@/components/ReportPopup";
 import { MasterChangeCard } from "@/components/MasterChange";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { api, kst, newRequestId } from "@/lib/api";
@@ -236,7 +237,7 @@ export default function ChatPage() {
   ];
 
   return (
-    <>
+    <ReportPopupProvider>
       <SideSlot>
         <div className="sessions" aria-label="세션 목록">
           <button className="newbtn" onClick={() => { newSession(); closeDrawer(); }}>＋ 새 대화</button>
@@ -350,7 +351,7 @@ export default function ChatPage() {
           {focus && tab !== "wr" && <div className="note">표시 중: {kst(focus.created_at)} 응답의 근거 (다른 응답을 누르면 해당 근거로 전환)</div>}
         </section>
       </div>
-    </>
+    </ReportPopupProvider>
   );
 }
 

@@ -2,6 +2,7 @@
 import Link from "next/link";
 import { useCallback, useState } from "react";
 import { MockBadge, Modal, Pill, SqlBadge, St } from "./ui";
+import { ReportRef } from "./ReportPopup";
 
 function ToolStatus({ r }: { r: any }) {
   if (!r) return null;
@@ -16,7 +17,7 @@ function ToolStatus({ r }: { r: any }) {
 }
 
 const srcLink = (r: any) =>
-  r.report_id ? <Link href={`/reports/${r.report_id}`} className="tag">{r.report_code || r.code}</Link> : r.source_document_id ? <span className="tag">DOC 출처</span> : null;
+  r.report_id ? <ReportRef id={r.report_id} label={r.report_code || r.code} /> : r.source_document_id ? <span className="tag">DOC 출처</span> : null;
 
 type EvItem = { key: string; title: string; status?: string; count?: number | null; desc: string; body: React.ReactNode };
 
@@ -38,6 +39,25 @@ export function EvidencePanel({ ev }: { ev: any }) {
         </tbody></table></div>)}
         {s.total_count > 0 && <div className="note" style={{ marginTop: 6 }}>매출명세(참고 자료 · 검증·승인 대상 아님) {s.total_count}건 — 최근: {s.recent.map((x: any) => `${x.sale_date} ${x.product_name}`).join(" / ")}</div>}</>) });
   }
+  // A33 §4: AI Planner 사례 검색 결과(search_failure_cases / get_service_report) — 실제 report_id 로만 원본 연결
+  const aiCases = (ev.llm_plan?.results || []).filter((x: any) => x.tool === "search_failure_cases" && x.result?.records?.length).slice(-1)[0]?.result;
+  if (aiCases) {
+    const st = aiCases.stats?.same_model_same_symptom;
+    items.push({ key: "aicbr", title: "과거 서비스 사례(AI 검색)", status: aiCases.status, count: aiCases.records.length,
+      desc: `${aiCases.scope?.label || ""}${st ? ` · 전체 ${st.total_cases}건(SQL)` : ""}${aiCases.scope?.scope_expanded?.length ? " · 범위 확대" : ""}`,
+      body: (<>
+        {st && <div className="note">전체 집계(SQL): 동일 모델·동일 증상 {st.total_cases}건 · 거래처 {st.customers}곳 · 해결 확인 {st.resolution?.RESOLVED ?? 0} / 해결 여부 기록 {st.resolution_confirmed}건 (미확인 {st.resolution?.UNKNOWN ?? 0}건 제외). 아래 목록은 상위 일부입니다.</div>}
+        {aiCases.scope?.scope_expanded?.length > 0 && <div className="note"><Pill kind="p-warn">검색 범위 확대</Pill> 동일 모델·동일 증상 사례가 부족해 범위를 넓혔습니다.</div>}
+        {aiCases.records.map((c: any) => (
+          <div key={c.failure_case_id} className="src">
+            <b>{c.rank}.</b> {c.customer_name} · {c.model} · {c.occurred_at} <span className="note">[{c.tier_label}]</span>
+            <div className="note">증상: {c.symptom || "미확인"} · 확인 원인: {c.confirmed_cause} · 조치: {(c.actions || []).join(", ") || "미확인"} · 교체 부품: {(c.replaced_parts || []).join(", ")}</div>
+            <div className="note">서비스 완료: {c.service_completed ? "기록 있음" : "미확인"} · 장애 해결: {c.resolution_label} · {c.recurrence_label}{c.device_status && c.device_status !== "ACTIVE" ? ` · 현재 장비 상태 ${c.device_status}` : ""}</div>
+            <div className="row">{(c.visits || []).map((vv: any) => <ReportRef key={vv.report_id} id={vv.report_id} label={`${vv.report_code || "리포트"} 원본 보기`} />)}</div>
+          </div>))}
+        <div className="note">{aiCases.notice}</div>
+      </>) });
+  }
   const sh = ev.service_history;
   if (sh) {
     const r0 = sh.records?.[0];
@@ -45,7 +65,7 @@ export function EvidencePanel({ ev }: { ev: any }) {
       body: (<><ToolStatus r={sh} />{sh.records?.length > 0 && (
         <div className="tbl"><table><thead><tr><th>기록</th><th>일자</th><th>증상 / 조치 / 결과</th></tr></thead><tbody>
           {sh.records.map((r: any) => (
-            <tr key={r.report_id}><td><Link className="tag" href={`/reports/${r.report_id}`}>{r.code}</Link><div className="note">{r.device_label || "장비 미확정"}</div></td><td className="num">{r.occurred_at}</td>
+            <tr key={r.report_id}><td><ReportRef id={r.report_id} label={r.code} /><div className="note">{r.device_label || "장비 미확정"}</div></td><td className="num">{r.occurred_at}</td>
               <td>{r.symptom || <span className="muted">미기재</span>}<div className="note">조치: {r.action || "미기재"} · 결과: {r.outcome || "미기재"} {r.outcome_verification === "STAFF_REPORTED" && <Pill kind="p-warn">직원 보고</Pill>}</div></td></tr>
           ))}
         </tbody></table></div>)}</>) });
@@ -82,7 +102,7 @@ export function EvidencePanel({ ev }: { ev: any }) {
   if (ev.similar_cases) {
     const r0 = ev.similar_cases.records?.[0];
     items.push({ key: "sim", title: "타 거래처 유사 사례(분리 표시)", status: ev.similar_cases.status, count: ev.similar_cases.total_count, desc: r0 ? `${r0.code} · ${r0.customer_name} · ${cut(r0.symptom, 28)}` : "",
-      body: (<><ToolStatus r={ev.similar_cases} />{ev.similar_cases.records?.map((r: any) => <div key={r.report_id} className="src"><Link className="tag" href={`/reports/${r.report_id}`}>{r.code}</Link> {r.customer_name} · {r.occurred_at} · {r.symptom}<div className="note">조치: {r.action || "미기재"} · 결과: {r.outcome || "미기재"}</div></div>)}</>) });
+      body: (<><ToolStatus r={ev.similar_cases} />{ev.similar_cases.records?.map((r: any) => <div key={r.report_id} className="src"><ReportRef id={r.report_id} label={r.code} /> {r.customer_name} · {r.occurred_at} · {r.symptom}<div className="note">조치: {r.action || "미기재"} · 결과: {r.outcome || "미기재"}</div></div>)}</>) });
   }
   if (ev.inbox) items.push({ key: "ib", title: "전달된 통합 메모리(승인 지식)", count: ev.inbox.length, desc: cut(ev.inbox[0]?.summary, 50),
     body: <>{ev.inbox.map((i: any) => <div key={i.event_id} className="src">{i.summary}</div>)}</> });

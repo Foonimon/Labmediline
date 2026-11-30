@@ -401,3 +401,15 @@ T01 검증 ID T01-01~12는 A33-AI-01/03/04/05, R-AI31-02/03 및 F06/F07/F08/F10 
 - C02 R-AI31-03 / A33-CBR-08: 거래처 전환·후보 선택·특이사항 기록 시 세션 업무 상태(task, pending_calendar, last_models 등) 소실 수정. `tests/test_wp01_context_persist.py` 2건(수정 전 2 FAIL). IMPLEMENTED · LOCAL_PASS.
 - C07 A33-UI-01~03: 채팅 자동 스크롤·읽는 중 정지·새 메시지 버튼·전송 실패 표시, 진행 단계 누적 결함 수정. `e2e/a33_chat_scroll.cjs` PC·모바일 LOCAL 브라우저 PASS. A33-UI 상태 NOT_IMPLEMENTED → IMPLEMENTED · LOCAL_PASS(실사이트 미검증).
 - Owner 결정 ADR-A33-ROLE-STAFF-01 등록(관리자·팀장 전용 구역 외 전 기능 직원 허용) — 구현은 C11.
+
+## Claude C03~C05 (2026-11-30, 기존 ID 연결)
+| ID | 변경 | 상태 |
+|---|---|---|
+| A33-CBR-01/03/05/06 | `search_failure_cases` Planner 도구(단계별 검색·SQL 전체 집계·완료≠해결·미확인) | IMPLEMENTED · MOCK_PASS · LOCAL_PASS (실제 모델 NOT_TESTED) |
+| A33-CBR-02 | 모델 동일 판정 model_identity 재사용, 유사명은 RELATED_MODEL 단계로만 | LOCAL_PASS |
+| A33-CBR-04 | 증상 표현은 AI가 사전 코드 선택(정규식 추가 없음). 의미 벡터 검색 없음 | PARTIAL |
+| A33-CBR-07 | 직원 직접 등록 자료 참고 검색 | NOT_IMPLEMENTED(승인 사례만 반환, 제외 사실 표시) |
+| A33-CBR-08 / A33-EVID-01 | case_state 순번·report_id 영속, 재로그인 복원, 권한 재필터 | LOCAL_PASS |
+| A33-EVID-02/03 | 채팅 내 원본 모달·매 클릭 서버 ACL·모바일 | LOCAL 브라우저 PASS(실사이트 미검증) |
+| A33-AI-03 | Registry 21개(CBR 읽기 2종 추가), JSON 계획 계약 스키마 압축 | LOCAL_PASS |
+| A33-AUDIT-01/02 · A34-DATA-03 | `scripts/audit_service_reports.py` 읽기 전용 단계 수량 감사 | IMPLEMENTED · LOCAL_PASS(합성). 운영 실행 BLOCKED(Owner 실행 필요) |
