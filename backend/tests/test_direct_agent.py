@@ -137,6 +137,101 @@ def test_call_timeout_moves_to_next_model(staff_a, gemini_on):
     assert [c["status"] for c in b["agent_usage"]["calls"]] == ["TIMEOUT", 200]
 
 
+def test_streaming_tool_calls_and_live_text(staff_a, gemini_on, monkeypatch):
+    """스트리밍(SSE): 도구 호출 조각을 합치고 thought signature 를 돌려주며, 답변 조각은 실시간 텍스트로 흘린다."""
+    from app.harness import live
+    seen, partial = [], []
+    monkeypatch.setattr(live, "set_text", lambda rid, t: partial.append(t))
+
+    def sse(chunks):
+        body = "".join(f"data: {json.dumps(c, ensure_ascii=False)}\n\n" for c in chunks) + "data: [DONE]\n\n"
+        return httpx.Response(200, headers={"content-type": "text/event-stream"}, content=body.encode())
+
+    def handler(req):
+        body = json.loads(req.content)
+        seen.append(body)
+        assert body["stream"] is True
+        if len(seen) == 1:
+            return sse([{"choices": [{"delta": {"role": "assistant", "tool_calls": [
+                {"index": 0, "id": "c1", "type": "function", "function": {"name": "resolve_customer", "arguments": '{"query":'},
+                 "extra_content": {"google": {"thought_signature": "sig1"}}}]}}]},
+                {"choices": [{"delta": {"tool_calls": [{"index": 0, "function": {"arguments": ' "다온"}'}}]}}]}])
+        name = json.loads(body["messages"][-1]["content"])["records"][0]["name"]
+        return sse([{"choices": [{"delta": {"content": f"{name}을 "}}]}, {"choices": [{"delta": {"content": "찾았습니다."}}]},
+                    {"choices": [], "usage": {"prompt_tokens": 10, "completion_tokens": 5}}])
+    direct_agent.GEMINI_TRANSPORT = httpx.MockTransport(handler)
+    sid, run = run_chat(staff_a, "다온 찾아줘", provider="test_gemini")
+    assert run["status"] == "COMPLETED", run
+    assert _last_assistant(staff_a, sid)["content"] == "다온의원을 찾았습니다."
+    tc = seen[1]["messages"][-2]["tool_calls"][0]
+    assert tc["extra_content"]["google"]["thought_signature"] == "sig1" and json.loads(tc["function"]["arguments"]) == {"query": "다온"}
+    assert partial == ["다온의원을 ", "다온의원을 찾았습니다."]
+    # 모델에 돌려준 도구 결과에는 내부 추적 필드가 없다
+    assert "trace_id" not in seen[1]["messages"][-1]["content"]
+
+
+def test_attachment_in_history_and_ocr_text_readable(staff_a, gemini_on):
+    """Owner 2026-12-01: 'S/N 캡처 보낼게' → 사진 첨부 → AI 가 대화 흐름에서 첨부를 알고 OCR 원문을 읽는다."""
+    import io
+    import time as _t
+    from PIL import Image, ImageDraw, ImageFont
+    sn = "SN" + uuid.uuid4().hex[:6].upper()
+    im = Image.new("RGB", (1000, 260), "white")
+    try:
+        font = ImageFont.truetype("DejaVuSans.ttf", 56)
+    except OSError:
+        font = ImageFont.load_default()
+    ImageDraw.Draw(im).text((30, 90), f"SERIAL {sn}", fill="black", font=font)
+    buf = io.BytesIO(); im.save(buf, "PNG")
+    sid = staff_a.post("/api/sessions", json={}).json()["session_id"]
+    up = staff_a.post(f"/api/sessions/{sid}/attachments", data={"data_type": "AUTO"},
+                      files=[("files", (f"clipboard-{uuid.uuid4().hex[:6]}.png", buf.getvalue(), "image/png"))])
+    assert up.status_code == 200, up.text
+    doc = up.json()["items"][0]["document_id"]
+    for _ in range(90):
+        if staff_a.get(f"/api/sessions/{sid}/attachments/{doc}").json()["status"] not in ("QUEUED", "PROCESSING"):
+            break
+        _t.sleep(1)
+    seen = []
+
+    def handler(req):
+        body = json.loads(req.content)
+        seen.append(body)
+        if len(seen) == 1:
+            return httpx.Response(200, json={"choices": [{"message": _call("get_session_attachments", {})}]})
+        return httpx.Response(200, json={"choices": [{"message": {"role": "assistant", "content": "S/N 을 확인했습니다."}}]})
+    direct_agent.GEMINI_TRANSPORT = httpx.MockTransport(handler)
+    r = staff_a.post("/api/v1/agent/runs", json={"session_id": sid, "text": "첨부한 파일 확인해줘", "request_id": uuid.uuid4().hex, "provider": "test_gemini"})
+    run = staff_a.get(f"/api/v1/agent/runs/{r.json()['run_id']}").json()
+    assert run["status"] == "COMPLETED", run
+    user_turn = seen[0]["messages"][-1]["content"]
+    assert seen[0]["messages"][-2]["content"].startswith("[파일 첨부:") and doc in seen[0]["messages"][-2]["content"]
+    assert user_turn == "첨부한 파일 확인해줘"
+    tool_res = json.loads(seen[1]["messages"][-1]["content"])
+    assert sn in tool_res["records"][0]["ocr_text"].replace(" ", "")
+
+
+def test_master_change_draft_card_attached(staff_a, gemini_on):
+    from sqlalchemy import select
+    from app.db import SessionLocal
+    from app.models import Customer
+    with SessionLocal() as db:
+        cid = str(db.scalar(select(Customer.customer_id).where(Customer.canonical_name == "다온의원")))
+
+    def s1(m):
+        return _call("draft_master_change", {"operation": "CREATE_DEVICE", "customer_id": cid, "new_model": "LX-7180",
+                                             "new_serial_no": "SN-SYN-" + uuid.uuid4().hex[:6], "reason": "신규 설치"})
+
+    def s2(m):
+        return {"role": "assistant", "content": "등록 초안을 만들었습니다. 카드에서 확정해 주세요."}
+    handler, _ = _gemini_script([s1, s2])
+    direct_agent.GEMINI_TRANSPORT = httpx.MockTransport(handler)
+    sid, run = run_chat(staff_a, "다온의원에 LX-7180 새로 설치했어", provider="test_gemini")
+    b = _last_assistant(staff_a, sid)["content_blocks"]
+    assert b["evidence"]["direct_tools"][0]["status"] == "OK", b["evidence"]["direct_tools"]
+    assert b["master_change_ids"]
+
+
 @pytest.fixture
 def claude_on(monkeypatch):
     s = get_settings()

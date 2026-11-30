@@ -14,3 +14,7 @@ graphify-out/
 *.xlsx
 *.xls
 package-lock.json
+.env*
+data_import_ops/
+.venv/
+frontend/.next/

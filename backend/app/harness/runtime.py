@@ -415,6 +415,14 @@ def _direct_agent(db, run, sess, user, umsg, text, task, allowed, findings, t0):
     blocks = {"provider": run.provider, "is_demo": out["is_demo"], "model_id": out["model_id"], "evidence": evidence,
               "verification": run.verification, "trace_id": run.trace_id, "execution_route": "DIRECT_AGENT",
               "agent_usage": out["usage"], "web_available": out["web_available"], "task": (run.plan or {}).get("task")}
+    # AI 가 만든 초안·등록 제안은 채팅 카드로 직원이 확정(원본 trace 의 전체 결과 사용)
+    ok = [t for t in out["trace"] if (t.get("result") or {}).get("status") == "OK"]
+    mc = [x["request_id"] for t in ok if t["tool"] == "draft_master_change" for x in t["result"].get("records") or [] if x.get("request_id")]
+    if mc:
+        blocks["master_change_ids"] = mc
+    rg = [x for t in ok if t["tool"] == "propose_record_registration" for x in t["result"].get("records") or []]
+    if rg:
+        blocks["registration_proposals"] = [{k: x.get(k) for k in ("candidate_id", "record_type", "status", "eligible", "reason", "document_id")} for x in rg]
     if any(t["tool"] == "apply_schedule" and (t["result"] or {}).get("status") == "OK" for t in tools_used):
         receipts = [r for t in tools_used if t["tool"] == "apply_schedule" for r in (t["result"] or {}).get("records") or []]
         blocks["calendar_changes"] = receipts

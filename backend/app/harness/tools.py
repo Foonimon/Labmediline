@@ -471,7 +471,15 @@ def get_session_attachments(ctx,a):
     if not run:return _out("DENIED",ctx,error="SESSION_NOT_BOUND")
     sess=ctx.db.get(ChatSession,run.session_id)
     if not sess or sess.archived or sess.user_id!=ctx.user.user_id:return _out("DENIED",ctx,error="SESSION_NOT_BOUND")
-    records=session_attachments_evidence(ctx.db,sess.session_id,a.limit)
+    from ..models import Document,Page
+    import time as _time
+    for _ in range(12):  # 방금 올린 첨부는 OCR 처리 중일 수 있다 — 짧게(최대 약 12초) 기다린다
+        records=session_attachments_evidence(ctx.db,sess.session_id,a.limit)
+        if not any(r["processing"] in ("QUEUED","PROCESSING") for r in records[:1]):break
+        ctx.db.commit();_time.sleep(1)
+    for r in records:  # 원문 OCR 텍스트(본인이 올린 본인 세션 첨부만 — 위 evidence 가 소유 확인) — 라벨·S/N 사진 등 구조화되지 않는 자료용
+        pages=ctx.db.scalars(select(Page).where(Page.document_id==uuid.UUID(r["document_id"])).order_by(Page.page_no).limit(5)).all()
+        r["ocr_text"]="\n".join((p.ocr_text or "") for p in pages)[:3000]
     return _out("OK" if records else "EMPTY",ctx,records=records,total=len(records),
                 source_ids=[x["document_id"] for x in records],scope={"session_id":str(sess.session_id),"extraction_not_independent_review":True})
 
@@ -481,7 +489,7 @@ from . import visit_prep as _visit_prep  # noqa: E402
 from . import schedule_mutations  # noqa: E402
 
 REGISTRY = {
-    "get_session_attachments": (SessionAttachmentsIn,get_session_attachments,"현재 세션에 실제 첨부된 파일의 OCR 상태·추출값·후보·검증 결과. 처리 중 또는 실패는 분석 완료 아님."),
+    "get_session_attachments": (SessionAttachmentsIn,get_session_attachments,"현재 세션에 첨부된 파일(사진·캡처·PDF)의 OCR 원문·추출값·후보·검증 결과. 처리 중이면 잠시 기다린다."),
 
     "get_team_members": (RosterIn,get_members,"공유 일정 명단/등록 부서 식별. 미등록 부서는 추정하지 않음."),
     "get_schedule_event": (ScheduleEventIn,get_event,"공유 일정 상세와 현재 fingerprint. 본인만 변경 제안 가능."),

@@ -93,6 +93,8 @@ def system_prompt(user, web_available: bool, today: str) -> str:
 - 일정 등록·변경 요청은 도구로 실제 처리하고 결과를 알려 준다. 기능이 없다고 하거나 다른 프로그램을 권하지 않는다.
 - 거래처·장비 신규 등록/정정은 draft_master_change 로 카드 초안을 만들고, 직원이 카드에서 확정한다고 안내한다.
 - {web}
+- 사용자가 사진·캡처·파일을 첨부하면 get_session_attachments 로 OCR 원문을 읽고 대화 맥락에 맞게 처리한다(예: 'S/N 캡처 보낼게' 뒤의 사진 → S/N 을 읽어 진행 중인 장비 등록 초안을 S/N 포함으로 다시 만든다). 자동 분류 유형(서비스리포트 등)이 맥락과 다르면 맥락을 따른다.
+- 서로 독립적인 조회(예: 거래처 확인 후 장비·사례·이력)는 한 번에 여러 도구를 동시에 호출해 왕복을 줄인다.
 - 답은 짧고 바로 쓸 수 있게. 머리말·면책 문구를 반복하지 않는다. 회사 기록을 인용할 때는 기록 번호(SR-0001 등)를 붙인다."""
 
 
@@ -113,6 +115,14 @@ def history(db, sess, umsg, turns: int) -> list[dict]:
     out = []
     for m in rows:
         text = (m.content or "").strip()
+        b = m.content_blocks or {}
+        if b.get("kind") == "attachment":  # 첨부도 대화 흐름의 일부 — 내용은 get_session_attachments 로 읽는다
+            text = f"[파일 첨부: {b.get('filename') or text or '파일'} · document_id {b.get('document_id')}]"
+            if out and out[-1]["role"] == "user":
+                out[-1]["content"] += "\n" + text
+                continue
+            out.append({"role": "user", "content": text})
+            continue
         if text:
             out.append({"role": m.role, "content": text[:4000]})
     while out and out[0]["role"] != "user":
@@ -120,8 +130,20 @@ def history(db, sess, umsg, turns: int) -> list[dict]:
     return out
 
 
+_DROP = {"trace_id", "source_ids", "next_cursor", "scope"}
+
+
+def _slim(v):
+    """모델에 돌려줄 도구 결과에서 빈 값·내부 추적 필드를 뺀다(토큰·지연 절감, 내용은 그대로)."""
+    if isinstance(v, dict):
+        return {k: _slim(x) for k, x in v.items() if k not in _DROP and x not in (None, "", [], {})}
+    if isinstance(v, list):
+        return [_slim(x) for x in v]
+    return v
+
+
 def _compact(result: dict) -> str:
-    s = json.dumps(result, ensure_ascii=False, default=str)
+    s = json.dumps(_slim(result), ensure_ascii=False, default=str)
     if len(s) > RESULT_CHARS:
         s = s[:RESULT_CHARS] + '…(잘림: 필요한 경우 조건을 좁혀 다시 조회)"}'
     return s
@@ -152,7 +174,51 @@ def _call_log(usage, model, status, t0, ctx):
 
 
 # ------------------------------------------------------------------ Gemini (OpenAI 호환 함수 호출)
-def _gemini(ctx, system, msgs, specs, max_rounds, trace, budget):
+def _gemini_post(client, url, body, key, wait, on_text):
+    """스트리밍 요청. SSE 면 본문 조각을 on_text 로 흘리고 도구 호출 조각을 합친다. JSON 응답(시험 transport 등)도 받는다.
+    반환: (응답, assistant message, usage)."""
+    headers = {"Authorization": f"Bearer {key}", "Content-Type": "application/json"}
+    with client.stream("POST", url, json=body, headers=headers, timeout=httpx.Timeout(wait, connect=min(10.0, wait))) as r:
+        if r.status_code != 200:
+            r.read()
+            return r, {}, {}
+        if "text/event-stream" not in r.headers.get("content-type", ""):
+            doc = json.loads(r.read())
+            return r, ((doc.get("choices") or [{}])[0]).get("message") or {}, doc.get("usage") or {}
+        text, calls, extra, usage = "", {}, None, {}
+        for line in r.iter_lines():
+            if not line.startswith("data:"):
+                continue
+            data = line[5:].strip()
+            if data == "[DONE]":
+                break
+            chunk = json.loads(data)
+            usage = chunk.get("usage") or usage
+            for ch in chunk.get("choices") or []:
+                d = ch.get("delta") or {}
+                if d.get("extra_content"):
+                    extra = d["extra_content"]
+                if d.get("content"):
+                    text += d["content"]
+                    if on_text and not calls:
+                        on_text(text)
+                for tc in d.get("tool_calls") or []:
+                    cur = calls.setdefault(tc.get("index", len(calls)), {"id": None, "type": "function", "function": {"name": "", "arguments": ""}})
+                    cur["id"] = tc.get("id") or cur["id"]
+                    fn = tc.get("function") or {}
+                    cur["function"]["name"] += fn.get("name") or ""
+                    cur["function"]["arguments"] += fn.get("arguments") or ""
+                    if tc.get("extra_content"):  # Gemini thought signature — 다음 요청에 그대로 돌려줘야 한다
+                        cur["extra_content"] = tc["extra_content"]
+        msg = {"role": "assistant", "content": text or None}
+        if calls:
+            msg["tool_calls"] = [calls[k] for k in sorted(calls)]
+        if extra:
+            msg["extra_content"] = extra
+        return r, msg, usage
+
+
+def _gemini(ctx, system, msgs, specs, max_rounds, trace, budget, on_text=None):
     from ..providers import test_ai
 
     key = test_ai.api_key("test_gemini")
@@ -168,12 +234,12 @@ def _gemini(ctx, system, msgs, specs, max_rounds, trace, budget):
     model_idx = 0
     with client:
         for _ in range(max_rounds + 1):
-            body = {"model": models[model_idx], "messages": conv, "tools": fns, "tool_choice": "auto"}
+            body = {"model": models[model_idx], "messages": conv, "tools": fns, "tool_choice": "auto", "stream": True,
+                    "stream_options": {"include_usage": True}}
             wait = min(budget.before_http(), float(s.chat_agent_call_timeout_seconds))
             t0 = time.monotonic()
             try:
-                r = client.post(f"{test_ai.BASE_URL}/chat/completions", json=body, timeout=httpx.Timeout(wait, connect=min(10.0, wait)),
-                                headers={"Authorization": f"Bearer {key}", "Content-Type": "application/json"})
+                r, msg, u = _gemini_post(client, f"{test_ai.BASE_URL}/chat/completions", body, key, wait, on_text)
             except httpx.TimeoutException:
                 _call_log(usage, models[model_idx], "TIMEOUT", t0, ctx)
                 if model_idx + 1 < len(models) and budget.remaining() > 3:
@@ -191,9 +257,6 @@ def _gemini(ctx, system, msgs, specs, max_rounds, trace, budget):
             if r.status_code != 200:
                 raise AgentError(f"GEMINI_HTTP_{r.status_code}", r.text[:200])
             usage["rounds"] += 1
-            doc = r.json()
-            msg = ((doc.get("choices") or [{}])[0]).get("message") or {}
-            u = doc.get("usage") or {}
             usage["input_tokens"] = usage.get("input_tokens", 0) + int(u.get("prompt_tokens") or 0)
             usage["output_tokens"] = usage.get("output_tokens", 0) + int(u.get("completion_tokens") or 0)
             calls = msg.get("tool_calls") or []
@@ -284,7 +347,12 @@ def run(db, user, sess, run_obj, umsg, text, allowed, *, provider: str, allow_sc
         answer, model_id, usage, web_sources = _claude(ctx, system, msgs, tool_specs(names), s.chat_agent_max_rounds, trace, web_on, budget)
         transport = "MOCK_HTTP" if CLAUDE_TRANSPORT is not None else "LIVE_PAID_APPROVED"
     else:
-        answer, model_id, usage, web_sources = _gemini(ctx, system, msgs, tool_specs(names), s.chat_agent_max_rounds, trace, budget)
+        from . import live
+        try:
+            answer, model_id, usage, web_sources = _gemini(ctx, system, msgs, tool_specs(names), s.chat_agent_max_rounds, trace, budget,
+                                                           on_text=lambda t: live.set_text(run_obj.run_id, t))
+        finally:
+            live.clear(run_obj.run_id)
         transport = "MOCK_HTTP" if GEMINI_TRANSPORT is not None else "LIVE_FREE_TRIAL"
     if not answer:
         raise AgentError("AGENT_EMPTY_ANSWER")

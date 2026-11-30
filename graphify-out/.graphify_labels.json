@@ -1,13 +1,10 @@
 {
   "0": "Frontend App Pages",
   "6": "Record Candidate Approval",
-  "15": "Model Provider Interface",
   "19": "Frontend Package Dependencies",
-  "26": "TypeScript Config",
   "28": "End-to-End Browser Tests",
   "32": "Import OCR Worker",
   "41": "Next.js Config",
   "42": "Next.js Type Declarations",
-  "43": "Validation Package Init",
   "44": "Tests Package Init"
 }

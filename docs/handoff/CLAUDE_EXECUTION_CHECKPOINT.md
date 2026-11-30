@@ -101,6 +101,9 @@
 - runtime: 외부 모델이면 direct 먼저. **D1-F1(2026-11-30)**: 실패 시 규칙 엔진 대체 답 없음 — "[AI 응답 실패] 사유" + DIRECT_AGENT_FAILED·run FAILED. 전체 50초·호출 전 lease 갱신·사용자 재확인.
 - **D1-F2**: 직접 경로 Gemini 모델 고정 `CHAT_AGENT_GEMINI_MODELS=gemini-3.5-flash-lite,gemini-flash-lite-latest`(Sonnet 전환 전까지), 호출 1회 20초 상한·초과/429/5xx 시 다음 모델, 호출별 모델·상태·ms 로그/agent_usage.calls.
 - **D1-F3**: Owner 지시로 직접 경로 답변 검증기 제거(verification NOT_RUN) — 실제 S/N 을 근거 없음으로 차단한 오탐 확인. 사실 검증은 향후 총괄 AI 오케스트레이터 하네스. planner 롤백 경로 검증기는 유지.
+- **D1-F4(2026-12-01) 속도**: Gemini 스트리밍(답변 실시간 표시, 도구 호출 조각·thought signature 보존), 도구 결과에서 내부 필드·빈 값 제거, 독립 조회 동시 호출 지시. 실측 S1 4.2→2.6초, S2 1.7~2.2초. 대기 배지 '응답 준비 중'.
+- **D1-F5 화면 하네스 정리**: AI 대화 메시지는 'AI · 모델 · 회사 DB 조회 n회'만 표시(제한 모드·AI-first·검색 경로·검증 표기 없음). AI 계정 첨부는 강제 분류·등록 카드 대신 파일 칩, 처리는 AI 판단.
+- **D1-F6 첨부 맥락**: 대화 이력에 첨부 포함, get_session_attachments 가 OCR 원문(로컬 tesseract) 제공·처리 중이면 최대 12초 대기, 사진만 보내도 '첨부한 파일 확인해줘'로 AI 실행, 직접 경로에서 초안·등록 제안 카드 부착. 실제 Gemini: 신규 장비→'S/N 캡처 보낼게'→사진 → S/N 읽어 초안 재생성 확인.
 - 실제 Gemini flash-lite(합성 격리 DB) `scripts/qa_live_direct_agent.py`: S1 A1c→당화혈색소 DPH20 4.2초, S2 3턴 맥락 유지 1.5~2.8초, S5 권한 밖 DENIED 1.5초, 규칙 엔진 답 0건. S3·S4 는 무료 분당 한도 429 → 실패 안내만(재시험 필요). 실행 경로 배지 'AI 직접 응답 · 회사 DB 조회 n회 · 초'. 근거 패널 'AI가 조회한 회사 DB'.
 - resolve_customer 줄임말·부분 이름 후보(Owner 사례 '윤건호내과'형), list_devices 에 분류·제조사(‘a1c 장비’ 추론용).
 - 설정: CHAT_AGENT_MODE(direct|planner), ANTHROPIC_CHAT_ENABLED/MODEL/EFFORT/USERS, ANTHROPIC_WEB_SEARCH_MAX_USES. (CLAUDE_* 이름은 개발 도구 환경변수와 충돌해 사용하지 않음)

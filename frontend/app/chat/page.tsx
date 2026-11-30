@@ -184,7 +184,7 @@ export default function ChatPage() {
       const files = staged;
       setStaged([]);
       await uploadFiles(files, msg);
-      if (!msg.trim()) return;
+      if (!msg.trim()) msg = "첨부한 파일 확인해줘";  // 사진만 보내도 AI 가 대화 맥락으로 첨부를 읽고 이어서 처리
     }
     if (!msg.trim()) return;
     // 전송 즉시 사용자 메시지를 표시하고 최신 위치로 이동(서버 응답을 기다리지 않음)
@@ -288,7 +288,7 @@ export default function ChatPage() {
                 onSelect={() => setSelMsg(m.message_id)} onOpen={(k) => { setSelMsg(m.message_id); openTab(k); }} onChoice={(c, label) => send(label, c)} />)}
               {busy && (
                 <div className="msg a" aria-live="polite">
-                  <div className="meta">{liveText ? <Pill kind="p-warn">외부 AI 답변 작성 중</Pill> : <><RuleBadge /> 실행 진행 상태</>}</div>
+                  <div className="meta">{liveText ? <Pill kind="p-info">AI 답변 작성 중</Pill> : <Pill kind="p-info">응답 준비 중</Pill>}</div>
                   {liveText ? <div className="ai" style={{ whiteSpace: "pre-wrap" }}>{liveText}<span className="thinking" aria-hidden="true"><i /><i /><i /></span></div> : (
                   <div className="progress">
                     {events.filter((e) => e.type !== "status" || ["RETRIEVING", "MODEL", "VERIFYING"].includes(e.data.status)).map((e, i) => (
@@ -382,6 +382,26 @@ function Bubble({ m, selected, onSelect, onOpen, onChoice }: { m: Msg; selected:
     {m.status === "SENDING" && <div className="send-state" aria-live="polite">전송 중…</div>}
     {m.status === "SEND_FAILED" && <div className="send-state err" role="alert">전송 실패 — 입력창의 문장을 다시 보내세요</div>}</div>;
   const v = b.verification;
+  // Owner 2026-12-01: AI 직접 대화는 모델·DB 조회만 표시(제한 모드·AI-first·검색 경로·검증 표기 없음)
+  const direct = b.execution_route === "DIRECT_AGENT" || b.execution_route === "DIRECT_AGENT_FAILED";
+  if (direct) return (
+    <div className={`msg a${selected ? " sel" : ""}`} onClick={onSelect}>
+      <div className="meta">
+        <Pill kind="p-info">AI · {b.model_id || b.provider}</Pill>
+        {b.execution_route === "DIRECT_AGENT" && <Pill kind="p-info" title="AI가 필요한 회사 DB만 도구로 직접 조회(권한은 서버가 확인)">회사 DB 조회 {b.evidence?.direct_tools?.length || 0}회{b.web_available ? " · 웹 검색 가능" : ""}</Pill>}
+        {b.execution_route === "DIRECT_AGENT_FAILED" && <Pill kind="p-bad">AI 응답 실패</Pill>}
+        <span>{kst(m.created_at)}</span>
+      </div>
+      <div>{m.content}</div>
+      {b.calendar_changes?.map((change: {change_id: string}) => <ScheduleUndo key={change.change_id} changeId={change.change_id} />)}
+      {Array.isArray(b.master_change_ids) && b.master_change_ids.map((id: string) => <MasterChangeCard key={id} id={id} />)}
+      {b.kind === "master_change" && (b.request_ids || (b.request_id ? [b.request_id] : [])).map((id: string) => <MasterChangeCard key={id} id={id} />)}
+      {Array.isArray(b.registration_proposals) && [...new Set(b.registration_proposals.map((x: any) => x.document_id || ""))].map((doc: any) =>
+        <DirectSourcePanel key={doc || "session"} sessionId={new URLSearchParams(location.search).get("s") || ""} documentId={doc || undefined} />)}
+      {b.evidence?.direct_tools?.length > 0 && <div className="row" style={{ marginTop: 6 }}>
+        <button className="chip" onClick={(e) => { e.stopPropagation(); onOpen("ev"); }}>근거·출처 보기</button></div>}
+    </div>
+  );
   return (
     <div className={`msg a${selected ? " sel" : ""}`} onClick={onSelect}>
       <div className="meta">
@@ -464,6 +484,12 @@ function AttachmentCard({ m }: { m: Msg }) {
     return () => { alive = false; clearTimeout(timer); };
   }, [b.document_id]);
   const c = st?.candidates || {};
+  // Owner 2026-12-01: AI 대화 계정은 첨부를 강제 분류·등록 카드로 보여주지 않는다. 파일만 표시하고 처리(읽기·등록 제안)는 AI 가 대화 맥락으로 판단.
+  if (me?.test_ai?.length) return (
+    <div className="msg u att">
+      <div>📎 <b>{b.filename}</b> <span className="note">· {!st || ["QUEUED", "PROCESSING"].includes(st.status) ? "읽는 중…" : st.status === "FAILED" ? `읽기 실패: ${st.error || "원인 미상"}` : "AI가 읽을 수 있음"}</span></div>
+    </div>
+  );
   return (
     <div className="msg u att">
       <div>📎 <b>{b.filename}</b> <span className="note">· {st?.data_type_label || b.data_type}{st ? ` · ${st.code}` : ""}</span></div>
