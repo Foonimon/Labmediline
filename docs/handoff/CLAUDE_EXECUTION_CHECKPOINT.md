@@ -108,5 +108,8 @@ migration 이 필요한 항목은 한 번의 0018 묶음으로 모아 Owner 백�
 | C18 | P2/WP09 | 총괄 AI 독립 검수(읽기 전용, PENDING_AI 표시) | A33-REV-01~05, A34-ORCH-01 | 확인 필요 |
 | BLOCKED | P1/WP10 | A31 운영 행 단위 보존 검증·API 볼륨 검증·운영 DB revision 확인 | A33-DATA-01~02 | Railway 접근 없음 — Owner |
 
-## 6. 다음 단독 태스크
-- C03부터 순서대로. 12월 데이터 목표(C14)는 0018 설계안을 C11/C13과 함께 묶어 먼저 Owner에게 보고.
+## 6. 다음 단독 태스크 (2026-11-30 세션 종료 시점)
+- 배포 이력(production=secure-consideration, 모두 SUCCESS): c60ed62(C01·C02·C07) → f0cbeb4(C03~C06) → 7fb1ea9(C08) → 1052656(C09·0018 설계안) → c4fd85c(C10). 운영 DB migration 변경 없음(0017 유지 가정 — 이 세션은 Railway DB 접근 없음).
+- Owner 대기: ① 0018 설계안 확인·Railway 백업 ② 운영에서 `python -m scripts.audit_service_reports` 실행 결과(수량만) ③ 실제 팀장 계정 지정 ④ `enchanting-success` Railway 환경(생성 이후 전부 실패) 정리 여부.
+- 다음(migration 없이 가능): C15 팀원별 일정 관제 화면(직원 행 × 날짜, 역할 게이트는 0018 전까지 ADMIN 한정 표시 — 팀장 권한 부여 금지), C16 개인 에이전트 방문 전 자료 준비(search_failure_cases 재사용), C09 검색형 선택을 일정 등록·업무 기록·직접 등록 화면에 확대, 직원 직접 등록 자료의 '참고' 사례 검색(A33-CBR-07).
+- 0018 승인 후: C11 팀장 역할·공용 메모리 승인 → C13 물질 Lot → C14 A34 공통 활동(기술·학술·영업 자연어 보고→표→승인→저장) → C17 KPI 집계.
