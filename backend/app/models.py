@@ -866,6 +866,117 @@ class CustomerNote(Base):
     source_message_id: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True))
     active: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
     created_at: Mapped[datetime] = created()
+    # 0018 (A33 §13): 신규 메모는 PROPOSED → 팀장 승인. 기존 행은 LEGACY_ACTIVE(계속 표시)
+    status: Mapped[str] = mapped_column(String(20), nullable=False, default="PROPOSED", server_default="LEGACY_ACTIVE")
+    reviewed_by: Mapped[uuid.UUID | None] = fk("users.user_id", True)
+    reviewed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    review_reason: Mapped[str | None] = mapped_column(Text)
+    valid_until: Mapped[date | None] = mapped_column(Date)
+
+
+class UserPracticeRole(Base):
+    """0018 (A33 §11): 실무 팀장 역할 이력. ADMIN 과 독립. revoked_at 이 비어 있는 행만 유효."""
+    __tablename__ = "user_practice_roles"
+    role_id: Mapped[uuid.UUID] = pk()
+    org_id: Mapped[uuid.UUID] = fk("orgs.org_id")
+    user_id: Mapped[uuid.UUID] = fk("users.user_id")
+    role: Mapped[str] = mapped_column(String(20), nullable=False, default="TEAM_LEAD")
+    department_scope: Mapped[str | None] = mapped_column(String(100))
+    granted_by: Mapped[uuid.UUID] = fk("users.user_id")
+    granted_at: Mapped[datetime] = created()
+    revoked_by: Mapped[uuid.UUID | None] = fk("users.user_id", True)
+    revoked_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    reason: Mapped[str | None] = mapped_column(Text)
+
+
+class Material(Base):
+    """0018 (A33 §16): QC·Cal 물질(Control·Calibrator·Reagent) 제품명·Lot."""
+    __tablename__ = "materials"
+    material_id: Mapped[uuid.UUID] = pk()
+    org_id: Mapped[uuid.UUID] = fk("orgs.org_id")
+    kind: Mapped[str] = mapped_column(String(20), nullable=False)
+    manufacturer: Mapped[str] = mapped_column(String(200), nullable=False, default="")
+    product_name: Mapped[str] = mapped_column(String(200), nullable=False)
+    lot_no: Mapped[str] = mapped_column(String(100), nullable=False)
+    level_or_point: Mapped[str] = mapped_column(String(50), nullable=False, default="")
+    analyte: Mapped[str | None] = mapped_column(String(100))
+    expires_on: Mapped[date | None] = mapped_column(Date)
+    source_document_id: Mapped[uuid.UUID | None] = fk("documents.document_id", True)
+    page_no: Mapped[int | None] = mapped_column(Integer)
+    source_row: Mapped[int | None] = mapped_column(Integer)
+    created_by: Mapped[uuid.UUID] = fk("users.user_id")
+    created_at: Mapped[datetime] = created()
+
+
+class RecordMaterial(Base):
+    __tablename__ = "record_materials"
+    link_id: Mapped[uuid.UUID] = pk()
+    org_id: Mapped[uuid.UUID] = fk("orgs.org_id")
+    record_type: Mapped[str] = mapped_column(String(10), nullable=False)
+    record_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), nullable=False)
+    material_id: Mapped[uuid.UUID] = fk("materials.material_id")
+    role: Mapped[str | None] = mapped_column(String(30))
+    source_ref: Mapped[str | None] = mapped_column(String(200))
+    created_by: Mapped[uuid.UUID] = fk("users.user_id")
+    created_at: Mapped[datetime] = created()
+
+
+class WorkActivity(Base):
+    """0018 (A34-DATA-01): 전 부서 공통 업무 활동 단위. KPI 는 activity_id 단위 1회 집계."""
+    __tablename__ = "work_activities"
+    activity_id: Mapped[uuid.UUID] = pk()
+    org_id: Mapped[uuid.UUID] = fk("orgs.org_id")
+    request_key: Mapped[str] = mapped_column(String(100), nullable=False, unique=True)
+    incident_ref_type: Mapped[str | None] = mapped_column(String(30))
+    incident_ref_id: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True))
+    performer_user_id: Mapped[uuid.UUID] = fk("users.user_id")
+    performer_department: Mapped[str | None] = mapped_column(String(100))
+    co_performer_ids: Mapped[list] = mapped_column(JSONB, nullable=False, default=list)
+    occurred_on: Mapped[date] = mapped_column(Date, nullable=False)
+    start_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    end_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    duration_min: Mapped[int | None] = mapped_column(Integer)
+    travel_min: Mapped[int | None] = mapped_column(Integer)
+    wait_min: Mapped[int | None] = mapped_column(Integer)
+    customer_id: Mapped[uuid.UUID | None] = fk("customers.customer_id", True)
+    activity_type: Mapped[str] = mapped_column(String(30), nullable=False)
+    purpose: Mapped[str | None] = mapped_column(Text)
+    face_to_face: Mapped[bool | None] = mapped_column(Boolean)
+    detail: Mapped[str | None] = mapped_column(Text)
+    action: Mapped[str | None] = mapped_column(Text)
+    result: Mapped[str | None] = mapped_column(Text)
+    progress_status: Mapped[str | None] = mapped_column(String(20))
+    resolution_status: Mapped[str | None] = mapped_column(String(20))
+    follow_up: Mapped[str | None] = mapped_column(Text)
+    confirmation_status: Mapped[str] = mapped_column(String(20), nullable=False, default="DRAFT")
+    confirmed_by: Mapped[uuid.UUID | None] = fk("users.user_id", True)
+    confirmed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    review_status: Mapped[str] = mapped_column(String(20), nullable=False, default="PENDING_AI")
+    source_session_id: Mapped[uuid.UUID | None] = fk("chat_sessions.session_id", True)
+    source_message_ids: Mapped[list] = mapped_column(JSONB, nullable=False, default=list)
+    source_attachment_ids: Mapped[list] = mapped_column(JSONB, nullable=False, default=list)
+    version: Mapped[int] = mapped_column(Integer, nullable=False, default=1)
+    created_at: Mapped[datetime] = created()
+    updated_at: Mapped[datetime] = created()
+
+
+class WorkActivityRevision(Base):
+    __tablename__ = "work_activity_revisions"
+    revision_id: Mapped[uuid.UUID] = pk()
+    activity_id: Mapped[uuid.UUID] = fk("work_activities.activity_id")
+    version: Mapped[int] = mapped_column(Integer, nullable=False)
+    actor_id: Mapped[uuid.UUID] = fk("users.user_id")
+    before: Mapped[dict | None] = mapped_column(JSONB)
+    after: Mapped[dict] = mapped_column(JSONB, nullable=False)
+    note: Mapped[str | None] = mapped_column(Text)
+    created_at: Mapped[datetime] = created()
+
+
+class WorkActivityLink(Base):
+    __tablename__ = "work_activity_links"
+    activity_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), ForeignKey("work_activities.activity_id"), primary_key=True)
+    target_type: Mapped[str] = mapped_column(String(20), primary_key=True)
+    target_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True)
 
 
 class TeamMember(Base):

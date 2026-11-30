@@ -182,6 +182,9 @@ def _direct_agent(db, run, sess, user, umsg, text, task, allowed, findings, t0):
     mc = [x["request_id"] for t in ok if t["tool"] == "draft_master_change" for x in t["result"].get("records") or [] if x.get("request_id")]
     if mc:
         blocks["master_change_ids"] = mc
+    acts = [x["activity_id"] for t in ok if t["tool"] == "record_activity" for x in t["result"].get("records") or []]
+    if acts:
+        blocks["activity_ids"] = acts
     rg = [x for t in ok if t["tool"] == "propose_record_registration" for x in t["result"].get("records") or []]
     if rg:
         blocks["registration_proposals"] = [{k: x.get(k) for k in ("candidate_id", "record_type", "status", "eligible", "reason", "document_id")} for x in rg]

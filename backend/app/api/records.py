@@ -14,6 +14,7 @@ from sqlalchemy.orm import Session
 from ..audit import audit
 from ..direct_records import trusted
 from ..db import get_db
+from .. import practice as _pr
 from ..models import (
     CalEvent,
     Customer,
@@ -126,8 +127,8 @@ def customer_detail(customer_id: str, user: User = Depends(current_user), db: Se
     from ..models import CustomerNote
 
     notes = [{"note_id": str(n.note_id), "content": n.content, "created_at": n.created_at.isoformat(), "author": (db.get(User, n.created_by).name if n.created_by else ""),
-              "mine": n.created_by == user.user_id}
-             for n in db.scalars(select(CustomerNote).where(CustomerNote.customer_id == c.customer_id, CustomerNote.active.is_(True)).order_by(CustomerNote.created_at.desc()))]
+              "mine": n.created_by == user.user_id, "status": n.status, "status_label": _pr.note_label(n)}
+             for n in db.scalars(select(CustomerNote).where(CustomerNote.customer_id == c.customer_id, _pr.visible_notes_clause(user)).order_by(CustomerNote.created_at.desc()))]
     return {"customer": row(c, "customer_id", "canonical_name", "region") | {"aliases": aliases}, "devices": devs,
             "timeline": [_report_dict(db, r) for r in reports], "notes": notes}
 

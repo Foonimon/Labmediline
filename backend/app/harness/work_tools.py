@@ -10,7 +10,7 @@ import uuid
 from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
-from sqlalchemy import select
+from sqlalchemy import func, select
 
 from .. import master_changes as mc
 from ..models import Customer, Device, MasterChangeRequest, RecordCandidate
@@ -269,7 +269,8 @@ def save_customer_note(ctx, a: SaveCustomerNoteIn):
         audit(db, org_id=user.org_id, actor_id=user.user_id, action="customer_note.create", target_type="customer",
               target_id=cust.customer_id, trace_id=ctx.trace_id, detail={"by": "AI"})
     return _out("OK", ctx, records=[{"note_id": str(note.note_id), "customer": cust.canonical_name, "content": note.content,
-                                     "visibility": "권한 있는 모든 직원(공용)"}], total=1)
+                                     "status": note.status,
+                                     "visibility": "팀장 승인 후 모든 직원에게 공유(승인 전에는 작성자 본인만 보임)"}], total=1)
 
 
 class UpdateWorkRecordIn(BaseModel):
@@ -332,3 +333,121 @@ def update_work_record(ctx, a: UpdateWorkRecordIn):
     db.flush()
     return _out("OK", ctx, records=[{"work_record_id": str(rec.work_record_id), "version": rec.version, "changed": changed,
                                      "status": rec.status, "note": "업무 기록(Staging)에 반영 — 직원이 패널에서 확인·제출"}], total=1)
+
+
+# ------------------------------------------------------------------ C13 QC·Cal 물질/Lot (0018)
+class LinkMaterialIn(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    record_type: Literal["QC", "CAL"]
+    record_id: uuid.UUID
+    kind: Literal["CONTROL", "CALIBRATOR", "REAGENT"]
+    product_name: str = Field(min_length=1, max_length=200)
+    lot_no: str = Field(min_length=1, max_length=100)
+    manufacturer: str = Field(default="", max_length=200)
+    level_or_point: str = Field(default="", max_length=50)
+    analyte: str | None = Field(default=None, max_length=100)
+    expires_on: str | None = Field(default=None, pattern=r"^\d{4}-\d{2}-\d{2}$")
+
+
+def link_record_material(ctx, a: LinkMaterialIn):
+    """QC·Cal 기록에 사용한 물질(Control·Calibrator·Reagent)의 제품명·Lot 을 연결. 같은 물질은 재사용(중복 생성 안 함).
+    원문에서 읽힌 값만 넣는다 — 읽을 수 없는 제품명·Lot 은 넣지 않는다."""
+    from datetime import date as _date
+    from .tools import _out
+    from ..audit import audit
+    from ..models import CalEvent, Material, QcResult, RecordMaterial
+    db, user = ctx.db, ctx.user
+    rec = db.get(QcResult if a.record_type == "QC" else CalEvent, a.record_id)
+    if not rec or rec.org_id != user.org_id:
+        return _out("DENIED", ctx, error="RECORD_NOT_FOUND")
+    dev = db.get(Device, rec.device_id) if getattr(rec, "device_id", None) else None
+    if not dev or dev.customer_id not in ctx.allowed:
+        return _out("DENIED", ctx, error="RECORD_SCOPE_DENIED")
+    key = dict(org_id=user.org_id, kind=a.kind, manufacturer=a.manufacturer.strip(), product_name=a.product_name.strip(),
+               lot_no=a.lot_no.strip(), level_or_point=a.level_or_point.strip())
+    m = db.scalar(select(Material).where(*[getattr(Material, k) == v for k, v in key.items()]))
+    created = m is None
+    if created:
+        m = Material(**key, analyte=a.analyte, expires_on=_date.fromisoformat(a.expires_on) if a.expires_on else None, created_by=user.user_id)
+        db.add(m)
+        db.flush()
+    link = db.scalar(select(RecordMaterial).where(RecordMaterial.record_type == a.record_type, RecordMaterial.record_id == a.record_id,
+                                                  RecordMaterial.material_id == m.material_id))
+    if link is None:
+        db.add(RecordMaterial(org_id=user.org_id, record_type=a.record_type, record_id=a.record_id, material_id=m.material_id,
+                              role=a.kind, source_ref=f"trace:{ctx.trace_id}", created_by=user.user_id))
+        db.flush()
+        audit(db, org_id=user.org_id, actor_id=user.user_id, action="record_material.link", target_type=a.record_type.lower(),
+              target_id=a.record_id, trace_id=ctx.trace_id, detail={"material_id": str(m.material_id), "new_material": created})
+    return _out("OK", ctx, records=[{"material_id": str(m.material_id), "kind": m.kind, "product_name": m.product_name, "lot_no": m.lot_no,
+                                     "level_or_point": m.level_or_point or None, "new_material": created}], total=1)
+
+
+# ------------------------------------------------------------------ C14 공통 업무 활동(A34, 0018)
+ACTIVITY_TYPES = ("VISIT", "REMOTE", "CALL", "EDUCATION", "SALES_CONTACT", "QUOTE", "DEMO", "INSTALL", "INTERNAL", "OTHER")
+
+
+class RecordActivityIn(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    activity_type: Literal[ACTIVITY_TYPES]  # type: ignore[valid-type]
+    occurred_on: str = Field(pattern=r"^\d{4}-\d{2}-\d{2}$")
+    customer_id: uuid.UUID | None = None
+    device_id: uuid.UUID | None = None
+    start_time: str | None = Field(default=None, pattern=r"^(?:[01]\d|2[0-3]):[0-5]\d$")
+    end_time: str | None = Field(default=None, pattern=r"^(?:[01]\d|2[0-3]):[0-5]\d$")
+    travel_min: int | None = Field(default=None, ge=0, le=1440)
+    face_to_face: bool | None = None
+    purpose: str | None = Field(default=None, max_length=1000)
+    detail: str | None = Field(default=None, max_length=2000)
+    action: str | None = Field(default=None, max_length=2000)
+    result: str | None = Field(default=None, max_length=1000)
+    follow_up: str | None = Field(default=None, max_length=1000)
+    resolution_status: Literal["RESOLVED", "UNRESOLVED", "UNKNOWN"] | None = None
+
+
+def record_activity(ctx, a: RecordActivityIn):
+    """직원이 말한 업무(방문·원격·통화·교육·영업 접촉 등)를 공통 업무 활동 초안(DRAFT)으로 기록. 직원이 확인하면 CONFIRMED.
+    말하지 않은 시간·결과는 넣지 않는다(빈 값은 0 으로 집계하지 않음). 같은 실행의 재시도는 중복 생성하지 않는다."""
+    from datetime import date as _date, datetime as _dt
+    from zoneinfo import ZoneInfo
+    from .tools import _out
+    from ..audit import audit
+    from ..models import WorkActivity, WorkActivityLink, WorkActivityRevision
+    db, user = ctx.db, ctx.user
+    if a.customer_id:
+        c = db.get(Customer, a.customer_id)
+        if not c or c.org_id != user.org_id or c.customer_id not in ctx.allowed:
+            return _out("DENIED", ctx, error="CUSTOMER_SCOPE_DENIED")
+    if a.device_id:
+        d = db.get(Device, a.device_id)
+        if not d or d.org_id != user.org_id or d.customer_id not in ctx.allowed or (a.customer_id and d.customer_id != a.customer_id):
+            return _out("DENIED", ctx, error="DEVICE_SCOPE_DENIED")
+    run, sess = _run_and_session(ctx)
+    if not run:
+        return _out("DENIED", ctx, error="SESSION_NOT_BOUND")
+    day = _date.fromisoformat(a.occurred_on)
+    kst = ZoneInfo("Asia/Seoul")
+    at = lambda t: _dt.combine(day, _dt.strptime(t, "%H:%M").time(), tzinfo=kst) if t else None  # noqa: E731
+    start, end = at(a.start_time), at(a.end_time)
+    if start and end and end < start:
+        return _out("ERROR", ctx, error="END_BEFORE_START")
+    n = db.scalar(select(func.count()).select_from(WorkActivity).where(WorkActivity.request_key.like(f"run:{run.run_id}:%"))) or 0
+    key = f"run:{run.run_id}:{n + 1}"
+    act = WorkActivity(org_id=user.org_id, request_key=key, performer_user_id=user.user_id, performer_department=user.department,
+                       occurred_on=day, start_at=start, end_at=end,
+                       duration_min=int((end - start).total_seconds() // 60) if start and end else None,
+                       travel_min=a.travel_min, customer_id=a.customer_id, activity_type=a.activity_type, purpose=a.purpose,
+                       face_to_face=a.face_to_face, detail=a.detail, action=a.action, result=a.result, follow_up=a.follow_up,
+                       resolution_status=a.resolution_status, source_session_id=sess.session_id,
+                       source_message_ids=[str(run.user_message_id)])
+    db.add(act)
+    db.flush()
+    if a.device_id:
+        db.add(WorkActivityLink(activity_id=act.activity_id, target_type="DEVICE", target_id=a.device_id))
+    from ..api.practice import activity_dict
+    db.add(WorkActivityRevision(activity_id=act.activity_id, version=1, actor_id=user.user_id, before=None,
+                                after=activity_dict(db, act), note="AI 대화 초안"))
+    audit(db, org_id=user.org_id, actor_id=user.user_id, action="work_activity.draft", target_type="work_activity",
+          target_id=act.activity_id, trace_id=ctx.trace_id)
+    db.flush()
+    return _out("OK", ctx, records=[activity_dict(db, act) | {"note": "초안 — 직원이 채팅 카드에서 확인하면 확정"}], total=1)

@@ -3,6 +3,7 @@ from datetime import date,datetime,time,timedelta,timezone
 import uuid
 from sqlalchemy import select,or_,func
 from sqlalchemy.dialects.postgresql import insert
+from .. import practice as _practice
 from ..models import (FailureCase,Agent,User,PersonalAgentSetting,PersonalBriefing,WorkJob,TeamEvent,
     PracticalTask,Customer,Device,ServiceReport,QcResult,CalEvent,CustomerNote,RecordCandidate,MasterChangeRequest,
     AgentMemory,ChatSession,SessionWorkRecord)
@@ -99,7 +100,7 @@ def build(db,user,day,s):
                        CalEvent.device_id==d.device_id,CalEvent.performed_at<=day)
                        .order_by(CalEvent.performed_at.desc(),CalEvent.cal_id).limit(3)))
         notes=[str(n.note_id) for n in db.scalars(select(CustomerNote).where(CustomerNote.org_id==user.org_id,
-               CustomerNote.customer_id==e.customer_id,CustomerNote.active.is_(True))
+               CustomerNote.customer_id==e.customer_id,_practice.visible_notes_clause(user))
                .order_by(CustomerNote.created_at.desc(),CustomerNote.note_id).limit(3))]
         # C16(A33 §6.2): 같은 방문 준비 함수로 미해결 장애·타 거래처 동일 모델 사례·본인 미완료 업무·체크리스트
         from . import tools as _tools, visit_prep

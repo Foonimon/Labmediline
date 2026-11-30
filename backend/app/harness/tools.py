@@ -294,8 +294,9 @@ def get_customer_profile(ctx: ToolContext, a: CustomerProfileIn):
     attrs = {k: v for k, v in (c.attributes or {}).items() if k in ("account_manager", "note", "check_flag") and v}
     from ..models import CustomerNote
 
-    notes = [{"date": n.created_at.date().isoformat(), "note": n.content} for n in ctx.db.scalars(
-        select(CustomerNote).where(CustomerNote.customer_id == a.customer_id, CustomerNote.active.is_(True)).order_by(CustomerNote.created_at.desc()).limit(10))]
+    from .. import practice as _pr
+    notes = [{"date": n.created_at.date().isoformat(), "note": n.content, "status": _pr.note_label(n)} for n in ctx.db.scalars(
+        select(CustomerNote).where(CustomerNote.customer_id == a.customer_id, _pr.visible_notes_clause(ctx.user)).order_by(CustomerNote.created_at.desc()).limit(10))]
     status = "OK" if (recs or s_total or notes) else "EMPTY"
     return _out(status, ctx, records=recs, total=len(devs), scope={"customer_id": str(a.customer_id), "shown": len(recs), "approved_only":True},
                 source_ids=[r["device_id"] for r in recs], customer_attributes=attrs, sales=sales,
@@ -521,6 +522,10 @@ REGISTRY = {
 
 
 LIVE_REGISTRY = {
+    "record_activity": (_wt.RecordActivityIn, _wt.record_activity,
+        "직원이 한 업무(방문·원격·통화·교육·영업 접촉·견적·설치 등)를 공통 업무 활동 초안으로 기록(직원 확인 후 확정). 말한 값만 넣는다."),
+    "link_record_material": (_wt.LinkMaterialIn, _wt.link_record_material,
+        "QC·Cal 기록에 쓴 물질(Control·Calibrator·Reagent)의 제품명·Lot 연결. 원문에서 읽힌 값만."),
     "save_customer_note": (_wt.SaveCustomerNoteIn, _wt.save_customer_note,
         "'기억해: ○○병원은 …' 같은 거래처 공용 특이사항 저장(권한 있는 모든 직원에게 보임). 사용자가 기억·메모를 요청할 때만."),
     "update_work_record": (_wt.UpdateWorkRecordIn, _wt.update_work_record,

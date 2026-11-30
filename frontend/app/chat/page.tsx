@@ -2,6 +2,7 @@
 import { DirectSourcePanel } from "@/components/DirectSourcePanel";
 import { ReportPopupProvider } from "@/components/ReportPopup";
 import { LayoutControls, Splitter } from "@/components/Layout";
+import { ActivityCard } from "@/components/Activity";
 import { MasterChangeCard } from "@/components/MasterChange";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { api, kst, newRequestId } from "@/lib/api";
@@ -380,6 +381,7 @@ function Bubble({ m, selected, onSelect, onOpen, onChoice }: { m: Msg; selected:
         <button className="btn sm pri" onClick={e => { e.stopPropagation(); onChoice({schedule_confirm_id:b.calendar_proposal.proposal_id}, "일정 제안 확정"); }}>이 일정 변경 확정</button>
         <span className="note">완료·휴가 일정 변경이라 아직 반영되지 않았습니다.</span></div>}
       {Array.isArray(b.master_change_ids) && b.master_change_ids.map((id: string) => <MasterChangeCard key={id} id={id} />)}
+      {Array.isArray(b.activity_ids) && b.activity_ids.map((id: string) => <ActivityCard key={id} id={id} />)}
       {b.kind === "master_change" && (b.request_ids || (b.request_id ? [b.request_id] : [])).map((id: string) => <MasterChangeCard key={id} id={id} />)}
       {Array.isArray(b.registration_proposals) && [...new Set(b.registration_proposals.map((x: any) => x.document_id || ""))].map((doc: any) =>
         <DirectSourcePanel key={doc || "session"} sessionId={new URLSearchParams(location.search).get("s") || ""} documentId={doc || undefined} />)}

@@ -25,6 +25,7 @@ const NAV: { href: string; label: string; icon: string; admin?: boolean; group?:
   { href: "/chat", label: "AI 업무 채팅", icon: "M4 5h16v11H8l-4 4z" },
   { href: "/personal-agent", label: "개인 에이전트", icon: "M12 12a4 4 0 1 0 0-8 4 4 0 0 0 0 8zM5 20c0-3 3-6 7-6s7 3 7 6" },
   { href: "/dashboard", label: "캘린더", icon: "M4 6h16v14H4zM4 10h16M8 3v4m8-4v4" },
+  { href: "/activities", label: "업무 활동", icon: "M9 11l3 3 8-8M4 4h11v4M4 4v16h16v-9" },
   { href: "/practical-team", label: "업무 현황", icon: "M4 13h6V4H4zm10 7h6V4h-6zM4 20h6v-4H4z" },
   { href: "/", label: "기존 데이터 현황", icon: "M4 5h16v14H4zM4 10h16" },
   { href: "/records", label: "거래처·장비 이력", icon: "M5 4h14v16H5zM8 8h8M8 12h8M8 16h5", group: "업무 이력" },
