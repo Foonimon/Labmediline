@@ -1,6 +1,7 @@
 "use client";
 import { DirectSourcePanel } from "@/components/DirectSourcePanel";
 import { ReportPopupProvider } from "@/components/ReportPopup";
+import { LayoutControls, Splitter } from "@/components/Layout";
 import { MasterChangeCard } from "@/components/MasterChange";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { api, kst, newRequestId } from "@/lib/api";
@@ -251,10 +252,12 @@ export default function ChatPage() {
         </div>
       </SideSlot>
       <div className="chat">
+        <Splitter k="rpanel-w" axis="x" invert label="우측 패널 너비 조절" />
         <section className="convo" aria-label="대화">
           <div className="convo-head">
             <h1 className="t">{data?.session ? data.session.title : "AI 업무 채팅"}</h1>
             {data?.session && <span className="tag">{data.session.code}</span>}
+            <LayoutControls />
             <Pill kind={provider === "fixture" ? "p-demo" : "p-warn"} title="Claude API 미연결(5단계)">{provider === "fixture" ? "DEMO" : provider.startsWith("test_") ? "외부 AI 시험" : "수동 교환"}</Pill>
           </div>
           {!sid ? <div className="msgs"><div className="state">새 대화를 시작하세요.</div></div> : (
@@ -290,6 +293,7 @@ export default function ChatPage() {
           )}
           {sid && (
             <div className="composer-wrap">
+              <Splitter k="composer-h" axis="y" invert label="메시지 입력 영역 높이 조절" />
               {run?.status === "WAITING_MANUAL" && (
                 <div className="manual">
                   <b>수동 Claude 교환 — 서버는 모델을 호출하지 않았습니다</b>
@@ -312,7 +316,7 @@ export default function ChatPage() {
                   {staged.map((f, i) => <span key={i} className="chip">📎 {f.name} <button type="button" className="btn sm ghost" aria-label="첨부 빼기" onClick={() => setStaged((s) => s.filter((_, j) => j !== i))}>×</button></span>)}
                   <span className="note">무엇인지 한 줄 적고 보내면(예: “○○병원 CAL 결과야”) 유형을 알아서 판별해 OCR·DB 등록 절차로 넘깁니다</span></div>}
                 <label htmlFor="q" className="sr-only">메시지 (검색 명령 없이 자연스럽게 입력 · “기억해: ○○병원은 …” 은 병원 특이사항(공용))</label>
-                <textarea id="q" ref={taRef} rows={1} onPaste={onPaste} placeholder="메시지 입력 · “기억해: ○○병원은 …” 은 병원 특이사항(공용)" value={text}
+                <textarea id="q" ref={taRef} rows={1} data-size="composer-h" onPaste={onPaste} placeholder="메시지 입력 · “기억해: ○○병원은 …” 은 병원 특이사항(공용)" value={text}
                   onChange={(e) => { setText(e.target.value); const t = e.target; t.style.height = "auto"; t.style.height = t.scrollHeight + "px"; }}
                   onKeyDown={(e) => { if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing && !matchMedia("(pointer:coarse)").matches) { e.preventDefault(); send(text); } }} disabled={!!busy} />
                 <div className="bar">
@@ -335,7 +339,7 @@ export default function ChatPage() {
           )}
         </section>
         {sheet && <div className="sheet-scrim" onClick={() => setSheet(false)} aria-hidden="true" />}
-        <section className={`sidepanel${sheet ? " open" : ""}`} aria-label="업무 기록과 근거">
+        <section className={`sidepanel${sheet ? " open" : ""}`} aria-label="업무 기록과 근거" data-size="rpanel-w">
           <div className="grabber" aria-hidden="true" />
           <div className="sp-head">
             <div className="tabs" role="tablist">

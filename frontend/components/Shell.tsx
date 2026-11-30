@@ -1,6 +1,7 @@
 "use client";
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
+import { Splitter, useLayoutPrefs } from "./Layout";
 import { createContext, useContext, useEffect, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { api } from "@/lib/api";
@@ -46,6 +47,7 @@ export const Ico = ({ d, size = 18 }: { d: string; size?: number }) => (
 export function Shell({ children }: { children: ReactNode }) {
   const [me, setMe] = useState<Me | null>(null);
   const path = usePathname();
+  useLayoutPrefs(me?.user_id);
   const router = useRouter();
   useEffect(() => {
     if (path.startsWith("/login") || me) return;
@@ -87,7 +89,7 @@ export function Shell({ children }: { children: ReactNode }) {
             <button className="icon-btn" aria-label="메뉴 열기" onClick={toggle}><Ico d="M4 7h16M4 12h16M10 17h10" size={20} /></button>
           </header>
           <div className="scrim" onClick={closeDrawer} aria-hidden="true" />
-          <nav className="side" aria-label="주 메뉴">
+          <nav className="side" aria-label="주 메뉴" data-size="side-w">
             <div className="brand"><span className="mark" aria-hidden="true" />Labmediline<small>통합 AI 업무지원 · MVP</small></div>
             {NAV.filter((n) => !n.admin || me.role === "ADMIN").map((n) => (
               <div key={n.href} style={{ display: "contents" }}>
@@ -96,6 +98,7 @@ export function Shell({ children }: { children: ReactNode }) {
               </div>
             ))}
             <div id="side-slot" className="side-slot" />
+            <Splitter k="side-w" axis="x" label="좌측 메뉴 너비 조절" />
             <div className="who">
               <span className="avatar" aria-hidden="true">{me.name.slice(0, 1)}</span>
               <span className="who-t"><b>{me.name}</b><small>{me.department} · {me.role === "ADMIN" ? "관리자" : "직원"} · {me.org_name}</small></span>
