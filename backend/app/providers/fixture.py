@@ -24,6 +24,11 @@ def project_evidence(evidence: dict) -> dict:
     result["qc_history"] = [{"status":q.get("status"),"total_count":q.get("total_count"),
                               "scope":{"label":(q.get("scope") or {}).get("label","")}}
                              for q in evidence.get("qc_history", [])]
+    atts = evidence.get("attachments")
+    if atts:  # A33 §19: 첨부 처리 상태만(OCR 값 자체는 패널에서 원본과 대조)
+        result["attachments"] = [{"type": a.get("type"), "processing": a.get("processing"),
+                                  "records": [{"qc_cal_rows": r.get("qc_cal_rows"), "fields": bool(r.get("fields"))}
+                                              for r in a.get("records") or []]} for a in atts]
     sim = evidence.get("similar_cases")
     if sim:
         result["similar_cases"] = {"status":sim.get("status"),"records":[{} for _ in sim.get("records",[])]}
@@ -50,6 +55,14 @@ class FixtureProvider:
         if ctx.get("customer_name"):
             dev = ctx.get("device_label")
             lines.append(f"식별: {ctx['customer_name']}" + (f" / {dev}" if dev else "") + " (서버 규칙 식별 결과)")
+        # A33 §19: 첨부를 근거로 넘긴 요청은 장비 목록보다 첨부 분석을 먼저 다룬다(OCR 후보는 확정 기록 아님).
+        _proc = {"QUEUED": "대기", "PROCESSING": "처리 중", "NEEDS_REVIEW": "추출 완료·확인 필요", "APPROVED": "등록 완료",
+                 "FAILED": "처리 실패", "REGISTERED": "등록 완료"}
+        for a in (ev.get("attachments") or [])[:3]:
+            has = any((r.get("qc_cal_rows") or r.get("fields")) for r in a.get("records") or [])
+            lines.append(f"첨부 자료 확인({a.get('type') or '자료'}): 처리 상태 {_proc.get(a.get('processing'), '확인 중')} · "
+                         + ("추출 후보가 있습니다 — 값은 OCR 후보이므로 우측 패널에서 원본과 대조 후 등록하세요."
+                            if has else "아직 읽힌 측정값이 없습니다 — 원본 확인 또는 재처리가 필요합니다."))
         osum = (ev.get("org_summary") or {}).get("records") or []
         if osum:
             o = osum[0]

@@ -416,3 +416,4 @@ T01 검증 ID T01-01~12는 A33-AI-01/03/04/05, R-AI31-02/03 및 F06/F07/F08/F10 
 | A33-LAYOUT-01~03 | 패널 크기 조절·저장·초기화·접기(PC), 모바일 유지 — `e2e/a33_layout_resize.cjs` | IMPLEMENTED · LOCAL 브라우저 PASS |
 | A33 §15 (WP04/검색 UI) | 서버 검색형 거래처·장비 선택(SR/QC/Cal 화면) — test_c09_lookup, e2e/a33_pickers | IMPLEMENTED · LOCAL_PASS. 일정·업무 기록·직접 등록 화면 적용 잔여 |
 | A33-ROLE/MEM/QCLOT · A34-DATA-01 | migration 0018 묶음 설계안 `docs/design/0018_SCHEMA_PROPOSAL.md` | PROPOSED · OWNER_DECISION_REQUIRED |
+| A33-ATT-02 / A33 §19(Cal 첨부→장비 목록 답변, 동명 거래처 맥락 유실) | test_c10_attachment_resume, DEMO 답변 첨부 우선 표시, 숫자형 모델 장비 줄 오차단 수정 | LOCAL_PASS(제한 모드). AI 경로 실제 모델 NOT_TESTED |

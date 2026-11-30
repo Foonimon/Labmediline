@@ -8,7 +8,7 @@ CODE_RE = re.compile(r"\b(?:SR|DOC|VF)-\d{2,}\b")
 _QUANTITY_UNIT = r"(?:대|건|곳|개|회|명)(?:\b|입|이|가|은|는|를|을|의|로|라|씩|만|도|와|과|까지)"
 NUM_RE = re.compile(rf"(?<![\w.])-?\d+(?:\.\d+)?(?:(?![\w.])|(?={_QUANTITY_UNIT}))")
 _MODEL_BEFORE = re.compile(r"(?:모델(?:명)?|기종|히타치|hitachi)(?:은|는|이|가)?\s*:?\s*[\"'`*]*$", re.I)
-_MODEL_AFTER = re.compile(r"^[\"'`*]*\s*(?:모델(?:명)?|기종|장비|보유(?:한|하는)?\s*(?:거래처|병원))")
+_MODEL_AFTER = re.compile(r"^[\"'`*]*\s*(?:모델(?:명)?|기종|장비|보유(?:한|하는)?\s*(?:거래처|병원)|\(\s*S/?N\b)")  # '3100 (S/N …)' 장비 표기
 _QUANTITY_AFTER = re.compile(rf"^[\"'`*]*\s*(?:{_QUANTITY_UNIT}|%|mg/dL|mg/L|mmol/L|µg/L|ng/mL|U/L)", re.I)
 
 
