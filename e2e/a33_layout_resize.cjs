@@ -10,7 +10,7 @@ const { chromium } = require('playwright');
   const h = (sel) => p.evaluate((s) => Math.round(document.querySelector(s)?.getBoundingClientRect().height || 0), sel);
   const drag = async (sel, dx, dy) => { const bb = await p.locator(sel).first().boundingBox(); const x = bb.x + bb.width / 2, y = bb.y + bb.height / 2;
     await p.mouse.move(x, y); await p.mouse.down(); await p.mouse.move(x + dx, y + dy, { steps: 6 }); await p.mouse.up(); await p.waitForTimeout(200); };
-  out.side0 = await w('nav.side'); await drag('nav.side > .splitter', 80, 0); out.side1 = await w('nav.side');
+  out.side0 = await w('nav.side'); await drag('nav.side > .splitter.x', 80, 0); out.side1 = await w('nav.side');
   out.panel0 = await w('.sidepanel'); await drag('.chat > .splitter', -120, 0); out.panel1 = await w('.sidepanel');
   out.ta0 = await h('.composer textarea'); await drag('.composer-wrap > .splitter', 0, -100); out.ta1 = await h('.composer textarea');
   await p.reload(); await p.waitForSelector('textarea'); await p.waitForTimeout(800);
