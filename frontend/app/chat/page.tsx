@@ -385,7 +385,7 @@ function Bubble({ m, selected, onSelect, onOpen, onChoice }: { m: Msg; selected:
   return (
     <div className={`msg a${selected ? " sel" : ""}`} onClick={onSelect}>
       <div className="meta">
-        {b.planner_transport === "MOCK_HTTP" ? <Pill kind="p-warn">Gemini 모의 HTTP · 실제 AI 아님</Pill> : b.planner_transport === "BLOCKED" ? <Pill kind="p-warn">Gemini 요청 차단 · 외부 미호출</Pill> : b.planner_transport === "LIVE_FREE_TRIAL" ? <Pill kind="p-warn">Gemini 무료 시험 · {b.model_id}</Pill> : b.provider === "fixture" ? <DemoBadge /> : b.provider === "manual" ? <Pill kind="p-warn">수동 Claude 응답 (본인 세션)</Pill> : b.provider?.startsWith("test_") ? <Pill kind="p-warn" title="임시 시험용 외부 AI — 테스트 계정 전용, 근거 검증 적용">외부 AI 시험 · {b.model_id}</Pill> : <RuleBadge />}
+        {b.planner_transport === "MOCK_HTTP" ? <Pill kind="p-warn">Gemini 모의 HTTP · 실제 AI 아님</Pill> : b.planner_transport === "BLOCKED" ? <Pill kind="p-warn">Gemini 요청 차단 · 외부 미호출</Pill> : b.planner_transport === "LIVE_FREE_TRIAL" ? <Pill kind="p-warn">Gemini 무료 시험 · {b.model_id}</Pill> : b.provider === "fixture" ? <DemoBadge /> : b.provider === "manual" ? <Pill kind="p-warn">수동 Claude 응답 (본인 세션)</Pill> : b.provider?.startsWith("test_") ? <Pill kind="p-warn" title={b.execution_route === "DIRECT_AGENT" ? "임시 시험용 외부 AI — 테스트 계정 전용, 답변 검증기 없음(권한은 도구 실행 시 서버 강제)" : "임시 시험용 외부 AI — 테스트 계정 전용, 근거 검증 적용"}>외부 AI 시험 · {b.model_id}</Pill> : <RuleBadge />}
         {b.execution_route === "DIRECT_AGENT" && <Pill kind="p-info" title="AI가 대화·일반 지식으로 답하고 필요한 회사 DB만 도구로 직접 조회">AI 직접 응답 · 회사 DB 조회 {b.evidence?.direct_tools?.length || 0}회{b.web_available ? " · 웹 검색 가능" : ""}{b.agent_usage?.latency_ms ? ` · ${(b.agent_usage.latency_ms / 1000).toFixed(1)}초` : ""}</Pill>}
         {b.execution_route === "RESTRICTED_LEGACY" && <Pill kind="p-warn" title="모델 주도 도구 계획이 아닌 기존 제한 처리 경로">제한 모드 · AI-first 미실행</Pill>}
         {b.execution_route === "DEMO_PLANNER" && <Pill kind="p-warn">모의 Planner · 실제 AI 아님</Pill>}
@@ -398,7 +398,7 @@ function Bubble({ m, selected, onSelect, onOpen, onChoice }: { m: Msg; selected:
         {b.evidence?.web?.is_mock && <MockBadge />}
         {b.evidence?.context_window?.compacted && <Pill kind="p-info" title={b.evidence.context_window.checkpoint_summary || ""}>맥락 자동 압축 CK-{b.evidence.context_window.checkpoint_no} · 원문 보존{b.evidence.context_window.is_mock ? " · MOCK 토큰" : ""}</Pill>}
         {b.evidence?.restored_context && <Pill kind="p-info">이전 세션 맥락 {b.evidence.restored_context.items.length}건 복원</Pill>}
-        {v && <St s={v.status} />}
+        {v && b.execution_route !== "DIRECT_AGENT" && <St s={v.status} />}
         {m.status === "NEEDS_INPUT" && <St s="AMBIGUOUS" />}
         <span>{kst(m.created_at)}</span>
       </div>

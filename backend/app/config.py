@@ -91,6 +91,11 @@ class Settings(BaseSettings):
     chat_agent_mode: str = "direct"          # direct | planner(기존 JSON 계획 경로)
     chat_agent_max_rounds: int = 6           # 도구 왕복 상한
     chat_agent_history_turns: int = 12       # 세션 대화 이력 전송 범위
+    chat_agent_deadline_seconds: int = 50    # 전체 응답 시간 상한(작업 lease 60초 안). 넘으면 실패로 안내
+    # 직접 에이전트 Gemini 모델 체인(Owner 2026-11-30: Sonnet 전환 전까지 flash-lite 고정). 앞에서부터 시도,
+    # 429/5xx/호출 시간 초과 시 다음 모델. 비우면 TEST_AI_GEMINI_MODEL + 기존 대체 체인을 쓴다.
+    chat_agent_gemini_models: str = "gemini-3.5-flash-lite,gemini-flash-lite-latest"
+    chat_agent_call_timeout_seconds: int = 20  # 모델 1회 호출 상한(넘으면 다음 모델로)
     # Claude(Anthropic) 직접 대화 — 유료. ALLOW_PAID_API=true + ANTHROPIC_API_KEY + ANTHROPIC_CHAT_ENABLED=true 일 때만 노출
     anthropic_chat_enabled: bool = False
     anthropic_chat_model: str = "claude-sonnet-5-5"

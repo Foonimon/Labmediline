@@ -7,12 +7,13 @@
 - 모든 도구는 tools.execute 로 실행 — 입력 검증·조직·거래처 권한 범위를 매번 서버가 확인(모델은 SQL·DB 직접 접근 없음).
 - 쓰기는 기존 안전 도구만(일정 apply_schedule 의 권한·충돌·일괄 확인, Master 변경은 초안/카드). 승인 대행 없음.
 - 도구 호출 기록(이름·인수·상태·건수·시간)과 사용 모델을 실행 기록에 남긴다.
-- 최종 답은 기존 대화형 검증기(회사 대상 문장의 근거 없는 수치·기록 ID 차단)를 거친다.
-- 실패하면 호출자가 기존 경로로 넘어가며 [제한 모드]로 표시한다.
+- 답변 검증기(규칙 엔진 후처리)는 두지 않는다(Owner 2026-11-30, 향후 총괄 AI 오케스트레이터 하네스 몫).
+- 실패하면 규칙 엔진 대체 답 없이 실패 상태·사유만 기록·안내한다(DIRECT_AGENT_FAILED).
 """
 from __future__ import annotations
 
 import json
+import logging
 import time
 from datetime import datetime
 from zoneinfo import ZoneInfo
@@ -23,6 +24,13 @@ from sqlalchemy import select
 from ..config import get_settings
 from ..models import Message
 from . import tools
+
+log = logging.getLogger("labmediline.direct_agent")
+if not log.handlers:  # uvicorn 은 앱 로거를 설정하지 않는다 — 배포 로그에서 호출별 지연을 보려면 INFO 를 직접 출력
+    _h = logging.StreamHandler()
+    _h.setFormatter(logging.Formatter("%(levelname)s %(name)s %(message)s"))
+    log.addHandler(_h)
+    log.setLevel(logging.INFO)
 
 # 회사 DB 도구(읽기 + 초안/제안). 쓰기 일정은 apply_schedule(서버 검증) — 호출자가 허용할 때만.
 READ_TOOLS = [
@@ -36,6 +44,33 @@ RESULT_CHARS = 6000
 # Tests inject MockTransport here (httpx for Gemini, httpx2 for Claude). Production uses the real network.
 GEMINI_TRANSPORT = None
 CLAUDE_TRANSPORT = None
+
+
+class Budget:
+    """전체 시간 상한. 외부 호출 직전마다 남은 시간·권한을 확인하고, 트랜잭션을 닫고, 작업 lease 를 갱신한다."""
+
+    def __init__(self, ctx, seconds: float):
+        self.ctx, self.deadline = ctx, time.monotonic() + seconds
+
+    def remaining(self) -> float:
+        return self.deadline - time.monotonic()
+
+    def before_http(self) -> float:
+        from .. import jobs
+        left = self.remaining()
+        if left < 3:
+            raise AgentError("AGENT_TIMEOUT")
+        db = self.ctx.db
+        try:
+            if jobs.current_job.get():
+                jobs.renew(db)  # 다른 worker 가 같은 작업을 다시 잡지 않게(일정 쓰기 중복 방지)
+        except Exception as e:  # lease 를 잃었으면 더 진행하지 않는다
+            raise AgentError("AGENT_LEASE_LOST", str(e)[:120])
+        db.refresh(self.ctx.user)
+        if not self.ctx.user.active:
+            raise AgentError("AGENT_USER_REVOKED")
+        db.commit()  # 외부 호출 동안 DB 트랜잭션·잠금을 잡고 있지 않는다
+        return min(45.0, left)
 
 
 class AgentError(Exception):
@@ -100,6 +135,8 @@ def _exec(ctx, trace, name, args):
         res = tools.execute(ctx, name, args if isinstance(args, dict) else {})
     trace.append({"tool": name, "args": args, "status": res.get("status"), "total": res.get("total_count"),
                   "ms": int((time.time() - t) * 1000), "result": res})
+    log.info("direct_agent tool trace=%s tool=%s status=%s total=%s ms=%d", ctx.trace_id, name, res.get("status"),
+             res.get("total_count"), trace[-1]["ms"])
     return res
 
 
@@ -107,24 +144,46 @@ def ctx_allowed_tools(ctx) -> set:
     return set(READ_TOOLS) | ({"apply_schedule"} if ctx.calendar_run_id else set())
 
 
+def _call_log(usage, model, status, t0, ctx):
+    """모델 호출 1회 계측(모델·상태·ms). 내용·키는 남기지 않는다."""
+    ms = int((time.monotonic() - t0) * 1000)
+    usage["calls"].append({"model": model, "status": status, "ms": ms})
+    log.info("direct_agent call trace=%s model=%s status=%s ms=%d", ctx.trace_id, model, status, ms)
+
+
 # ------------------------------------------------------------------ Gemini (OpenAI 호환 함수 호출)
-def _gemini(ctx, system, msgs, specs, max_rounds, trace):
+def _gemini(ctx, system, msgs, specs, max_rounds, trace, budget):
     from ..providers import test_ai
 
     key = test_ai.api_key("test_gemini")
     if not key:
         raise AgentError("GEMINI_KEY_MISSING")
-    models = [test_ai.model_for("test_gemini"), *test_ai.fallback_chain("test_gemini")]
+    s = get_settings()
+    models = [m.strip() for m in (s.chat_agent_gemini_models or "").split(",") if m.strip()] \
+        or [test_ai.model_for("test_gemini"), *test_ai.fallback_chain("test_gemini")]
     fns = [{"type": "function", "function": {"name": s["name"], "description": s["description"], "parameters": s["schema"]}} for s in specs]
     conv = [{"role": "system", "content": system}, *msgs]
-    usage = {"rounds": 0, "models": []}
+    usage = {"rounds": 0, "models": [], "calls": []}
     client = httpx.Client(transport=GEMINI_TRANSPORT, timeout=httpx.Timeout(45.0, connect=10.0)) if GEMINI_TRANSPORT else httpx.Client(timeout=httpx.Timeout(45.0, connect=10.0))
     model_idx = 0
     with client:
         for _ in range(max_rounds + 1):
             body = {"model": models[model_idx], "messages": conv, "tools": fns, "tool_choice": "auto"}
-            r = client.post(f"{test_ai.BASE_URL}/chat/completions", json=body,
-                            headers={"Authorization": f"Bearer {key}", "Content-Type": "application/json"})
+            wait = min(budget.before_http(), float(s.chat_agent_call_timeout_seconds))
+            t0 = time.monotonic()
+            try:
+                r = client.post(f"{test_ai.BASE_URL}/chat/completions", json=body, timeout=httpx.Timeout(wait, connect=min(10.0, wait)),
+                                headers={"Authorization": f"Bearer {key}", "Content-Type": "application/json"})
+            except httpx.TimeoutException:
+                _call_log(usage, models[model_idx], "TIMEOUT", t0, ctx)
+                if model_idx + 1 < len(models) and budget.remaining() > 3:
+                    model_idx += 1
+                    continue
+                raise AgentError("AGENT_TIMEOUT")
+            except httpx.HTTPError as e:
+                _call_log(usage, models[model_idx], "CONNECTION", t0, ctx)
+                raise AgentError("GEMINI_CONNECTION", str(e)[:120])
+            _call_log(usage, models[model_idx], r.status_code, t0, ctx)
             if r.status_code in (429, 500, 502, 503, 504) and model_idx + 1 < len(models):
                 usage["models"].append({"model": models[model_idx], "status": r.status_code})
                 model_idx += 1
@@ -153,7 +212,7 @@ def _gemini(ctx, system, msgs, specs, max_rounds, trace):
 
 
 # ------------------------------------------------------------------ Claude (공식 SDK, tool use + 서버 웹 검색)
-def _claude(ctx, system, msgs, specs, max_rounds, trace, web_on):
+def _claude(ctx, system, msgs, specs, max_rounds, trace, web_on, budget):
     import anthropic
 
     s = get_settings()
@@ -168,8 +227,9 @@ def _claude(ctx, system, msgs, specs, max_rounds, trace, web_on):
     usage = {"rounds": 0, "input_tokens": 0, "output_tokens": 0}
     web_sources = []
     for _ in range(max_rounds + 1):
+        wait = budget.before_http()
         try:
-            resp = client.beta.messages.create(
+            resp = client.with_options(timeout=wait).beta.messages.create(
                 model=s.anthropic_chat_model, max_tokens=8000, system=system, messages=conv, tools=tool_defs,
                 output_config={"effort": s.anthropic_chat_effort},
                 betas=["server-side-fallback-2026-07-01"], fallbacks="default")
@@ -177,6 +237,8 @@ def _claude(ctx, system, msgs, specs, max_rounds, trace, web_on):
             raise AgentError("CLAUDE_RATE_LIMIT", str(e)[:200])
         except anthropic.APIStatusError as e:
             raise AgentError(f"CLAUDE_HTTP_{e.status_code}", str(e)[:200])
+        except anthropic.APITimeoutError:
+            raise AgentError("AGENT_TIMEOUT")
         except anthropic.APIConnectionError as e:
             raise AgentError("CLAUDE_CONNECTION", str(e)[:200])
         usage["rounds"] += 1
@@ -217,11 +279,12 @@ def run(db, user, sess, run_obj, umsg, text, allowed, *, provider: str, allow_sc
     msgs = history(db, sess, umsg, s.chat_agent_history_turns) + [{"role": "user", "content": text}]
     trace: list = []
     t0 = time.time()
+    budget = Budget(ctx, s.chat_agent_deadline_seconds)
     if provider == "claude":
-        answer, model_id, usage, web_sources = _claude(ctx, system, msgs, tool_specs(names), s.chat_agent_max_rounds, trace, web_on)
+        answer, model_id, usage, web_sources = _claude(ctx, system, msgs, tool_specs(names), s.chat_agent_max_rounds, trace, web_on, budget)
         transport = "MOCK_HTTP" if CLAUDE_TRANSPORT is not None else "LIVE_PAID_APPROVED"
     else:
-        answer, model_id, usage, web_sources = _gemini(ctx, system, msgs, tool_specs(names), s.chat_agent_max_rounds, trace)
+        answer, model_id, usage, web_sources = _gemini(ctx, system, msgs, tool_specs(names), s.chat_agent_max_rounds, trace, budget)
         transport = "MOCK_HTTP" if GEMINI_TRANSPORT is not None else "LIVE_FREE_TRIAL"
     if not answer:
         raise AgentError("AGENT_EMPTY_ANSWER")

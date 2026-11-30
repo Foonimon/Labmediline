@@ -69,8 +69,12 @@ def test_gemini_direct_uses_db_tools_and_general_knowledge(staff_a, gemini_on):
     assert [t["tool"] for t in b["evidence"]["direct_tools"]] == ["resolve_customer", "list_devices"]
     assert all(t["status"] == "OK" for t in b["evidence"]["direct_tools"])
     assert "LX-7180" in a["content"] and "당화혈색소" in a["content"] and "[제한 모드" not in a["content"]
+    # Owner 2026-11-30: 직접 경로에는 답변 검증기 없음 — AI 답을 그대로 전달
+    assert b["verification"]["status"] == "NOT_RUN" and not a["content"].startswith("[검증 차단")
     # 모델에는 짧은 시스템 지침 + 대화 + 도구 정의만 — 회사 DB 원문을 미리 밀어 넣지 않는다
     first = seen[0]
+    assert first["model"] == "gemini-3.5-flash-lite"  # Owner: Sonnet 전환 전까지 flash-lite 고정
+    assert [c["status"] for c in b["agent_usage"]["calls"]] == [200, 200, 200]
     assert first["messages"][0]["role"] == "system" and len(first["messages"]) == 2
     assert {t["function"]["name"] for t in first["tools"]} >= {"resolve_customer", "search_failure_cases", "prepare_visit"}
 
@@ -94,17 +98,43 @@ def test_scope_is_enforced_on_tool_calls(staff_b, gemini_on):
     assert t["tool"] == "list_devices" and t["status"] == "DENIED" and not t["result"]["records"]
 
 
-def test_model_failure_falls_back_with_restricted_label(staff_a, gemini_on, monkeypatch):
+def test_model_failure_is_reported_without_rule_engine_answer(staff_a, gemini_on, monkeypatch):
+    """Owner 2026-11-30: 직접 경로 실패 시 규칙 엔진이 정상 답변처럼 대신 응답하지 않는다."""
     direct_agent.GEMINI_TRANSPORT = httpx.MockTransport(lambda req: httpx.Response(503, json={}))
-    monkeypatch.setattr(test_ai.TestAIProvider, "generate",
-                        lambda self, req: ModelResponse(status="ERROR", provider="test_gemini", error_code="SYNTHETIC_DOWN", error="down"))
+    called = []
+    monkeypatch.setattr(test_ai.TestAIProvider, "generate", lambda self, req: called.append(1) or ModelResponse(status="ERROR", provider="test_gemini"))
     sid, run = run_chat(staff_a, "다온의원 장비 알려줘", provider="test_gemini")
-    from app.db import SessionLocal
-    from app.models import AgentRun
-    with SessionLocal() as db:
-        plan = db.get(AgentRun, uuid.UUID(run["run_id"])).plan
-    assert plan["ai_first_failed"]["reason"].startswith("DIRECT_GEMINI_HTTP_503")
-    assert plan["execution_route"] == "AI_FIRST_FAILED_LEGACY_FALLBACK"
+    assert run["status"] == "FAILED" and run["error_code"] == "DIRECT_GEMINI_HTTP_503"
+    a = _last_assistant(staff_a, sid)
+    assert a["content"].startswith("[AI 응답 실패]") and a["content_blocks"]["execution_route"] == "DIRECT_AGENT_FAILED"
+    assert "evidence" not in a["content_blocks"] and not called  # 규칙 조회·기존 대화 경로 미실행
+    assert "LX-7180" not in a["content"]
+
+
+def test_timeout_budget_stops_before_external_call(staff_a, gemini_on, monkeypatch):
+    calls = []
+    direct_agent.GEMINI_TRANSPORT = httpx.MockTransport(lambda req: calls.append(1) or httpx.Response(200, json={}))
+    monkeypatch.setattr(get_settings(), "chat_agent_deadline_seconds", 2)
+    sid, run = run_chat(staff_a, "다온의원 장비 알려줘", provider="test_gemini")
+    assert run["status"] == "FAILED" and run["error_code"] == "DIRECT_AGENT_TIMEOUT" and not calls
+    assert "시간이 초과" in _last_assistant(staff_a, sid)["content"]
+
+
+def test_call_timeout_moves_to_next_model(staff_a, gemini_on):
+    seen = []
+
+    def handler(req):
+        body = json.loads(req.content)
+        seen.append(body["model"])
+        if body["model"] == "gemini-3.5-flash-lite":
+            raise httpx.ReadTimeout("slow", request=req)
+        return httpx.Response(200, json={"choices": [{"message": {"role": "assistant", "content": "안녕하세요."}}]})
+    direct_agent.GEMINI_TRANSPORT = httpx.MockTransport(handler)
+    sid, run = run_chat(staff_a, "안녕", provider="test_gemini")
+    assert run["status"] == "COMPLETED", run
+    b = _last_assistant(staff_a, sid)["content_blocks"]
+    assert seen == ["gemini-3.5-flash-lite", "gemini-flash-lite-latest"]
+    assert [c["status"] for c in b["agent_usage"]["calls"]] == ["TIMEOUT", 200]
 
 
 @pytest.fixture

@@ -381,7 +381,7 @@ def _multi_customer_schedule(db, run, sess, user, umsg, text, allowed, findings,
 
 
 def _direct_agent(db, run, sess, user, umsg, text, task, allowed, findings, t0):
-    """직접 대화형 에이전트. 성공하면 None, 실패하면 실패 코드(호출자가 기존 경로·[제한 모드]로 응답)."""
+    """직접 대화형 에이전트. 성공하면 None, 실패하면 실패 코드(호출자가 _direct_failure_reply 로 실패만 안내, 규칙 엔진 미사용)."""
     from . import cbr_tools, direct_agent
 
     cfg = get_settings()
@@ -405,10 +405,10 @@ def _direct_agent(db, run, sess, user, umsg, text, task, allowed, findings, t0):
     evidence = {"direct_tools": tools_used}
     if out["web_sources"]:
         evidence["web_sources"] = out["web_sources"]
-    v = verifier.verify(out["answer"], {"direct_tools": [t["result"] for t in tools_used]}, conversational=True,
-                        model_mentions=(sess.context or {}).get("inventory_model_mentions") or [])
+    # Owner 2026-11-30: 직접 경로에는 답변 검증기(규칙 엔진 후처리)를 두지 않는다. AI 답을 그대로 전달하고,
+    # 사실 검증은 향후 총괄 AI 오케스트레이터 하네스에서 다룬다. 권한·범위는 도구 실행 시 서버가 강제한다.
     run.model_id = out["model_id"]
-    run.verification = {**v, "mode": "DIRECT_AGENT"}
+    run.verification = {"status": "NOT_RUN", "mode": "DIRECT_AGENT", "reason": "VERIFIER_REMOVED_OWNER_20261130"}
     run.retrieval = {"direct_agent": {"usage": out["usage"], "transport": out["transport"], "tools": [t["tool"] for t in tools_used]}}
     cbr_tools.remember_cases(sess, run.run_id, [{"tool": t["tool"], "result": t["result"]} for t in tools_used])
     h01.put_task(sess, {**task, "intent": "DIRECT", "status": "COMPLETED"})
@@ -418,9 +418,40 @@ def _direct_agent(db, run, sess, user, umsg, text, task, allowed, findings, t0):
     if any(t["tool"] == "apply_schedule" and (t["result"] or {}).get("status") == "OK" for t in tools_used):
         receipts = [r for t in tools_used if t["tool"] == "apply_schedule" for r in (t["result"] or {}).get("records") or []]
         blocks["calendar_changes"] = receipts
-    _assistant(db, run, sess, v["text"], blocks)
+    _assistant(db, run, sess, out["answer"], blocks)
     _finish(db, run, sess, findings, t0)
     return None
+
+
+DIRECT_FAILURE_TEXT = {
+    "AGENT_TIMEOUT": "AI 응답 시간이 초과되었습니다",
+    "AGENT_MAX_ROUNDS": "AI가 조회를 너무 많이 반복해 중단했습니다",
+    "AGENT_EMPTY_ANSWER": "AI가 빈 답을 돌려주었습니다",
+    "AGENT_LEASE_LOST": "작업이 다른 처리기로 넘어가 중단했습니다",
+    "AGENT_USER_REVOKED": "계정 권한이 바뀌어 중단했습니다",
+    "GEMINI_KEY_MISSING": "AI 연결 설정(키)이 없습니다",
+}
+
+
+def _direct_failure_reply(db, run, sess, code, findings, t0):
+    """직접 대화 실패: 규칙 엔진 대체 답변 없이 실패 상태·사유를 기록하고 사용자에게 안내한다."""
+    code = str(code)
+    if code.startswith(("GEMINI_HTTP_429", "CLAUDE_RATE_LIMIT")):
+        why = "AI 사용량 한도(무료 할당량 등)에 걸렸습니다"
+    elif code.startswith(("GEMINI_HTTP_5", "CLAUDE_HTTP_5", "GEMINI_CONNECTION", "CLAUDE_CONNECTION")):
+        why = "AI 서버가 응답하지 않습니다(혼잡·연결 오류)"
+    elif code == "CLAUDE_REFUSAL":
+        why = "AI가 이 요청을 처리하지 않았습니다"
+    else:
+        why = DIRECT_FAILURE_TEXT.get(code, "AI 처리 중 오류가 발생했습니다")
+    run = db.get(AgentRun, run.run_id)
+    run.error_code = f"DIRECT_{code}"[:60]
+    run.error = why
+    run.verification = {"status": "NOT_VERIFIED", "task_status": "FAILED", "mode": "DIRECT_AGENT", "reason": run.error_code}
+    findings.append(Finding("AI-01", "MAJOR", f"직접 대화 실패: {code}", target="direct_agent"))
+    _assistant(db, run, sess, f"[AI 응답 실패] {why}. 회사 자료를 대신 정리한 답은 만들지 않았습니다. 잠시 후 다시 시도해 주세요. (사유 코드: {code})",
+               {"provider": "system", "is_demo": False, "execution_route": "DIRECT_AGENT_FAILED", "error_code": run.error_code})
+    _finish(db, run, sess, findings, t0, status="FAILED")
 
 
 def _trim_result(res: dict) -> dict:
@@ -541,8 +572,10 @@ def execute_run(run_id) -> None:
         if (get_settings().chat_agent_mode=="direct" and run.provider in ("test_gemini","claude")
                 and gateway.provider_for_user(run.provider,user)==run.provider):
             direct_failed=_direct_agent(db,run,sess,user,umsg,text,task,allowed,findings,t0)
-            if direct_failed is None:
-                return
+            if direct_failed is not None:
+                # Owner 2026-11-30: 규칙 엔진은 AI 대신 자연어 답을 만들지 않는다 — 실패 상태·사유만 안내
+                _direct_failure_reply(db,run,sess,direct_failed,findings,t0)
+            return
         external=(get_settings().llm_planner_gemini_enabled and run.provider=="test_gemini") and not direct_failed
         demo=get_settings().llm_planner_demo_enabled and run.provider=="fixture"
         model_context = tools.ToolContext(db=db, user=user, allowed=allowed, trace_id=run.trace_id)

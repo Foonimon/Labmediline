@@ -98,10 +98,13 @@
 
 ### D1 — 직접 대화형 에이전트(일반 AI 채팅 + 회사 DB 도구) · Claude 연결 직전 (ADR-OWNER-20261130-DIRECT-CHAT)
 - `app/harness/direct_agent.py`: 짧은 시스템 지침 + 세션 대화 이력(12턴) + 도구 정의만 보내고, 모델이 필요할 때 회사 DB 도구 호출(최대 6왕복). Gemini=OpenAI 호환 함수 호출(기존 무료 키·모델 체인, 429/5xx 시 다음 모델), Claude=공식 SDK(anthropic 2.14) tool use + 서버 web_search_20260209 + refusal fallback.
-- runtime: 외부 모델이면 direct 먼저, 실패 시 기존 경로 + [제한 모드]. 실행 경로 배지 'AI 직접 응답 · 회사 DB 조회 n회 · 초'. 근거 패널 'AI가 조회한 회사 DB'.
+- runtime: 외부 모델이면 direct 먼저. **D1-F1(2026-11-30)**: 실패 시 규칙 엔진 대체 답 없음 — "[AI 응답 실패] 사유" + DIRECT_AGENT_FAILED·run FAILED. 전체 50초·호출 전 lease 갱신·사용자 재확인.
+- **D1-F2**: 직접 경로 Gemini 모델 고정 `CHAT_AGENT_GEMINI_MODELS=gemini-3.5-flash-lite,gemini-flash-lite-latest`(Sonnet 전환 전까지), 호출 1회 20초 상한·초과/429/5xx 시 다음 모델, 호출별 모델·상태·ms 로그/agent_usage.calls.
+- **D1-F3**: Owner 지시로 직접 경로 답변 검증기 제거(verification NOT_RUN) — 실제 S/N 을 근거 없음으로 차단한 오탐 확인. 사실 검증은 향후 총괄 AI 오케스트레이터 하네스. planner 롤백 경로 검증기는 유지.
+- 실제 Gemini flash-lite(합성 격리 DB) `scripts/qa_live_direct_agent.py`: S1 A1c→당화혈색소 DPH20 4.2초, S2 3턴 맥락 유지 1.5~2.8초, S5 권한 밖 DENIED 1.5초, 규칙 엔진 답 0건. S3·S4 는 무료 분당 한도 429 → 실패 안내만(재시험 필요). 실행 경로 배지 'AI 직접 응답 · 회사 DB 조회 n회 · 초'. 근거 패널 'AI가 조회한 회사 DB'.
 - resolve_customer 줄임말·부분 이름 후보(Owner 사례 '윤건호내과'형), list_devices 에 분류·제조사(‘a1c 장비’ 추론용).
 - 설정: CHAT_AGENT_MODE(direct|planner), ANTHROPIC_CHAT_ENABLED/MODEL/EFFORT/USERS, ANTHROPIC_WEB_SEARCH_MAX_USES. (CLAUDE_* 이름은 개발 도구 환경변수와 충돌해 사용하지 않음)
-- 시험 `tests/test_direct_agent.py` 6건(Gemini 도구 루프·일반 지식, 권한 거부, 모델 장애 폴백, Claude 비활성 숨김, Claude tool loop·web_search 정의, 줄임말 해석). 기존 planner 시험은 테스트 환경 CHAT_AGENT_MODE=planner 로 유지.
+- 시험 `tests/test_direct_agent.py` 8건(시간 상한·모델 시간 초과 시 다음 모델 추가, 전체 343 PASS; Gemini 도구 루프·일반 지식, 권한 거부, 모델 장애 폴백, Claude 비활성 숨김, Claude tool loop·web_search 정의, 줄임말 해석). 기존 planner 시험은 테스트 환경 CHAT_AGENT_MODE=planner 로 유지.
 
 ## 5. A33 원문 기준 실행 태스크 큐 (C-번호 = Claude 실행 단위, 요구 ID는 기존 WP/A33 ID 사용)
 A33 원문에도 T03~T16 번호는 없다(원문은 §0~§26·PHASE 1~6). 아래 C-번호로 실행하고 각 행을 기존 요구 ID에 연결한다.
