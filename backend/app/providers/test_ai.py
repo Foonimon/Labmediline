@@ -101,7 +101,11 @@ def user_allowed(user, name: str | None = None) -> bool:
 
 
 def available_for(user) -> list[dict]:
-    return [{"provider": n, "label": p.label, "model": model_for(n), "fallback": fallback_for(n)} for n, p in PRESETS.items() if user_allowed(user, n)]
+    out = [{"provider": n, "label": p.label, "model": model_for(n), "fallback": fallback_for(n)} for n, p in PRESETS.items() if user_allowed(user, n)]
+    from . import claude
+    if claude.user_allowed(user):
+        out.insert(0, claude.option())  # Owner 지시: 직원 기본 모델은 Claude(Sonnet) — 활성화된 경우 첫 선택
+    return out
 
 
 class _Fail(Exception):

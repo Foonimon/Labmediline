@@ -18,7 +18,7 @@ from ..api.common import jsonable
 from ..config import get_settings
 from ..identify import resolve_customer as _resolve_customer
 from ..ingest.extract import norm_key
-from ..models import CalEvent, Consultation, Customer, Device, EquipmentModel, KnowledgeChunk, KnowledgeDocument, QcResult, RecordCandidate, SalesLine, ServiceReport, User
+from ..models import CalEvent, Consultation, Customer, CustomerAlias, Device, EquipmentModel, KnowledgeChunk, KnowledgeDocument, QcResult, RecordCandidate, SalesLine, ServiceReport, User
 
 
 @dataclass
@@ -75,8 +75,40 @@ def _device_checked(ctx: ToolContext, device_id) -> Device | None:
     return d
 
 
+def _subseq(q: str, t: str) -> bool:
+    it = iter(t)
+    return all(ch in it for ch in q)
+
+
+def fuzzy_customers(db, org_id, query: str, allowed, limit: int = 8) -> list[dict]:
+    """줄임말·부분 이름 후보(직원이 '윤건호내과'처럼 줄여 부르는 경우). 권한 범위만, 정확도 순.
+    1) 이름·별칭에 그대로 포함 2) 글자가 순서대로 모두 포함(중간 단어 생략) — 3글자 이상일 때만."""
+    from ..ingest.extract import norm_key as _nk
+    q = _nk(query)
+    if len(q) < 2:
+        return []
+    names: dict = {}
+    for c in db.scalars(select(Customer).where(Customer.org_id == org_id, Customer.customer_id.in_(allowed))):
+        names.setdefault(c.customer_id, (c, set()))[1].add(_nk(c.canonical_name))
+    for a in db.scalars(select(CustomerAlias).where(CustomerAlias.org_id == org_id, CustomerAlias.customer_id.in_(list(names)))):
+        names[a.customer_id][1].add(a.normalized or _nk(a.alias))
+    scored = []
+    for cid, (c, keys) in names.items():
+        if any(q in k for k in keys):
+            scored.append((0, len(c.canonical_name), c, "PARTIAL"))
+        elif len(q) >= 3 and any(_subseq(q, k) for k in keys):
+            scored.append((1, len(c.canonical_name), c, "ABBREVIATION"))
+    scored.sort(key=lambda x: (x[0], x[1]))
+    return [{"customer_id": str(c.customer_id), "name": c.canonical_name, "region": c.region, "match": m} for _, _, c, m in scored[:limit]]
+
+
 def resolve_customer(ctx: ToolContext, a: ResolveCustomerIn):
     r = _resolve_customer(ctx.db, ctx.user.org_id, a.query, a.region, ctx.allowed)
+    if r["status"] in ("EMPTY", "NOT_FOUND", "NO_MATCH") or not r.get("candidates"):
+        cands = fuzzy_customers(ctx.db, ctx.user.org_id, a.query, ctx.allowed)
+        if cands:
+            return _out("OK" if len(cands) == 1 else "AMBIGUOUS", ctx, records=cands, scope={"query": a.query, "region": a.region, "fuzzy": True},
+                        total=len(cands), notice="정확히 일치하는 이름이 없어 부분·줄임말 후보를 찾았다. 둘 이상이면 사용자에게 확인한다.")
     return _out(r["status"], ctx, records=r.get("candidates"), scope={"query": a.query, "region": a.region}, total=len(r.get("candidates") or []))
 
 
@@ -88,6 +120,7 @@ def list_devices(ctx: ToolContext, a: ListDevicesIn):
         q = q.where(func.upper(Device.model) == a.model.upper())
     devs = ctx.db.scalars(q.order_by(Device.model, Device.serial_no)).all()
     recs = [{"device_id": str(d.device_id), "customer_id":str(d.customer_id), "model": d.model,
+             "manufacturer": d.manufacturer, "category": (d.attributes or {}).get("category_major") or (d.attributes or {}).get("category"),
              "serial_no": d.serial_no,"status":d.status,"approval_status":"APPROVED_MASTER",
              "source_candidate_id":str(d.source_candidate_id) if d.source_candidate_id else None}
             for d in devs]

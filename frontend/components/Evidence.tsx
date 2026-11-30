@@ -71,6 +71,21 @@ export function EvidencePanel({ ev }: { ev: any }) {
             {(v.similar_cases || []).filter((c: any) => c.report_id).map((c: any) => <ReportRef key={c.failure_case_id} id={c.report_id} label={`${c.report_code} ${c.customer_name}`} />)}</div>
         </div>))}<div className="note">{prep.notice}</div></>) });
   }
+  // 직접 대화형 에이전트: AI가 실행한 회사 DB 도구(서버 권한 검사 결과 포함)
+  const dt = ev.direct_tools as any[] | undefined;
+  if (dt?.length) {
+    const LABEL: Record<string, string> = { resolve_customer: "거래처 찾기", list_devices: "설치 장비", get_customer_profile: "거래처 정보", search_devices_org: "장비 보유 거래처",
+      search_failure_cases: "과거 서비스 사례", get_service_report: "서비스리포트", search_service_history: "서비스 이력", get_qc_history: "QC 이력", get_cal_history: "Cal 이력",
+      get_schedule: "일정 조회", apply_schedule: "일정 등록·변경", prepare_visit: "방문 준비", get_team_members: "팀원", search_manuals: "매뉴얼", search_consultations: "상담 이력" };
+    items.push({ key: "direct", title: "AI가 조회한 회사 DB", count: dt.length, desc: dt.map((t) => `${LABEL[t.tool] || t.tool} ${t.status}`).join(" · "),
+      body: (<>{dt.map((t, i) => (
+        <div key={i} className="src"><b>{LABEL[t.tool] || t.tool}</b> <St s={t.status} /> <span className="note">{t.total ?? (t.result?.records?.length ?? 0)}건 · {t.ms}ms</span>
+          <div className="note mono">{JSON.stringify(t.args)}</div>
+          <div className="row">{(t.result?.records || []).filter((r: any) => r.report_id).slice(0, 6).map((r: any) => <ReportRef key={r.report_id} id={r.report_id} label={r.report_code || r.code || "리포트"} />)}</div>
+        </div>))}
+        {ev.web_sources?.length > 0 && <div className="src"><b>웹 출처</b>{ev.web_sources.map((w: any) => <div key={w.url}><a href={w.url} target="_blank" rel="noreferrer">{w.title || w.url}</a></div>)}</div>}
+        <div className="note">AI가 직접 고른 조회입니다. 각 조회는 서버가 권한 범위를 다시 확인했습니다(DENIED = 권한 밖).</div></>) });
+  }
   const sh = ev.service_history;
   if (sh) {
     const r0 = sh.records?.[0];

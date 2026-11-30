@@ -96,6 +96,13 @@
 - 시험 `tests/test_c16_visit_prep.py` 3건(도구·권한·빈 일정 / 브리핑 / Planner 경로).
 - [중요] 운영은 AI-first(LLM_PLANNER_GEMINI_ENABLED·LIVE_ENABLED)가 꺼진 제한 모드로 보임(Owner 캡처 배지). 이 경우 CBR·방문 준비 AI 도구는 채팅에서 쓰이지 않고 브리핑·규칙 경로만 동작 → Owner 판단 필요.
 
+### D1 — 직접 대화형 에이전트(일반 AI 채팅 + 회사 DB 도구) · Claude 연결 직전 (ADR-OWNER-20261130-DIRECT-CHAT)
+- `app/harness/direct_agent.py`: 짧은 시스템 지침 + 세션 대화 이력(12턴) + 도구 정의만 보내고, 모델이 필요할 때 회사 DB 도구 호출(최대 6왕복). Gemini=OpenAI 호환 함수 호출(기존 무료 키·모델 체인, 429/5xx 시 다음 모델), Claude=공식 SDK(anthropic 2.14) tool use + 서버 web_search_20260209 + refusal fallback.
+- runtime: 외부 모델이면 direct 먼저, 실패 시 기존 경로 + [제한 모드]. 실행 경로 배지 'AI 직접 응답 · 회사 DB 조회 n회 · 초'. 근거 패널 'AI가 조회한 회사 DB'.
+- resolve_customer 줄임말·부분 이름 후보(Owner 사례 '윤건호내과'형), list_devices 에 분류·제조사(‘a1c 장비’ 추론용).
+- 설정: CHAT_AGENT_MODE(direct|planner), ANTHROPIC_CHAT_ENABLED/MODEL/EFFORT/USERS, ANTHROPIC_WEB_SEARCH_MAX_USES. (CLAUDE_* 이름은 개발 도구 환경변수와 충돌해 사용하지 않음)
+- 시험 `tests/test_direct_agent.py` 6건(Gemini 도구 루프·일반 지식, 권한 거부, 모델 장애 폴백, Claude 비활성 숨김, Claude tool loop·web_search 정의, 줄임말 해석). 기존 planner 시험은 테스트 환경 CHAT_AGENT_MODE=planner 로 유지.
+
 ## 5. A33 원문 기준 실행 태스크 큐 (C-번호 = Claude 실행 단위, 요구 ID는 기존 WP/A33 ID 사용)
 A33 원문에도 T03~T16 번호는 없다(원문은 §0~§26·PHASE 1~6). 아래 C-번호로 실행하고 각 행을 기존 요구 ID에 연결한다.
 migration 이 필요한 항목은 한 번의 0018 묶음으로 모아 Owner 백업 확인 후 배포한다. migration 없는 항목은 검증 즉시 배포.

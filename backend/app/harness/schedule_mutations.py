@@ -433,12 +433,13 @@ def _authorization(db, actor, run_id):
     job = jobs.fenced_job(db)
     run = db.get(AgentRun, run_id, populate_existing=True)
     if (not job or job.kind != "AGENT_RUN" or job.ref_id != run_id or not run or run.status != "MODEL"
-            or run.org_id != actor.org_id or run.user_id != actor.user_id or run.provider != "test_gemini"):
+            or run.org_id != actor.org_id or run.user_id != actor.user_id or run.provider not in ("test_gemini", "claude")):
         raise ValueError("SCHEDULE_TOOL_NOT_AUTHORIZED")
     db.refresh(actor)
     session = db.get(ChatSession, run.session_id, populate_existing=True)
     message = db.get(Message, run.user_message_id, populate_existing=True)
-    if (not actor.active or not user_allowed(actor, "test_gemini") or not session or session.archived
+    from ..providers import gateway as _gw
+    if (not actor.active or _gw.provider_for_user(run.provider, actor) != run.provider or not session or session.archived
             or session.user_id != actor.user_id or session.org_id != actor.org_id
             or not message or message.session_id != session.session_id or message.role != "user"):
         raise ValueError("SCHEDULE_TOOL_NOT_AUTHORIZED")

@@ -11,6 +11,8 @@ from .manual import ManualProvider
 from .test_ai import PRESETS as TEST_AI_PRESETS, TestAIProvider, user_allowed
 
 PROVIDERS = {"fixture": FixtureProvider(), "manual": ManualProvider(), "anthropic": AnthropicProvider(), **{n: TestAIProvider(n) for n in TEST_AI_PRESETS}}
+# "claude" 는 직접 대화형 에이전트(harness/direct_agent.py)로만 응답한다. 실패 시 기존 경로는 DEMO 로 표시.
+PROVIDERS["claude"] = FixtureProvider()
 _sem = threading.BoundedSemaphore(4)  # 동시 모델 호출 상한 (제안값)
 
 
@@ -57,6 +59,9 @@ def provider_for_user(provider: str | None, user) -> str:
     """요청 provider 를 사용자 권한에 맞게 확정. 외부 AI 시험은 허용 계정만(그 외 DEMO)."""
     if provider in TEST_AI_PRESETS:
         return provider if user_allowed(user, provider) else "fixture"
+    if provider == "claude":
+        from . import claude
+        return provider if claude.user_allowed(user) else "fixture"
     return provider if provider in PROVIDERS else default_provider()
 
 

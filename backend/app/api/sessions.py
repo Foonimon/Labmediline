@@ -132,7 +132,7 @@ class RunIn(BaseModel):
     text: str = Field(min_length=1, max_length=4000)
     request_id: str = Field(min_length=8, max_length=80)
     choice: dict | None = None  # {"customer_id"} 또는 {"device_id"} (모호성 해소 선택)
-    provider: str | None = Field(default=None, pattern="^(fixture|manual|test_gemini)$")  # 호출자는 anthropic/모델을 임의 지정할 수 없음
+    provider: str | None = Field(default=None, pattern="^(fixture|manual|test_gemini|claude)$")  # 호출자는 anthropic/모델을 임의 지정할 수 없음
 
 
 def _run_dict(db, user: User, r: AgentRun, *, include_assistant: bool = False) -> dict:

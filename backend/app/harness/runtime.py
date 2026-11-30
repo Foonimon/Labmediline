@@ -380,6 +380,60 @@ def _multi_customer_schedule(db, run, sess, user, umsg, text, allowed, findings,
     return True
 
 
+def _direct_agent(db, run, sess, user, umsg, text, task, allowed, findings, t0):
+    """직접 대화형 에이전트. 성공하면 None, 실패하면 실패 코드(호출자가 기존 경로·[제한 모드]로 응답)."""
+    from . import cbr_tools, direct_agent
+
+    cfg = get_settings()
+    h01.put_task(sess, task)
+    run.plan = {**(run.plan or {}), "execution_route": "DIRECT_AGENT"}
+    _status(db, run, "MODEL")
+    try:
+        out = direct_agent.run(db, user, sess, run, umsg, text, allowed, provider=run.provider,
+                               allow_schedule_write=bool(cfg.llm_planner_gemini_enabled and cfg.llm_planner_live_enabled))
+    except Exception as e:  # 모델 혼잡·키 없음·형식 오류 등: 성공으로 표시하지 않고 기존 경로로
+        code = getattr(e, "code", None) or type(e).__name__
+        try:
+            db.rollback()
+        except Exception:
+            pass
+        run = db.get(AgentRun, run.run_id)
+        run.plan = {**(run.plan or {}), "execution_route": "DIRECT_AGENT", "ai_first_failed": {"reason": f"DIRECT_{code}", "mode": "DIRECT_AGENT"}}
+        db.commit()
+        return code
+    tools_used = [{k: v for k, v in t.items() if k != "result"} | {"result": _trim_result(t["result"])} for t in out["trace"]]
+    evidence = {"direct_tools": tools_used}
+    if out["web_sources"]:
+        evidence["web_sources"] = out["web_sources"]
+    v = verifier.verify(out["answer"], {"direct_tools": [t["result"] for t in tools_used]}, conversational=True,
+                        model_mentions=(sess.context or {}).get("inventory_model_mentions") or [])
+    run.model_id = out["model_id"]
+    run.verification = {**v, "mode": "DIRECT_AGENT"}
+    run.retrieval = {"direct_agent": {"usage": out["usage"], "transport": out["transport"], "tools": [t["tool"] for t in tools_used]}}
+    cbr_tools.remember_cases(sess, run.run_id, [{"tool": t["tool"], "result": t["result"]} for t in tools_used])
+    h01.put_task(sess, {**task, "intent": "DIRECT", "status": "COMPLETED"})
+    blocks = {"provider": run.provider, "is_demo": out["is_demo"], "model_id": out["model_id"], "evidence": evidence,
+              "verification": run.verification, "trace_id": run.trace_id, "execution_route": "DIRECT_AGENT",
+              "agent_usage": out["usage"], "web_available": out["web_available"], "task": (run.plan or {}).get("task")}
+    if any(t["tool"] == "apply_schedule" and (t["result"] or {}).get("status") == "OK" for t in tools_used):
+        receipts = [r for t in tools_used if t["tool"] == "apply_schedule" for r in (t["result"] or {}).get("records") or []]
+        blocks["calendar_changes"] = receipts
+    _assistant(db, run, sess, v["text"], blocks)
+    _finish(db, run, sess, findings, t0)
+    return None
+
+
+def _trim_result(res: dict) -> dict:
+    """메시지에 남기는 도구 결과는 목록 앞부분만(권한 회수 시 재노출 차단 검사를 위해 customer_id 는 보존)."""
+    res = dict(res or {})
+    if res.get("status") in ("DENIED", "ERROR"):
+        return {"status": res["status"], "error": res.get("error"), "records": []}  # 요청한 대상 ID 는 남기지 않음
+    if isinstance(res.get("records"), list) and len(res["records"]) > 20:
+        res["records"] = res["records"][:20]
+        res["records_truncated"] = True
+    return res
+
+
 def execute_run(run_id) -> None:
     """업무 큐에서 호출. 예외는 jobs.process 로 전달되어 재시도/격리를 결정한다."""
     db = SessionLocal()
@@ -482,11 +536,18 @@ def execute_run(run_id) -> None:
                        status="NEEDS_INPUT" if explicit["status"]=="NEEDS_INPUT" else "COMPLETE")
             _finish(db,run,sess,findings,t0,status=explicit["status"])
             return
-        external=get_settings().llm_planner_gemini_enabled and run.provider=="test_gemini"
+        # Owner 2026-11-30: 일반 AI 채팅처럼 — 외부 모델이 대화·일반 지식으로 답하고 회사 DB 는 도구로 직접 조회.
+        direct_failed=None
+        if (get_settings().chat_agent_mode=="direct" and run.provider in ("test_gemini","claude")
+                and gateway.provider_for_user(run.provider,user)==run.provider):
+            direct_failed=_direct_agent(db,run,sess,user,umsg,text,task,allowed,findings,t0)
+            if direct_failed is None:
+                return
+        external=(get_settings().llm_planner_gemini_enabled and run.provider=="test_gemini") and not direct_failed
         demo=get_settings().llm_planner_demo_enabled and run.provider=="fixture"
         model_context = tools.ToolContext(db=db, user=user, allowed=allowed, trace_id=run.trace_id)
         model_mentions = live_harness.remember_models(model_context, sess, text)
-        if external or demo:
+        if (external or demo) and not direct_failed:
             from . import llm_planner
             h01.put_task(sess,task)
             run.plan={**run.plan,"execution_route":"AI_FIRST_TRIAL" if external else "DEMO_PLANNER"}

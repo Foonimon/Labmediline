@@ -1,0 +1,231 @@
+"""직접 대화형 에이전트 (Owner 2026-11-30).
+
+일반 Claude·Gemini 웹 채팅처럼 모델이 대화와 일반 지식으로 바로 답하고, 회사 정보가 필요할 때만
+회사 DB 도구를 스스로 호출한다. 무거운 선처리(규칙 계획·대형 JSON 계약·문장별 계약 검증)는 이 경로에서 쓰지 않는다.
+
+유지하는 안전장치(서버):
+- 모든 도구는 tools.execute 로 실행 — 입력 검증·조직·거래처 권한 범위를 매번 서버가 확인(모델은 SQL·DB 직접 접근 없음).
+- 쓰기는 기존 안전 도구만(일정 apply_schedule 의 권한·충돌·일괄 확인, Master 변경은 초안/카드). 승인 대행 없음.
+- 도구 호출 기록(이름·인수·상태·건수·시간)과 사용 모델을 실행 기록에 남긴다.
+- 최종 답은 기존 대화형 검증기(회사 대상 문장의 근거 없는 수치·기록 ID 차단)를 거친다.
+- 실패하면 호출자가 기존 경로로 넘어가며 [제한 모드]로 표시한다.
+"""
+from __future__ import annotations
+
+import json
+import time
+from datetime import datetime
+from zoneinfo import ZoneInfo
+
+import httpx
+from sqlalchemy import select
+
+from ..config import get_settings
+from ..models import Message
+from . import tools
+
+# 회사 DB 도구(읽기 + 초안/제안). 쓰기 일정은 apply_schedule(서버 검증) — 호출자가 허용할 때만.
+READ_TOOLS = [
+    "resolve_customer", "list_devices", "get_customer_profile", "search_devices_org", "get_org_summary",
+    "search_failure_cases", "get_service_report", "search_service_history", "get_qc_history", "get_cal_history",
+    "search_consultations", "search_manuals", "get_team_members", "get_schedule", "get_schedule_event",
+    "get_practical_tasks", "prepare_visit", "get_session_attachments", "draft_master_change", "propose_record_registration",
+]
+RESULT_CHARS = 6000
+
+# Tests inject MockTransport here (httpx for Gemini, httpx2 for Claude). Production uses the real network.
+GEMINI_TRANSPORT = None
+CLAUDE_TRANSPORT = None
+
+
+class AgentError(Exception):
+    def __init__(self, code: str, detail: str = ""):
+        super().__init__(code)
+        self.code, self.detail = code, detail
+
+
+def system_prompt(user, web_available: bool, today: str) -> str:
+    web = ("웹 검색 도구를 쓸 수 있다. 최신 정보·제조사 자료·일반 사실 확인이 필요하면 검색하고 출처를 밝힌다."
+           if web_available else
+           "웹 검색은 지금 연결되어 있지 않다. 웹에서 찾았다고 말하지 말고, 일반 지식으로 답할 때는 그렇다고 짧게 밝힌다.")
+    return f"""너는 체외진단 의료기기 유통·기술지원 회사 Labmediline 직원의 AI 업무 비서다. 일반 Claude·Gemini 웹 채팅처럼 자연스럽고 빠르게 한국어로 답한다.
+오늘(KST) {today}. 사용자: {user.name} · {user.department or '부서 미지정'}.
+- 일반 지식·의학/장비 기술 상식·용어 해석은 아는 대로 바로 답한다(예: A1c·HbA1c = 당화혈색소, 해당 장비는 당화혈색소 분석기).
+- 회사 고유 정보(거래처·설치 장비·S/N·서비스리포트·QC/Cal·일정·업무·수량)는 반드시 회사 DB 도구로 조회한 결과만 말한다. 짐작하거나 지어내지 않는다.
+- 거래처 이름이 줄임말이거나 조금 달라도 resolve_customer 로 찾아보고, 후보가 여럿이면 짧게 되묻는다.
+- 장비 질문은 list_devices·get_customer_profile 결과의 분류/모델명을 일반 지식과 연결해 답한다(예: 'a1c 장비' → 당화혈색소분석기 항목).
+- 장애 상황을 말하면 search_failure_cases 로 과거 사례를 찾아 조치·결과를 근거와 함께 알려 준다. 과거 조치를 현재 원인으로 단정하지 않는다.
+- 일정 등록·변경 요청은 도구로 실제 처리하고 결과를 알려 준다. 기능이 없다고 하거나 다른 프로그램을 권하지 않는다.
+- 거래처·장비 신규 등록/정정은 draft_master_change 로 카드 초안을 만들고, 직원이 카드에서 확정한다고 안내한다.
+- {web}
+- 답은 짧고 바로 쓸 수 있게. 머리말·면책 문구를 반복하지 않는다. 회사 기록을 인용할 때는 기록 번호(SR-0001 등)를 붙인다."""
+
+
+def tool_specs(names: list[str]) -> list[dict]:
+    reg = tools.REGISTRY | tools.LIVE_REGISTRY
+    out = []
+    for n in names:
+        if n in reg:
+            model, _, desc = reg[n]
+            out.append({"name": n, "description": desc, "schema": tools.compact_schema(model.model_json_schema())})
+    return out
+
+
+def history(db, sess, umsg, turns: int) -> list[dict]:
+    rows = list(db.scalars(select(Message).where(Message.session_id == sess.session_id, Message.seq < umsg.seq,
+                                                  Message.role.in_(("user", "assistant")))
+                           .order_by(Message.seq.desc()).limit(turns * 2)))[::-1]
+    out = []
+    for m in rows:
+        text = (m.content or "").strip()
+        if text:
+            out.append({"role": m.role, "content": text[:4000]})
+    while out and out[0]["role"] != "user":
+        out.pop(0)
+    return out
+
+
+def _compact(result: dict) -> str:
+    s = json.dumps(result, ensure_ascii=False, default=str)
+    if len(s) > RESULT_CHARS:
+        s = s[:RESULT_CHARS] + '…(잘림: 필요한 경우 조건을 좁혀 다시 조회)"}'
+    return s
+
+
+def _exec(ctx, trace, name, args):
+    t = time.time()
+    if name not in ctx_allowed_tools(ctx):
+        res = {"status": "DENIED", "error": "unknown_tool"}
+    else:
+        res = tools.execute(ctx, name, args if isinstance(args, dict) else {})
+    trace.append({"tool": name, "args": args, "status": res.get("status"), "total": res.get("total_count"),
+                  "ms": int((time.time() - t) * 1000), "result": res})
+    return res
+
+
+def ctx_allowed_tools(ctx) -> set:
+    return set(READ_TOOLS) | ({"apply_schedule"} if ctx.calendar_run_id else set())
+
+
+# ------------------------------------------------------------------ Gemini (OpenAI 호환 함수 호출)
+def _gemini(ctx, system, msgs, specs, max_rounds, trace):
+    from ..providers import test_ai
+
+    key = test_ai.api_key("test_gemini")
+    if not key:
+        raise AgentError("GEMINI_KEY_MISSING")
+    models = [test_ai.model_for("test_gemini"), *test_ai.fallback_chain("test_gemini")]
+    fns = [{"type": "function", "function": {"name": s["name"], "description": s["description"], "parameters": s["schema"]}} for s in specs]
+    conv = [{"role": "system", "content": system}, *msgs]
+    usage = {"rounds": 0, "models": []}
+    client = httpx.Client(transport=GEMINI_TRANSPORT, timeout=httpx.Timeout(45.0, connect=10.0)) if GEMINI_TRANSPORT else httpx.Client(timeout=httpx.Timeout(45.0, connect=10.0))
+    model_idx = 0
+    with client:
+        for _ in range(max_rounds + 1):
+            body = {"model": models[model_idx], "messages": conv, "tools": fns, "tool_choice": "auto"}
+            r = client.post(f"{test_ai.BASE_URL}/chat/completions", json=body,
+                            headers={"Authorization": f"Bearer {key}", "Content-Type": "application/json"})
+            if r.status_code in (429, 500, 502, 503, 504) and model_idx + 1 < len(models):
+                usage["models"].append({"model": models[model_idx], "status": r.status_code})
+                model_idx += 1
+                continue
+            if r.status_code != 200:
+                raise AgentError(f"GEMINI_HTTP_{r.status_code}", r.text[:200])
+            usage["rounds"] += 1
+            doc = r.json()
+            msg = ((doc.get("choices") or [{}])[0]).get("message") or {}
+            u = doc.get("usage") or {}
+            usage["input_tokens"] = usage.get("input_tokens", 0) + int(u.get("prompt_tokens") or 0)
+            usage["output_tokens"] = usage.get("output_tokens", 0) + int(u.get("completion_tokens") or 0)
+            calls = msg.get("tool_calls") or []
+            if not calls:
+                return (msg.get("content") or "").strip(), models[model_idx], usage, []
+            conv.append({k: v for k, v in msg.items() if k in ("role", "content", "tool_calls", "extra_content")} | {"role": "assistant"})
+            for c in calls:
+                fn = c.get("function") or {}
+                try:
+                    args = json.loads(fn.get("arguments") or "{}")
+                except ValueError:
+                    args = {}
+                res = _exec(ctx, trace, fn.get("name"), args)
+                conv.append({"role": "tool", "tool_call_id": c.get("id"), "content": _compact(res)})
+    raise AgentError("AGENT_MAX_ROUNDS")
+
+
+# ------------------------------------------------------------------ Claude (공식 SDK, tool use + 서버 웹 검색)
+def _claude(ctx, system, msgs, specs, max_rounds, trace, web_on):
+    import anthropic
+
+    s = get_settings()
+    kwargs = {"api_key": s.anthropic_api_key, "max_retries": 2, "timeout": 60.0}
+    if CLAUDE_TRANSPORT is not None:
+        kwargs["http_client"] = anthropic.DefaultHttpxClient(transport=CLAUDE_TRANSPORT)
+    client = anthropic.Anthropic(**kwargs)
+    tool_defs = [{"name": x["name"], "description": x["description"], "input_schema": x["schema"]} for x in specs]
+    if web_on:
+        tool_defs.append({"type": "web_search_20260209", "name": "web_search", "max_uses": s.anthropic_web_search_max_uses})
+    conv = list(msgs)
+    usage = {"rounds": 0, "input_tokens": 0, "output_tokens": 0}
+    web_sources = []
+    for _ in range(max_rounds + 1):
+        try:
+            resp = client.beta.messages.create(
+                model=s.anthropic_chat_model, max_tokens=8000, system=system, messages=conv, tools=tool_defs,
+                output_config={"effort": s.anthropic_chat_effort},
+                betas=["server-side-fallback-2026-07-01"], fallbacks="default")
+        except anthropic.RateLimitError as e:
+            raise AgentError("CLAUDE_RATE_LIMIT", str(e)[:200])
+        except anthropic.APIStatusError as e:
+            raise AgentError(f"CLAUDE_HTTP_{e.status_code}", str(e)[:200])
+        except anthropic.APIConnectionError as e:
+            raise AgentError("CLAUDE_CONNECTION", str(e)[:200])
+        usage["rounds"] += 1
+        usage["input_tokens"] += int(getattr(resp.usage, "input_tokens", 0) or 0)
+        usage["output_tokens"] += int(getattr(resp.usage, "output_tokens", 0) or 0)
+        for b in resp.content:
+            if b.type == "web_search_tool_result" and isinstance(getattr(b, "content", None), list):
+                web_sources += [{"url": r.url, "title": r.title} for r in b.content if getattr(r, "url", None)]
+        if resp.stop_reason == "refusal":
+            raise AgentError("CLAUDE_REFUSAL")
+        content = [b.model_dump(exclude_none=True) for b in resp.content]
+        if resp.stop_reason == "pause_turn":
+            conv.append({"role": "assistant", "content": content})
+            continue
+        uses = [b for b in resp.content if b.type == "tool_use"]
+        if resp.stop_reason != "tool_use" or not uses:
+            text = "".join(b.text for b in resp.content if b.type == "text").strip()
+            return text, resp.model, usage, web_sources
+        conv.append({"role": "assistant", "content": content})
+        results = []
+        for b in uses:
+            res = _exec(ctx, trace, b.name, b.input)
+            results.append({"type": "tool_result", "tool_use_id": b.id, "content": _compact(res),
+                            **({"is_error": True} if res.get("status") in ("ERROR", "DENIED") else {})})
+        conv.append({"role": "user", "content": results})  # 모든 tool_result 를 한 메시지로
+    raise AgentError("AGENT_MAX_ROUNDS")
+
+
+def run(db, user, sess, run_obj, umsg, text, allowed, *, provider: str, allow_schedule_write: bool) -> dict:
+    s = get_settings()
+    ctx = tools.ToolContext(db=db, user=user, allowed=allowed, trace_id=run_obj.trace_id,
+                            calendar_run_id=run_obj.run_id if allow_schedule_write else None)
+    names = READ_TOOLS + (["apply_schedule"] if allow_schedule_write else [])
+    web_on = provider == "claude" and s.web_search_provider in ("anthropic", "auto") and bool(
+        (sess.settings or {}).get("web_enabled", True))
+    today = datetime.now(ZoneInfo("Asia/Seoul")).strftime("%Y-%m-%d(%a)")
+    system = system_prompt(user, web_on, today)
+    msgs = history(db, sess, umsg, s.chat_agent_history_turns) + [{"role": "user", "content": text}]
+    trace: list = []
+    t0 = time.time()
+    if provider == "claude":
+        answer, model_id, usage, web_sources = _claude(ctx, system, msgs, tool_specs(names), s.chat_agent_max_rounds, trace, web_on)
+        transport = "MOCK_HTTP" if CLAUDE_TRANSPORT is not None else "LIVE_PAID_APPROVED"
+    else:
+        answer, model_id, usage, web_sources = _gemini(ctx, system, msgs, tool_specs(names), s.chat_agent_max_rounds, trace)
+        transport = "MOCK_HTTP" if GEMINI_TRANSPORT is not None else "LIVE_FREE_TRIAL"
+    if not answer:
+        raise AgentError("AGENT_EMPTY_ANSWER")
+    usage["latency_ms"] = int((time.time() - t0) * 1000)
+    return {"answer": answer, "model_id": model_id, "provider": provider, "transport": transport,
+            "is_demo": transport == "MOCK_HTTP", "usage": usage, "trace": trace, "web_sources": web_sources,
+            "web_available": web_on}

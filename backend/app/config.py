@@ -87,6 +87,16 @@ class Settings(BaseSettings):
 
     # 외부 웹 검색: mock(MVP, 명시적 모의) | anthropic(5단계, Web Search/Fetch Tool — 기본 차단)
     web_search_provider: str = "mock"
+    # 직접 대화형 에이전트(Owner 2026-11-30: 일반 Claude·Gemini 웹 채팅처럼, 회사 DB는 도구로 조회)
+    chat_agent_mode: str = "direct"          # direct | planner(기존 JSON 계획 경로)
+    chat_agent_max_rounds: int = 6           # 도구 왕복 상한
+    chat_agent_history_turns: int = 12       # 세션 대화 이력 전송 범위
+    # Claude(Anthropic) 직접 대화 — 유료. ALLOW_PAID_API=true + ANTHROPIC_API_KEY + ANTHROPIC_CHAT_ENABLED=true 일 때만 노출
+    anthropic_chat_enabled: bool = False
+    anthropic_chat_model: str = "claude-sonnet-5-5"
+    anthropic_chat_effort: str = "low"               # 빠른 응답 우선(정확도 필요 시 medium/high)
+    anthropic_chat_users: str = ""                   # 비우면 AI 허용(직원 계정 'AI 허용') 계정만, '*' 전체
+    anthropic_web_search_max_uses: int = 3
     gemini_grounding_model: str = "gemini-3.6-flash"  # independent of chat model; proposed
     web_search_max_per_run: int = 2
     web_search_policy_version: str = "web-policy-0.1.0"
