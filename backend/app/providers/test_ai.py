@@ -94,7 +94,7 @@ def user_allowed(user, name: str | None = None) -> bool:
     email = getattr(user, "email", user)
     if not email:
         return False
-    if getattr(user, "ai_test_enabled", False):
+    if getattr(user, "ai_test_enabled", False) or (s.chat_ai_all_staff and getattr(user, "active", True)):
         return True
     allowed = allowed_users()
     return "*" in allowed or email.lower() in allowed

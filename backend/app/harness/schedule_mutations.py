@@ -188,12 +188,14 @@ def _customer(db, actor, customer_id):
     return c
 
 
-def _new_assignee(db, actor, member_id, text):
+def _new_assignee(db, actor, member_id, text, interp=True):
     if not member_id:
         return None
     m = db.get(TeamMember, member_id, populate_existing=True)
     if not m or not m.active or m.org_id != actor.org_id:
         raise ValueError("SCHEDULE_MEMBER_DENIED")
+    if not interp:
+        return str(m.member_id)
     if str(m.member_id) in text or (m.user_id == actor.user_id and re.search(r"내가|제가|본인|나에게|저에게", text)):
         return str(m.member_id)
     if not _mention(text, m.name):
@@ -216,21 +218,25 @@ def _state_for_changes(event, **values):
 
 def _prepare(db, actor, a, message, today, new_id=None):
     text = message.content
-    _original_request_matches(a, text, today)
+    # Owner 2026-12-01: AI 직접 대화에서는 요청 해석(동사·날짜·이름이 원문에 있는지 정규식 대조)을 AI 가 맡는다.
+    # 서버는 권한·거래처 범위·과거 날짜·동시 변경(fingerprint)·완료/휴가 확인만 강제한다. planner 롤백 경로는 기존 대조 유지.
+    interp = get_settings().chat_agent_mode != "direct"
+    if interp:
+        _original_request_matches(a, text, today)
     if a.start_date and a.start_date < practical.today():
         raise ValueError("DESTINATION_PAST")
-    member_id = _new_assignee(db, actor, a.member_id, text)
-    if a.operation == "UPDATE" and member_id and not re.search(r"담당|배정", text):
+    member_id = _new_assignee(db, actor, a.member_id, text, interp)
+    if interp and a.operation == "UPDATE" and member_id and not re.search(r"담당|배정", text):
         raise ValueError("SCHEDULE_REASSIGNMENT_NOT_IN_REQUEST")
-    if a.operation == "CREATE" and not member_id and re.search(r"담당|배정", text):
+    if interp and a.operation == "CREATE" and not member_id and re.search(r"담당|배정", text):
         raise ValueError("SCHEDULE_ASSIGNEE_REQUIRED")
     meta = None
     if a.operation == "CREATE":
         kind = schedule_chat.parse_kind(text)
-        if kind in ("VISIT", "CONTACT") and kind != a.kind:
+        if interp and kind in ("VISIT", "CONTACT") and kind != a.kind:
             raise ValueError("SCHEDULE_TARGET_KIND_MISMATCH")
         customer = _customer(db, actor, a.customer_id)
-        if customer and str(customer.customer_id) not in text:
+        if interp and customer and str(customer.customer_id) not in text:
             from ..identify import find_customer_mentions
             matches = find_customer_mentions(db, actor.org_id, text)
             matched_ids = {c.customer_id for match in matches for c in match["customers"]}
@@ -258,7 +264,8 @@ def _prepare(db, actor, a, message, today, new_id=None):
             raise ValueError("EVENT_CHANGED_REQUERY_REQUIRED")
         before = cal.event_snapshot(event)
         meta = db.get(EventPlanning, event.event_id, populate_existing=True)
-        _target_matches(db, actor, event, customer, a, message, today)
+        if interp:
+            _target_matches(db, actor, event, customer, a, message, today)
         if a.operation == "CANCEL":
             proposed = _state_for_changes(event, active=False)
         else:
@@ -449,7 +456,8 @@ def _authorization(db, actor, run_id):
 def apply_tool(ctx, args):
     from .tools import _out
     config = get_settings()
-    if not (ctx.calendar_run_id and config.llm_planner_gemini_enabled and config.llm_planner_live_enabled):
+    direct = config.chat_agent_mode == "direct"
+    if not (ctx.calendar_run_id and (direct or (config.llm_planner_gemini_enabled and config.llm_planner_live_enabled))):
         return _out("DENIED", ctx, error="SCHEDULE_TOOL_NOT_AUTHORIZED")
     try:
         run, session, message = _authorization(ctx.db, ctx.user, ctx.calendar_run_id)
@@ -458,7 +466,8 @@ def apply_tool(ctx, args):
         if jobs.checkpoint_data(db, "schedule_mutation"):
             return _out("ERROR", ctx, error="SCHEDULE_ALREADY_MUTATED")
         changes = _prepare_all(db, actor, args, message)
-        if _requires_batch_confirmation(db, actor, changes, message.content) or any(x.protected for x in changes):
+        # Owner 2026-12-01: AI 직접 대화는 요청 그대로 바로 등록(여러 명·여러 건 포함). 완료·휴가 일정 변경만 확인을 받는다.
+        if any(x.protected for x in changes) or (not direct and _requires_batch_confirmation(db, actor, changes, message.content)):
             proposal_id = str(uuid4())
             preview = {
                 "status": "AWAITING_CONFIRMATION", "proposal_id": proposal_id,
@@ -469,7 +478,8 @@ def apply_tool(ctx, args):
                 "expires_at": (datetime.now(timezone.utc) + timedelta(seconds=TTL_SECONDS)).isoformat(),
                 "args": args.model_dump(mode="json"), "preview": preview,
             }}
-            return _out("OK", ctx, records=[preview], total=1)
+            return _out("AWAITING_CONFIRMATION" if direct else "OK", ctx, records=[preview], total=1,
+                        detail="아직 등록되지 않았습니다. 완료·휴가 일정 변경이라 사용자가 채팅의 '확정' 버튼을 눌러야 반영됩니다.")
         rows = [_record(db, actor, x, run.run_id, message.content) for x in changes]
         jobs.checkpoint(db, "schedule_mutation", {"calendar_receipts": rows})
         return _out("OK", ctx, records=rows, total=len(rows), source_ids=[x["event_id"] for x in rows])

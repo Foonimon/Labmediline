@@ -239,3 +239,19 @@ def test_explicit_confirmation_receipt_hidden_after_requester_scope_revoked(sche
         db.flush()
         assert not calendar.historical_visible(db, actor, outcome["blocks"])
         db.rollback()
+
+
+def test_direct_mode_multi_person_request_applies_without_batch_preview(schedule, monkeypatch):
+    """Owner 2026-12-01: AI 직접 대화는 여러 명·여러 건 요청도 바로 등록(완료·휴가 일정만 확인)."""
+    actor_id, _, member_id, _, customer_id, tomorrow, _, _, _ = schedule
+    monkeypatch.setattr(get_settings(), "chat_agent_mode", "direct")
+    monkeypatch.setattr(get_settings(), "llm_planner_gemini_enabled", False)
+    with SessionLocal() as db:
+        actor = db.get(User, actor_id)
+        visit = {"operation": "CREATE", "title": "합성 방문", "kind": "VISIT", "start_date": (tomorrow + timedelta(days=2)).isoformat(),
+                 "customer_id": str(customer_id), "member_id": str(member_id)}
+        with run_for(db, actor, "노송 쪽 내일 두 건 잡아줘") as (run, _):  # 원문에 이름·제목이 없어도 AI 해석대로 등록
+            out = apply(db, actor, run, visit, {**visit, "start_date": (tomorrow + timedelta(days=3)).isoformat()})
+            assert out["status"] == "OK", out.get("error")
+            assert len(out["records"]) == 2 and all(r["operation"] == "CREATE" for r in out["records"]), out
+        db.rollback()

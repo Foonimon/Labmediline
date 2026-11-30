@@ -88,6 +88,7 @@ class Settings(BaseSettings):
     # 외부 웹 검색: mock(MVP, 명시적 모의) | anthropic(5단계, Web Search/Fetch Tool — 기본 차단)
     web_search_provider: str = "mock"
     # 직접 대화형 에이전트(Owner 2026-11-30: 일반 Claude·Gemini 웹 채팅처럼, 회사 DB는 도구로 조회)
+    chat_ai_all_staff: bool = True           # Owner 2026-12-01: 전 직원 AI 대화(개별 허용 목록 불필요). 연결(키·활성화)은 별도
     chat_agent_mode: str = "direct"          # direct | planner(기존 JSON 계획 경로)
     chat_agent_max_rounds: int = 6           # 도구 왕복 상한
     chat_agent_history_turns: int = 12       # 세션 대화 이력 전송 범위

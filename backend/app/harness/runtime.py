@@ -390,7 +390,7 @@ def _direct_agent(db, run, sess, user, umsg, text, task, allowed, findings, t0):
     _status(db, run, "MODEL")
     try:
         out = direct_agent.run(db, user, sess, run, umsg, text, allowed, provider=run.provider,
-                               allow_schedule_write=bool(cfg.llm_planner_gemini_enabled and cfg.llm_planner_live_enabled))
+                               allow_schedule_write=bool(cfg.chat_agent_mode == "direct" or (cfg.llm_planner_gemini_enabled and cfg.llm_planner_live_enabled)))
     except Exception as e:  # 모델 혼잡·키 없음·형식 오류 등: 성공으로 표시하지 않고 기존 경로로
         code = getattr(e, "code", None) or type(e).__name__
         try:
@@ -423,6 +423,10 @@ def _direct_agent(db, run, sess, user, umsg, text, task, allowed, findings, t0):
     rg = [x for t in ok if t["tool"] == "propose_record_registration" for x in t["result"].get("records") or []]
     if rg:
         blocks["registration_proposals"] = [{k: x.get(k) for k in ("candidate_id", "record_type", "status", "eligible", "reason", "document_id")} for x in rg]
+    pend = [x for t in out["trace"] if t["tool"] == "apply_schedule" and (t.get("result") or {}).get("status") == "AWAITING_CONFIRMATION"
+            for x in t["result"].get("records") or []]
+    if pend:
+        blocks["calendar_proposal"] = {"proposal_id": pend[-1]["proposal_id"]}
     if any(t["tool"] == "apply_schedule" and (t["result"] or {}).get("status") == "OK" for t in tools_used):
         receipts = [r for t in tools_used if t["tool"] == "apply_schedule" for r in (t["result"] or {}).get("records") or []]
         blocks["calendar_changes"] = receipts
@@ -438,6 +442,7 @@ DIRECT_FAILURE_TEXT = {
     "AGENT_LEASE_LOST": "작업이 다른 처리기로 넘어가 중단했습니다",
     "AGENT_USER_REVOKED": "계정 권한이 바뀌어 중단했습니다",
     "GEMINI_KEY_MISSING": "AI 연결 설정(키)이 없습니다",
+    "AI_NOT_CONNECTED": "사용할 수 있는 AI 모델이 연결되어 있지 않습니다(관리자 확인 필요)",
 }
 
 
@@ -583,6 +588,10 @@ def execute_run(run_id) -> None:
             if direct_failed is not None:
                 # Owner 2026-11-30: 규칙 엔진은 AI 대신 자연어 답을 만들지 않는다 — 실패 상태·사유만 안내
                 _direct_failure_reply(db,run,sess,direct_failed,findings,t0)
+            return
+        if get_settings().chat_agent_mode=="direct":
+            # Owner 2026-12-01: 전 직원 AI 대화, 규칙 엔진 응답 없음 — AI 를 쓸 수 없으면 사유만 안내
+            _direct_failure_reply(db,run,sess,"AI_NOT_CONNECTED",findings,t0)
             return
         external=(get_settings().llm_planner_gemini_enabled and run.provider=="test_gemini") and not direct_failed
         demo=get_settings().llm_planner_demo_enabled and run.provider=="fixture"

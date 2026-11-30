@@ -24,6 +24,8 @@ def enabled() -> tuple[bool, str]:
 def user_allowed(user) -> bool:
     if not enabled()[0] or not user or not user.active:
         return False
+    if get_settings().chat_ai_all_staff:
+        return True
     users = {u.strip().lower() for u in (get_settings().anthropic_chat_users or "").split(",") if u.strip()}
     if "*" in users:
         return True

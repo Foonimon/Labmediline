@@ -524,7 +524,7 @@ LIVE_REGISTRY = {
     "apply_schedule": (
         schedule_mutations.ApplyScheduleIn, schedule_mutations.apply_tool,
         "일정 직접 등록·변경·취소. 월요일 시작 KST, 다음주 월~일. 방문은 당일·거래처 필수. "
-        "담당자 TeamMember ID, 타인 일정은 허용 범위만. 완료·휴가·일괄 요청은 미리보기 확인.",
+        "담당자 TeamMember ID, 타인 일정은 허용 범위만. 여러 건은 operations 에 모두 담아 한 번에 호출. 결과 status OK 의 records 만 실제 반영, AWAITING_CONFIRMATION 은 미반영(완료·휴가 일정)."
     ),
 }
 

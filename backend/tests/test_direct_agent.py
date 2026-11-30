@@ -209,6 +209,10 @@ def test_attachment_in_history_and_ocr_text_readable(staff_a, gemini_on):
     assert user_turn == "첨부한 파일 확인해줘"
     tool_res = json.loads(seen[1]["messages"][-1]["content"])
     assert sn in tool_res["records"][0]["ocr_text"].replace(" ", "")
+    pv = staff_a.get(f"/api/sessions/{sid}/attachments/{doc}/preview")
+    assert pv.status_code == 200 and pv.headers["content-type"] == "image/png" and pv.content[:4] == b"\x89PNG"
+    from tests.conftest import client_for
+    assert client_for("staff.b@demo.local").get(f"/api/sessions/{sid}/attachments/{doc}/preview").status_code == 404
 
 
 def test_master_change_draft_card_attached(staff_a, gemini_on):
@@ -230,6 +234,44 @@ def test_master_change_draft_card_attached(staff_a, gemini_on):
     b = _last_assistant(staff_a, sid)["content_blocks"]
     assert b["evidence"]["direct_tools"][0]["status"] == "OK", b["evidence"]["direct_tools"]
     assert b["master_change_ids"]
+
+
+def test_all_staff_ai_and_no_rule_engine(staff_a, monkeypatch):
+    """Owner 2026-12-01: 전 직원 AI. fixture/미지정 요청도 AI 로 실행하고, AI 가 없으면 규칙 엔진 대신 실패 안내."""
+    s = get_settings()
+    for k, v in {"chat_agent_mode": "direct", "chat_ai_all_staff": True, "test_ai_enabled": True,
+                 "test_ai_gemini_api_key": "synthetic-key", "test_ai_users": ""}.items():
+        monkeypatch.setattr(s, k, v)
+    me = staff_a.get("/api/auth/me").json()
+    assert [(m["family"], m["available"]) for m in me["ai_models"]] == [("Gemini", True), ("Claude", False)]
+    direct_agent.GEMINI_TRANSPORT = httpx.MockTransport(lambda req: httpx.Response(200, json={"choices": [{"message": {"role": "assistant", "content": "안녕하세요."}}]}))
+    try:
+        sid, run = run_chat(staff_a, "안녕", provider="fixture")
+        assert run["status"] == "COMPLETED" and _last_assistant(staff_a, sid)["content_blocks"]["execution_route"] == "DIRECT_AGENT"
+        monkeypatch.setattr(s, "test_ai_gemini_api_key", "")
+        sid, run = run_chat(staff_a, "안녕", provider="fixture")
+        a = _last_assistant(staff_a, sid)
+        assert run["status"] == "FAILED" and run["error_code"] == "DIRECT_AI_NOT_CONNECTED"
+        assert a["content"].startswith("[AI 응답 실패]") and "evidence" not in a["content_blocks"]
+    finally:
+        direct_agent.GEMINI_TRANSPORT = None
+
+
+def test_unbacked_registration_claim_is_sent_back_to_model(staff_a, gemini_on):
+    """Owner 2026-12-01: 실제 등록 도구 결과 없이 '등록 완료'라고 하면 서버가 모델에 한 번 되돌려 보낸다(답을 대신 쓰지 않음)."""
+    seen = []
+
+    def handler(req):
+        body = json.loads(req.content)
+        seen.append(body)
+        text = "내일 일정 등록을 완료했습니다." if len(seen) == 1 else "죄송합니다. 아직 등록하지 못했습니다."
+        return httpx.Response(200, json={"choices": [{"message": {"role": "assistant", "content": text}}]})
+    direct_agent.GEMINI_TRANSPORT = httpx.MockTransport(handler)
+    sid, run = run_chat(staff_a, "내일 다온의원 방문 일정 잡아줘", provider="test_gemini")
+    assert len(seen) == 2 and seen[1]["messages"][-1]["content"] == direct_agent.CLAIM_CHECK
+    assert _last_assistant(staff_a, sid)["content"] == "죄송합니다. 아직 등록하지 못했습니다."
+    assert any(t["function"]["name"] == "apply_schedule" for t in seen[0]["tools"])  # direct 모드는 일정 쓰기 도구 제공
+    assert not direct_agent.unbacked_write_claim("다온의원 장비는 3대입니다.", [])
 
 
 @pytest.fixture

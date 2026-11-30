@@ -27,13 +27,25 @@ def me_dict(db: Session, u: User) -> dict:
     org = db.get(Org, u.org_id)
     return {"user_id": str(u.user_id), "email": u.email, "name": u.name, "role": u.role, "department": u.department,
             "org_id": str(u.org_id), "org_name": org.name, "agent_id": str(agent.agent_id) if agent else None,
-            "policy_version": agent.policy_version if agent else None, "test_ai": _test_ai(u), "must_change_password": u.must_change_password}
+            "policy_version": agent.policy_version if agent else None, "test_ai": _test_ai(u), "ai_models": _ai_models(u), "must_change_password": u.must_change_password}
 
 
 def _test_ai(u: User) -> list[dict]:
     from ..providers.test_ai import available_for
 
     return available_for(u)
+
+
+def _ai_models(u: User) -> list[dict]:
+    """채팅 모델 선택(Gemini·Claude 구분). 연결 안 된 모델도 사유와 함께 보여 준다."""
+    from ..providers import claude, test_ai
+    g_on, g_why = test_ai.user_allowed(u, "test_gemini"), ""
+    c_on, c_why = claude.enabled()
+    s = get_settings()
+    return [{"provider": "test_gemini", "family": "Gemini", "model": (s.chat_agent_gemini_models.split(",")[0].strip() or test_ai.model_for("test_gemini")),
+             "available": bool(g_on), "reason": "" if g_on else (g_why or "Gemini 미연결")},
+            {"provider": "claude", "family": "Claude", "model": s.anthropic_chat_model,
+             "available": bool(c_on and claude.user_allowed(u)), "reason": "" if c_on else c_why}]
 
 
 # 로그인 실패 제한 (프로세스 메모리 — 임시 공개 검수용 최소 방어. 다중 프로세스 운영 시 DB/Redis 로 교체)

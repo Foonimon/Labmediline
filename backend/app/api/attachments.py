@@ -104,6 +104,19 @@ def attachment_status(session_id: str, document_id: str, user: User = Depends(cu
     return _status(db, doc)
 
 
+@router.get("/api/sessions/{session_id}/attachments/{document_id}/preview")
+def attachment_preview(session_id: str, document_id: str, user: User = Depends(current_user), db: Session = Depends(get_db)):
+    """채팅 미리보기(Owner 2026-12-01): 본인 세션에 본인이 올린 이미지 첨부만, 상태 조회와 같은 소유 확인 후 원본 표시."""
+    attachment_status(session_id, document_id, user, db)  # 같은 세션·소유 검사(실패 시 404)
+    doc = db.get(Document, parse_uuid(document_id, "문서"))
+    if not (doc.mime or "").startswith("image/"):
+        raise err(404, "NOT_FOUND", "이미지 아님")
+    from fastapi.responses import FileResponse
+    from ..ingest import storage
+    return FileResponse(storage.original_path(doc.storage_key), media_type=doc.mime, content_disposition_type="inline",
+                        headers={"Cache-Control": "private, max-age=3600"})
+
+
 def session_attachments_evidence(db: Session, session_id, limit: int = 5) -> list[dict]:
     """세션의 최근 첨부 처리 결과 — AI 근거(ATTACHMENTS). OCR 로 읽힌 필드·QC/Cal 행 수·검증 문제·처리 상태."""
     from ..models import CandidateQcRow, ExtractedField, FailureItem, ValidationCase

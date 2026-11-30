@@ -56,7 +56,14 @@ def generate(provider: str, req: ModelRequest) -> ModelResponse:
 
 
 def provider_for_user(provider: str | None, user) -> str:
-    """요청 provider 를 사용자 권한에 맞게 확정. 외부 AI 시험은 허용 계정만(그 외 DEMO)."""
+    """요청 provider 를 사용자 권한에 맞게 확정. 외부 AI 시험은 허용 계정만(그 외 DEMO).
+    direct 모드(Owner 2026-12-01: 규칙 엔진 미사용)에서는 AI 가 아닌 요청을 사용자의 첫 AI 모델로 바꾼다(없으면 fixture → 실행 시 'AI 미연결' 실패)."""
+    from ..config import get_settings
+    if get_settings().chat_agent_mode == "direct" and provider not in ("test_gemini", "claude"):
+        from .test_ai import available_for
+        opts = available_for(user)
+        if opts:
+            return opts[0]["provider"]
     if provider in TEST_AI_PRESETS:
         return provider if user_allowed(user, provider) else "fixture"
     if provider == "claude":

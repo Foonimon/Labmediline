@@ -41,7 +41,7 @@ export default function ChatPage() {
   const [uploading, setUploading] = useState(false);
   const [drag, setDrag] = useState(false);
   const me = useMe();
-  useEffect(() => { if (me?.test_ai?.length) setProvider((p) => (p === "fixture" ? me.test_ai![0].provider : p)); }, [me?.test_ai]); // 외부 AI 시험 계정은 기본으로 AI 응답
+  useEffect(() => { const ok = me?.ai_models?.filter((x) => x.available) || []; if (ok.length) setProvider((p) => (ok.some((x) => x.provider === p) ? p : ok[0].provider)); }, [me?.ai_models]); // 외부 AI 시험 계정은 기본으로 AI 응답
   const newOnce = useRef(false);
   const endRef = useRef<HTMLDivElement>(null);
   // A33 §9: 하단 추적. 사용자가 위로 올려 읽는 중이면 자동 이동을 멈추고 '새 메시지' 버튼만 표시한다.
@@ -271,7 +271,7 @@ export default function ChatPage() {
             <h1 className="t">{data?.session ? data.session.title : "AI 업무 채팅"}</h1>
             {data?.session && <span className="tag">{data.session.code}</span>}
             <LayoutControls />
-            <Pill kind={provider === "fixture" ? "p-demo" : "p-warn"} title="Claude API 미연결(5단계)">{provider === "fixture" ? "DEMO" : provider.startsWith("test_") ? "외부 AI 시험" : "수동 교환"}</Pill>
+            <Pill kind="p-info">{provider === "claude" ? "Claude" : "Gemini"}</Pill>
           </div>
           {!sid ? <div className="msgs"><div className="state">새 대화를 시작하세요.</div></div> : (
             <div className="msgs" ref={listRef} onScroll={onListScroll}>
@@ -340,7 +340,8 @@ export default function ChatPage() {
                   </select>
                   <label className="tg" htmlFor="webon"><input id="webon" type="checkbox" checked={st.web_enabled ?? true} disabled={st.search_mode === "INTERNAL_ONLY"} onChange={(e) => patchSettings({ web_enabled: e.target.checked })} />웹 검색</label>
                   <select aria-label="응답 방식" value={provider} onChange={(e) => setProvider(e.target.value)}>
-                    <option value="fixture">DEMO 모의 응답</option><option value="manual">수동 Claude 교환</option>{me?.test_ai?.map((x) => <option key={x.provider} value={x.provider}>외부 AI 시험 · {x.label}</option>)}
+                    {/* Owner 2026-12-01: 전 직원 AI 대화 — Gemini·Claude 구분 선택(규칙 엔진·DEMO 없음). 미연결 모델은 사유와 함께 비활성 */}
+                    {(me?.ai_models || []).map((x) => <option key={x.provider} value={x.provider} disabled={!x.available}>{x.family} · {x.model}{x.available ? "" : ` (미연결: ${x.reason})`}</option>)}
                   </select>
                   <button className="send" type="submit" aria-label={busy ? "처리 중" : "보내기"} disabled={!!busy || (!text.trim() && !staged.length)}>
                     <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M12 19V5M5 12l7-7 7 7" /></svg>
@@ -393,7 +394,11 @@ function Bubble({ m, selected, onSelect, onOpen, onChoice }: { m: Msg; selected:
         <span>{kst(m.created_at)}</span>
       </div>
       <div>{m.content}</div>
+      {b.calendar_changes?.length > 0 && <div className="note">캘린더 실제 반영 {b.calendar_changes.length}건</div>}
       {b.calendar_changes?.map((change: {change_id: string}) => <ScheduleUndo key={change.change_id} changeId={change.change_id} />)}
+      {b.calendar_proposal && <div className="acts">
+        <button className="btn sm pri" onClick={e => { e.stopPropagation(); onChoice({schedule_confirm_id:b.calendar_proposal.proposal_id}, "일정 제안 확정"); }}>이 일정 변경 확정</button>
+        <span className="note">완료·휴가 일정 변경이라 아직 반영되지 않았습니다.</span></div>}
       {Array.isArray(b.master_change_ids) && b.master_change_ids.map((id: string) => <MasterChangeCard key={id} id={id} />)}
       {b.kind === "master_change" && (b.request_ids || (b.request_id ? [b.request_id] : [])).map((id: string) => <MasterChangeCard key={id} id={id} />)}
       {Array.isArray(b.registration_proposals) && [...new Set(b.registration_proposals.map((x: any) => x.document_id || ""))].map((doc: any) =>
@@ -484,9 +489,12 @@ function AttachmentCard({ m }: { m: Msg }) {
     return () => { alive = false; clearTimeout(timer); };
   }, [b.document_id]);
   const c = st?.candidates || {};
+  const preview = `/api/sessions/${new URLSearchParams(location.search).get("s")}/attachments/${b.document_id}/preview`;
   // Owner 2026-12-01: AI 대화 계정은 첨부를 강제 분류·등록 카드로 보여주지 않는다. 파일만 표시하고 처리(읽기·등록 제안)는 AI 가 대화 맥락으로 판단.
-  if (me?.test_ai?.length) return (
+  if (me?.ai_models?.some((x) => x.available)) return (
     <div className="msg u att">
+      {/\.(png|jpe?g|gif|webp|bmp)$/i.test(b.filename || "") && <a href={preview} target="_blank" rel="noreferrer">
+        <img src={preview} alt={b.filename} loading="lazy" style={{ display: "block", maxWidth: "100%", maxHeight: 260, borderRadius: 8, marginBottom: 6 }} /></a>}
       <div>📎 <b>{b.filename}</b> <span className="note">· {!st || ["QUEUED", "PROCESSING"].includes(st.status) ? "읽는 중…" : st.status === "FAILED" ? `읽기 실패: ${st.error || "원인 미상"}` : "AI가 읽을 수 있음"}</span></div>
     </div>
   );

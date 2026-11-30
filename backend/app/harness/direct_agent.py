@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import json
 import logging
+import re
 import time
 from datetime import datetime
 from zoneinfo import ZoneInfo
@@ -90,7 +91,7 @@ def system_prompt(user, web_available: bool, today: str) -> str:
 - 거래처 이름이 줄임말이거나 조금 달라도 resolve_customer 로 찾아보고, 후보가 여럿이면 짧게 되묻는다.
 - 장비 질문은 list_devices·get_customer_profile 결과의 분류/모델명을 일반 지식과 연결해 답한다(예: 'a1c 장비' → 당화혈색소분석기 항목).
 - 장애 상황을 말하면 search_failure_cases 로 과거 사례를 찾아 조치·결과를 근거와 함께 알려 준다. 과거 조치를 현재 원인으로 단정하지 않는다.
-- 일정 등록·변경 요청은 도구로 실제 처리하고 결과를 알려 준다. 기능이 없다고 하거나 다른 프로그램을 권하지 않는다.
+- 일정 등록·변경 요청은 apply_schedule 로 실제 처리하고(여러 건은 한 번에), 도구 결과가 OK 인 것만 '등록했다'고 말한다. 도구를 부르지 않았거나 결과가 OK 가 아니면 완료라고 말하지 않는다. 기능이 없다고 하거나 다른 프로그램을 권하지 않는다.
 - 거래처·장비 신규 등록/정정은 draft_master_change 로 카드 초안을 만들고, 직원이 카드에서 확정한다고 안내한다.
 - {web}
 - 사용자가 사진·캡처·파일을 첨부하면 get_session_attachments 로 OCR 원문을 읽고 대화 맥락에 맞게 처리한다(예: 'S/N 캡처 보낼게' 뒤의 사진 → S/N 을 읽어 진행 중인 장비 등록 초안을 S/N 포함으로 다시 만든다). 자동 분류 유형(서비스리포트 등)이 맥락과 다르면 맥락을 따른다.
@@ -164,6 +165,21 @@ def _exec(ctx, trace, name, args):
 
 def ctx_allowed_tools(ctx) -> set:
     return set(READ_TOOLS) | ({"apply_schedule"} if ctx.calendar_run_id else set())
+
+
+WRITE_TOOLS = {"apply_schedule", "draft_master_change", "propose_record_registration"}
+_CLAIM = re.compile(r"(등록|변경|취소|추가|반영|생성|잡아?)\s*(을|를)?\s*(완료|했|하였|됐|되었|드렸|두었|놓았)")
+
+
+def unbacked_write_claim(answer: str, trace: list) -> bool:
+    """서버 무결성 확인(답을 대신 쓰지 않음): '등록했다' 류 완료 주장인데 이번 실행에서 성공한 쓰기 도구 결과가 없으면 True."""
+    if not _CLAIM.search(answer or ""):
+        return False
+    return not any(t["tool"] in WRITE_TOOLS and (t.get("result") or {}).get("status") == "OK" for t in trace)
+
+
+CLAIM_CHECK = ("[서버 확인] 방금 답에 등록·변경 완료라고 했지만, 이번 요청에서 실제로 성공한 등록·변경 도구 결과가 없습니다. "
+               "필요한 도구(일정은 apply_schedule, 여러 건은 한 번에)를 지금 호출해 처리하거나, 처리되지 않았다고 사실대로 답하세요.")
 
 
 def _call_log(usage, model, status, t0, ctx):
@@ -261,7 +277,13 @@ def _gemini(ctx, system, msgs, specs, max_rounds, trace, budget, on_text=None):
             usage["output_tokens"] = usage.get("output_tokens", 0) + int(u.get("completion_tokens") or 0)
             calls = msg.get("tool_calls") or []
             if not calls:
-                return (msg.get("content") or "").strip(), models[model_idx], usage, []
+                answer = (msg.get("content") or "").strip()
+                if not usage.get("claim_checked") and unbacked_write_claim(answer, trace):
+                    usage["claim_checked"] = True  # 한 번만 되돌려 보낸다
+                    log.info("direct_agent claim_check trace=%s", ctx.trace_id)
+                    conv += [{"role": "assistant", "content": answer}, {"role": "user", "content": CLAIM_CHECK}]
+                    continue
+                return answer, models[model_idx], usage, []
             conv.append({k: v for k, v in msg.items() if k in ("role", "content", "tool_calls", "extra_content")} | {"role": "assistant"})
             for c in calls:
                 fn = c.get("function") or {}
@@ -319,6 +341,10 @@ def _claude(ctx, system, msgs, specs, max_rounds, trace, web_on, budget):
         uses = [b for b in resp.content if b.type == "tool_use"]
         if resp.stop_reason != "tool_use" or not uses:
             text = "".join(b.text for b in resp.content if b.type == "text").strip()
+            if not usage.get("claim_checked") and unbacked_write_claim(text, trace):
+                usage["claim_checked"] = True
+                conv += [{"role": "assistant", "content": content}, {"role": "user", "content": CLAIM_CHECK}]
+                continue
             return text, resp.model, usage, web_sources
         conv.append({"role": "assistant", "content": content})
         results = []
