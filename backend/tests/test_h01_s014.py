@@ -106,7 +106,9 @@ def test_s014(scenario):
     b=staff.patch("/api/master-changes/"+reqs[1],json={"changes":{"model":"AU480","serial_no":"SYN-NEW-"+d["suffix"],"customer_id":d["ref"],"attr:category_major":"생화학"}});assert b.status_code==200,b.text
     for rid in reqs:
         q=staff.post("/api/master-changes/"+rid+"/submit");assert q.status_code==200,q.text
-        q=admin.post("/api/master-changes/"+rid+"/approve",json={});assert q.status_code==200,q.text
+        if q.json()["status"]=="PROPOSED":  # 기존 장비 정정은 승인, 신규 장비는 A33 §12 직접 등록(APPLIED)
+            q=admin.post("/api/master-changes/"+rid+"/approve",json={});assert q.status_code==200,q.text
+        assert q.json()["status"]=="APPLIED"
     # Reload from persistent server state, not browser memory.
     reload=staff.get("/api/sessions/"+sid+"/messages").json()
     assert reload["session"]["context"]["customer_id"]==d["ref"]

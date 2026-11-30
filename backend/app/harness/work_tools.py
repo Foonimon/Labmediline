@@ -59,7 +59,8 @@ def _summary(db, r):
     return {"request_id": str(r.request_id), "code": _code(r), "kind": r.kind, "target_type": r.target_type,
             "target_id": str(r.target_id) if r.target_id else None, "target_label": mc._label(db, r.target_type, mc.target_obj(db, r)),
             "changes": {k: (v or {}).get("new") for k, v in (r.changes or {}).items()}, "status": r.status,
-            "applied": False, "needs": "직원 확인·제출 후 관리자 승인(관리자는 바로 반영)"}
+            "applied": False, "needs": ("직원이 카드에서 '등록하기'를 누르면 중복 검사 후 바로 등록(A33 §12)" if r.kind == "CREATE"
+                                     else "직원 확인·제출 후 관리자 승인(관리자는 바로 반영)")}
 
 
 def draft_master_change(ctx, a: DraftMasterChangeIn):

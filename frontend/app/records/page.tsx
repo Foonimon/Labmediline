@@ -35,7 +35,7 @@ export default function Records() {
           <div className="note mc-banner">거래처·장비 정보는 <b>초안</b>(2026-02-06 작성)입니다. 틀린 정보는 채팅에서 “다온의원 LX7180-02 시리얼 잘못됐어, 실제는 ○○야”처럼 말하거나 아래 <b>정정 요청</b> 버튼으로 고칠 수 있습니다(관리자 승인 후 반영, 이전 값 보존).</div></div>
         </div>
       <div className="split" style={{ gridTemplateColumns: "minmax(0,.8fr) minmax(0,1.6fr)" }}>
-        <section className="panel"><header><h2>거래처</h2><SqlBadge /></header>
+        <section className="panel"><header><h2>거래처</h2><button className="btn sm" onClick={() => ask("CUSTOMER", null, "CREATE")} title="중복 검사 후 바로 등록(관리자 사전 승인 없음)">＋ 새 거래처 등록</button><SqlBadge /></header>
           <input className="input" style={{ width: "100%" }} autoFocus placeholder="거래처명·별칭·지역 입력 (예: 본베스트, 삼성바른)" aria-label="거래처 검색" value={q}
             onChange={(e) => { setQ(e.target.value); setSel(null); }} />
           <Guard q={list}>{(d) => d.items.length === 0 ? <div className="state">등록된 거래처가 없습니다(또는 접근 권한 없음).</div> : shown.total === 0 ? <div className="state">“{q}”와 맞는 거래처가 없습니다.</div> : (
@@ -58,7 +58,7 @@ export default function Records() {
             <Guard q={det}>{(d) => (
               <>
                 <header><h2>{d.customer.canonical_name} <span className="muted" style={{ fontWeight: 400 }}>{d.customer.region} · {master.data?.customer.code}</span></h2>
-                  <div className="row"><button className="btn sm" onClick={() => ask("CUSTOMER", d.customer.customer_id)}>{admin ? "거래처 편집" : "거래처 정보 정정"}</button><button className="btn sm" onClick={() => ask("DEVICE", null, "CREATE")}>{admin ? "장비 추가" : "장비 추가 요청"}</button><a className="btn sm" href="/api/devices/source-check.csv" title="원본 장비구분·장비명 불일치 장비 전체 목록(엑셀)">원본 확인 목록</a><SqlBadge /></div></header>
+                  <div className="row"><button className="btn sm" onClick={() => ask("CUSTOMER", d.customer.customer_id)}>{admin ? "거래처 편집" : "거래처 정보 정정"}</button><button className="btn sm" onClick={() => ask("DEVICE", null, "CREATE")}>새 장비 등록</button><a className="btn sm" href="/api/devices/source-check.csv" title="원본 장비구분·장비명 불일치 장비 전체 목록(엑셀)">원본 확인 목록</a><SqlBadge /></div></header>
                 <div className="note">별칭: {d.customer.aliases.join(" · ") || "—"} {master.data?.name_history?.length > 0 && `· 명칭 변경: ${master.data.name_history.map((n: any) => `${n.old_name} → ${n.new_name}${n.changed_on ? ` (${n.changed_on})` : ""}`).join(", ")}`}</div>
                 <div className="tbl"><table><thead><tr><th>장비 ID</th><th>모델 (제조사)</th><th>시리얼</th><th>상태</th><th className="r">QC</th><th className="r">Cal</th><th></th></tr></thead><tbody>
                   {d.devices.map((v: any) => {

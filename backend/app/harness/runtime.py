@@ -677,8 +677,11 @@ def execute_run(run_id) -> None:
                 _status(db, run, "COMPLETED")
                 return
             what = "추가" if req.kind == "CREATE" else "정정"
-            _assistant(db, run, sess, f"거래처·장비 정보 {what} 요청 초안(MC-{req.request_code:06d})을 만들었습니다. 아래 카드에서 대상·항목·새 값을 확인하고 '요청 보내기'를 누르세요.\n"
-                       "관리자가 승인해야 정본에 반영되며, 이전 값은 이력으로 보존됩니다. (규칙 기반 초안 — 문장에서 확정하지 못한 값은 비워 두었습니다)",
+            guide = ("아래 카드에서 이름·지역(또는 설치처·모델·S/N)을 확인하고 '등록하기'를 누르면 중복 검사 후 바로 등록됩니다(관리자 사전 승인 없음, 동명 거래처는 확인 요청)."
+                     if req.kind == "CREATE" else
+                     "아래 카드에서 대상·항목·새 값을 확인하고 '요청 보내기'를 누르세요. 기존 정보 정정은 관리자 승인 후 반영되며, 이전 값은 이력으로 보존됩니다.")
+            _assistant(db, run, sess, f"거래처·장비 정보 {what} 초안(MC-{req.request_code:06d})을 만들었습니다. {guide}\n"
+                       "(규칙 기반 초안 — 문장에서 확정하지 못한 값은 비워 두었습니다)",
                        {"provider": "system", "is_demo": False, "kind": "master_change", "request_id": str(req.request_id)})
             run.finished_at = datetime.now(timezone.utc)
             _status(db, run, "COMPLETED")

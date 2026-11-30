@@ -28,8 +28,10 @@ def test_chat_correction_flow_create_update_stale_and_permissions(admin, staff_b
     r = admin.post("/api/master-changes", json={"kind": "CREATE", "target_type": "CUSTOMER", "changes": {"canonical_name": name, "region": "시험"}, "reason": "시험"})
     assert r.status_code == 200, r.text
     rid = r.json()["request_id"]
-    assert admin.post(f"/api/master-changes/{rid}/submit").status_code == 200
-    cust_id = _approve(admin, rid)["target_id"]
+    # A33 §12(A33-ROLE-04): 신규 등록은 제출 즉시 검증 후 반영(관리자 승인 단계 SUPERSEDED). 정정(UPDATE)은 승인 유지.
+    r = admin.post(f"/api/master-changes/{rid}/submit")
+    assert r.status_code == 200 and r.json()["status"] == "APPLIED"
+    cust_id = r.json()["target_id"]
     # 2) 채팅: 장비 추가 요청 → 카드 초안 자동 채움
     sid, run = run_chat(admin, f"{name}에 DPH20 장비 새로 설치됐어 등록해줘 S/N MCT{tag}1")
     assert run["status"] == "COMPLETED"
@@ -41,8 +43,9 @@ def test_chat_correction_flow_create_update_stale_and_permissions(admin, staff_b
     assert req["changes"]["customer_id"]["new"] == cust_id
     # 관리자 목록에는 DRAFT 가 보이지 않음(제출 전)
     assert all(x["status"] != "DRAFT" for x in admin.get("/api/master-changes").json()["items"])
-    assert admin.post(f"/api/master-changes/{req['request_id']}/submit").status_code == 200
-    dev_id = _approve(admin, req["request_id"])["target_id"]
+    r = admin.post(f"/api/master-changes/{req['request_id']}/submit")
+    assert r.status_code == 200 and r.json()["status"] == "APPLIED"  # 신규 장비 직접 등록(A33 §12)
+    dev_id = r.json()["target_id"]
     # 3) 채팅: S/N 정정 (같은 세션 — 앞선 거래처 맥락)
     sid2, run = run_chat(admin, f"{name} MCT{tag}1 시리얼 잘못 등록됐어 실제는 MCT{tag}9야")
     rq = admin.get(f"/api/master-changes/{_last_block(admin, sid2)['content_blocks']['request_id']}").json()

@@ -307,6 +307,19 @@ def validate(db: Session, req: MasterChangeRequest, allowed: set) -> list[str]:
     return errs
 
 
+def duplicate_suspects(db: Session, req: MasterChangeRequest) -> list[dict]:
+    """A33 §12: 신규 등록 전 중복 의심. 동일 이름이라는 이유로 자동 병합하지 않고, 직원에게 보여 주고 판단을 받는다."""
+    new = {f: (v or {}).get("new") for f, v in (req.changes or {}).items()}
+    out = []
+    if req.target_type == "CUSTOMER" and new.get("canonical_name"):
+        key = norm_key(str(new["canonical_name"]))
+        for c in db.scalars(select(Customer).where(Customer.org_id == req.org_id)):
+            if norm_key(c.canonical_name) == key or db.scalar(select(CustomerAlias.alias_id).where(
+                    CustomerAlias.customer_id == c.customer_id, CustomerAlias.normalized == key).limit(1)):
+                out.append({"customer_id": str(c.customer_id), "label": c.canonical_name + (f" ({c.region})" if c.region else "")})
+    return out
+
+
 class Stale(Exception):
     pass
 

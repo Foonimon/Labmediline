@@ -427,3 +427,4 @@ T01 검증 ID T01-01~12는 A33-AI-01/03/04/05, R-AI31-02/03 및 F06/F07/F08/F10 
 | A33-LAYOUT | 좌측 메뉴 목록 독립 스크롤, 메뉴명 '캘린더' | LOCAL 브라우저 PASS |
 | A33-TEAM-01/02 | 업무 현황 = 팀원별 D-1/D-day/D+1 한 줄 일정(캘린더 데이터 동일) | LOCAL 브라우저 PASS · 팀장 전용 범위는 0018 이후 |
 | A33 §6.2 / A33-DOT-02·04 | 방문 전 자료 준비(prepare_visit 도구 + 08시 브리핑 체크리스트·타 거래처 사례) — test_c16_visit_prep | IMPLEMENTED · MOCK/LOCAL_PASS. 운영 AI-first 꺼짐 시 채팅 도구 미사용 |
+| A33-MASTER-01 / A33-ROLE-04 / A33 §12 | 직원 신규 거래처·장비 직접 등록(제출 즉시 중복 검사 후 반영, 동명 거래처는 직원 확인+지역 필수, 기존 Master 정정은 승인 유지). Gemini 안내문의 'QC·Cal·SR 관리자 승인' 문구 수정(A33 §19). 기존 A15 기대값(신규도 승인) 시험 3곳 SUPERSEDED 갱신 — test_c12_direct_master | IMPLEMENTED · LOCAL_PASS. Excel 일괄 업로드(§12.2)는 잔여 |

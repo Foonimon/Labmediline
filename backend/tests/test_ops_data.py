@@ -261,10 +261,10 @@ def test_staff_registers_device_via_chat_then_admin_approves(staff_a, admin):
     assert blk["kind"] == "master_change"
     req = staff_a.get(f"/api/master-changes/{blk['request_id']}").json()
     assert req["kind"] == "CREATE" and req["changes"]["serial_no"]["new"] == sn and req["changes"]["model"]["new"] == "DPH20"
-    assert staff_a.post(f"/api/master-changes/{req['request_id']}/submit").status_code == 200
-    assert staff_a.post(f"/api/master-changes/{req['request_id']}/approve", json={}).status_code == 403  # 직원은 승인 불가
-    r = admin.post(f"/api/master-changes/{req['request_id']}/approve", json={"note": "현장 확인"})
+    # A33 §12(A33-ROLE-04): 신규 장비는 직원 제출 시 검증 후 바로 등록(A15 관리자 승인 단계 SUPERSEDED)
+    r = staff_a.post(f"/api/master-changes/{req['request_id']}/submit")
     assert r.status_code == 200 and r.json()["status"] == "APPLIED"
+    assert staff_a.post(f"/api/master-changes/{req['request_id']}/approve", json={}).status_code == 403  # 직원은 승인 권한 없음
     garam = next(c for c in staff_a.get("/api/customers").json()["items"] if c["canonical_name"] == "가람내과의원")
     assert sn in [d["serial_no"] for d in staff_a.get(f"/api/customers/{garam['customer_id']}").json()["devices"]]
 

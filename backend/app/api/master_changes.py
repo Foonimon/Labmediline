@@ -132,8 +132,13 @@ def edit(rid: str, body: ChangeIn, user: User = Depends(current_user), db: Sessi
     return mc.to_dict(db, req)
 
 
+class SubmitIn(BaseModel):
+    confirm_new: bool = False  # 동명 거래처가 있어도 '다른 거래처'임을 직원이 확인
+
+
 @router.post("/{rid}/submit")
-def submit(rid: str, user: User = Depends(current_user), db: Session = Depends(get_db)):
+def submit(rid: str, body: SubmitIn | None = None, user: User = Depends(current_user), db: Session = Depends(get_db)):
+    body = body or SubmitIn()
     req = _get(db, user, rid)
     if req.requested_by != user.user_id or req.status != "DRAFT":
         raise err(409, "NOT_EDITABLE", "작성 중(DRAFT) 요청만 제출할 수 있습니다")
@@ -141,6 +146,25 @@ def submit(rid: str, user: User = Depends(current_user), db: Session = Depends(g
     errs = mc.validate(db, req, allowed_customer_ids(db, user))
     if errs:
         raise err(422, "INVALID", " · ".join(errs))
+    if req.kind == "CREATE":
+        # A33 §12 / A33-ROLE-04: 확실히 식별된 정상 신규 거래처·장비는 관리자 사전 승인 없이 직원이 직접 등록.
+        # 기존 Master 정정·병합·소속 변경·삭제(UPDATE)는 기존 승인 정책 유지.
+        sus = mc.duplicate_suspects(db, req)
+        if sus and not body.confirm_new:
+            raise err(409, "DUPLICATE_SUSPECT", "이름이 같은 거래처가 이미 있습니다: " + ", ".join(x["label"] for x in sus)
+                      + " — 같은 곳이면 등록하지 말고 기존 거래처를 사용하세요. 다른 곳이 확실하면 지역을 넣고 '다른 거래처로 등록'을 누르세요.")
+        if sus and not str((req.changes.get("region") or {}).get("new") or "").strip():
+            raise err(422, "REGION_REQUIRED", "같은 이름의 거래처와 구분하려면 지역을 입력하세요")
+        req.status = "PROPOSED"
+        try:
+            mc.apply(db, req, user, "직원 직접 등록(A33 §12, 관리자 사전 승인 없음)" + (" · 동명 거래처 별도 등록 확인" if sus else ""))
+        except mc.Stale as e:
+            db.rollback()
+            raise err(409, "DUPLICATE", str(e))
+        audit(db, org_id=user.org_id, actor_id=user.user_id, action="master_change.direct_create", target_type=req.target_type.lower(),
+              target_id=req.target_id, detail={"code": req.request_code, "duplicate_suspects": [x["customer_id"] for x in sus]})
+        db.commit()
+        return mc.to_dict(db, req)
     req.status = "PROPOSED"
     audit(db, org_id=user.org_id, actor_id=user.user_id, action="master_change.submit", target_type="master_change", target_id=req.request_id,
           detail={"code": req.request_code, "changes": req.changes})

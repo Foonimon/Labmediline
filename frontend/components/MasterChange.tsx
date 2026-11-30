@@ -59,6 +59,18 @@ export function MasterChangeCard({ id, onChanged }: { id: string; onChanged?: ()
     setBusy(true);
     try {
       if (what === "submit" || what === "save" || what === "apply-now") await save();
+      if (what === "submit" && form.kind === "CREATE") {
+        // A33 §12: 신규 거래처·장비는 검증 후 바로 등록. 동명 거래처가 있으면 같은 곳인지 직원이 판단(자동 병합 없음).
+        try { await api.post(`/api/master-changes/${id}/submit`, {}); }
+        catch (e: any) {
+          if (e?.code !== "DUPLICATE_SUSPECT") throw e;
+          if (!window.confirm(`${errMsg(e)}\n\n다른 거래처가 확실하면 [확인]을 누르세요(지역 입력 필요). 같은 곳이면 [취소] 후 기존 거래처를 사용하세요.`)) return;
+          await api.post(`/api/master-changes/${id}/submit`, { confirm_new: true });
+        }
+        toast("등록했습니다 — 바로 사용할 수 있습니다(등록자·시각·원본 사유는 이력에 보존)");
+        await load(); onChanged?.();
+        return;
+      }
       if (what !== "save") await api.post(`/api/master-changes/${id}/${what}`, what === "approve" || what === "reject" || what === "apply-now" ? { note } : {});
       toast({ submit: "요청을 보냈습니다 — 관리자 승인 후 반영", cancel: "요청을 취소했습니다", approve: "승인 — 정본에 반영했습니다", reject: "반려했습니다", save: "저장했습니다", "apply-now": "정본에 바로 반영했습니다(이전 값은 이력에 보존)" }[what]);
       await load();
@@ -100,7 +112,7 @@ export function MasterChangeCard({ id, onChanged }: { id: string; onChanged?: ()
           <textarea className="input" aria-label="사유" rows={2} placeholder="사유·근거 (예: 현장 명판 확인)" value={form.reason} onChange={(e) => setForm({ ...form, reason: e.target.value })} />
           <div className="row">
             {me?.role === "ADMIN" && <button className="btn primary" disabled={busy} onClick={() => act("apply-now")}>바로 반영(관리자)</button>}
-            <button className={me?.role === "ADMIN" ? "btn" : "btn primary"} disabled={busy} onClick={() => act("submit")}>요청 보내기</button>
+            <button className={me?.role === "ADMIN" ? "btn" : "btn primary"} disabled={busy} onClick={() => act("submit")}>{form.kind === "CREATE" ? "등록하기" : "요청 보내기"}</button>
             <button className="btn" disabled={busy} onClick={() => act("save")}>임시 저장</button>
             <button className="btn" disabled={busy} onClick={() => act("cancel")}>취소</button>
           </div>
