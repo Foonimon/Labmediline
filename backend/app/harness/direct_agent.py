@@ -38,7 +38,7 @@ READ_TOOLS = [
     "resolve_customer", "list_devices", "get_customer_profile", "search_devices_org", "get_org_summary",
     "search_failure_cases", "get_service_report", "search_service_history", "get_qc_history", "get_cal_history",
     "search_consultations", "search_manuals", "get_team_members", "get_schedule", "get_schedule_event",
-    "get_practical_tasks", "prepare_visit", "get_session_attachments", "draft_master_change", "propose_record_registration",
+    "get_practical_tasks", "prepare_visit", "get_session_attachments", "classify_attachment", "draft_master_change", "submit_master_change", "propose_record_registration",
 ]
 RESULT_CHARS = 6000
 
@@ -92,9 +92,9 @@ def system_prompt(user, web_available: bool, today: str) -> str:
 - 장비 질문은 list_devices·get_customer_profile 결과의 분류/모델명을 일반 지식과 연결해 답한다(예: 'a1c 장비' → 당화혈색소분석기 항목).
 - 장애 상황을 말하면 search_failure_cases 로 과거 사례를 찾아 조치·결과를 근거와 함께 알려 준다. 과거 조치를 현재 원인으로 단정하지 않는다.
 - 일정 등록·변경 요청은 apply_schedule 로 실제 처리하고(여러 건은 한 번에), 도구 결과가 OK 인 것만 '등록했다'고 말한다. 도구를 부르지 않았거나 결과가 OK 가 아니면 완료라고 말하지 않는다. 기능이 없다고 하거나 다른 프로그램을 권하지 않는다.
-- 거래처·장비 신규 등록/정정은 draft_master_change 로 카드 초안을 만들고, 직원이 카드에서 확정한다고 안내한다.
+- 거래처·장비 신규 등록/정정은 draft_master_change 로 초안을 만든다. 사용자가 등록·반영하라고 했고 필요한 값(모델·S/N 등)이 확인됐으면 이어서 submit_master_change 로 실제 처리한다(신규는 바로 등록, 정정은 관리자 승인 요청). 결과 OK 일 때만 등록됐다고 말하고, 아니면 사유를 알려 준다.
 - {web}
-- 사용자가 사진·캡처·파일을 첨부하면 get_session_attachments 로 OCR 원문을 읽고 대화 맥락에 맞게 처리한다(예: 'S/N 캡처 보낼게' 뒤의 사진 → S/N 을 읽어 진행 중인 장비 등록 초안을 S/N 포함으로 다시 만든다). 자동 분류 유형(서비스리포트 등)이 맥락과 다르면 맥락을 따른다.
+- 사용자가 사진·캡처·파일을 첨부하면 get_session_attachments 로 OCR 원문을 읽고 대화 맥락에 맞게 처리한다(예: 'S/N 캡처 보낼게' 뒤의 사진 → S/N 을 읽어 진행 중인 장비 등록 초안을 S/N 포함으로 다시 만든다). 첨부는 자동으로 등록 후보가 되지 않는다. 사용자가 서비스리포트·QC/Cal 등으로 등록하려 하면 classify_attachment → get_session_attachments → propose_record_registration 순으로 처리한다.
 - 서로 독립적인 조회(예: 거래처 확인 후 장비·사례·이력)는 한 번에 여러 도구를 동시에 호출해 왕복을 줄인다.
 - 답은 짧고 바로 쓸 수 있게. 머리말·면책 문구를 반복하지 않는다. 회사 기록을 인용할 때는 기록 번호(SR-0001 등)를 붙인다."""
 
@@ -167,7 +167,7 @@ def ctx_allowed_tools(ctx) -> set:
     return set(READ_TOOLS) | ({"apply_schedule"} if ctx.calendar_run_id else set())
 
 
-WRITE_TOOLS = {"apply_schedule", "draft_master_change", "propose_record_registration"}
+WRITE_TOOLS = {"apply_schedule", "draft_master_change", "submit_master_change", "propose_record_registration", "classify_attachment"}
 _CLAIM = re.compile(r"(등록|변경|취소|추가|반영|생성|잡아?)\s*(을|를)?\s*(완료|했|하였|됐|되었|드렸|두었|놓았)")
 
 
@@ -175,9 +175,14 @@ def unbacked_write_claim(answer: str, trace: list) -> bool:
     """서버 무결성 확인(답을 대신 쓰지 않음): '등록했다' 류 완료 주장인데 이번 실행에서 성공한 쓰기 도구 결과가 없으면 True."""
     if not _CLAIM.search(answer or ""):
         return False
-    return not any(t["tool"] in WRITE_TOOLS and (t.get("result") or {}).get("status") == "OK" for t in trace)
+    ok = {t["tool"] for t in trace if (t.get("result") or {}).get("status") == "OK"}
+    if _REGISTERED.search(answer) and not _DRAFT_WORD.search(answer):  # '등록 완료'는 초안 생성만으로는 근거가 안 된다
+        return not ok & {"apply_schedule", "submit_master_change"}
+    return not ok & WRITE_TOOLS
 
 
+_REGISTERED = re.compile(r"등록\s*(을|를|이)?\s*(완료|했|하였|됐|되었|마쳤)")
+_DRAFT_WORD = re.compile(r"초안|요청|승인 대기")
 CLAIM_CHECK = ("[서버 확인] 방금 답에 등록·변경 완료라고 했지만, 이번 요청에서 실제로 성공한 등록·변경 도구 결과가 없습니다. "
                "필요한 도구(일정은 apply_schedule, 여러 건은 한 번에)를 지금 호출해 처리하거나, 처리되지 않았다고 사실대로 답하세요.")
 
@@ -190,6 +195,19 @@ def _call_log(usage, model, status, t0, ctx):
 
 
 # ------------------------------------------------------------------ Gemini (OpenAI 호환 함수 호출)
+def _retry_delay(r, cap: float = 20.0):
+    """429 응답의 재시도 대기 시간(Retry-After 헤더 또는 Gemini RetryInfo.retryDelay '12s'). 모르면 5초, 상한 초과면 None."""
+    sec = None
+    try:
+        sec = float(r.headers.get("retry-after")) if r.headers.get("retry-after") else None
+    except ValueError:
+        sec = None
+    if sec is None:
+        m = re.search(r'"retryDelay"\s*:\s*"(\d+(?:\.\d+)?)s"', r.text or "")
+        sec = float(m.group(1)) if m else 5.0
+    return sec if sec <= cap else None
+
+
 def _gemini_post(client, url, body, key, wait, on_text):
     """스트리밍 요청. SSE 면 본문 조각을 on_text 로 흘리고 도구 호출 조각을 합친다. JSON 응답(시험 transport 등)도 받는다.
     반환: (응답, assistant message, usage)."""
@@ -270,6 +288,17 @@ def _gemini(ctx, system, msgs, specs, max_rounds, trace, budget, on_text=None):
                 usage["models"].append({"model": models[model_idx], "status": r.status_code})
                 model_idx += 1
                 continue
+            if r.status_code == 429 and not usage.get("quota_waited"):
+                # 무료 분당 한도: 모든 모델이 429 면 서버가 알려 준 대기 시간(최대 20초, 남은 예산 안)만큼 기다렸다 첫 모델부터 1회 재시도
+                wait_s = _retry_delay(r)
+                if wait_s is not None and wait_s + 5 < budget.remaining():
+                    usage["quota_waited"] = wait_s
+                    log.info("direct_agent quota_wait trace=%s seconds=%.1f", ctx.trace_id, wait_s)
+                    if on_text:
+                        on_text(f"(AI 사용량 한도로 {int(wait_s)}초 기다린 뒤 다시 시도합니다…)")
+                    time.sleep(wait_s)
+                    model_idx = 0
+                    continue
             if r.status_code != 200:
                 raise AgentError(f"GEMINI_HTTP_{r.status_code}", r.text[:200])
             usage["rounds"] += 1

@@ -521,6 +521,10 @@ REGISTRY = {
 
 
 LIVE_REGISTRY = {
+    "classify_attachment": (_wt.ClassifyAttachmentIn, _wt.classify_attachment,
+        "채팅 첨부(사진·PDF)를 서비스리포트·QC/Cal·상담·매뉴얼로 처리해 등록 후보를 만든다. 사용자가 그 자료를 업무 기록으로 등록하려 할 때만."),
+    "submit_master_change": (_wt.SubmitMasterChangeIn, _wt.submit_master_change,
+        "본인 초안(draft_master_change 결과 request_id)을 실제 처리. 신규 거래처·장비는 중복 검사 후 바로 등록, 기존 정보 정정은 관리자 승인 요청. 사용자가 등록·반영을 원할 때만."),
     "apply_schedule": (
         schedule_mutations.ApplyScheduleIn, schedule_mutations.apply_tool,
         "일정 직접 등록·변경·취소. 월요일 시작 KST, 다음주 월~일. 방문은 당일·거래처 필수. "

@@ -21,7 +21,7 @@ from .sessions import _own_session
 
 router = APIRouter(tags=["attachments"])
 CHAT_TYPES = ("SERVICE_REPORT", "QC_CAL", "CONSULTATION", "MANUAL")
-LABEL = {k: DATA_TYPES[k]["label"] for k in CHAT_TYPES}
+LABEL = {k: DATA_TYPES[k]["label"] for k in (*CHAT_TYPES, "CHAT_FILE")}
 
 
 TYPE_RULES = [  # (유형, 메시지·파일명 단서) — 앞에서부터 우선
@@ -76,7 +76,10 @@ async def attach(session_id: str, files: list[UploadFile] = File(...), data_type
             out.append({"filename": f.filename, "outcome": "REJECTED", "detail": "파일 크기 초과(50MB)"})
             continue
         name = f.filename or "첨부"
-        dt = guess_type(name, hint) if data_type == "AUTO" else data_type
+        from ..config import get_settings as _gs
+        # Owner 2026-12-01: AI 대화(direct)에서는 자동 분류·후보 생성 없이 OCR 만(무엇을 할지는 AI 판단). 명시 유형·직접 등록은 기존대로.
+        ocr_only = _gs().chat_agent_mode == "direct" and name.lower().rsplit(".", 1)[-1] in DATA_TYPES["CHAT_FILE"]["formats"]
+        dt = ("CHAT_FILE" if ocr_only else guess_type(name, hint)) if data_type == "AUTO" else data_type
         r = register_file(db, user, batch, name, data, dt, origin="UPLOAD", origin_path=f"chat/S-{s.session_no:03d}")
         r["data_type"] = dt
         out.append(r)

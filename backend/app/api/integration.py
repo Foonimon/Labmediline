@@ -37,7 +37,7 @@ router = APIRouter(prefix="/api/integration", tags=["integration"])
 
 @router.get("/meta")
 def meta(user: User = Depends(current_user)):
-    return {"data_types": DATA_TYPES, "field_specs": {k: [{"field": f, "label": l, "required": r} for f, l, r in v] for k, v in FIELD_SPECS.items()},
+    return {"data_types": {k: v for k, v in DATA_TYPES.items() if not v.get("internal")}, "field_specs": {k: [{"field": f, "label": l, "required": r} for f, l, r in v] for k, v in FIELD_SPECS.items()},
             "master_types": sorted(MASTER_TYPES), "history_types": sorted(HISTORY_TYPES)}
 
 
@@ -220,7 +220,7 @@ class FolderImportIn(BaseModel):
 
 @router.post("/folders/import")
 def folder_import(body: FolderImportIn, user: User = Depends(require_admin), db: Session = Depends(get_db)):
-    if body.data_type not in DATA_TYPES:
+    if body.data_type not in DATA_TYPES or DATA_TYPES[body.data_type].get("internal"):
         raise err(422, "INVALID_DATA_TYPE", "데이터 유형 오류")
     if not body.attested:
         raise err(422, "ATTESTATION_REQUIRED", "합성 데이터 또는 사용 승인된 자료임을 확인해야 합니다")

@@ -90,7 +90,7 @@ async def upload(files: list[UploadFile] = File(...), batch_name: str = Form("�
                  attested: bool = Form(False), user: User = Depends(require_admin), db: Session = Depends(get_db)):
     from ..datatypes import DATA_TYPES
 
-    if data_type not in DATA_TYPES:
+    if data_type not in DATA_TYPES or DATA_TYPES[data_type].get("internal"):
         raise err(422, "INVALID_DATA_TYPE", f"데이터 유형 오류: {data_type}")
     if not attested:
         raise err(422, "ATTESTATION_REQUIRED", "합성 데이터 또는 사용 승인된 자료임을 확인해야 업로드할 수 있습니다")

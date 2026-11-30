@@ -175,7 +175,8 @@ def test_attachment_in_history_and_ocr_text_readable(staff_a, gemini_on):
     import io
     import time as _t
     from PIL import Image, ImageDraw, ImageFont
-    sn = "SN" + uuid.uuid4().hex[:6].upper()
+    import random
+    sn = "SN" + "".join(random.choice("ACDEFHKMNPRTWXY234679") for _ in range(6))  # OCR 혼동 문자(1/I/L, 0/O 등) 제외
     im = Image.new("RGB", (1000, 260), "white")
     try:
         font = ImageFont.truetype("DejaVuSans.ttf", 56)
@@ -209,6 +210,8 @@ def test_attachment_in_history_and_ocr_text_readable(staff_a, gemini_on):
     assert user_turn == "첨부한 파일 확인해줘"
     tool_res = json.loads(seen[1]["messages"][-1]["content"])
     assert sn in tool_res["records"][0]["ocr_text"].replace(" ", "")
+    st = staff_a.get(f"/api/sessions/{sid}/attachments/{doc}").json()
+    assert st["data_type"] == "CHAT_FILE" and st["status"] == "OCR_DONE" and st["total"] == 0  # 자동 등록 후보 없음(AI 판단)
     pv = staff_a.get(f"/api/sessions/{sid}/attachments/{doc}/preview")
     assert pv.status_code == 200 and pv.headers["content-type"] == "image/png" and pv.content[:4] == b"\x89PNG"
     from tests.conftest import client_for
@@ -272,6 +275,48 @@ def test_unbacked_registration_claim_is_sent_back_to_model(staff_a, gemini_on):
     assert _last_assistant(staff_a, sid)["content"] == "죄송합니다. 아직 등록하지 못했습니다."
     assert any(t["function"]["name"] == "apply_schedule" for t in seen[0]["tools"])  # direct 모드는 일정 쓰기 도구 제공
     assert not direct_agent.unbacked_write_claim("다온의원 장비는 3대입니다.", [])
+
+
+def test_ai_registers_new_device_when_user_asks(staff_a, gemini_on):
+    """Owner 2026-12-01: '등록해줘' → AI 가 초안 후 submit_master_change 로 실제 등록(카드 '등록하기'와 같은 처리)."""
+    from sqlalchemy import select
+    from app.db import SessionLocal
+    from app.models import Customer, Device
+    sn = "SN-SYN-" + uuid.uuid4().hex[:8].upper()
+    with SessionLocal() as db:
+        cid = str(db.scalar(select(Customer.customer_id).where(Customer.canonical_name == "다온의원")))
+
+    def s1(m):
+        return _call("draft_master_change", {"operation": "CREATE_DEVICE", "customer_id": cid, "new_model": "LX-7180",
+                                             "new_serial_no": sn, "reason": "신규 설치"})
+
+    def s2(m):
+        return _call("submit_master_change", {"request_id": _last_tool(m)["records"][0]["request_id"]}, "c2")
+
+    def s3(m):
+        return {"role": "assistant", "content": "장비 등록을 완료했습니다." if _last_tool(m)["status"] == "OK" else "등록하지 못했습니다."}
+    handler, seen = _gemini_script([s1, s2, s3])
+    direct_agent.GEMINI_TRANSPORT = httpx.MockTransport(handler)
+    sid, run = run_chat(staff_a, "다온의원에 LX-7180 새로 설치했어 등록해줘", provider="test_gemini")
+    assert run["status"] == "COMPLETED", run
+    assert _last_assistant(staff_a, sid)["content"] == "장비 등록을 완료했습니다." and len(seen) == 3  # 근거 있는 완료 주장 → 되돌림 없음
+    with SessionLocal() as db:
+        assert db.scalar(select(Device).where(Device.serial_no == sn)) is not None
+
+
+def test_quota_429_waits_and_retries_once(staff_a, gemini_on, monkeypatch):
+    calls = []
+    monkeypatch.setattr(direct_agent.time, "sleep", lambda s: calls.append(("sleep", s)))
+
+    def handler(req):
+        calls.append(json.loads(req.content)["model"])
+        if len([c for c in calls if isinstance(c, str)]) <= 2:
+            return httpx.Response(429, json={"error": {"details": [{"retryDelay": "3s"}]}})
+        return httpx.Response(200, json={"choices": [{"message": {"role": "assistant", "content": "안녕하세요."}}]})
+    direct_agent.GEMINI_TRANSPORT = httpx.MockTransport(handler)
+    sid, run = run_chat(staff_a, "안녕", provider="test_gemini")
+    assert run["status"] == "COMPLETED", run
+    assert calls == ["gemini-3.5-flash-lite", "gemini-flash-lite-latest", ("sleep", 3.0), "gemini-3.5-flash-lite"]
 
 
 @pytest.fixture

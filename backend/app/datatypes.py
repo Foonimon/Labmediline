@@ -14,6 +14,8 @@ DATA_TYPES = {
     # 한 통합 문서(Excel)에 거래처 시트와 장비 시트가 함께 있는 고객사 원본 — 시트별로 기록 유형을 판별한다.
     # 거래처 후보가 먼저 승인되어야 장비가 연결된다(장비는 '기준 데이터 승인 대기' 로 보존 후 재검증).
     "MASTER_COMBINED": {"order": 1, "label": "거래처+장비 통합 Master(한 파일)", "folder": None, "record_types": ["CUSTOMER", "EQUIPMENT", "EQUIPMENT_EVENT"], "formats": ["xlsx", "xls"]},
+    # Owner 2026-12-01: AI 대화 첨부 — OCR 만 하고 등록 후보는 만들지 않는다(무엇을 할지는 AI 가 대화 맥락으로 판단). 관리 화면 업로드 유형 아님.
+    "CHAT_FILE": {"order": 99, "label": "채팅 첨부(AI 판독)", "folder": None, "record_types": [], "formats": ["pdf", "png", "jpg", "jpeg", "webp"], "internal": True},
 }
 MASTER_TYPES = {"CUSTOMER", "EQUIPMENT", "EQUIPMENT_EVENT"}
 HISTORY_TYPES = {"SERVICE_REPORT", "QC", "CAL", "CONSULTATION"}

@@ -160,3 +160,73 @@ def propose_record_registration(ctx, a: ProposeRegistrationIn):
            "fields": fields, "eligible": reason is None, "reason": reason, "registered": c.status == "REGISTERED",
            "needs": "채팅 카드의 'DB 직접 등록' 버튼으로 직원이 확정(서버 재검증 후 실제 업무 테이블 저장)"}
     return _out("OK", ctx, records=[rec], total=1, source_ids=[rec["candidate_id"]], scope={"proposal_only": True, "registered": False})
+
+
+class SubmitMasterChangeIn(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    request_id: uuid.UUID
+
+
+def submit_master_change(ctx, a: SubmitMasterChangeIn):
+    """Owner 2026-12-01: 사용자가 '등록해줘'라고 하면 AI 가 카드의 '등록하기'와 같은 처리를 실행한다.
+    신규(CREATE)는 중복 검사 후 바로 등록, 기존 정보 정정(UPDATE)은 관리자 승인 요청으로 제출. 본인 초안(DRAFT)만."""
+    from .tools import _out
+    from ..audit import audit
+    db, user = ctx.db, ctx.user
+    req = db.get(MasterChangeRequest, a.request_id, populate_existing=True)
+    if not req or req.org_id != user.org_id or req.requested_by != user.user_id:
+        return _out("DENIED", ctx, error="DRAFT_NOT_FOUND")
+    if req.status != "DRAFT":
+        return _out("ERROR", ctx, error="NOT_DRAFT", detail=req.status)
+    mc.refresh_old(db, req)
+    errs = mc.validate(db, req, ctx.allowed)
+    if errs:
+        return _out("NEEDS_INPUT", ctx, error="INVALID", detail=" · ".join(errs))
+    if req.kind != "CREATE":
+        req.status = "PROPOSED"
+        audit(db, org_id=user.org_id, actor_id=user.user_id, action="master_change.submit", target_type="master_change",
+              target_id=req.request_id, trace_id=ctx.trace_id, detail={"code": req.request_code, "by": "AI"})
+        db.flush()
+        return _out("OK", ctx, records=[_summary(db, req) | {"result": "관리자 승인 대기로 제출됨(아직 반영 아님)"}], total=1)
+    sus = mc.duplicate_suspects(db, req)
+    if sus:
+        return _out("NEEDS_INPUT", ctx, error="DUPLICATE_SUSPECT",
+                    detail="같은 이름의 거래처가 이미 있습니다: " + ", ".join(x["label"] for x in sus) + " — 사용자에게 같은 곳인지 확인 필요")
+    req.status = "PROPOSED"
+    try:
+        with db.begin_nested():
+            mc.apply(db, req, user, "직원 직접 등록(A33 §12) · AI 대화에서 사용자 요청으로 실행")
+    except mc.Stale as e:
+        req.status = "DRAFT"
+        return _out("ERROR", ctx, error="DUPLICATE", detail=str(e)[:200])
+    audit(db, org_id=user.org_id, actor_id=user.user_id, action="master_change.direct_create", target_type=req.target_type.lower(),
+          target_id=req.target_id, trace_id=ctx.trace_id, detail={"code": req.request_code, "by": "AI"})
+    db.flush()
+    return _out("OK", ctx, records=[_summary(db, req) | {"result": "실제 등록 완료"}], total=1, source_ids=[str(req.target_id)])
+
+
+class ClassifyAttachmentIn(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    document_id: uuid.UUID
+    data_type: Literal["SERVICE_REPORT", "QC_CAL", "CONSULTATION", "MANUAL"]
+
+
+def classify_attachment(ctx, a: ClassifyAttachmentIn):
+    """AI 판단으로 채팅 첨부를 업무 자료 유형으로 처리(추출·등록 후보 생성). 사용자가 그 자료를 등록하려 할 때만.
+    처리 후 get_session_attachments 로 추출값을 확인하고 propose_record_registration 으로 등록 제안."""
+    from fastapi import HTTPException
+    from .tools import _out
+    from ..api.attachments import _retype
+    from ..direct_records import owned_document
+    from ..models import AgentRun, ChatSession, Document
+    db, user = ctx.db, ctx.user
+    run = db.scalar(select(AgentRun).where(AgentRun.trace_id == ctx.trace_id, AgentRun.user_id == user.user_id))
+    sess = db.get(ChatSession, run.session_id) if run else None
+    doc = db.get(Document, a.document_id)
+    if not sess or not doc or not owned_document(db, user, doc, sess.session_id):
+        return _out("DENIED", ctx, error="ATTACHMENT_NOT_IN_SESSION")
+    try:
+        st = _retype(db, user, sess, doc, a.data_type)
+    except HTTPException as e:
+        return _out("ERROR", ctx, error=str(e.detail)[:200])
+    return _out("OK", ctx, records=[st | {"next": "처리 중 — get_session_attachments 로 추출 결과 확인"}], total=1)

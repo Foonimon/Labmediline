@@ -141,6 +141,11 @@ def process(document_id: uuid.UUID) -> None:
             _fail(db, doc, f"OCR 실패 페이지: {failed}", retryable=True)
             return
         pages = list(db.scalars(select(Page).where(Page.document_id == doc.document_id).order_by(Page.page_no)))
+        if doc.data_type == "CHAT_FILE":  # AI 대화 첨부: OCR 원문만 보존, 후보·검수 대기 없음
+            doc.status, doc.locked_by, doc.lease_until, doc.last_error = "OCR_DONE", None, None, None
+            _log(db, doc, "OCR_DONE", f"pages={n}")
+            db.commit()
+            return
         if doc.data_type == "SERVICE_REPORT":
             ex = extract([(p.page_no, p.ocr_text, p.words) for p in pages])
             candidates.create_from_extraction(db, doc, ex)
