@@ -403,6 +403,7 @@ class RecordActivityIn(BaseModel):
     result: str | None = Field(default=None, max_length=1000)
     follow_up: str | None = Field(default=None, max_length=1000)
     resolution_status: Literal["RESOLVED", "UNRESOLVED", "UNKNOWN"] | None = None
+    allow_duplicate: bool = False  # 같은 날·거래처·유형·시작시각 활동이 이미 있을 때 사용자가 '별개 활동'이라고 확인한 경우만 true
 
 
 def record_activity(ctx, a: RecordActivityIn):
@@ -431,6 +432,20 @@ def record_activity(ctx, a: RecordActivityIn):
     start, end = at(a.start_time), at(a.end_time)
     if start and end and end < start:
         return _out("ERROR", ctx, error="END_BEFORE_START")
+    # FX-01: 같은 직원의 활동 저장은 직렬화(동시 실행 중복 방지) 후, 같은 날·거래처·유형·시작시각 활동이 있으면 저장하지 않고 알린다.
+    from sqlalchemy import text as _sql
+    db.execute(_sql("select pg_advisory_xact_lock(hashtext(:k))"), {"k": f"activity:{user.user_id}"})
+    if not a.allow_duplicate:
+        same = db.scalar(select(WorkActivity).where(
+            WorkActivity.performer_user_id == user.user_id, WorkActivity.occurred_on == day,
+            WorkActivity.activity_type == a.activity_type, WorkActivity.confirmation_status != "CANCELLED",
+            (WorkActivity.customer_id == a.customer_id) if a.customer_id else WorkActivity.customer_id.is_(None),
+            (WorkActivity.start_at == start) if start else WorkActivity.start_at.is_(None)).order_by(WorkActivity.created_at).limit(1))
+        if same:
+            from ..api.practice import activity_dict
+            return _out("DUPLICATE_SUSPECT", ctx, records=[activity_dict(db, same)], total=1,
+                        detail="같은 날·거래처·유형·시작시각 활동이 이미 있어 저장하지 않았습니다. 같은 활동이면 기존 기록을 안내하고, "
+                               "사용자가 별개 활동이라고 하면 allow_duplicate=true 로 다시 호출하세요.")
     n = db.scalar(select(func.count()).select_from(WorkActivity).where(WorkActivity.request_key.like(f"run:{run.run_id}:%"))) or 0
     key = f"run:{run.run_id}:{n + 1}"
     act = WorkActivity(org_id=user.org_id, request_key=key, performer_user_id=user.user_id, performer_department=user.department,

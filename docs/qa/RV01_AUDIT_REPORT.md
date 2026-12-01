@@ -39,8 +39,8 @@
 
 | ID | 심각도 | 결함 | 재현 |
 |---|---|---|---|
-| RV01-D1 | P0 | 같은 실행에서 모델이 같은 `record_activity` 를 다시 호출하면 활동 2건 생성. 키가 `run:{run_id}:{순번}` 이라 내용 기반 중복 방지가 없음 | `test_record_activity_identical_retry_in_same_run_is_deduplicated` — 2건 생성 확인 |
-| RV01-D2 | P0 | 사용자가 같은 보고를 다시 보내면(새 실행) 같은 활동이 또 생성 | `test_resent_same_report_does_not_duplicate_activity` — 2건 |
+| RV01-D1 | P0 · **FX-01 수정** | 같은 실행에서 모델이 같은 `record_activity` 를 다시 호출하면 활동 2건 생성. 키가 `run:{run_id}:{순번}` 이라 내용 기반 중복 방지가 없음 | `test_record_activity_identical_retry_in_same_run_is_deduplicated` — 2건 생성 확인 |
+| RV01-D2 | P0 · **FX-01 수정** | 사용자가 같은 보고를 다시 보내면(새 실행) 같은 활동이 또 생성 | `test_resent_same_report_does_not_duplicate_activity` — 2건 |
 | RV01-D3 | P0 · **FX-02 수정(2026-12-01)** | 도구 저장(커밋) 후 다음 모델 호출이 실패하면 사용자에게 "[AI 응답 실패]"만 보이고 저장된 결과·확인 카드가 없음 → 재요청 시 D2 로 중복 위험. 일정(apply_schedule)·장비 등록(submit_master_change)도 같은 구조 | `test_saved_write_is_reported_when_model_fails_afterwards` — 저장 1건, 응답 FAILED, activity_ids 없음 |
 | RV01-D4 | P1 | 채팅에 올린 파일이 이미 등록된 파일(같은 해시, 다른 사용자·초기 적재)이면 DUPLICATE 로 기존 문서에 연결되지만, 소유 확인(`owned_document`) 때문에 업로더·AI 모두 열람 불가(상태 조회 404) | 합성 fixture PDF 를 staff.a 가 채팅 첨부 → outcome DUPLICATE, 상태 조회 404 |
 | RV01-D5 | P1 | 채팅 Excel 첨부는 기존 자동 분류(QC_CAL) 경로로 가고, 열 매핑이 안 되면 후보 0건 + OCR 원문 없음 → AI 가 내용을 전혀 못 봄 | 새 합성 xlsx 첨부 → QC_CAL·NEEDS_REVIEW, 후보 0, ocr_text 0자 |
@@ -103,3 +103,4 @@
 
 ## 수정 이력
 - FX-02(D3): 실패 응답에 실제 커밋된 쓰기 결과(활동·일정·장비/거래처·메모·업무 기록)만 카드·문장으로 표시, 롤백된 쓰기는 표시 안 함. 시험 `test_saved_write_is_reported_when_model_fails_afterwards`, `test_rolled_back_write_is_not_reported_as_saved`.
+- FX-01(D1·D2): record_activity — 직원별 DB 잠금(pg_advisory_xact_lock)으로 직렬화 후 같은 날·거래처·유형·시작시각 활동이 있으면 저장하지 않고 DUPLICATE_SUSPECT(기존 기록) 반환, 사용자가 별개 활동이라 확인하면 allow_duplicate 로 저장. 동시 실행 2건 → 1건. 실제 Gemini: 같은 보고 재전송 시 신규 0건·기존 기록 안내 확인.

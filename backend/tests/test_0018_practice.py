@@ -72,7 +72,7 @@ def test_activity_draft_from_chat_confirm_by_performer_only(staff_a, staff_b, mo
     today = date.today().isoformat()
     install(monkeypatch, "staff.a@demo.local", lambda n, last: call("record_activity", {
         "activity_type": "VISIT", "occurred_on": today, "customer_id": daon, "start_time": "10:00", "end_time": "11:30",
-        "face_to_face": True, "detail": "합성 정기 점검"}) if n == 1 else text("업무 활동 초안을 만들었습니다."))
+        "face_to_face": True, "detail": "합성 정기 점검", "allow_duplicate": True}) if n == 1 else text("업무 활동 초안을 만들었습니다."))
     _, r, b = run(staff_a, "오늘 10시부터 11시 반까지 다온의원 방문해서 정기 점검했어")
     assert r["status"] == "COMPLETED", r
     (aid,) = b["activity_ids"]
@@ -90,12 +90,14 @@ def test_activity_draft_from_chat_confirm_by_performer_only(staff_a, staff_b, mo
 def test_activity_kpi_counts_confirmed_only_and_null_time_not_zero(staff_a, staff_b, admin, monkeypatch):
     """C17: 확정만 집계, 시간은 기록된 건만(분모 공개), 미확인은 커버리지, 팀·전사 집계 권한."""
     from app.models import WorkActivity
-    day = "2026-02-1" + str(uuid.uuid4().int % 9)  # 다른 시험과 겹치지 않는 과거 날짜
+    import random
+    from datetime import date as _dd, timedelta as _tt
+    day = (_dd(2015, 1, 1) + _tt(days=random.randrange(0, 1800))).isoformat()  # 다른 실행과 겹치지 않는 과거 날짜
     daon = _cid("다온의원")
     steps = iter([
         {"activity_type": "CALL", "occurred_on": day, "customer_id": daon, "start_time": "09:00", "end_time": "09:20", "face_to_face": False},
         {"activity_type": "CALL", "occurred_on": day, "customer_id": daon, "face_to_face": False, "resolution_status": "RESOLVED"},
-        {"activity_type": "CALL", "occurred_on": day, "customer_id": daon},
+        {"activity_type": "CALL", "occurred_on": day, "customer_id": daon, "allow_duplicate": True},
     ])
     ids = []
     for args in steps:
@@ -150,7 +152,8 @@ def test_team_lead_sees_member_task_status_only_within_scope(staff_a, staff_b, a
 
 def _new_activity(staff_a, monkeypatch, detail):
     install(monkeypatch, "staff.a@demo.local", lambda n, last: call("record_activity", {
-        "activity_type": "REMOTE", "occurred_on": "2026-03-03", "customer_id": _cid("다온의원"), "detail": detail, "result": "정상"})
+        "activity_type": "REMOTE", "occurred_on": "2026-03-03", "customer_id": _cid("다온의원"), "detail": detail, "result": "정상",
+        "allow_duplicate": True})
         if n == 1 else text("기록했습니다."))
     _, r, b = run(staff_a, f"다온의원 원격으로 {detail} 했고 정상이야")
     return b["activity_ids"][0]

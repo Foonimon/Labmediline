@@ -14,7 +14,17 @@ from app.harness import direct_agent
 from app.models import Customer, WorkActivity
 from tests.direct_mock import call, install, run, text
 
-ACT = lambda cid, d: {"activity_type": "CALL", "occurred_on": "2026-04-0" + d, "customer_id": cid, "detail": "RV01 합성 통화"}  # noqa: E731
+import random as _r
+from datetime import date as _d, timedelta as _td
+_DAYS = {}
+
+
+def _day(k):
+    """시험 실행마다 겹치지 않는 과거 날짜(이전 실행 기록과 중복 판정되지 않게)."""
+    return _DAYS.setdefault(k, (_d(2020, 1, 1) + _td(days=_r.randrange(0, 1800))).isoformat())
+
+
+ACT = lambda cid, d: {"activity_type": "CALL", "occurred_on": _day(d), "customer_id": cid, "detail": "RV01 합성 통화"}  # noqa: E731
 
 
 def _daon():
@@ -24,11 +34,10 @@ def _daon():
 
 def _count(detail_day):
     with SessionLocal() as db:
-        return db.scalar(select(func.count()).select_from(WorkActivity).where(WorkActivity.occurred_on == __import__("datetime").date(2026, 4, int(detail_day)),
+        return db.scalar(select(func.count()).select_from(WorkActivity).where(WorkActivity.occurred_on == _d.fromisoformat(_day(detail_day)),
                                                                            WorkActivity.detail == "RV01 합성 통화"))
 
 
-@pytest.mark.xfail(strict=True, reason="RV01-D1: 같은 실행에서 같은 record_activity 를 다시 호출하면(모델 재시도) 활동이 2건 생성 — 내용 기반 중복 방지 없음")
 def test_record_activity_identical_retry_in_same_run_is_deduplicated(staff_a, monkeypatch):
     args = ACT(_daon(), "1")
     before = _count("1")
@@ -37,7 +46,6 @@ def test_record_activity_identical_retry_in_same_run_is_deduplicated(staff_a, mo
     assert _count("1") - before == 1
 
 
-@pytest.mark.xfail(strict=True, reason="RV01-D2: 사용자가 같은 보고를 다시 보내면(새 실행) 같은 활동이 다시 생성 — 실행 간 중복 방지 없음")
 def test_resent_same_report_does_not_duplicate_activity(staff_a, monkeypatch):
     args = ACT(_daon(), "2")
     before = _count("2")
@@ -48,7 +56,7 @@ def test_resent_same_report_does_not_duplicate_activity(staff_a, monkeypatch):
 
 
 def test_concurrent_runs_do_not_corrupt_or_collide(staff_a, monkeypatch):
-    """서로 다른 세션 2개 동시 실행: 고유키 충돌·예외 없이 각각 저장(중복 방지는 D2 참고)."""
+    """서로 다른 세션 2개 동시 실행: 고유키 충돌·예외 없이 처리, 같은 활동은 1건만(FX-01 직렬화)."""
     args = ACT(_daon(), "3")
     before = _count("3")
     install(monkeypatch, "staff.a@demo.local", lambda n, last: call("record_activity", args) if last is None else text("기록했습니다."))
@@ -56,7 +64,7 @@ def test_concurrent_runs_do_not_corrupt_or_collide(staff_a, monkeypatch):
     ts = [threading.Thread(target=lambda: out.append(run(staff_a, "통화 기록")[1]["status"])) for _ in range(2)]
     [t.start() for t in ts]
     [t.join() for t in ts]
-    assert out == ["COMPLETED", "COMPLETED"] and _count("3") - before == 2
+    assert out == ["COMPLETED", "COMPLETED"] and _count("3") - before == 1
 
 
 def test_saved_write_is_reported_when_model_fails_afterwards(staff_a, monkeypatch):
@@ -95,3 +103,14 @@ def test_rolled_back_write_is_not_reported_as_saved(staff_a, monkeypatch):
     monkeypatch.setattr(direct_agent.Budget, "before_http", boom)
     _, r, b = run(staff_a, "통화 기록해줘")
     assert r["status"] == "FAILED" and _count("5") == before and not b.get("activity_ids") and "saved_before_failure" not in b
+
+
+def test_user_confirmed_separate_activity_is_saved(staff_a, monkeypatch):
+    """FX-01: 사용자가 별개 활동이라고 확인하면(allow_duplicate) 같은 조건이라도 저장된다."""
+    args = ACT(_daon(), "6")
+    before = _count("6")
+    install(monkeypatch, "staff.a@demo.local", lambda n, last: call("record_activity", args) if n == 1 else text("기록했습니다."))
+    run(staff_a, "통화 기록해줘")
+    install(monkeypatch, "staff.a@demo.local", lambda n, last: call("record_activity", args | {"allow_duplicate": True}) if n == 1 else text("기록했습니다."))
+    run(staff_a, "다른 통화였어, 별도로 기록해줘")
+    assert _count("6") - before == 2
