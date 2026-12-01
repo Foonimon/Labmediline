@@ -23,7 +23,6 @@ class Settings(BaseSettings):
     data_import_dir: Path = REPO_DIR / "data_import"
     fixtures_dir: Path = REPO_DIR / "fixtures" / "synthetic"  # 합성 fixture 생성 위치(컨테이너에서는 FIXTURES_DIR 로 지정)
     secret_key: str = ""
-    ops_agent_email: str = ""  # 운영 변경 요청(ops token) 요청자로 기록할 활성 계정
     ops_readonly_token: str = ""  # 운영 DB 읽기 전용 조회 토큰(32자 이상, 비우면 기능 꺼짐)
     token_ttl_minutes: int = 60 * 12
     cookie_secure: bool = False  # 로컬 http 개발용. 운영(HTTPS)에서는 true
