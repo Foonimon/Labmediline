@@ -1,6 +1,6 @@
 """2~3단계: 후보 조회·정정(새 버전)·재검증·승인·반려."""
-from fastapi import APIRouter, Depends
-from pydantic import BaseModel
+from fastapi import APIRouter, Depends, HTTPException
+from pydantic import BaseModel, Field
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
@@ -93,8 +93,11 @@ def _get(db, user, cid) -> RecordCandidate:
 
 
 @router.get("")
-def list_candidates(status: str | None = None, source_type: str | None = None, record_type: str | None = None, paging: Paging = Depends(), user: User = Depends(require_admin), db: Session = Depends(get_db)):
+def list_candidates(status: str | None = None, source_type: str | None = None, record_type: str | None = None, discarded: bool = False,
+                    paging: Paging = Depends(), user: User = Depends(require_admin), db: Session = Depends(get_db)):
     base = select(RecordCandidate).where(RecordCandidate.org_id == user.org_id, RecordCandidate.status != "SUPERSEDED")
+    # 삭제(폐기)된 후보는 기본 목록에서 제외, discarded=true 이면 삭제된 후보만(감사용)
+    base = base.where(svc.discarded_filter()) if discarded else base.where(~svc.discarded_filter() | RecordCandidate.change_reason.is_(None))
     if status:
         base = base.where(RecordCandidate.status.in_(status.split(",")))
     if source_type:
@@ -105,6 +108,8 @@ def list_candidates(status: str | None = None, source_type: str | None = None, r
     items = []
     for c in db.scalars(base.order_by(RecordCandidate.created_at.desc()).offset(paging.offset).limit(paging.page_size)):
         x = row(c, "candidate_id", "version", "source_type", "record_type", "sheet_name", "row_no", "status", "document_id", "session_id", "created_at")
+        if discarded:
+            x["discard_reason"] = c.change_reason
         lc = svc.latest_case(db, c)
         x["case"] = {"code": f"VF-{lc.case_no:03d}", "outcome": lc.outcome, "codes": sorted({i.code for i in db.scalars(select(FailureItem).where(FailureItem.case_id == lc.case_id))})} if lc else None
         if c.customer_id:
@@ -113,6 +118,85 @@ def list_candidates(status: str | None = None, source_type: str | None = None, r
             x["doc_filename"] = db.get(Document, c.document_id).filename
         items.append(x)
     return paging.wrap(items, total)
+
+
+class RejectIn(BaseModel):
+    reason: str
+
+
+def _dup_key(db: Session, c: RecordCandidate, docs: dict) -> tuple | None:
+    """같은 원본(같은 문서 = 같은 sha256, 또는 같은 파일명·크기)·같은 기록 유형·같은 행이면 중복으로 본다."""
+    if c.document_id:
+        d = docs.get(c.document_id) or docs.setdefault(c.document_id, db.get(Document, c.document_id))
+        return ("DOC", c.record_type, c.sheet_name, c.row_no, d.filename, d.size_bytes)
+    if c.session_id and c.source_message_ids:
+        return ("CHAT", c.record_type, str(c.session_id), tuple(sorted(c.source_message_ids)))
+    return None
+
+
+@router.get("/duplicates")
+def duplicates(status: str | None = None, source_type: str | None = None, record_type: str | None = None,
+               user: User = Depends(require_admin), db: Session = Depends(get_db)):
+    """중복 후보 제안: 그룹별 최신 1건만 남기고 나머지 삭제 대상 ID 를 돌려준다(삭제는 하지 않음 — 사용자가 확인 후 /discard)."""
+    q = select(RecordCandidate).where(RecordCandidate.org_id == user.org_id, RecordCandidate.status.in_(svc.DISCARDABLE))
+    if status:
+        q = q.where(RecordCandidate.status.in_(status.split(",")))
+    if source_type:
+        q = q.where(RecordCandidate.source_type == source_type)
+    if record_type:
+        q = q.where(RecordCandidate.record_type.in_(record_type.split(",")))
+    groups: dict[tuple, list[RecordCandidate]] = {}
+    docs: dict = {}
+    for c in db.scalars(q.order_by(RecordCandidate.created_at.desc(), RecordCandidate.version.desc())):
+        k = _dup_key(db, c, docs)
+        if k is not None:
+            groups.setdefault(k, []).append(c)
+    dup = [g for g in groups.values() if len(g) > 1]
+    return {"groups": len(dup), "keep_ids": [str(g[0].candidate_id) for g in dup],
+            "candidate_ids": [str(c.candidate_id) for g in dup for c in g[1:]]}
+
+
+class DiscardIn(BaseModel):
+    candidate_ids: list[str] = Field(min_length=1, max_length=500)
+    reason: str | None = None
+
+
+class DiscardOneIn(BaseModel):
+    reason: str | None = None
+
+
+@router.post("/discard")
+def discard_bulk(body: DiscardIn, user: User = Depends(require_admin), db: Session = Depends(get_db)):
+    """선택 삭제(관리자 전용·보존형): 각 후보를 개별 판정해 승인·등록 등 삭제 불가 항목은 건너뛰고 사유를 돌려준다."""
+    done, skipped = [], []
+    for cid in dict.fromkeys(body.candidate_ids):
+        try:
+            cand = _get(db, user, cid)
+            # 품질 평가 사례가 이전 버전을 가리켜도 계보의 최신 버전을 삭제 대상으로 삼는다
+            cand = db.scalar(select(RecordCandidate).where(RecordCandidate.lineage_id == cand.lineage_id)
+                             .order_by(RecordCandidate.version.desc()).limit(1))
+            if str(cand.candidate_id) in done:
+                continue
+            svc.discard(db, cand, user=user, reason=body.reason)
+            done.append(str(cand.candidate_id))
+        except svc.CandidateError as e:
+            skipped.append({"candidate_id": cid, "code": e.code, "message": e.message})
+        except HTTPException:
+            skipped.append({"candidate_id": cid, "code": "NOT_FOUND", "message": "후보 없음"})
+    db.commit()
+    return {"discarded": done, "skipped": skipped}
+
+
+@router.post("/{candidate_id}/discard")
+def discard_one(candidate_id: str, body: DiscardOneIn | None = None, user: User = Depends(require_admin), db: Session = Depends(get_db)):
+    cand = _get(db, user, candidate_id)
+    try:
+        svc.discard(db, cand, user=user, reason=body.reason if body else None)
+        db.commit()
+    except svc.CandidateError as e:
+        db.rollback()
+        raise err(e.status, e.code, e.message)
+    return candidate_dict(db, cand)
 
 
 @router.get("/{candidate_id}")
@@ -181,10 +265,6 @@ def approve(candidate_id: str, body: ApproveIn, user: User = Depends(require_adm
             db.commit()
         raise err(e.status, e.code, e.message)
     return res | {"candidate": candidate_dict(db, cand)}
-
-
-class RejectIn(BaseModel):
-    reason: str
 
 
 @router.post("/{candidate_id}/reject")

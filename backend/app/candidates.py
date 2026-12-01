@@ -502,3 +502,36 @@ def reject(db: Session, cand: RecordCandidate, *, user, reason: str) -> None:
 
         refresh_document_status(db, cand.document_id)
     audit(db, org_id=cand.org_id, actor_id=user.user_id, action="candidate.reject", target_type="candidate", target_id=cand.candidate_id, detail={"reason": reason})
+
+
+# ------------------------------------------------------------------ discard (중복·불필요 후보 삭제 = 보존형 폐기)
+DISCARD_MARK = "[삭제]"
+DISCARDABLE = ("VALIDATING", "VERIFIED", "NEEDS_INPUT", "FAILED")
+
+
+def is_discarded(cand: RecordCandidate) -> bool:
+    return cand.status == "REJECTED" and (cand.change_reason or "").startswith(DISCARD_MARK)
+
+
+def discarded_filter():
+    """삭제(폐기)된 후보 조건 — 스키마 변경 없이 REJECTED + 사유 표식으로 구분하고, 감사 로그(candidate.discard)가 정본 기록."""
+    return (RecordCandidate.status == "REJECTED") & RecordCandidate.change_reason.startswith(DISCARD_MARK)
+
+
+def discard(db: Session, cand: RecordCandidate, *, user, reason: str | None = None) -> None:
+    """관리자 전용 삭제: 물리 삭제하지 않고 최종 상태(REJECTED)로 검수 대기열에서 제외한다.
+    원본 문서·추출 필드·검증 사례·이전 버전은 그대로 보존. 승인·등록된 후보는 삭제할 수 없다."""
+    if cand.status not in DISCARDABLE:
+        raise CandidateError("NOT_DISCARDABLE", f"{cand.status} 후보는 삭제할 수 없습니다 (승인·등록·반려·이전 버전은 보존)")
+    prev = cand.status
+    text = f"{DISCARD_MARK} {(reason or '').strip() or '중복 삭제'}"
+    cand.status = "REJECTED"
+    cand.change_reason = text[:500]
+    _sync_work_record(db, cand, "REJECTED")
+    db.flush()
+    if cand.document_id:
+        from .integration import refresh_document_status
+
+        refresh_document_status(db, cand.document_id)
+    audit(db, org_id=cand.org_id, actor_id=user.user_id, action="candidate.discard", target_type="candidate", target_id=cand.candidate_id,
+          detail={"reason": text, "previous_status": prev, "lineage_id": str(cand.lineage_id), "version": cand.version})

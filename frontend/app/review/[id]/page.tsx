@@ -62,6 +62,7 @@ export default function ReviewDetail({ params }: { params: Promise<{ id: string 
       if (kind === "approve") { const r = await api.post(`/api/candidates/${id}/approve`, { expected_version: c.version }); toast(`승인 완료 ${r.code || r.record_type}`); }
       if (kind === "validate") { await api.post(`/api/candidates/${id}/validate`); toast("재검증 완료"); }
       if (kind === "reject") { if (!reason.trim()) { toast("반려 사유를 입력하세요", true); return; } await api.post(`/api/candidates/${id}/reject`, { reason }); toast("반려됨 (원본·후보는 보존)"); }
+      if (kind === "discard") { if (!window.confirm("이 후보를 중복·불필요 항목으로 삭제할까요?\n검수 목록에서 빠지며 '삭제됨' 필터에서 확인할 수 있습니다(원본·이력 보존).")) return; await api.post(`/api/candidates/${id}/discard`, { reason: reason.trim() || "중복 삭제" }); toast("삭제됨 (원본·후보 이력은 보존)"); }
       if (kind === "review") { await api.post(`/api/quality/cases/${c.latest_case.case_id}/reviews`, { verdict, score: score ? Number(score) : null, comment }); toast("관리자 평가 저장 (규칙 점수와 별도 저장)"); }
       q.reload();
     } catch (e) { toast(errMsg(e), true); q.reload(); } finally { setBusy(false); }
@@ -143,6 +144,7 @@ export default function ReviewDetail({ params }: { params: Promise<{ id: string 
                   <button className="btn" disabled={busy || !dirty} onClick={revise}>정정 저장 → 재검증</button>
                   <button className="btn" disabled={busy} onClick={() => action("validate")}>재검증</button>
                   <button className="btn warn" disabled={busy} onClick={() => action("reject")}>반려</button>
+                  <button className="btn warn" disabled={busy} onClick={() => action("discard")} title="중복으로 올라온 후보를 검수 목록에서 삭제(보존형)">중복 삭제</button>
                   <button className="btn pri" disabled={busy || c.status !== "VERIFIED" || dirty} onClick={() => action("approve")} title={c.status !== "VERIFIED" ? "차단 오류가 남아 있으면 승인할 수 없습니다" : ""}>승인</button>
                 </div>
               </>
