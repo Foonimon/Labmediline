@@ -1,0 +1,178 @@
+"use client";
+// 채팅 메시지 말풍선 — AI 업무 채팅(/chat)과 에이전트(/personal-agent)가 같이 쓴다.
+import { useEffect, useState } from "react";
+import { api, kst } from "@/lib/api";
+import { DirectSourcePanel } from "@/components/DirectSourcePanel";
+import { ActivityCard } from "@/components/Activity";
+import { MasterChangeCard } from "@/components/MasterChange";
+import { useMe } from "@/components/Shell";
+import { DemoBadge, errMsg, MockBadge, Pill, RuleBadge, St, useToast } from "@/components/ui";
+
+export type Msg = { message_id: string; seq: number; role: string; content: string; content_blocks: any; status: string; created_at: string; run_id?: string };
+
+// sessionId 를 주지 않으면 기존처럼 주소의 ?s= 를 쓴다(/chat).
+const urlSid = (sessionId?: string) => sessionId ?? (new URLSearchParams(location.search).get("s") || "");
+
+export function Bubble({ m, selected, onSelect, onOpen, onChoice, sessionId }: { m: Msg; selected: boolean; onSelect: () => void; onOpen: (k: string) => void; onChoice: (c: any, label: string) => void; sessionId?: string }) {
+  const b = m.content_blocks || {};
+  if (m.role === "user" && b.kind === "work_record_confirmation") return <div className="msg c"><div className="meta"><Pill kind="p-info">업무 기록 확인 제출</Pill> 원본 보존용 직원 확인 메시지</div>{m.content}</div>;
+  if (b.kind === "attachment") return <AttachmentCard m={m} sessionId={sessionId} />;
+  if (m.role === "user") return <div className="msg u">{m.content}
+    {m.status === "SENDING" && <div className="send-state" aria-live="polite">전송 중…</div>}
+    {m.status === "SEND_FAILED" && <div className="send-state err" role="alert">전송 실패 — 입력창의 문장을 다시 보내세요</div>}</div>;
+  const v = b.verification;
+  // Owner 2026-12-01: AI 직접 대화는 모델·DB 조회만 표시(제한 모드·AI-first·검색 경로·검증 표기 없음)
+  const direct = b.execution_route === "DIRECT_AGENT" || b.execution_route === "DIRECT_AGENT_FAILED";
+  if (direct) return (
+    <div className={`msg a${selected ? " sel" : ""}`} onClick={onSelect}>
+      <div className="meta">
+        <Pill kind="p-info">AI · {b.model_id || b.provider}</Pill>
+        {b.execution_route === "DIRECT_AGENT" && <Pill kind="p-info" title="AI가 필요한 회사 DB만 도구로 직접 조회(권한은 서버가 확인)">회사 DB 조회 {b.evidence?.direct_tools?.length || 0}회{b.web_available ? " · 웹 검색 가능" : ""}</Pill>}
+        {b.execution_route === "DIRECT_AGENT_FAILED" && <Pill kind="p-bad">AI 응답 실패</Pill>}
+        <span>{kst(m.created_at)}</span>
+      </div>
+      <div>{m.content}</div>
+      {b.calendar_changes?.length > 0 && <div className="note">캘린더 실제 반영 {b.calendar_changes.length}건</div>}
+      {b.calendar_changes?.map((change: {change_id: string}) => <ScheduleUndo key={change.change_id} changeId={change.change_id} />)}
+      {b.calendar_proposal && <div className="acts">
+        <button className="btn sm pri" onClick={e => { e.stopPropagation(); onChoice({schedule_confirm_id:b.calendar_proposal.proposal_id}, "일정 제안 확정"); }}>이 일정 변경 확정</button>
+        <span className="note">완료·휴가 일정 변경이라 아직 반영되지 않았습니다.</span></div>}
+      {Array.isArray(b.master_change_ids) && b.master_change_ids.map((id: string) => <MasterChangeCard key={id} id={id} />)}
+      {Array.isArray(b.activity_ids) && b.activity_ids.map((id: string) => <ActivityCard key={id} id={id} />)}
+      {b.kind === "master_change" && (b.request_ids || (b.request_id ? [b.request_id] : [])).map((id: string) => <MasterChangeCard key={id} id={id} />)}
+      {Array.isArray(b.registration_proposals) && [...new Set(b.registration_proposals.map((x: any) => x.document_id || ""))].map((doc: any) =>
+        <DirectSourcePanel key={doc || "session"} sessionId={urlSid(sessionId)} documentId={doc || undefined} />)}
+      {b.evidence?.direct_tools?.length > 0 && <div className="row" style={{ marginTop: 6 }}>
+        <button className="chip" onClick={(e) => { e.stopPropagation(); onOpen("ev"); }}>근거·출처 보기</button></div>}
+    </div>
+  );
+  return (
+    <div className={`msg a${selected ? " sel" : ""}`} onClick={onSelect}>
+      <div className="meta">
+        {b.planner_transport === "MOCK_HTTP" ? <Pill kind="p-warn">Gemini 모의 HTTP · 실제 AI 아님</Pill> : b.planner_transport === "BLOCKED" ? <Pill kind="p-warn">Gemini 요청 차단 · 외부 미호출</Pill> : b.planner_transport === "LIVE_FREE_TRIAL" ? <Pill kind="p-warn">Gemini 무료 시험 · {b.model_id}</Pill> : b.provider === "fixture" ? <DemoBadge /> : b.provider === "manual" ? <Pill kind="p-warn">수동 Claude 응답 (본인 세션)</Pill> : b.provider?.startsWith("test_") ? <Pill kind="p-warn" title={b.execution_route === "DIRECT_AGENT" ? "임시 시험용 외부 AI — 테스트 계정 전용, 답변 검증기 없음(권한은 도구 실행 시 서버 강제)" : "임시 시험용 외부 AI — 테스트 계정 전용, 근거 검증 적용"}>외부 AI 시험 · {b.model_id}</Pill> : <RuleBadge />}
+        {b.execution_route === "DIRECT_AGENT" && <Pill kind="p-info" title="AI가 대화·일반 지식으로 답하고 필요한 회사 DB만 도구로 직접 조회">AI 직접 응답 · 회사 DB 조회 {b.evidence?.direct_tools?.length || 0}회{b.web_available ? " · 웹 검색 가능" : ""}{b.agent_usage?.latency_ms ? ` · ${(b.agent_usage.latency_ms / 1000).toFixed(1)}초` : ""}</Pill>}
+        {b.execution_route === "RESTRICTED_LEGACY" && <Pill kind="p-warn" title="모델 주도 도구 계획이 아닌 기존 제한 처리 경로">제한 모드 · AI-first 미실행</Pill>}
+        {b.execution_route === "DEMO_PLANNER" && <Pill kind="p-warn">모의 Planner · 실제 AI 아님</Pill>}
+        {b.execution_route === "AI_FIRST_FAILED_LEGACY_FALLBACK" && <Pill kind="p-bad" title="Gemini AI-first 를 시도했으나 실패해 기존 처리 경로가 답함">AI-first 실패({b.ai_first_failed?.reason || "사유 미상"}) → 규칙 엔진</Pill>}
+        {b.execution_route === "AI_FIRST_TRIAL" && b.planner_transport === "LIVE_FREE_TRIAL" && b.harness_grounded && <Pill kind="p-ok">Gemini(하네스 근거)</Pill>}
+        {b.execution_route === "AI_FIRST_TRIAL" && b.planner_transport === "LIVE_FREE_TRIAL" && !b.harness_grounded && b.final_response_status === "DETERMINISTIC_FALLBACK" && <Pill kind="p-warn">제한 모드 · 서버 확인 결과</Pill>}
+        {b.execution_route === "EXPLICIT_SERVER_CONFIRM" && <Pill kind="p-info">사용자 확정 · 서버 실행</Pill>}
+        {b.search_mode?.selected && <Pill kind="p-ink">검색 경로: {b.search_mode.selected}</Pill>}
+        {b.search_mode?.web_execution && <Pill kind="p-info">실행: {b.search_mode.web_execution}</Pill>}
+        {b.evidence?.web?.is_mock && <MockBadge />}
+        {b.evidence?.context_window?.compacted && <Pill kind="p-info" title={b.evidence.context_window.checkpoint_summary || ""}>맥락 자동 압축 CK-{b.evidence.context_window.checkpoint_no} · 원문 보존{b.evidence.context_window.is_mock ? " · MOCK 토큰" : ""}</Pill>}
+        {b.evidence?.restored_context && <Pill kind="p-info">이전 세션 맥락 {b.evidence.restored_context.items.length}건 복원</Pill>}
+        {v && b.execution_route !== "DIRECT_AGENT" && <St s={v.status} />}
+        {m.status === "NEEDS_INPUT" && <St s="AMBIGUOUS" />}
+        <span>{kst(m.created_at)}</span>
+      </div>
+      <div className={b.provider === "fixture" || b.provider === "manual" || b.provider?.startsWith("test_") ? "ai" : ""}>{m.content}</div>
+      {b.kind === "master_change" && (b.request_ids || (b.request_id ? [b.request_id] : [])).map((id: string) => <MasterChangeCard key={id} id={id} />)}
+      {/* AI 업무 실행이 만든 정정 요청 초안 — 직원이 확인·제출(관리자 승인 후 반영) */}
+      {Array.isArray(b.master_change_ids) && b.master_change_ids.map((id: string) => <MasterChangeCard key={id} id={id} />)}
+      {/* AI 가 확인한 QC·Cal·서비스리포트 등록 후보 — 'DB 직접 등록' 버튼으로 직원이 확정 */}
+      {Array.isArray(b.registration_proposals) && [...new Set(b.registration_proposals.map((x: any) => x.document_id || ""))].map((doc: any) =>
+        <DirectSourcePanel key={doc || "session"} sessionId={urlSid(sessionId)} documentId={doc || undefined} />)}
+      {v?.claims_by_source && <div className="note">Claim 근거 구분: {Object.entries(v.claims_by_source).map(([k, counts]: [string, any]) => {
+        const labels: Record<string,string> = {COMPANY_FACT:"회사 사실",GENERAL_TECHNICAL:"일반 설명",EXTERNAL_SOURCE:"외부 근거",AI_INFERENCE:"AI 추론",STAFF_REPORTED:"직원 보고"};
+        const n = Number(counts.VERIFIED || 0) + Number(counts.UNVERIFIED || 0) + Number(counts.NOT_APPLICABLE || 0) + Number(counts.CONTRADICTED || 0);
+        return (labels[k] || k) + " " + n + "건" + (counts.UNVERIFIED ? " (의미 검증 미완료 " + counts.UNVERIFIED + ")" : "");
+      }).join(" · ")} — PASS는 자동 차단 검사 결과이며 모든 자연어 사실의 검증을 뜻하지 않습니다.</div>}
+      {v?.general_numbers?.length > 0 && <div className="note">일반 지식 수치(회사 DB 근거 아님): {v.general_numbers.join(", ")}</div>}
+      {v?.blocked_sentences?.length > 0 && <div className="note">검증 차단 {v.blocked_sentences.length}문장 — 근거 없는 수치 {v.unknown_numbers.join(", ") || "-"} / 기록 ID {v.unknown_citations.join(", ") || "-"}</div>}
+      {b.calendar_proposal && <div className="acts">
+        <button className="btn sm pri" onClick={e => { e.stopPropagation(); onChoice({schedule_confirm_id:b.calendar_proposal.proposal_id}, "일정 제안 확정"); }}>이 일정 제안 확정</button>
+        <span className="note">제안은 실행되지 않았습니다. 확정 시 최신 권한·일정 조건을 다시 검증합니다.</span>
+      </div>}
+      {b.calendar_changes?.map((change: {change_id: string}) => <ScheduleUndo key={change.change_id} changeId={change.change_id} />)}
+      {b.options && (
+        <div className="row" style={{ marginTop: 6 }}>
+          {b.options.map((o: any) => <button key={o.customer_id} className="btn sm" onClick={(e) => { e.stopPropagation(); onChoice({ customer_id: o.customer_id, ...(b.task?.task_id ? { task_id: b.task.task_id } : {}) }, `${o.label} 입니다`); }}>{o.label}</button>)}
+        </div>
+      )}
+      {b.evidence && (
+        <div className="acts">
+          <button className="chip" onClick={(e) => { e.stopPropagation(); onOpen("ev"); }}>근거·출처 보기</button>
+          {b.evidence.cbr && <button className="chip" onClick={(e) => { e.stopPropagation(); onOpen("cbr"); }}>사례 분석</button>}
+          {b.evidence.web && <button className="chip" onClick={(e) => { e.stopPropagation(); onOpen("web"); }}>외부 자료</button>}
+        </div>
+      )}
+      {b.evidence?.context?.device_options && (
+        <div className="row" style={{ marginTop: 6 }}>
+          <span className="note">장비 선택:</span>
+          {b.evidence.context.device_options.map((o: any) => <button key={o.device_id} className="btn sm" onClick={(e) => { e.stopPropagation(); onChoice({ device_id: o.device_id }, `${o.label} 장비야`); }}>{o.label}</button>)}
+        </div>
+      )}
+    </div>
+  );
+}
+
+
+function AttachmentCard({ m, sessionId }: { m: Msg; sessionId?: string }) {
+  const b = m.content_blocks || {};
+  const me = useMe();
+  const [st, setSt] = useState<any>(null);
+  useEffect(() => {
+    let alive = true;
+    let timer: any;
+    const sidm = urlSid(sessionId);
+    const tick = async () => {
+      try {
+        const d = await api.get(`/api/sessions/${sidm}/attachments/${b.document_id}`);
+        if (!alive) return;
+        setSt(d);
+        if (["QUEUED", "PROCESSING"].includes(d.status)) timer = setTimeout(tick, 3000);
+      } catch { if (alive) timer = setTimeout(tick, 5000); }
+    };
+    tick();
+    return () => { alive = false; clearTimeout(timer); };
+  }, [b.document_id, sessionId]);
+  const c = st?.candidates || {};
+  const preview = `/api/sessions/${urlSid(sessionId)}/attachments/${b.document_id}/preview`;
+  // Owner 2026-12-01: AI 대화 계정은 첨부를 강제 분류·등록 카드로 보여주지 않는다. 파일만 표시하고 처리(읽기·등록 제안)는 AI 가 대화 맥락으로 판단.
+  if (me?.ai_models?.some((x) => x.available)) return (
+    <div className="msg u att">
+      {/\.(png|jpe?g|gif|webp|bmp)$/i.test(b.filename || "") && <a href={preview} target="_blank" rel="noreferrer">
+        <img src={preview} alt={b.filename} loading="lazy" style={{ display: "block", maxWidth: "100%", maxHeight: 260, borderRadius: 8, marginBottom: 6 }} /></a>}
+      <div>📎 <b>{b.filename}</b> <span className="note">· {!st || ["QUEUED", "PROCESSING"].includes(st.status) ? "읽는 중…" : st.status === "FAILED" ? `읽기 실패: ${st.error || "원인 미상"}` : "AI가 읽을 수 있음"}</span></div>
+    </div>
+  );
+  return (
+    <div className="msg u att">
+      <div>📎 <b>{b.filename}</b> <span className="note">· {st?.data_type_label || b.data_type}{st ? ` · ${st.code}` : ""}</span></div>
+      {!st ? <div className="note">상태 확인 중…</div>
+        : ["QUEUED", "PROCESSING"].includes(st.status) ? <div className="note">OCR·추출 처리 중… (다른 화면으로 가도 계속 처리됩니다)</div>
+        : st.status === "FAILED" ? <div className="note">처리 실패: {st.error || "원인 미상"} — 관리자 확인 필요</div>
+        : <div className="note">처리 완료 — 후보 {st.total}건{c.REGISTERED ? " · 직원 등록 "+c.REGISTERED : ""}{c.APPROVED ? ` · 승인 ${c.APPROVED}` : ""}{c.VERIFIED ? ` · 검증 통과 ${c.VERIFIED}` : ""}{c.NEEDS_INPUT ? ` · 보완 필요 ${c.NEEDS_INPUT}` : ""}{c.FAILED ? ` · 실패 ${c.FAILED}` : ""}
+            {me.role === "ADMIN" ? <> · <a href={`/review?doc=${st.document_id}`}>원본 비교 검수 →</a></> : ["SERVICE_REPORT","QC_CAL"].includes(st.data_type) ? " · 기본 검증 후 직접 등록 가능" : " · 기존 승인 정책 유지"}</div>}
+      {st && !["QUEUED","PROCESSING","FAILED"].includes(st.status) && ["SERVICE_REPORT","QC_CAL"].includes(st.data_type) &&
+        <DirectSourcePanel sessionId={urlSid(sessionId)} documentId={b.document_id}
+          onRegistered={()=>api.get("/api/sessions/"+urlSid(sessionId)+"/attachments/"+b.document_id).then(setSt).catch(()=>{})}/>}
+      {st && !["QUEUED", "PROCESSING"].includes(st.status) && !c.APPROVED && !c.REGISTERED && (
+        <div className="row" style={{ gap: 4 }}><span className="note">유형이 틀렸으면:</span>
+          {[["SERVICE_REPORT", "서비스리포트"], ["QC_CAL", "QC·Cal"], ["CONSULTATION", "상담"], ["MANUAL", "매뉴얼"]].filter(([k]) => k !== st.data_type).map(([k, l]) => (
+            <button key={k} className="btn sm" onClick={async () => { try { setSt(await api.post(`/api/sessions/${urlSid(sessionId)}/attachments/${b.document_id}/retype`, { data_type: k })); } catch (e: any) { alert(e?.message || e); } }}>{l}(으)로 다시</button>))}
+        </div>)}
+    </div>
+  );
+}
+
+
+export function ScheduleUndo({changeId}: {changeId: string}) {
+  const [busy, setBusy] = useState(false);
+  const [undone, setUndone] = useState(false);
+  const toast = useToast();
+  return <button className="btn sm" disabled={busy || undone} onClick={async event => {
+    event.stopPropagation();
+    setBusy(true);
+    try {
+      await api.post(`/api/team/events/changes/${changeId}/undo`);
+      setUndone(true);
+      toast("일정 변경을 되돌렸습니다.");
+    } catch (error) {
+      toast(errMsg(error), true);
+    } finally {
+      setBusy(false);
+    }
+  }}>{undone ? "되돌림 완료" : "일정 되돌리기"}</button>;
+}

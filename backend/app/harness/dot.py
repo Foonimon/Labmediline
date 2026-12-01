@@ -78,3 +78,65 @@ def build(db, user, agent_id) -> dict:
                                                                                   CustomerNote.status == "PROPOSED", CustomerNote.active.is_(True))) or 0
     return {"in_progress": in_progress, "next": nxt, "prep": prep, "alerts": alerts[:20],
             "memory": {"pending_notes": pending_notes}, "auto_changes": "NONE — 제안·알림만, 변경은 사용자가 직접"}
+
+
+CALENDAR_DAYS = 7  # 오늘 + 이후 7일
+
+
+def _who(db, user_id, cache):
+    """지시자 표시. 별도 '팀장 지시' 필드가 없어 작성자(created_by)로 판별: 관리자/실무 팀장/동료."""
+    if user_id not in cache:
+        from ..practice import team_lead_role
+        u = db.get(User, user_id)
+        role = None if not u else "ADMIN" if u.role == "ADMIN" else "TEAM_LEAD" if team_lead_role(db, u) else "COLLEAGUE"
+        cache[user_id] = {"name": u.name if u else "미확인", "role": role or "UNKNOWN"}
+    return cache[user_id]
+
+
+def workspace(db, user) -> dict:
+    """C16 에이전트 화면 측면 패널 — 내 캘린더·팀장 지시사항·TO DO. 읽기 전용, 본인 범위만.
+
+    지시사항 판별(DB 에 '지시' 구분 필드가 없음 — migration 없이 파생):
+      본인에게 배정된 미완료 실무 업무 중 created_by ≠ 본인, 또는
+      본인이 담당자인 미완료 일정 중 created_by ≠ 본인(오늘 이전 14일 ~ 이후, 날짜 미정 포함).
+    작성자가 관리자·실무 팀장이면 from.role 로 표시하고, 동료가 등록한 것도 숨기지 않는다(COLLEAGUE).
+    """
+    from ..models import Customer
+    day = practical.today()
+    cache: dict = {}
+    names: dict = {}
+
+    def cname(cid):
+        if not cid:
+            return None
+        if cid not in names:
+            c = db.get(Customer, cid)
+            names[cid] = c.canonical_name if c else None
+        return names[cid]
+
+    def ev(e):
+        d = practical.event_dict(db, e, user) | {"customer": cname(e.customer_id),
+                                                 "today": e.start_date == day if e.start_date else False}
+        if e.created_by != user.user_id:
+            d["from"] = _who(db, e.created_by, cache)
+        return d
+
+    calendar = [ev(e) for e in practical.own_events(db, user, day, day + timedelta(days=CALENDAR_DAYS))]
+    tasks = [t for t in practical.own_tasks(db, user) if t.status not in practical.TERMINAL]
+
+    def task(t):
+        d = _task(t) | {"overdue": bool(t.due_date and t.due_date < day), "due_today": t.due_date == day,
+                        "customer": cname(t.customer_id), "kind": t.kind}
+        if t.created_by != user.user_id:
+            d["from"] = _who(db, t.created_by, cache)
+        return d
+
+    far = day + timedelta(days=36500)
+    todo = sorted((task(t) for t in tasks), key=lambda x: (0 if x["overdue"] else 1 if x["due_today"] else 2,
+                                                          x["due_date"] or far.isoformat(), PRIORITY.get(x["priority"], 2)))
+    directives = [dict(x, source="TASK") for x in todo if "from" in x]
+    for e in practical.own_events(db, user, day - timedelta(days=14), day + timedelta(days=60), include_undated=True):
+        if e.created_by != user.user_id and e.status != "DONE":
+            directives.append(ev(e) | {"source": "EVENT"})
+    return {"today": day.isoformat(), "calendar": calendar, "todo": todo, "directives": directives[:30],
+            "directive_basis": "CREATED_BY_OTHER", "read_only": True}

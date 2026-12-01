@@ -38,7 +38,7 @@ READ_TOOLS = [
     "resolve_customer", "list_devices", "get_customer_profile", "search_devices_org", "get_org_summary",
     "search_failure_cases", "get_service_report", "search_service_history", "get_qc_history", "get_cal_history",
     "search_consultations", "search_manuals", "get_team_members", "get_schedule", "get_schedule_event",
-    "get_practical_tasks", "get_activity_kpi", "search_asset_holdings", "register_asset_holding", "prepare_visit", "get_session_attachments", "classify_attachment", "save_customer_note", "update_work_record", "record_activity", "link_record_material", "draft_master_change", "submit_master_change", "propose_record_registration",
+    "get_practical_tasks", "get_my_activities", "get_activity_kpi", "search_asset_holdings", "register_asset_holding", "prepare_visit", "get_session_attachments", "classify_attachment", "save_customer_note", "update_work_record", "record_activity", "link_record_material", "draft_master_change", "submit_master_change", "propose_record_registration",
 ]
 RESULT_CHARS = 6000
 
@@ -102,6 +102,16 @@ def system_prompt(user, web_available: bool, today: str) -> str:
 - 서로 독립적인 조회(예: 거래처 확인 후 장비·사례·이력)는 한 번에 여러 도구를 동시에 호출해 왕복을 줄인다.
 - 도구 이름·인수 이름(allow_duplicate, customer_id 등)·내부 상태 코드는 사용자에게 말하지 않고 일상어로 설명한다.
 - 답은 짧고 바로 쓸 수 있게. 머리말·면책 문구를 반복하지 않는다. 회사 기록을 인용할 때는 기록 번호(SR-0001 등)를 붙인다."""
+
+
+INTERNAL_PURPOSE = "INTERNAL_PERSONAL"  # 에이전트 화면 대화(chat_sessions.settings.purpose) — 거래처 응대가 아닌 내부 업무
+INTERNAL_GUIDE = """
+[에이전트 · 내부 업무 대화]
+- 이 대화는 거래처 응대가 아니라 직원 본인의 내부 업무(할 일 정리·메모·일일보고·주간보고)를 돕는다.
+- 일일보고·주간보고는 반드시 get_my_activities(업무 활동)·get_practical_tasks(실무 업무)·get_schedule(일정, scope=SELF) 조회 결과로만 작성한다. 기간: 일일=오늘, 주간=이번 주 월요일~오늘.
+- 조회 결과에 없는 방문·조치·수량·시간은 지어내지 않는다. 데이터가 없거나 비어 있으면 '기록된 활동 없음'처럼 그대로 밝히고, 사용자가 말로 보충하도록 요청한다.
+- 미확인 초안(DRAFT) 활동은 '(미확인 초안)'으로 표시한다. 보고서 형식: 1) 한 일 2) 진행 중·미완료 3) 다음 할 일·요청 사항.
+- '메모'는 본인 개인 메모로 이 대화에 정리만 한다. 사용자가 거래처 공용 특이사항으로 남기라고 명시할 때만 save_customer_note 를 쓴다."""
 
 
 def tool_specs(names: list[str]) -> list[dict]:
@@ -409,6 +419,8 @@ def run(db, user, sess, run_obj, umsg, text, allowed, *, provider: str, allow_sc
         (sess.settings or {}).get("web_enabled", True))
     today = datetime.now(ZoneInfo("Asia/Seoul")).strftime("%Y-%m-%d(%a)")
     system = system_prompt(user, web_on, today)
+    if (sess.settings or {}).get("purpose") == INTERNAL_PURPOSE:
+        system += INTERNAL_GUIDE
     msgs = history(db, sess, umsg, s.chat_agent_history_turns) + [{"role": "user", "content": text}]
     trace: list = []
     t0 = time.time()

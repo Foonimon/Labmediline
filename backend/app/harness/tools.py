@@ -524,6 +524,7 @@ REGISTRY = {
 
     "get_schedule": (ScheduleQueryIn,get_schedule,"기존 팀 일정에서 기간/본인/팀원/거래처 조건으로 조회. 쓰기 없음."),
     "get_practical_tasks": (PracticalTasksIn,get_practical_tasks,"본인 실무 업무 및 미완료 상태 조회. 쓰기 없음."),
+    "get_my_activities": (_wt.MyActivitiesIn, _wt.get_my_activities, "본인 업무 활동 목록(기간, 초안 포함·취소 제외) — 일일·주간 보고 근거. 쓰기 없음."),
     "search_devices_org": (OrgDeviceSearchIn, search_devices_org, "권한 범위 전체 거래처에서 모델·장비구분으로 장비 보유 거래처 검색"),
     "get_org_summary": (OrgSummaryIn, get_org_summary, "권한 범위 전체 집계(거래처·장비·분류별 대수·검수 대기)"),
     "get_customer_profile": (CustomerProfileIn, get_customer_profile, "거래처 설치 장비 목록(세팅 년월·도입 형태·담당자 등)과 매출명세 참고 요약"),

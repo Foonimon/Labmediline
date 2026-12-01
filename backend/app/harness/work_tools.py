@@ -584,3 +584,37 @@ def register_asset_holding(ctx, a: RegisterHoldingIn):
           trace_id=ctx.trace_id, detail={"device_id": str(h.resolved_device_id), "customer_id": str(cust.customer_id)})
     db.flush()
     return _out("OK", ctx, records=[_holding_dict(h) | {"customer": cust.canonical_name}], total=1)
+
+
+# ------------------------------------------------------------------ C16 에이전트(내부 업무 채팅): 본인 업무 활동 목록(읽기 전용)
+class MyActivitiesIn(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    start: str = Field(pattern=r"^\d{4}-\d{2}-\d{2}$")
+    end: str = Field(pattern=r"^\d{4}-\d{2}-\d{2}$")
+    limit: int = Field(default=100, ge=1, le=200)
+
+
+def get_my_activities(ctx, a: MyActivitiesIn):
+    """본인이 수행한 업무 활동(초안 포함, 취소 제외) 목록 — 일일·주간 보고 초안의 근거. 쓰기 없음.
+
+    다른 직원 활동은 조회하지 않는다. 현재 권한 밖 거래처는 이름을 숨긴다."""
+    from datetime import date as _date
+    from .tools import _out
+    from ..models import WorkActivity
+    from ..api.practice import activity_dict
+    s, e = _date.fromisoformat(a.start), _date.fromisoformat(a.end)
+    if e < s or (e - s).days > 62:
+        return _out("ERROR", ctx, error="INVALID_RANGE", detail="시작≤종료, 최대 62일")
+    rows = list(ctx.db.scalars(select(WorkActivity).where(
+        WorkActivity.org_id == ctx.user.org_id, WorkActivity.performer_user_id == ctx.user.user_id,
+        WorkActivity.confirmation_status != "CANCELLED", WorkActivity.occurred_on >= s, WorkActivity.occurred_on <= e)
+        .order_by(WorkActivity.occurred_on, WorkActivity.created_at).limit(a.limit)))
+    out = []
+    for r in rows:
+        d = activity_dict(ctx.db, r)
+        if r.customer_id and r.customer_id not in ctx.allowed:
+            d["customer_id"], d["customer"] = None, "(권한 밖 거래처)"
+        out.append(d)
+    return _out("OK" if out else "EMPTY", ctx, records=out, total=len(out), source_ids=[x["activity_id"] for x in out],
+                scope={"owner": "SELF", "start": a.start, "end": a.end},
+                note="confirmation_status=DRAFT 는 직원 미확인 초안. 보고에는 확정/초안을 구분해 적는다.")
