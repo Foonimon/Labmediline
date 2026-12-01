@@ -38,7 +38,7 @@
 CREATE TABLE retention_classes (
   class_code varchar(20) PRIMARY KEY,           -- CHAT_TEXT, AI_RUN, OCR_RAW, ATTACHMENT, EVIDENCE, TEMP ...
   description text NOT NULL,
-  retain_days int,                               -- NULL = 만료 없음
+  retain_period interval,                        -- '3 months'(달력 기준). NULL = 만료 없음. 일수로 환산하지 않는다
   action varchar(20) NOT NULL CHECK (action IN ('CLEAR_CONTENT','DELETE_FILE','KEEP')),
   status varchar(12) NOT NULL DEFAULT 'PROPOSED' CHECK (status IN ('PROPOSED','DRY_RUN','ACTIVE','HOLD')),
   approved_by uuid REFERENCES users(user_id), approved_at timestamptz);
@@ -60,17 +60,19 @@ ALTER TABLE documents ADD COLUMN retention_class varchar(20), ADD COLUMN file_pu
 ALTER TABLE agent_runs ADD COLUMN raw_purged_at timestamptz;
 ```
 
-초기 분류값(모두 `PROPOSED`): `CHAT_TEXT`·`AI_RUN`·`AI_CONTEXT`·`WEB_RAW`·`OCR_RAW`·`ATTACHMENT`·`BRIEFING` = 90일 / `TEMP` = 1일 / `EVIDENCE` = `HOLD`(보류).
+초기 분류값(모두 `PROPOSED`): `CHAT_TEXT`·`AI_RUN`·`AI_CONTEXT`·`WEB_RAW`·`OCR_RAW`·`ATTACHMENT`·`BRIEFING` = **3개월(달력 기준: 생성 시각 + interval '3 months', 기준 시각 KST)** — v2.1: 임의로 90일로 확정하지 않는다(Owner 확인 대상) / `TEMP` = 처리 완료 즉시(최대 기간은 Owner 결정) / `EVIDENCE` = `HOLD`(보류).
 
 ## 4. 분류 규칙
 
 | 규칙 | 내용 |
 |---|---|
 | 첨부 승격 | 채팅 첨부가 업무 등록(SR·QC·Cal 후보 승인·직접 등록)에 쓰이면 `ATTACHMENT` → `EVIDENCE`(만료 제외, 보류) |
-| 참조 보호 | 미완료 업무(검수 대기 후보·진행 중 업무·활성 기억)가 참조하는 원문은 참조가 닫힐 때까지 만료 연기 |
+| 참조 보호(v2.1 제한) | 검수 대기 후보·진행 중 업무가 참조하는 원문만 만료를 연기하되 **연기 상한**을 둔다(원 만료 + 상한, 상한은 Owner 결정). 상한 도달 시 원문은 만료하고 후보·업무에는 '원문 만료' 표시 |
+| AI 기억 참조(v2.1) | **AI 구조화 기억(RQ-01)의 `source_message_ids` 참조는 보호 사유가 아니다.** 기억은 구조화된 요지만 남기고 원문은 정해진 기간에 만료한다. 기억이 원문을 계속 필요로 하면 그 내용을 기억에 구조화해 옮기는 것이 원칙(원문 보관 연장 금지) |
 | 기억과의 관계 | RQ-01 구조화 기억은 원문 만료 후에도 남고 근거 ID 는 "원문 만료"로 표시 |
 | OCR 근거 | `pages.ocr_text`·`words` 는 만료, 필드별 짧은 발췌·bbox·쪽 번호·파일 해시는 유지 |
-| 백업 | 백업이 생기면 백업 보관 기간 ≤ 90일 + 만료분이 백업에 남는 기간을 정책에 명시 |
+| 백업(v2.1) | 백업 보관 기간 ≤ Raw 보관 기간(3개월)으로 맞춰 만료분이 백업에서도 정해진 기간 안에 사라지게 한다. 만료분이 백업에 남는 최대 기간(= 백업 보관 기간)을 정책에 공개 |
+| 백업 복원 재노출(v2.1) | 복원하면 이미 만료한 원문이 되살아난다. `retention_purges`(만료 기록)는 업무 기록처럼 복원 대상에서 최신본을 유지하고, **복원 직후 재만료 작업을 필수 단계로 실행**(복원 절차서에 포함, 재만료 완료 전 서비스 재개 금지). 복원 훈련에서 재만료 결과(되살아난 원문 0건)를 검증 |
 
 ## 5. 실행 방식 [제안]
 
@@ -87,6 +89,9 @@ ALTER TABLE agent_runs ADD COLUMN raw_purged_at timestamptz;
 - 만료 후 업무 정본·필드 근거·개정 이력·감사 조회 정상, 원문 링크는 "원문 만료".
 - `EVIDENCE` 는 어떤 설정에서도 `HOLD` 상태면 처리 0.
 - 재실행 멱등(이미 만료된 대상 재처리 없음).
+- (v2.1) AI 기억만 참조하는 원문은 만료됨, 연기 상한 도달 원문은 만료됨.
+- (v2.1) 만료 후 백업에서 복원 → 재만료 작업 → 되살아난 원문 0건.
+- (v2.1) 3개월 경계: 월말(예: 11-30 생성 → 2월 말) 계산이 달력 기준으로 맞는지.
 
 ## 7. 단계
 
@@ -99,7 +104,7 @@ ALTER TABLE agent_runs ADD COLUMN raw_purged_at timestamptz;
 
 ## 8. Owner 결정 필요
 
-1. Raw 분류·보관 일수(제안: 90일, 임시 1일) 확정.
+1. Raw 보관 기간 정의 확정: '3개월'을 달력 3개월로 볼지(제안), 임시 파일 최대 기간, 참조 보호 연기 상한.
 2. 업무 증빙 원본(`EVIDENCE`) 보관 기간 — 법정·계약 의무 확인 전 보류 유지.
 3. 대화 원문 만료 시 사용자 화면 표시 방식(표지 문자열).
 4. 운영 백업 도입 시 백업 보관 기간.
