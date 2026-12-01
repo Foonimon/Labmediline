@@ -146,7 +146,6 @@ def _direct_agent(db, run, sess, user, umsg, text, task, allowed, findings, t0):
     """직접 대화형 에이전트. 성공하면 None, 실패하면 실패 코드(호출자가 _direct_failure_reply 로 실패만 안내, 규칙 엔진 미사용)."""
     from . import cbr_tools, direct_agent
 
-    cfg = get_settings()
     h01.put_task(sess, task)
     run.plan = {**(run.plan or {}), "execution_route": "DIRECT_AGENT"}
     _status(db, run, "MODEL")
@@ -155,6 +154,7 @@ def _direct_agent(db, run, sess, user, umsg, text, task, allowed, findings, t0):
                                allow_schedule_write=True)
     except Exception as e:  # 모델 혼잡·키 없음·형식 오류 등: 성공으로 표시하지 않고 실패 안내(규칙 엔진 없음)
         code = getattr(e, "code", None) or type(e).__name__
+        trace = getattr(e, "trace", None) or []
         try:
             db.rollback()
         except Exception:
@@ -162,7 +162,7 @@ def _direct_agent(db, run, sess, user, umsg, text, task, allowed, findings, t0):
         run = db.get(AgentRun, run.run_id)
         run.plan = {**(run.plan or {}), "execution_route": "DIRECT_AGENT", "ai_first_failed": {"reason": f"DIRECT_{code}", "mode": "DIRECT_AGENT"}}
         db.commit()
-        return code
+        return (code, trace)
     tools_used = [{k: v for k, v in t.items() if k != "result"} | {"result": _trim_result(t["result"])} for t in out["trace"]]
     evidence = {"direct_tools": tools_used}
     if out["web_sources"]:
@@ -211,7 +211,36 @@ DIRECT_FAILURE_TEXT = {
 }
 
 
-def _direct_failure_reply(db, run, sess, code, findings, t0):
+def _persisted_writes(db, trace) -> tuple[dict, list[str]]:
+    """FX-02: 실패 직전까지 실행된 쓰기 도구 중 DB 에 실제로 남은 것만 카드·문장으로 돌려준다(롤백된 것은 제외)."""
+    from ..models import CustomerNote, MasterChangeRequest, TeamEvent, WorkActivity
+    blocks, said = {}, []
+    ok = [t for t in trace or [] if (t.get("result") or {}).get("status") == "OK"]
+    acts = [x["activity_id"] for t in ok if t["tool"] == "record_activity" for x in t["result"].get("records") or []
+            if db.get(WorkActivity, uuid.UUID(x["activity_id"]))]
+    if acts:
+        blocks["activity_ids"] = acts
+        said.append(f"업무 활동 초안 {len(acts)}건")
+    rc = [x for t in ok if t["tool"] == "apply_schedule" for x in t["result"].get("records") or []
+          if x.get("change_id") and x.get("event_id") and db.get(TeamEvent, uuid.UUID(x["event_id"]))]
+    if rc:
+        blocks["calendar_changes"] = rc
+        said.append(f"캘린더 반영 {len(rc)}건")
+    mcs = [x["request_id"] for t in ok if t["tool"] in ("draft_master_change", "submit_master_change") for x in t["result"].get("records") or []
+           if x.get("request_id") and db.get(MasterChangeRequest, uuid.UUID(x["request_id"]))]
+    if mcs:
+        blocks["master_change_ids"] = list(dict.fromkeys(mcs))
+        said.append(f"거래처·장비 등록/정정 {len(blocks['master_change_ids'])}건")
+    notes = [x for t in ok if t["tool"] == "save_customer_note" for x in t["result"].get("records") or []
+             if x.get("note_id") and db.get(CustomerNote, uuid.UUID(x["note_id"]))]
+    if notes:
+        said.append(f"거래처 메모 {len(notes)}건")
+    if any(t["tool"] == "update_work_record" for t in ok):
+        said.append("업무 기록(Staging) 반영")
+    return blocks, said
+
+
+def _direct_failure_reply(db, run, sess, code, findings, t0, trace=None):
     """직접 대화 실패: 규칙 엔진 대체 답변 없이 실패 상태·사유를 기록하고 사용자에게 안내한다."""
     code = str(code)
     if code.startswith(("GEMINI_HTTP_429", "CLAUDE_RATE_LIMIT")):
@@ -227,8 +256,12 @@ def _direct_failure_reply(db, run, sess, code, findings, t0):
     run.error = why
     run.verification = {"status": "NOT_VERIFIED", "task_status": "FAILED", "mode": "DIRECT_AGENT", "reason": run.error_code}
     findings.append(Finding("AI-01", "MAJOR", f"직접 대화 실패: {code}", target="direct_agent"))
-    _assistant(db, run, sess, f"[AI 응답 실패] {why}. 회사 자료를 대신 정리한 답은 만들지 않았습니다. 잠시 후 다시 시도해 주세요. (사유 코드: {code})",
-               {"provider": "system", "is_demo": False, "execution_route": "DIRECT_AGENT_FAILED", "error_code": run.error_code})
+    saved, said = _persisted_writes(db, trace)
+    note = (f"\n단, 실패 전에 다음 작업은 이미 저장되었습니다: {', '.join(said)}. 아래 카드에서 확인하고, 같은 요청을 다시 보내지 마세요(중복 저장 위험)."
+            if said else "")
+    _assistant(db, run, sess, f"[AI 응답 실패] {why}. 회사 자료를 대신 정리한 답은 만들지 않았습니다. 잠시 후 다시 시도해 주세요. (사유 코드: {code}){note}",
+               {"provider": "system", "is_demo": False, "execution_route": "DIRECT_AGENT_FAILED", "error_code": run.error_code,
+                **saved, **({"saved_before_failure": said} if said else {})})
     _finish(db, run, sess, findings, t0, status="FAILED")
 
 
@@ -298,7 +331,7 @@ def execute_run(run_id) -> None:
         if run.provider in ("test_gemini", "claude") and gateway.provider_for_user(run.provider, user) == run.provider:
             failed = _direct_agent(db, run, sess, user, umsg, text, task, allowed, findings, t0)
             if failed is not None:
-                _direct_failure_reply(db, run, sess, failed, findings, t0)
+                _direct_failure_reply(db, run, sess, failed[0], findings, t0, trace=failed[1])
             return
         _direct_failure_reply(db, run, sess, "AI_NOT_CONNECTED", findings, t0)
     except Exception:

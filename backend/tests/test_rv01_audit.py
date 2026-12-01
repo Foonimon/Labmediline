@@ -59,7 +59,6 @@ def test_concurrent_runs_do_not_corrupt_or_collide(staff_a, monkeypatch):
     assert out == ["COMPLETED", "COMPLETED"] and _count("3") - before == 2
 
 
-@pytest.mark.xfail(strict=True, reason="RV01-D3: 도구가 DB 저장에 성공한 뒤 모델 응답이 실패하면, 저장은 남지만 사용자에게는 '[AI 응답 실패]'만 보이고 저장 결과·확인 카드가 없음")
 def test_saved_write_is_reported_when_model_fails_afterwards(staff_a, monkeypatch):
     args = ACT(_daon(), "4")
     before = _count("4")
@@ -75,4 +74,24 @@ def test_saved_write_is_reported_when_model_fails_afterwards(staff_a, monkeypatc
     saved = _count("4") - before
     assert saved == 1, "저장 자체는 커밋됨(재현 전제)"
     assert r["status"] == "FAILED"
-    assert b.get("activity_ids"), "실패 응답에도 실제 저장된 활동(확인 카드)이 보여야 함"
+    assert b.get("activity_ids"), "실패 응답에도 실제 저장된 활동(확인 카드)이 보여야 함"  # FX-02 로 수정
+    assert b["execution_route"] == "DIRECT_AGENT_FAILED" and "업무 활동 초안 1건" in " ".join(b["saved_before_failure"])
+
+
+def test_rolled_back_write_is_not_reported_as_saved(staff_a, monkeypatch):
+    """FX-02: 저장이 롤백된(커밋 전 실패) 쓰기는 '저장됨'으로 보여 주지 않는다."""
+    from app.harness import runtime
+    args = ACT(_daon(), "5")
+    before = _count("5")
+    install(monkeypatch, "staff.a@demo.local", lambda n, last: call("record_activity", args))
+    real = direct_agent.Budget.before_http
+    n = {"i": 0}
+
+    def boom(self):
+        n["i"] += 1
+        if n["i"] == 2:  # 도구 실행 직후, 커밋(before_http) 전에 실패
+            raise direct_agent.AgentError("AGENT_TIMEOUT")
+        return real(self)
+    monkeypatch.setattr(direct_agent.Budget, "before_http", boom)
+    _, r, b = run(staff_a, "통화 기록해줘")
+    assert r["status"] == "FAILED" and _count("5") == before and not b.get("activity_ids") and "saved_before_failure" not in b

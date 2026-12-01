@@ -150,9 +150,9 @@
     "semantic_hash": "f880e2f897271cf70944f6668c98c5fa"
   },
   "backend/app/harness/runtime.py": {
-    "mtime": 1796068370.419145,
-    "seen": 1796068632.4001708,
-    "ast_hash": "402ba016a98631597d7608f0cc1257a4",
+    "mtime": 1796117093.428357,
+    "seen": 1796117239.7373745,
+    "ast_hash": "54525604a67596fcde4e0648ad89dadd",
     "semantic_hash": ""
   },
   "backend/app/harness/tools.py": {
@@ -999,9 +999,9 @@
     "semantic_hash": "e6834c4bb2a212c8b1549f8f674672c1"
   },
   "backend/app/harness/direct_agent.py": {
-    "mtime": 1796115830.977652,
-    "seen": 1796116217.556149,
-    "ast_hash": "01274ffbe78dcf1fe963de87a0884f16",
+    "mtime": 1796117080.1216378,
+    "seen": 1796117239.737362,
+    "ast_hash": "564a3025f4626c22b390301e28271106",
     "semantic_hash": ""
   },
   "backend/app/harness/distance.py": {
@@ -1746,9 +1746,9 @@
     "semantic_hash": ""
   },
   "docs/handoff/CLAUDE_EXECUTION_CHECKPOINT.md": {
-    "mtime": 1796116598.8814282,
-    "seen": 1796116602.411631,
-    "ast_hash": "79184a2ca2b9361075ad978386a54664",
+    "mtime": 1796116987.3216228,
+    "seen": 1796117239.7376661,
+    "ast_hash": "fc996634895405cc3f9a6d6071d814bb",
     "semantic_hash": ""
   },
   "docs/handoff/CODEX_HANDOFF.md": {
@@ -1815,6 +1815,18 @@
     "mtime": 1796116401.0053287,
     "seen": 1796116602.4111938,
     "ast_hash": "89b085671db5e2c0f86f124b2e27bf47",
+    "semantic_hash": ""
+  },
+  "backend/tests/test_rv01_audit.py": {
+    "mtime": 1796117093.4288728,
+    "seen": 1796117239.7375295,
+    "ast_hash": "4b23eb6f4bd9850dbc57f53b4b27c3b8",
+    "semantic_hash": ""
+  },
+  "docs/qa/RV01_AUDIT_REPORT.md": {
+    "mtime": 1796117236.7759616,
+    "seen": 1796117239.7376704,
+    "ast_hash": "170720e40ddf5a5fc0314b3c8bfd1783",
     "semantic_hash": ""
   }
 }

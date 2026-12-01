@@ -41,7 +41,7 @@
 |---|---|---|---|
 | RV01-D1 | P0 | 같은 실행에서 모델이 같은 `record_activity` 를 다시 호출하면 활동 2건 생성. 키가 `run:{run_id}:{순번}` 이라 내용 기반 중복 방지가 없음 | `test_record_activity_identical_retry_in_same_run_is_deduplicated` — 2건 생성 확인 |
 | RV01-D2 | P0 | 사용자가 같은 보고를 다시 보내면(새 실행) 같은 활동이 또 생성 | `test_resent_same_report_does_not_duplicate_activity` — 2건 |
-| RV01-D3 | P0 | 도구 저장(커밋) 후 다음 모델 호출이 실패하면 사용자에게 "[AI 응답 실패]"만 보이고 저장된 결과·확인 카드가 없음 → 재요청 시 D2 로 중복 위험. 일정(apply_schedule)·장비 등록(submit_master_change)도 같은 구조 | `test_saved_write_is_reported_when_model_fails_afterwards` — 저장 1건, 응답 FAILED, activity_ids 없음 |
+| RV01-D3 | P0 · **FX-02 수정(2026-12-01)** | 도구 저장(커밋) 후 다음 모델 호출이 실패하면 사용자에게 "[AI 응답 실패]"만 보이고 저장된 결과·확인 카드가 없음 → 재요청 시 D2 로 중복 위험. 일정(apply_schedule)·장비 등록(submit_master_change)도 같은 구조 | `test_saved_write_is_reported_when_model_fails_afterwards` — 저장 1건, 응답 FAILED, activity_ids 없음 |
 | RV01-D4 | P1 | 채팅에 올린 파일이 이미 등록된 파일(같은 해시, 다른 사용자·초기 적재)이면 DUPLICATE 로 기존 문서에 연결되지만, 소유 확인(`owned_document`) 때문에 업로더·AI 모두 열람 불가(상태 조회 404) | 합성 fixture PDF 를 staff.a 가 채팅 첨부 → outcome DUPLICATE, 상태 조회 404 |
 | RV01-D5 | P1 | 채팅 Excel 첨부는 기존 자동 분류(QC_CAL) 경로로 가고, 열 매핑이 안 되면 후보 0건 + OCR 원문 없음 → AI 가 내용을 전혀 못 봄 | 새 합성 xlsx 첨부 → QC_CAL·NEEDS_REVIEW, 후보 0, ocr_text 0자 |
 | RV01-D6 | P2 | 레거시 잔여 코드: `harness/context.py`(494줄) 미사용, `providers/*.generate`·`gateway.generate` 호출처 없음, `planner.py` 일부·`verifier` 는 다른 화면용으로 남음 | 정적 확인(import·호출처 0) |
@@ -100,3 +100,6 @@
 4. 평가 저장소: 별도 DB/스키마/서비스 중 무엇으로 할지, KPI 원천을 대화 파생 활동에서 업무 API 이벤트로 바꿀지.
 5. AI DB 접근 범위: 결과 6000자·왕복 6회·도구 목록 밖 조회 불가를 넓힐지.
 6. FX-01~05 수정 착수 순서(권장: FX-02 → FX-01 → FX-03 → FX-04 → FX-05).
+
+## 수정 이력
+- FX-02(D3): 실패 응답에 실제 커밋된 쓰기 결과(활동·일정·장비/거래처·메모·업무 기록)만 카드·문장으로 표시, 롤백된 쓰기는 표시 안 함. 시험 `test_saved_write_is_reported_when_model_fails_afterwards`, `test_rolled_back_write_is_not_reported_as_saved`.

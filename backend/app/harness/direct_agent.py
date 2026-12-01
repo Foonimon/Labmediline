@@ -416,6 +416,9 @@ def run(db, user, sess, run_obj, umsg, text, allowed, *, provider: str, allow_sc
         try:
             answer, model_id, usage, web_sources = _claude(ctx, system, msgs, tool_specs(names), s.chat_agent_max_rounds, trace, web_on,
                                                            budget, on_text=lambda t: live.set_text(run_obj.run_id, t))
+        except Exception as e:
+            e.trace = trace  # FX-02: 실패해도 이미 실행된 도구 결과를 호출자가 확인할 수 있게
+            raise
         finally:
             live.clear(run_obj.run_id)
         transport = "MOCK_HTTP" if CLAUDE_TRANSPORT is not None else "LIVE_PAID_APPROVED"
@@ -424,11 +427,16 @@ def run(db, user, sess, run_obj, umsg, text, allowed, *, provider: str, allow_sc
         try:
             answer, model_id, usage, web_sources = _gemini(ctx, system, msgs, tool_specs(names), s.chat_agent_max_rounds, trace, budget,
                                                            on_text=lambda t: live.set_text(run_obj.run_id, t))
+        except Exception as e:
+            e.trace = trace  # FX-02
+            raise
         finally:
             live.clear(run_obj.run_id)
         transport = "MOCK_HTTP" if GEMINI_TRANSPORT is not None else "LIVE_FREE_TRIAL"
     if not answer:
-        raise AgentError("AGENT_EMPTY_ANSWER")
+        err = AgentError("AGENT_EMPTY_ANSWER")
+        err.trace = trace
+        raise err
     usage["latency_ms"] = int((time.time() - t0) * 1000)
     return {"answer": answer, "model_id": model_id, "provider": provider, "transport": transport,
             "is_demo": transport == "MOCK_HTTP", "usage": usage, "trace": trace, "web_sources": web_sources,
