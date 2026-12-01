@@ -92,13 +92,23 @@ def history(task_id:str,user:User=Depends(current_user),db:Session=Depends(get_d
     rows=db.scalars(select(PracticalTaskRevision).where(PracticalTaskRevision.task_id==t.task_id).order_by(PracticalTaskRevision.revision))
     return {"items":[{"revision":r.revision,"actor_id":str(r.actor_id),"snapshot":r.snapshot,"created_at":r.created_at.isoformat()} for r in rows]}
 
+def _todo_item(db,user,t):
+    # 업무 현황 할 일 목록용 표시 정보: 본인 업무는 이미 거래처 권한 범위로 걸러져 있다.
+    from ..models import Customer
+    d=practical.serialize(db,user,t)
+    c=db.get(Customer,t.customer_id) if t.customer_id else None
+    d["customer_name"]=c.canonical_name if c else None
+    a=db.get(User,t.created_by) if t.created_by and t.created_by!=user.user_id else None
+    d["assigned_by"]=a.name if a else None
+    return d
+
 @router.get("/api/practical/team")
 def team_preview(user:User=Depends(current_user),db:Session=Depends(get_db)):
     # Owner has not approved actual team management scopes. Do not expose
     # other people's work, memories or chat history, including to ADMIN.
     out={"scope":"SELF_ONLY","team_management":"OWNER_DECISION_REQUIRED",
          "summary":practical.summary(db,user),
-         "items":[practical.serialize(db,user,t) for t in practical.own_tasks(db,user)]}
+         "items":[_todo_item(db,user,t) for t in practical.own_tasks(db,user)]}
     # C15 (A33-TEAM, 0018): 실무 팀장은 담당 부서 팀원의 실무 업무 '상태'만 본다(메모·대화 제외, 권한 밖 거래처명 숨김).
     from .. import practice as _pr
     role=_pr.team_lead_role(db,user)
