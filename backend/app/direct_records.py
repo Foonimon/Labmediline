@@ -20,10 +20,20 @@ def trusted(model):
     # Legacy trusted records only. Pending direct records must never enter technical evidence.
     return ~exists(select(RecordRegistration.candidate_id).where(RecordRegistration.candidate_id==model.candidate_id))
 
-def owned_document(db,user,doc,session_id=None):
+def owned_document(db,user,doc,session_id=None,read_only=False):
     batch=db.get(ImportBatch,doc.batch_id) if doc else None
-    if not doc or doc.org_id!=user.org_id or not batch or batch.org_id!=user.org_id or batch.created_by!=user.user_id:
+    if not doc or doc.org_id!=user.org_id or not batch or batch.org_id!=user.org_id:
         return False
+    if batch.created_by!=user.user_id:
+        # FX-03(RV01-D4): 같은 파일이 이미 있어 기존 문서에 연결된(DUPLICATE) 본인 채팅 첨부는 '읽기'만 허용 —
+        # 업로더가 같은 바이트를 이미 갖고 있으므로 원문 열람은 새 정보 노출이 아니다. 등록·유형 변경 같은 쓰기는 기존대로 소유자만.
+        if not (read_only and session_id):
+            return False
+        s=db.get(ChatSession,session_id)
+        if not s or s.org_id!=user.org_id or s.user_id!=user.user_id or s.archived:return False
+        return bool(db.scalar(select(Message.message_id).where(Message.session_id==session_id,Message.role=="user",
+            Message.content_blocks["kind"].astext=="attachment",Message.content_blocks["outcome"].astext=="DUPLICATE",
+            Message.content_blocks["document_id"].astext==str(doc.document_id)).limit(1)))
     if session_id:
         s=db.get(ChatSession,session_id)
         if not s or s.org_id!=user.org_id or s.user_id!=user.user_id or s.archived:return False

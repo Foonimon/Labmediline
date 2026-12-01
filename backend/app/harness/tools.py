@@ -465,6 +465,27 @@ def get_practical_tasks(ctx, a):
 class SessionAttachmentsIn(BaseModel):
     limit:int=Field(default=5,ge=1,le=10)
 
+def _sheet_text(doc, max_rows=60, max_cols=15, limit=3000):
+    """xlsx 시트를 '시트명' 아래 행 단위 텍스트로(읽기 전용). xls·읽기 실패는 안내 문구만."""
+    from ..ingest import storage
+    if not doc or doc.mime not in storage.EXCEL_MIMES:
+        return ""
+    try:
+        import openpyxl
+        wb=openpyxl.load_workbook(storage.original_path(doc.storage_key),read_only=True,data_only=True)
+        out=[]
+        for ws in wb.worksheets[:5]:
+            out.append(f"[시트] {ws.title}")
+            for row in ws.iter_rows(max_row=max_rows,max_col=max_cols,values_only=True):
+                vals=["" if v is None else str(v) for v in row]
+                if any(vals):
+                    out.append(" | ".join(vals).rstrip(" |"))
+        wb.close()
+        return "\n".join(out)[:limit]
+    except Exception as e:  # 구형 xls·암호·손상 파일
+        return f"(시트 내용을 읽지 못했습니다: {type(e).__name__})"
+
+
 def get_session_attachments(ctx,a):
     from ..models import AgentRun,ChatSession
     from ..api.attachments import session_attachments_evidence
@@ -481,6 +502,8 @@ def get_session_attachments(ctx,a):
     for r in records:  # 원문 OCR 텍스트(본인이 올린 본인 세션 첨부만 — 위 evidence 가 소유 확인) — 라벨·S/N 사진 등 구조화되지 않는 자료용
         pages=ctx.db.scalars(select(Page).where(Page.document_id==uuid.UUID(r["document_id"])).order_by(Page.page_no).limit(5)).all()
         r["ocr_text"]="\n".join((p.ocr_text or "") for p in pages)[:3000]
+        if not r["ocr_text"]:  # FX-04(RV01-D5): Excel 은 OCR 페이지가 없으므로 시트 내용을 읽기 전용으로 전달
+            r["ocr_text"]=_sheet_text(ctx.db.get(Document,uuid.UUID(r["document_id"])))
     return _out("OK" if records else "EMPTY",ctx,records=records,total=len(records),
                 source_ids=[x["document_id"] for x in records],scope={"session_id":str(sess.session_id),"extraction_not_independent_review":True})
 

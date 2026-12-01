@@ -102,7 +102,7 @@ def attachment_status(session_id: str, document_id: str, user: User = Depends(cu
     if not doc or doc.org_id != user.org_id or not linked:
         raise err(404, "NOT_FOUND", "첨부 없음")
     from ..direct_records import owned_document
-    if not owned_document(db,user,doc,s.session_id):raise err(404,"NOT_FOUND","첨부 없음")
+    if not owned_document(db,user,doc,s.session_id,read_only=True):raise err(404,"NOT_FOUND","첨부 없음")
     return _status(db, doc)
 
 
@@ -135,7 +135,7 @@ def session_attachments_evidence(db: Session, session_id, limit: int = 5) -> lis
     out = []
     for m in msgs:
         doc = db.get(Document, uuid_of(m.content_blocks.get("document_id")))
-        if not owned_document(db,user,doc,session_id):
+        if not owned_document(db,user,doc,session_id,read_only=True):
             continue
         st = _status(db, doc)
         cands = db.scalars(select(RecordCandidate).where(RecordCandidate.document_id == doc.document_id, RecordCandidate.status != "SUPERSEDED")

@@ -156,9 +156,9 @@
     "semantic_hash": ""
   },
   "backend/app/harness/tools.py": {
-    "mtime": 1796115830.9769459,
-    "seen": 1796116217.5561898,
-    "ast_hash": "8385066a91eebbb149f4763f6648b003",
+    "mtime": 1796117508.1631627,
+    "seen": 1796117705.6722095,
+    "ast_hash": "ec1e169dbed2610febef6addf8006c4c",
     "semantic_hash": ""
   },
   "backend/app/harness/verifier.py": {
@@ -915,9 +915,9 @@
     "semantic_hash": "89081c301a05b79dc3d977c842ddd3d3"
   },
   "backend/app/api/attachments.py": {
-    "mtime": 1796055125.1634786,
-    "seen": 1796068173.0777004,
-    "ast_hash": "54c645eaa4c8700c926c3973db3ccbbc",
+    "mtime": 1796117498.4500387,
+    "seen": 1796117705.6721194,
+    "ast_hash": "4d651f6607a9481522e95b2560e158eb",
     "semantic_hash": ""
   },
   "backend/app/api/direct_records.py": {
@@ -975,10 +975,10 @@
     "semantic_hash": "5ed052cd38200e2fed8738f330456840"
   },
   "backend/app/direct_records.py": {
-    "mtime": 1796032222.5591867,
-    "seen": 1796050797.24056,
-    "ast_hash": "e604f3a2e1b11184c703a40a36f1ce90",
-    "semantic_hash": "e604f3a2e1b11184c703a40a36f1ce90"
+    "mtime": 1796117498.449436,
+    "seen": 1796117705.672168,
+    "ast_hash": "196e0de08683f3a000b238aba9c2ce25",
+    "semantic_hash": ""
   },
   "backend/app/harness/agent_calendar.py": {
     "mtime": 1796032222.560943,
@@ -1171,12 +1171,6 @@
     "seen": 1796050797.241806,
     "ast_hash": "3aef06090a8c439d2295114e5ee6019b",
     "semantic_hash": "3aef06090a8c439d2295114e5ee6019b"
-  },
-  "backend/scripts/qa_gemini_planner_live.py": {
-    "mtime": 1796032222.5674567,
-    "seen": 1796050797.2418196,
-    "ast_hash": "e7f89eeb4fbec566b1dec969e4f3f808",
-    "semantic_hash": "e7f89eeb4fbec566b1dec969e4f3f808"
   },
   "backend/scripts/qa_live_direct_agent.py": {
     "mtime": 1796050178.4438312,
@@ -1818,15 +1812,15 @@
     "semantic_hash": ""
   },
   "backend/tests/test_rv01_audit.py": {
-    "mtime": 1796117284.8578146,
-    "seen": 1796117469.4971611,
-    "ast_hash": "56d461365fc378f860f7f461bab9d1a5",
+    "mtime": 1796117521.5433235,
+    "seen": 1796117705.6723926,
+    "ast_hash": "c6e675cc7c4271834618fe5ddf945010",
     "semantic_hash": ""
   },
   "docs/qa/RV01_AUDIT_REPORT.md": {
-    "mtime": 1796117466.4504972,
-    "seen": 1796117469.4973087,
-    "ast_hash": "333ac43ed841acd3953226e1e77ddaa1",
+    "mtime": 1796117545.9049268,
+    "seen": 1796117705.6726756,
+    "ast_hash": "06286203063adcddd925fceaf7cbf43b",
     "semantic_hash": ""
   }
 }

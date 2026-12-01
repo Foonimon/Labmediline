@@ -114,3 +114,49 @@ def test_user_confirmed_separate_activity_is_saved(staff_a, monkeypatch):
     install(monkeypatch, "staff.a@demo.local", lambda n, last: call("record_activity", args | {"allow_duplicate": True}) if n == 1 else text("기록했습니다."))
     run(staff_a, "다른 통화였어, 별도로 기록해줘")
     assert _count("6") - before == 2
+
+
+def _attach_and_read(client, name, data):
+    import json as _j
+    import time as _t
+    sid = client.post("/api/sessions", json={}).json()["session_id"]
+    item = client.post(f"/api/sessions/{sid}/attachments", data={"data_type": "AUTO"}, files=[("files", (name, data, "application/octet-stream"))]).json()["items"][0]
+    doc = item["document_id"]
+    for _ in range(90):
+        st = client.get(f"/api/sessions/{sid}/attachments/{doc}")
+        if st.status_code != 200 or st.json()["status"] not in ("QUEUED", "PROCESSING"):
+            break
+        _t.sleep(1)
+    return sid, item, doc, st
+
+
+def test_duplicate_file_attachment_is_readable_but_not_writable(staff_a, monkeypatch):
+    """FX-03(RV01-D4): 이미 등록된 파일을 채팅에 올리면 본인 세션에서 읽기는 가능, 유형 변경(쓰기)은 불가."""
+    import json as _j
+    from pathlib import Path
+    pdf = Path(__file__).resolve().parents[2] / "fixtures/synthetic/integration/05_consultations/consultation_note_2026-11-19.pdf"
+    sid, item, doc, st = _attach_and_read(staff_a, f"dup-{uuid.uuid4().hex[:4]}.pdf", pdf.read_bytes())
+    assert item["outcome"] == "DUPLICATE" and st.status_code == 200
+    seen = install(monkeypatch, "staff.a@demo.local", lambda n, last: call("get_session_attachments", {}) if n == 1 else text("확인"))
+    staff_a.post("/api/v1/agent/runs", json={"session_id": sid, "text": "첨부 확인해줘", "request_id": uuid.uuid4().hex})
+    res = _j.loads(seen[1]["messages"][-1]["content"])
+    assert res["records"] and res["records"][0]["document_id"] == doc and res["records"][0]["ocr_text"]
+    assert staff_a.post(f"/api/sessions/{sid}/attachments/{doc}/retype", json={"data_type": "MANUAL"}).status_code == 404
+
+
+def test_excel_attachment_contents_reach_ai(staff_a, monkeypatch):
+    """FX-04(RV01-D5): 채팅 Excel 첨부의 시트 내용이 AI 도구 결과에 들어간다."""
+    import io
+    import json as _j
+    import openpyxl
+    tag = "RV01X-" + uuid.uuid4().hex[:6].upper()
+    wb = openpyxl.Workbook()
+    wb.active.append(["거래처", "장비", "결과"])
+    wb.active.append(["다온의원", "DPH20", tag])
+    buf = io.BytesIO()
+    wb.save(buf)
+    sid, item, doc, st = _attach_and_read(staff_a, f"rv01-{uuid.uuid4().hex[:4]}.xlsx", buf.getvalue())
+    seen = install(monkeypatch, "staff.a@demo.local", lambda n, last: call("get_session_attachments", {}) if n == 1 else text("확인"))
+    staff_a.post("/api/v1/agent/runs", json={"session_id": sid, "text": "엑셀 확인해줘", "request_id": uuid.uuid4().hex})
+    res = _j.loads(seen[1]["messages"][-1]["content"])
+    assert tag in res["records"][0]["ocr_text"] and "[시트]" in res["records"][0]["ocr_text"]
