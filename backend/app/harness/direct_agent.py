@@ -38,7 +38,7 @@ READ_TOOLS = [
     "resolve_customer", "list_devices", "get_customer_profile", "search_devices_org", "get_org_summary",
     "search_failure_cases", "get_service_report", "search_service_history", "get_qc_history", "get_cal_history",
     "search_consultations", "search_manuals", "get_team_members", "get_schedule", "get_schedule_event",
-    "get_practical_tasks", "prepare_visit", "get_session_attachments", "classify_attachment", "save_customer_note", "update_work_record", "record_activity", "link_record_material", "draft_master_change", "submit_master_change", "propose_record_registration",
+    "get_practical_tasks", "get_activity_kpi", "prepare_visit", "get_session_attachments", "classify_attachment", "save_customer_note", "update_work_record", "record_activity", "link_record_material", "draft_master_change", "submit_master_change", "propose_record_registration",
 ]
 RESULT_CHARS = 6000
 

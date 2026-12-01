@@ -490,6 +490,7 @@ from . import visit_prep as _visit_prep  # noqa: E402
 from . import schedule_mutations  # noqa: E402
 
 REGISTRY = {
+    "get_activity_kpi": (_wt.ActivityKpiIn, _wt.get_activity_kpi, "확정 업무 활동 집계(기간·유형별 건수, 대면/비대면, 해결/미해결, 기록된 시간과 분모, 미확인·검수 대기 커버리지). 평가 점수·순위 없음. team=실무 팀장, org=관리자."),
     "get_session_attachments": (SessionAttachmentsIn,get_session_attachments,"현재 세션에 첨부된 파일(사진·캡처·PDF)의 OCR 원문·추출값·후보·검증 결과. 처리 중이면 잠시 기다린다."),
 
     "get_team_members": (RosterIn,get_members,"공유 일정 명단/등록 부서 식별. 미등록 부서는 추정하지 않음."),

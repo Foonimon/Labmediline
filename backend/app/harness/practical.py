@@ -192,3 +192,26 @@ def summary(db,user,day=None):
         "completed":sum(t.status=="COMPLETED" for t in rows),
         "overdue":sum(bool(t.due_date and t.due_date<day and t.status not in TERMINAL) for t in rows),
         "follow_up":sum(bool(t.status=="FOLLOW_UP" or (t.follow_up and t.status=="COMPLETED")) for t in rows)}
+
+
+def team_status(db,lead,department=None):
+    """C15: 실무 팀장용 팀원별 업무 상태(본인 제외). 제목·상태·기한만, 거래처는 팀장 권한 범위 안의 이름만."""
+    from ..models import User
+    scope=allowed_customer_ids(db,lead)
+    q=select(User).where(User.org_id==lead.org_id,User.active.is_(True),User.user_id!=lead.user_id)
+    if department:
+        q=q.where(User.department==department)
+    members=list(db.scalars(q.order_by(User.name)))
+    day=today();out=[]
+    for m in members:
+        rows=list(db.scalars(select(PracticalTask).where(PracticalTask.org_id==lead.org_id,PracticalTask.assignee_id==m.user_id)
+                             .order_by(PracticalTask.due_date.nulls_last(),PracticalTask.created_at.desc())))
+        open_rows=[t for t in rows if t.status not in TERMINAL]
+        cname=lambda t:(db.get(Customer,t.customer_id).canonical_name if t.customer_id and t.customer_id in scope else ("권한 밖 거래처" if t.customer_id else None))  # noqa: E731
+        out.append({"user_id":str(m.user_id),"name":m.name,"department":m.department,
+            "open":len(open_rows),"in_progress":sum(t.status=="IN_PROGRESS" for t in rows),
+            "overdue":sum(bool(t.due_date and t.due_date<day) for t in open_rows),
+            "follow_up":sum(t.status=="FOLLOW_UP" for t in rows),
+            "tasks":[{"title":t.title,"status":t.status,"due_date":t.due_date.isoformat() if t.due_date else None,
+                      "overdue":bool(t.due_date and t.due_date<day),"customer":cname(t)} for t in open_rows[:10]]})
+    return out

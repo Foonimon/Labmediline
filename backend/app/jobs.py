@@ -193,6 +193,9 @@ def _dispatch(db: Session, j: WorkJob) -> None:
     elif j.kind == "PERSONAL_BRIEFING":
         from .harness.personal import execute
         execute(db,j)
+    elif j.kind == "AI_REVIEW":
+        from .reviewer import execute
+        execute(db, j)
     elif j.kind == "OUTBOX_SWEEP":
         from .memory_delivery import sweep
         sweep(db)

@@ -96,6 +96,14 @@ def history(task_id:str,user:User=Depends(current_user),db:Session=Depends(get_d
 def team_preview(user:User=Depends(current_user),db:Session=Depends(get_db)):
     # Owner has not approved actual team management scopes. Do not expose
     # other people's work, memories or chat history, including to ADMIN.
-    return {"scope":"SELF_ONLY","team_management":"OWNER_DECISION_REQUIRED",
-            "summary":practical.summary(db,user),
-            "items":[practical.serialize(db,user,t) for t in practical.own_tasks(db,user)]}
+    out={"scope":"SELF_ONLY","team_management":"OWNER_DECISION_REQUIRED",
+         "summary":practical.summary(db,user),
+         "items":[practical.serialize(db,user,t) for t in practical.own_tasks(db,user)]}
+    # C15 (A33-TEAM, 0018): 실무 팀장은 담당 부서 팀원의 실무 업무 '상태'만 본다(메모·대화 제외, 권한 밖 거래처명 숨김).
+    from .. import practice as _pr
+    role=_pr.team_lead_role(db,user)
+    if role:
+        out["scope"]="TEAM_LEAD"
+        out["team_management"]={"department_scope":role.department_scope or "전 부서"}
+        out["team"]=practical.team_status(db,user,role.department_scope)
+    return out

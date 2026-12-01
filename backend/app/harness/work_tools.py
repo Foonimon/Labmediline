@@ -451,3 +451,27 @@ def record_activity(ctx, a: RecordActivityIn):
           target_id=act.activity_id, trace_id=ctx.trace_id)
     db.flush()
     return _out("OK", ctx, records=[activity_dict(db, act) | {"note": "초안 — 직원이 채팅 카드에서 확인하면 확정"}], total=1)
+
+
+class ActivityKpiIn(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    start: str = Field(pattern=r"^\d{4}-\d{2}-\d{2}$")
+    end: str = Field(pattern=r"^\d{4}-\d{2}-\d{2}$")
+    group: Literal["day", "week", "month", "quarter", "year"] = "month"
+    scope: Literal["mine", "team", "org"] = "mine"
+    by_performer: bool = False
+
+
+def get_activity_kpi(ctx, a: ActivityKpiIn):
+    """확정 업무 활동 집계(건수·대면/비대면·해결/미해결·기록된 시간). 평가 점수·순위는 없다. 팀=팀장, 전사=관리자."""
+    from datetime import date as _date
+    from .tools import _out
+    from .. import kpi
+    s, e = _date.fromisoformat(a.start), _date.fromisoformat(a.end)
+    if e < s or (e - s).days > 400:
+        return _out("ERROR", ctx, error="INVALID_RANGE")
+    out = kpi.aggregate(ctx.db, ctx.user, start=s, end=e, group=a.group, scope=a.scope, by_performer=a.by_performer and a.scope != "mine")
+    if out is None:
+        return _out("DENIED", ctx, error="KPI_SCOPE_DENIED")
+    return _out("OK" if out["items"] else "EMPTY", ctx, records=out["items"], total=out["totals"]["confirmed"],
+                coverage=out["coverage"], definitions=out["definitions"])

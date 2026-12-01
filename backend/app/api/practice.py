@@ -146,6 +146,30 @@ def list_activities(start: date | None = None, end: date | None = None, mine: bo
     return {"items": [activity_dict(db, a) for a in rows]}
 
 
+@router.get("/api/activities/kpi")
+def activity_kpi(start: date, end: date, group: str = "month", scope: str = "mine", by_performer: bool = False,
+                 user: User = Depends(current_user), db: Session = Depends(get_db)):
+    """C17: 확정 활동 SQL 집계(가중치·목표·순위 없음). scope=mine|team(팀장·관리자)|org(관리자)."""
+    from .. import kpi
+    if end < start or (end - start).days > 400:
+        raise err(422, "INVALID_RANGE", "기간은 시작≤종료, 최대 400일")
+    if group not in kpi.GROUPS:
+        raise err(422, "INVALID_GROUP", "group: day|week|month|quarter|year")
+    out = kpi.aggregate(db, user, start=start, end=end, group=group, scope=scope, by_performer=by_performer and scope != "mine")
+    if out is None:
+        raise err(403, "FORBIDDEN", "팀 집계는 실무 팀장, 전사 집계는 관리자만")
+    return out
+
+
+@router.get("/api/activities/review/flagged")
+def flagged_activities(user: User = Depends(current_user), db: Session = Depends(get_db)):
+    """C18: 독립 검수 이상 표시 활동(실무 팀장 담당 범위·관리자)."""
+    from .. import reviewer
+    if user.role != "ADMIN" and not pr.team_lead_role(db, user):
+        raise err(403, "FORBIDDEN", "실무 팀장 또는 관리자만")
+    return {"enabled": reviewer.enabled(), "items": reviewer.flagged(db, user)}
+
+
 @router.get("/api/activities/{activity_id}")
 def get_activity(activity_id: str, user: User = Depends(current_user), db: Session = Depends(get_db)):
     a = db.get(WorkActivity, parse_uuid(activity_id))
@@ -169,5 +193,7 @@ def confirm_activity(activity_id: str, user: User = Depends(current_user), db: S
     db.add(WorkActivityRevision(activity_id=a.activity_id, version=a.version, actor_id=user.user_id, before=before,
                                 after=activity_dict(db, a), note="직원 확인"))
     audit(db, org_id=user.org_id, actor_id=user.user_id, action="work_activity.confirm", target_type="work_activity", target_id=a.activity_id)
+    from .. import reviewer
+    reviewer.enqueue_activity(db, a)  # 독립 검수(켜져 있을 때만, 작업 큐가 처리). 꺼져 있으면 PENDING_AI 유지
     db.commit()
     return activity_dict(db, a)
