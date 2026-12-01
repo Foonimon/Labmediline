@@ -30,6 +30,56 @@ CATEGORY_LABEL = {
 }
 
 
+# 협력업체(유통·대리점·리스사 등) 표시: 회사 형태·업종 단어. 의료기관 단어가 함께 있으면 병원으로 본다.
+PARTNER_HINT = re.compile(r"\(주\)|㈜|주식회사|유한회사|\[매출\]|_POCT|바이오|메디칼|메디텍|메드$|헬스케어|랩테크|랩솔루션|메디랩|지노믹스|"
+                          r"라이프케어|사이언스|캐피탈|인프라코어|약품|그린텍|바이오닉스|코리아$")
+MED_HINT = re.compile(r"병원|의원|내과|외과|소아|청소년과|안과|산부인과|비뇨|클리닉|센터")
+HOLD_REASONS = {"NEW_UNRESOLVED", "MOVE_UNRESOLVED", "NO_SN", "DUP_SN", "DB_MULTI", "OWN_SITE"}
+
+
+def partner_clean(name: str) -> str:
+    """협력업체 표시명: 회사 형태·매출/POCT 표시·담당자 괄호·'_구 …' 꼬리를 뗀 이름."""
+    s = re.sub(r"\(주\)|㈜|주식회사|유한회사|\[매출\]", " ", name or "")
+    s = re.sub(r"_?POCT$", "", s.strip(), flags=re.I)
+    s = re.sub(r"_구\s.*$", "", s)
+    s = re.sub(r"\([^)]*(매니저|담당|과장|대리|팀장)[^)]*\)", "", s)
+    return re.sub(r"\s+", " ", s).strip(" _")
+
+
+def partner_hint(loc: str) -> dict:
+    """미식별 현위치를 협력업체 후보로 볼지 제안(관리자가 최종 선택). 이름 형식: '협력업체(병원명)', 병원명 모르면 비움."""
+    s = (loc or "").strip()
+    if re.match(r"^\d{4}", s):  # '2023나우_대구삼선병원' — 연도 접두 표시가 붙은 병원명
+        return {"type": "HOSPITAL", "suggested_name": None, "confident": False}
+    m = re.match(r"^[(（]([^)）]{1,6})[)）]\s*(.+)$", s)
+    if m and MED_HINT.search(m.group(2)):  # '(서진)연세이음정형외과' — 대리점 표시 + 병원
+        return {"type": "PARTNER", "partner": partner_clean(m.group(1)), "suggested_name": f"{partner_clean(m.group(1))}({m.group(2).strip()})", "confident": False}
+    if "_" in s:
+        a, b = [x.strip() for x in s.split("_", 1)]
+        if a and b and MED_HINT.search(b) and not MED_HINT.search(a):  # '에이엔바이오_분당보바스병원' → 협력업체(병원명)
+            return {"type": "PARTNER", "partner": partner_clean(a), "suggested_name": f"{partner_clean(a)}({b})", "confident": True}
+    if PARTNER_HINT.search(s) and not MED_HINT.search(re.sub(r"\(.*?\)", "", s)):
+        return {"type": "PARTNER", "partner": partner_clean(s), "suggested_name": f"{partner_clean(s)}()", "confident": True}
+    if MED_HINT.search(s):
+        return {"type": "HOSPITAL", "suggested_name": None, "confident": False}
+    return {"type": "UNKNOWN", "partner": partner_clean(s), "suggested_name": f"{partner_clean(s)}()", "confident": False}
+
+
+def partner_candidates(items) -> list[dict]:
+    """같은 협력업체의 여러 표기(예: '(주)에이엔바이오_POCT'·'에이엔바이오')는 한 거래처로 묶고 표기는 별칭으로."""
+    locs = Counter(i["location"] for i in items if i.get("category_code") in ("NEW_UNRESOLVED", "MOVE_UNRESOLVED"))
+    groups = {}
+    for loc, n in locs.most_common():
+        h = partner_hint(loc)
+        if h["type"] == "HOSPITAL":
+            continue
+        g = groups.setdefault(h["suggested_name"], {"suggested_name": h["suggested_name"], "locations": [], "count": 0, "default": h["confident"]})
+        g["locations"].append(loc)
+        g["count"] += n
+        g["default"] = g["default"] and h["confident"]
+    return sorted(groups.values(), key=lambda g: -g["count"])
+
+
 def _sn(v) -> str:
     """S/N 정규화. '확인불능'·'확인필요'·'사용X' 같은 한글 표시값은 S/N 이 아니다(빈 값으로)."""
     s = re.sub(r"\s+", "", str(v or "")).upper()
@@ -187,6 +237,8 @@ def reconcile(db, admin, ledger: dict) -> dict:
             "model_diff": sum(1 for i in items if i.get("model_diff")), "acquisition_diff": sum(1 for i in items for a in i["actions"] if a["key"].endswith(":acq")),
             "db_only": {"count": len(db_only), "items": db_only[:500], "note": "대장에 없는 DB 장비 — 자동 삭제·비활성 없음(확인용)"},
             "unresolved_locations": Counter(i["location"] for i in items if i.get("category_code") in ("NEW_UNRESOLVED", "MOVE_UNRESOLVED")).most_common(50),
+            "partner_candidates": partner_candidates(items),
+            "hold_candidates": sum(1 for i in items if i["category_code"] in HOLD_REASONS),
             "items": items}
 
 
@@ -264,3 +316,67 @@ def _request(db, admin, it, op) -> MasterChangeRequest:
                                             "model": {"new": it["model_raw"].split(",", 1)[-1].strip()}, "serial_no": {"new": it["sn_raw"].strip()},
                                             **({"manufacturer": {"new": it["maker"]}} if it["maker"] else {}), **attrs})
     raise ValueError(f"알 수 없는 조치: {op}")
+
+
+# ------------------------------------------------------------------ 협력업체 거래처 등록(관리자 선택)
+def register_partners(db, admin, partners: list[dict]) -> list[dict]:
+    """'협력업체(병원명)' 형식 거래처 생성. 병원명은 비워 두고(직원이 나중에 정정) 협력업체 표시를 남긴다. 이미 있으면 건너뜀."""
+    out = []
+    for p in partners:
+        name = re.sub(r"\s+", " ", (p.get("name") or "").strip())
+        locs = [x.strip() for x in (p.get("locations") or [p.get("location") or ""]) if x and x.strip()]
+        loc = " / ".join(locs)
+        m = re.match(r"^(.+?)\((.*)\)$", name)
+        if not name or not m:
+            out.append({"location": loc, "status": "ERROR", "reason": "이름 형식은 '협력업체(병원명)' — 병원명은 비워도 됨"})
+            continue
+        partner, hospital = m.group(1).strip(), m.group(2).strip()
+        exists = db.scalar(select(Customer).where(Customer.org_id == admin.org_id, Customer.canonical_name == name))
+        if exists:
+            out.append({"location": loc, "status": "EXISTS", "customer_id": str(exists.customer_id), "name": name})
+            continue
+        try:
+            with db.begin_nested():
+                req = MasterChangeRequest(org_id=admin.org_id, kind="CREATE", target_type="CUSTOMER", source="LEDGER", parser="asset-reconcile-1",
+                                          requested_by=admin.user_id, status="PROPOSED",
+                                          reason=f"자산 대장 협력업체 위치 '{loc}' — 병원명은 직원이 추가"[:900],
+                                          changes={"canonical_name": {"new": name}, "attr:note": {"new": f"협력업체:{partner}" + (f" / 병원:{hospital}" if hospital else " / 병원명 미입력")}})
+                db.add(req)
+                db.flush()
+                mc.apply(db, req, admin, "자산 대장 대조 — 협력업체 거래처 등록")
+                c = db.get(Customer, req.target_id)
+                c.attributes = {**(c.attributes or {}), "partner": True, "partner_name": partner, "hospital_name": hospital, "ledger_locations": locs}
+                from .models import CustomerAlias
+                for x in locs:  # 대장의 여러 표기로도 찾을 수 있게 별칭
+                    if norm_key(x) != norm_key(name):
+                        db.add(CustomerAlias(org_id=admin.org_id, customer_id=c.customer_id, alias=x[:200], normalized=norm_key(x)))
+                db.flush()
+            out.append({"location": loc, "status": "CREATED", "customer_id": str(c.customer_id), "name": name})
+        except Exception as e:
+            out.append({"location": loc, "status": "ERROR", "reason": f"{type(e).__name__}: {str(e)[:150]}"})
+    return out
+
+
+# ------------------------------------------------------------------ 보류함
+def hold_rows(db, admin, token: str) -> dict:
+    """DB 에 바로 넣지 못한 대장 행(거래처 미식별·S/N 없음/손상/중복·자사 보관)을 보류함에 원문대로 저장. 같은 행은 한 번만."""
+    from .models import AssetLedgerHolding
+    rep = reconcile(db, admin, parse_ledger(load_upload(token)))
+    added = 0
+    for it in rep["items"]:
+        if it["category_code"] not in HOLD_REASONS:
+            continue
+        key = hashlib.sha256("|".join(str(it.get(k) or "") for k in ("sn_raw", "model_raw", "location", "maker", "note")).encode()).hexdigest()[:64]
+        if db.scalar(select(AssetLedgerHolding.holding_id).where(AssetLedgerHolding.org_id == admin.org_id, AssetLedgerHolding.dedupe_key == key)):
+            continue
+        db.add(AssetLedgerHolding(org_id=admin.org_id, dedupe_key=key, source_token=token, ledger_row=it["row"], reason=it["category_code"],
+                                  sn_raw=(it.get("sn_raw") or "")[:200], sn_issue=(it.get("sn_issue") or None),
+                                  category=(it.get("category") or "")[:100], maker=(it.get("maker") or "")[:200],
+                                  model_raw=(it.get("model_raw") or "")[:300], location=(it.get("location") or "")[:300],
+                                  note=(it.get("note") or "")[:300], raw={k: it.get(k) for k in ("location_match", "device_ids")},
+                                  created_by=admin.user_id))
+        added += 1
+    db.flush()
+    from .audit import audit
+    audit(db, org_id=admin.org_id, actor_id=admin.user_id, action="asset_reconcile.hold", target_type="ledger", target_id=token, detail={"added": added})
+    return {"added": added}

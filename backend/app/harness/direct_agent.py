@@ -38,7 +38,7 @@ READ_TOOLS = [
     "resolve_customer", "list_devices", "get_customer_profile", "search_devices_org", "get_org_summary",
     "search_failure_cases", "get_service_report", "search_service_history", "get_qc_history", "get_cal_history",
     "search_consultations", "search_manuals", "get_team_members", "get_schedule", "get_schedule_event",
-    "get_practical_tasks", "get_activity_kpi", "prepare_visit", "get_session_attachments", "classify_attachment", "save_customer_note", "update_work_record", "record_activity", "link_record_material", "draft_master_change", "submit_master_change", "propose_record_registration",
+    "get_practical_tasks", "get_activity_kpi", "search_asset_holdings", "register_asset_holding", "prepare_visit", "get_session_attachments", "classify_attachment", "save_customer_note", "update_work_record", "record_activity", "link_record_material", "draft_master_change", "submit_master_change", "propose_record_registration",
 ]
 RESULT_CHARS = 6000
 
@@ -98,6 +98,7 @@ def system_prompt(user, web_available: bool, today: str) -> str:
 - '기억해: …'처럼 거래처 특이사항을 남기라고 하면 save_customer_note 로 저장한다(거래처 먼저 확인). 팀장 승인 후 공유된다고 알려 준다.
 - 직원이 한 일(방문·원격 지원·통화·교육·영업 접촉 등)을 말하면 record_activity 로 업무 활동 초안을 남기고 카드에서 확인하라고 안내한다. 시간·결과는 말한 것만 넣는다. 결과가 DUPLICATE_SUSPECT 면 이미 있는 기록을 알려 주고, 사용자가 별개 활동이라고 할 때만 allow_duplicate=true 로 다시 기록한다.
 - 직원이 현장 업무(증상·원인·조치·결과 등)를 보고하면 update_work_record 로 업무 기록(Staging)에 말한 내용만 반영하고, 빠진 핵심 항목이 있으면 짧게 묻는다.
+- 장비를 DB 에서 못 찾으면 search_asset_holdings 로 자산 대장 보류함도 찾아본다. 사용자가 등록을 원하면 거래처를 확인하고(없으면 거래처부터 등록, 협력업체는 '협력업체(병원명)' 형식) register_asset_holding 으로 등록한다. S/N 이 없거나 손상이면 명판 S/N 을 물어본다.
 - 서로 독립적인 조회(예: 거래처 확인 후 장비·사례·이력)는 한 번에 여러 도구를 동시에 호출해 왕복을 줄인다.
 - 도구 이름·인수 이름(allow_duplicate, customer_id 등)·내부 상태 코드는 사용자에게 말하지 않고 일상어로 설명한다.
 - 답은 짧고 바로 쓸 수 있게. 머리말·면책 문구를 반복하지 않는다. 회사 기록을 인용할 때는 기록 번호(SR-0001 등)를 붙인다."""
@@ -172,7 +173,7 @@ def ctx_allowed_tools(ctx) -> set:
 
 
 WRITE_TOOLS = {"apply_schedule", "draft_master_change", "submit_master_change", "propose_record_registration", "classify_attachment",
-               "save_customer_note", "update_work_record", "record_activity", "link_record_material"}
+               "save_customer_note", "update_work_record", "record_activity", "link_record_material", "register_asset_holding"}
 _CLAIM = re.compile(r"(등록|변경|취소|추가|반영|생성|잡아?)\s*(을|를)?\s*(완료|했|하였|됐|되었|드렸|두었|놓았)")
 
 

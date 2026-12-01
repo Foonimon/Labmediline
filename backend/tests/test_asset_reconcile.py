@@ -110,3 +110,50 @@ def test_date_converted_serial_is_not_registered(admin):
     rep = admin.post("/api/admin/asset-reconcile/preview", files={"file": ("l.xlsx", data)}).json()
     (it,) = rep["items"]
     assert it["category_code"] == "NO_SN" and not it["actions"] and "날짜" in it["sn_issue"]
+
+
+def test_partner_registration_hold_and_ai_register(admin, staff_a, monkeypatch):
+    """협력업체 '(이름)()' 등록 → 다시 대조하면 신규 후보 / 미반영 행 보류함 저장(중복 없음) / AI 가 보류함에서 찾아 등록."""
+    from app.models import AssetLedgerHolding
+    from tests.direct_mock import call, install, run, text
+    tag = uuid.uuid4().hex[:5].upper()
+    data = _ledger([
+        ("생화학", "Mindray", "생화학분석기, BS-360S", f"AR-P1-{tag}", f"(주)합성메디칼{tag}", "임대"),
+        ("생화학", "Mindray", "생화학분석기, BS-360S", f"AR-P2-{tag}", f"합성메디칼{tag}_POCT", "임대"),
+        ("혈액학", "Mindray", "혈액학분석기, BC-30", f"AR-H1-{tag}", f"없는합성내과{tag}", "임대"),
+        ("혈액학", "Mindray", "혈액학분석기, BC-30", None, "다온의원", "임대"),
+    ])
+    rep = admin.post("/api/admin/asset-reconcile/preview", files={"file": ("l.xlsx", data)}).json()
+    g = [x for x in rep["partner_candidates"] if tag in x["suggested_name"]]
+    assert len(g) == 1 and g[0]["suggested_name"] == f"합성메디칼{tag}()" and g[0]["count"] == 2 and g[0]["default"]
+    assert not any(f"없는합성내과{tag}" in x["suggested_name"] for x in rep["partner_candidates"])  # 병원명은 협력업체로 만들지 않음
+    r = admin.post("/api/admin/asset-reconcile/partners", json={"partners": [{"name": g[0]["suggested_name"], "locations": g[0]["locations"]}]}).json()
+    assert r["created"] == 1
+    assert admin.post("/api/admin/asset-reconcile/partners", json={"partners": [{"name": g[0]["suggested_name"], "locations": []}]}).json()["created"] == 0
+    with SessionLocal() as db:
+        c = db.scalar(select(Customer).where(Customer.canonical_name == f"합성메디칼{tag}()"))
+        assert c.attributes["partner"] is True and c.attributes["hospital_name"] == ""
+    rep2 = admin.post("/api/admin/asset-reconcile/refresh", json={"token": rep["token"]}).json()
+    cats = {i["sn_raw"]: i["category_code"] for i in rep2["items"]}
+    assert cats[f"AR-P1-{tag}"] == "NEW" and cats[f"AR-P2-{tag}"] == "NEW"  # 두 표기 모두 같은 협력업체로 식별
+    h1 = admin.post("/api/admin/asset-reconcile/hold", json={"token": rep["token"]}).json()
+    h2 = admin.post("/api/admin/asset-reconcile/hold", json={"token": rep["token"]}).json()
+    assert h1["added"] >= 2 and h2["added"] == 0  # 미식별 병원 행 + S/N 없는 행, 다시 저장해도 중복 없음
+    with SessionLocal() as db:
+        hid = str(db.scalar(select(AssetLedgerHolding.holding_id).where(AssetLedgerHolding.sn_raw == f"AR-H1-{tag}")))
+        garam = str(db.scalar(select(Customer.customer_id).where(Customer.canonical_name == "가람내과의원")))
+
+    def step(n, last):
+        if n == 1:
+            return call("search_asset_holdings", {"query": f"AR-H1-{tag}"})
+        if n == 2:
+            return call("register_asset_holding", {"holding_id": last["records"][0]["holding_id"], "customer_id": garam})
+        return text("등록했습니다.")
+    install(monkeypatch, "staff.a@demo.local", step)
+    _, r, b = run(staff_a, f"AR-H1-{tag} 장비 가람내과의원에 등록해줘")
+    st = [(t["tool"], t["status"]) for t in b["evidence"]["direct_tools"]]
+    assert st == [("search_asset_holdings", "OK"), ("register_asset_holding", "OK")], st
+    with SessionLocal() as db:
+        h = db.get(AssetLedgerHolding, uuid.UUID(hid))
+        d = db.scalar(select(Device).where(Device.serial_no == f"AR-H1-{tag}"))
+        assert h.status == "RESOLVED" and d and str(h.resolved_device_id) == str(d.device_id) and str(d.customer_id) == garam

@@ -1,7 +1,7 @@
 "use client";
 import { useMemo, useState } from "react";
 import { api } from "@/lib/api";
-import { errMsg, useToast } from "@/components/ui";
+import { errMsg, useApi, useToast } from "@/components/ui";
 
 /** AR-01 자산 대장 대조(관리자): 대장 업로드 → DB 와 행별 대조(읽기 전용) → 고른 조치만 반영(정정 이력·감사, 삭제 없음). */
 const ORDER = ["MOVE", "NEW", "MATCH", "NEW_UNRESOLVED", "MOVE_UNRESOLVED", "OWN_SITE", "DUP_SN", "DB_MULTI", "NO_SN"];
@@ -13,14 +13,35 @@ export default function AssetReconcile() {
   const [cat, setCat] = useState("MOVE");
   const [sel, setSel] = useState<Record<string, boolean>>({});
   const [result, setResult] = useState<any>(null);
+  const [partners, setPartners] = useState<Record<string, { on: boolean; name: string }>>({});
+  const holdings = useApi<any>("/api/asset-holdings?limit=1&t=" + (result ? 1 : 0) + (rep?.token || ""), [rep?.token, result]);
+  const load = (r: any) => {
+    const s: Record<string, boolean> = {};
+    r.items.forEach((it: any) => it.actions.forEach((a: any) => { s[a.key] = a.default !== false; }));
+    const p: Record<string, { on: boolean; name: string }> = {};
+    (r.partner_candidates || []).forEach((g: any) => { p[g.suggested_name] = { on: g.default, name: g.suggested_name }; });
+    setRep(r); setSel(s); setPartners(p);
+  };
+  const refresh = async () => { if (!rep) return; setBusy(true); try { load(await api.post("/api/admin/asset-reconcile/refresh", { token: rep.token })); } catch (e) { toast(errMsg(e), true); } finally { setBusy(false); } };
+  const regPartners = async () => {
+    const list = (rep?.partner_candidates || []).filter((g: any) => partners[g.suggested_name]?.on).map((g: any) => ({ name: partners[g.suggested_name].name, locations: g.locations }));
+    if (!list.length || !window.confirm(`협력업체 ${list.length}곳을 '협력업체(병원명)' 거래처로 등록합니다(병원명은 비워 두고 직원이 나중에 정정). 계속할까요?`)) return;
+    setBusy(true);
+    try { const r = await api.post("/api/admin/asset-reconcile/partners", { partners: list }); toast(`협력업체 ${r.created}곳 등록 — 다시 대조합니다`); load(await api.post("/api/admin/asset-reconcile/refresh", { token: rep.token })); }
+    catch (e) { toast(errMsg(e), true); } finally { setBusy(false); }
+  };
+  const hold = async () => {
+    if (!rep || !window.confirm(`DB 에 바로 넣지 못한 ${rep.hold_candidates}행(거래처 미식별·S/N 없음/손상/중복·자사 보관)을 보류함에 저장합니다. 직원이 채팅에서 찾으면 AI 가 확인 후 등록합니다. 계속할까요?`)) return;
+    setBusy(true);
+    try { const r = await api.post("/api/admin/asset-reconcile/hold", { token: rep.token }); toast(`보류함에 ${r.added}행 저장(이미 있던 행은 건너뜀)`); holdings.reload(); }
+    catch (e) { toast(errMsg(e), true); } finally { setBusy(false); }
+  };
   const upload = async (f: File) => {
     setBusy(true); setResult(null);
     try {
       const fd = new FormData(); fd.append("file", f, f.name);
       const r = await api.form("/api/admin/asset-reconcile/preview", fd);
-      const s: Record<string, boolean> = {};
-      r.items.forEach((it: any) => it.actions.forEach((a: any) => { s[a.key] = a.default !== false; }));
-      setRep(r); setSel(s); setCat(r.summary.MOVE.count ? "MOVE" : r.summary.NEW.count ? "NEW" : "NEW_UNRESOLVED");
+      load(r); setCat(r.summary.MOVE.count ? "MOVE" : r.summary.NEW.count ? "NEW" : "NEW_UNRESOLVED");
     } catch (e) { toast(errMsg(e), true); } finally { setBusy(false); }
   };
   const chosen = Object.entries(sel).filter(([, v]) => v).map(([k]) => k);
@@ -56,6 +77,17 @@ export default function AssetReconcile() {
               <td>{i.actions.length ? i.actions.map((a: any) => <label key={a.key} className="tg" style={{ display: "block" }}><input type="checkbox" checked={!!sel[a.key]} onChange={(e) => setSel({ ...sel, [a.key]: e.target.checked })} /> {a.label}</label>) : <span className="note">—</span>}</td></tr>)}
           </tbody></table>{rows.length > 1000 && <div className="note">앞 1000행만 표시</div>}</div>
         </section>
+        {(rep.partner_candidates || []).length > 0 && <section className="panel"><header><h2>협력업체 후보 {rep.partner_candidates.length}곳</h2></header>
+          <p className="note">현위치가 유통·협력업체로 보이는 곳입니다. 체크한 곳을 '협력업체(병원명)' 형식 거래처로 등록합니다 — 병원명은 비워 두고 직원이 나중에 정정합니다. 대장의 여러 표기는 별칭으로 묶습니다. 애매한 곳은 기본 해제.</p>
+          <div className="tbl" style={{ maxHeight: "45vh", overflow: "auto" }}><table><thead><tr><th></th><th>등록 이름</th><th className="r">장비</th><th>대장 표기</th></tr></thead><tbody>
+            {rep.partner_candidates.map((g: any) => <tr key={g.suggested_name}><td><input type="checkbox" checked={!!partners[g.suggested_name]?.on} onChange={(e) => setPartners({ ...partners, [g.suggested_name]: { ...partners[g.suggested_name], on: e.target.checked } })} /></td>
+              <td><input className="input" value={partners[g.suggested_name]?.name || ""} onChange={(e) => setPartners({ ...partners, [g.suggested_name]: { ...partners[g.suggested_name], name: e.target.value } })} /></td>
+              <td className="r">{g.count}</td><td className="note">{g.locations.join(" · ")}</td></tr>)}</tbody></table></div>
+          <div className="row" style={{ gap: 6, marginTop: 6 }}><button className="btn sm pri" disabled={busy} onClick={regPartners}>선택 협력업체 거래처로 등록 후 다시 대조</button></div></section>}
+        <section className="panel"><header><h2>보류함</h2></header>
+          <p className="note">DB 에 바로 넣지 못한 대장 행을 원문 그대로 보관합니다. 직원이 채팅에서 장비를 찾으면 AI 가 보류함을 검색하고, 거래처·S/N 을 확인해 등록합니다. 현재 보류함 {holdings.data?.total ?? "…"}행.</p>
+          <div className="row" style={{ gap: 6 }}><button className="btn sm pri" disabled={busy || !rep.hold_candidates} onClick={hold}>미반영 {rep.hold_candidates}행 보류함에 저장</button>
+            <button className="btn sm" disabled={busy} onClick={refresh}>같은 대장 다시 대조</button></div></section>
         {rep.unresolved_locations.length > 0 && <section className="panel"><header><h2>DB 에서 찾지 못한 현위치(거래처 먼저 등록·정정 필요)</h2></header>
           <p className="note">거래처는 자동으로 만들지 않습니다. 실제 거래처면 거래처를 등록(또는 별칭 정정)한 뒤 다시 대조하세요.</p>
           {rep.unresolved_locations.map(([n, c]: [string, number]) => <div className="src" key={n}>{n} · {c}대</div>)}</section>}

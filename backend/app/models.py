@@ -979,6 +979,32 @@ class WorkActivityLink(Base):
     target_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True)
 
 
+class AssetLedgerHolding(Base):
+    """0019: 자산 대장 보류함. DB 에 바로 넣지 못한 대장 행을 원문 그대로 보관 — 직원 요청 시 AI 가 구조화해 등록(RESOLVED)."""
+    __tablename__ = "asset_ledger_holdings"
+    holding_id: Mapped[uuid.UUID] = pk()
+    org_id: Mapped[uuid.UUID] = fk("orgs.org_id")
+    dedupe_key: Mapped[str] = mapped_column(String(64), nullable=False)
+    source_token: Mapped[str] = mapped_column(String(32), nullable=False)
+    ledger_row: Mapped[int] = mapped_column(Integer, nullable=False)
+    reason: Mapped[str] = mapped_column(String(20), nullable=False)
+    sn_raw: Mapped[str | None] = mapped_column(String(200))
+    sn_issue: Mapped[str | None] = mapped_column(String(200))
+    category: Mapped[str | None] = mapped_column(String(100))
+    maker: Mapped[str | None] = mapped_column(String(200))
+    model_raw: Mapped[str | None] = mapped_column(String(300))
+    location: Mapped[str | None] = mapped_column(String(300))
+    note: Mapped[str | None] = mapped_column(String(300))
+    raw: Mapped[dict] = mapped_column(JSONB, nullable=False, default=dict)
+    status: Mapped[str] = mapped_column(String(12), nullable=False, default="HOLD")
+    resolved_device_id: Mapped[uuid.UUID | None] = fk("devices.device_id", True)
+    resolved_by: Mapped[uuid.UUID | None] = fk("users.user_id", True)
+    resolved_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    resolution_note: Mapped[str | None] = mapped_column(Text)
+    created_by: Mapped[uuid.UUID] = fk("users.user_id")
+    created_at: Mapped[datetime] = created()
+
+
 class TeamMember(Base):
     """팀 일정 담당자 명단(대시보드). 로그인 계정과 별개 — user_id 로 연결하면 개인 에이전트·내 일정과 이어진다."""
 

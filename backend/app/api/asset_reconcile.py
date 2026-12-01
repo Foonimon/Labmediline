@@ -46,3 +46,52 @@ def apply(body: ApplyIn, user: User = Depends(require_admin), db: Session = Depe
         raise err(422, "INVALID", str(e))
     db.commit()
     return out
+
+
+class PartnerIn(BaseModel):
+    name: str = Field(min_length=3, max_length=200)
+    locations: list[str] = Field(default_factory=list, max_length=50)
+
+
+class PartnersIn(BaseModel):
+    partners: list[PartnerIn] = Field(min_length=1, max_length=300)
+
+
+@router.post("/api/admin/asset-reconcile/partners")
+def register_partners(body: PartnersIn, user: User = Depends(require_admin), db: Session = Depends(get_db)):
+    """관리자가 고른 협력업체를 '협력업체(병원명)' 거래처로 등록(병원명 비움 가능). 등록 후 다시 대조하면 해당 장비가 신규 등록 후보가 된다."""
+    out = ar.register_partners(db, user, [p.model_dump() for p in body.partners])
+    db.commit()
+    return {"results": out, "created": sum(r["status"] == "CREATED" for r in out)}
+
+
+class HoldIn(BaseModel):
+    token: str = Field(pattern=r"^[0-9a-f]{32}$")
+
+
+@router.post("/api/admin/asset-reconcile/hold")
+def hold(body: HoldIn, user: User = Depends(require_admin), db: Session = Depends(get_db)):
+    """DB 에 바로 넣지 못한 대장 행을 보류함에 저장(같은 행 중복 저장 없음)."""
+    try:
+        out = ar.hold_rows(db, user, body.token)
+    except ValueError as e:
+        raise err(422, "INVALID", str(e))
+    db.commit()
+    return out
+
+
+@router.get("/api/asset-holdings")
+def list_holdings(q: str = "", status: str = "HOLD", limit: int = 100, user: User = Depends(require_admin), db: Session = Depends(get_db)):
+    from ..harness.work_tools import holding_query
+    rows, total = holding_query(db, user.org_id, q, status, min(max(limit, 1), 500))
+    return {"total": total, "items": rows}
+
+
+@router.post("/api/admin/asset-reconcile/refresh")
+def refresh(body: HoldIn, user: User = Depends(require_admin), db: Session = Depends(get_db)):
+    """같은 대장으로 다시 대조(협력업체·거래처 등록 후 결과 갱신용)."""
+    try:
+        rep = ar.reconcile(db, user, ar.parse_ledger(ar.load_upload(body.token)))
+    except ValueError as e:
+        raise err(422, "INVALID", str(e))
+    return {"token": body.token, "filename": "(같은 대장 다시 대조)", **rep}

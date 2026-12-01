@@ -513,6 +513,7 @@ from . import visit_prep as _visit_prep  # noqa: E402
 from . import schedule_mutations  # noqa: E402
 
 REGISTRY = {
+    "search_asset_holdings": (_wt.SearchHoldingsIn, _wt.search_asset_holdings, "자산 대장 보류함 검색(병원명·S/N·모델) — DB 장비 목록에 없는 장비를 찾을 때. 정본 아님."),
     "get_activity_kpi": (_wt.ActivityKpiIn, _wt.get_activity_kpi, "확정 업무 활동 집계(기간·유형별 건수, 대면/비대면, 해결/미해결, 기록된 시간과 분모, 미확인·검수 대기 커버리지). 평가 점수·순위 없음. team=실무 팀장, org=관리자."),
     "get_session_attachments": (SessionAttachmentsIn,get_session_attachments,"현재 세션에 첨부된 파일(사진·캡처·PDF)의 OCR 원문·추출값·후보·검증 결과. 처리 중이면 잠시 기다린다."),
 
@@ -546,6 +547,8 @@ REGISTRY = {
 
 
 LIVE_REGISTRY = {
+    "register_asset_holding": (_wt.RegisterHoldingIn, _wt.register_asset_holding,
+        "보류함 장비를 직원이 확인한 거래처(customer_id)·S/N 으로 DB 등록. 같은 S/N 장비가 있으면 연결만. 사용자가 등록을 원할 때만."),
     "record_activity": (_wt.RecordActivityIn, _wt.record_activity,
         "직원이 한 업무(방문·원격·통화·교육·영업 접촉·견적·설치 등)를 공통 업무 활동 초안으로 기록(직원 확인 후 확정). 말한 값만 넣는다."),
     "link_record_material": (_wt.LinkMaterialIn, _wt.link_record_material,

@@ -495,3 +495,92 @@ def get_activity_kpi(ctx, a: ActivityKpiIn):
         return _out("DENIED", ctx, error="KPI_SCOPE_DENIED")
     return _out("OK" if out["items"] else "EMPTY", ctx, records=out["items"], total=out["totals"]["confirmed"],
                 coverage=out["coverage"], definitions=out["definitions"])
+
+
+# ------------------------------------------------------------------ 자산 대장 보류함(0019) — 직원 요청 시 AI 가 구조화해 DB 등록
+def _holding_dict(h):
+    return {"holding_id": str(h.holding_id), "ledger_row": h.ledger_row, "reason": h.reason, "sn": h.sn_raw, "sn_issue": h.sn_issue,
+            "category": h.category, "maker": h.maker, "model": h.model_raw, "location": h.location, "note": h.note, "status": h.status,
+            "resolved_device_id": str(h.resolved_device_id) if h.resolved_device_id else None}
+
+
+def holding_query(db, org_id, q: str, status: str = "HOLD", limit: int = 20):
+    from sqlalchemy import or_
+    from ..models import AssetLedgerHolding as H
+    cond = [H.org_id == org_id]
+    if status in ("HOLD", "RESOLVED", "DISMISSED"):
+        cond.append(H.status == status)
+    for word in [w for w in (q or "").split() if w][:5]:
+        like = f"%{word}%"
+        cond.append(or_(H.sn_raw.ilike(like), H.location.ilike(like), H.model_raw.ilike(like), H.maker.ilike(like), H.category.ilike(like)))
+    total = db.scalar(select(func.count()).select_from(H).where(*cond)) or 0
+    rows = db.scalars(select(H).where(*cond).order_by(H.ledger_row).limit(limit))
+    return [_holding_dict(h) for h in rows], total
+
+
+class SearchHoldingsIn(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    query: str = Field(default="", max_length=200)
+    limit: int = Field(default=20, ge=1, le=50)
+
+
+def search_asset_holdings(ctx, a: SearchHoldingsIn):
+    """자산 대장 보류함 검색(병원명·S/N·모델·제조사). DB 장비 목록에 없는 장비를 찾을 때."""
+    from .tools import _out
+    rows, total = holding_query(ctx.db, ctx.user.org_id, a.query, "HOLD", a.limit)
+    return _out("OK" if rows else "EMPTY", ctx, records=rows, total=total,
+                note="보류함 = 자산 대장에는 있으나 DB 에 아직 없는 장비(거래처 미등록·S/N 없음/손상/중복 등). 정본 아님")
+
+
+class RegisterHoldingIn(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    holding_id: uuid.UUID
+    customer_id: uuid.UUID
+    serial_no: str | None = Field(default=None, max_length=100)  # 대장 S/N 이 없거나 손상이면 직원이 확인한 S/N
+    model: str | None = Field(default=None, max_length=100)
+
+
+def register_asset_holding(ctx, a: RegisterHoldingIn):
+    """보류함 장비를 직원이 확인한 거래처(·S/N)로 DB 에 등록. 같은 S/N 장비가 이미 있으면 새로 만들지 않고 연결만 한다."""
+    from datetime import datetime as _dt, timezone as _tz
+    from .tools import _out
+    from ..audit import audit
+    from ..models import AssetLedgerHolding
+    db, user = ctx.db, ctx.user
+    h = db.get(AssetLedgerHolding, a.holding_id, populate_existing=True, with_for_update=True)
+    if not h or h.org_id != user.org_id:
+        return _out("DENIED", ctx, error="HOLDING_NOT_FOUND")
+    if h.status != "HOLD":
+        return _out("ERROR", ctx, error="ALREADY_RESOLVED", detail=h.status)
+    cust = db.get(Customer, a.customer_id)
+    if not cust or cust.org_id != user.org_id or cust.customer_id not in ctx.allowed:
+        return _out("DENIED", ctx, error="CUSTOMER_SCOPE_DENIED")
+    import re as _re
+    sn = (a.serial_no or "").strip() or ("" if h.sn_issue else (h.sn_raw or "").strip())
+    if not sn or _re.search(r"[가-힣]", sn):
+        return _out("NEEDS_INPUT", ctx, error="SERIAL_REQUIRED", detail="대장 S/N 이 없거나 손상 — 장비 명판의 S/N 을 사용자에게 물어 serial_no 로 다시 호출")
+    model = (a.model or "").strip() or (h.model_raw or "").split(",", 1)[-1].strip()
+    if not model:
+        return _out("NEEDS_INPUT", ctx, error="MODEL_REQUIRED")
+    existing = db.scalar(select(Device).where(Device.org_id == user.org_id, func.upper(func.replace(Device.serial_no, " ", "")) == sn.replace(" ", "").upper()))
+    if existing:
+        h.status, h.resolved_device_id, h.resolution_note = "RESOLVED", existing.device_id, "이미 있는 장비에 연결(새로 만들지 않음)"
+    else:
+        req = MasterChangeRequest(org_id=user.org_id, kind="CREATE", target_type="DEVICE", source="LEDGER", parser="asset-holding-1",
+                                  requested_by=user.user_id, status="PROPOSED", reason=f"자산 대장 보류함 행 {h.ledger_row}: {h.location}"[:900],
+                                  changes={"customer_id": {"new": str(cust.customer_id), "new_label": cust.canonical_name}, "model": {"new": model},
+                                           "serial_no": {"new": sn}, **({"manufacturer": {"new": h.maker}} if h.maker else {}),
+                                           **({"attr:acquisition_type": {"new": h.note}} if h.note in ("임대", "판매", "구매", "지원임대") else {})})
+        db.add(req)
+        db.flush()
+        try:
+            with db.begin_nested():
+                mc.apply(db, req, user, "자산 대장 보류함 → 직원 확인 등록")
+        except mc.Stale as e:
+            return _out("ERROR", ctx, error="DUPLICATE", detail=str(e)[:200])
+        h.status, h.resolved_device_id, h.resolution_note = "RESOLVED", req.target_id, f"MC-{req.request_code:06d} 로 등록"
+    h.resolved_by, h.resolved_at = user.user_id, _dt.now(_tz.utc)
+    audit(db, org_id=user.org_id, actor_id=user.user_id, action="asset_holding.resolve", target_type="asset_holding", target_id=h.holding_id,
+          trace_id=ctx.trace_id, detail={"device_id": str(h.resolved_device_id), "customer_id": str(cust.customer_id)})
+    db.flush()
+    return _out("OK", ctx, records=[_holding_dict(h) | {"customer": cust.canonical_name}], total=1)
