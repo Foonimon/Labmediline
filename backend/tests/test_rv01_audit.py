@@ -160,3 +160,33 @@ def test_excel_attachment_contents_reach_ai(staff_a, monkeypatch):
     staff_a.post("/api/v1/agent/runs", json={"session_id": sid, "text": "엑셀 확인해줘", "request_id": uuid.uuid4().hex})
     res = _j.loads(seen[1]["messages"][-1]["content"])
     assert tag in res["records"][0]["ocr_text"] and "[시트]" in res["records"][0]["ocr_text"]
+
+
+def test_ai_registers_customer_only_and_creator_can_see_it(staff_b, monkeypatch):
+    """Owner 2026-12-01: 장비 없이 거래처만 신규 등록. 범위가 지정된 직원도 자기가 등록한 거래처는 조회 가능, 동명은 확인 요청."""
+    from app.models import UserCustomerScope, User
+    from app.security import allowed_customer_ids
+    name = "합성신규의원" + uuid.uuid4().hex[:5]
+
+    def step(n, last):
+        if n == 1:
+            return call("draft_master_change", {"operation": "CREATE_CUSTOMER", "changes": {"canonical_name": name, "region": "합성 지역"}, "reason": "신규 거래처"})
+        if n == 2:
+            return call("submit_master_change", {"request_id": last["records"][0]["request_id"]})
+        return text("등록했습니다." if (last or {}).get("status") == "OK" else "확인이 필요합니다.")
+    install(monkeypatch, "staff.b@demo.local", step)
+    _, r, b = run(staff_b, f"{name} 거래처만 등록해줘")
+    assert r["status"] == "COMPLETED", r
+    with SessionLocal() as db:
+        c = db.scalar(select(Customer).where(Customer.canonical_name == name))
+        u = db.scalar(select(User).where(User.email == "staff.b@demo.local"))
+        assert c is not None and c.customer_id in allowed_customer_ids(db, u)
+        assert db.scalar(select(func.count()).select_from(UserCustomerScope).where(UserCustomerScope.customer_id == c.customer_id)) <= 1
+    assert staff_b.get(f"/api/customers/{c.customer_id}").status_code == 200
+    # 같은 이름 다시 등록 → 바로 등록하지 않고 확인 요청(동명 거래처)
+    install(monkeypatch, "staff.b@demo.local", step)
+    _, r2, b2 = run(staff_b, f"{name} 거래처 등록해줘")
+    st = [t["status"] for t in b2["evidence"]["direct_tools"] if t["tool"] == "submit_master_change"]
+    assert st == ["NEEDS_INPUT"]
+    with SessionLocal() as db:
+        assert db.scalar(select(func.count()).select_from(Customer).where(Customer.canonical_name == name)) == 1

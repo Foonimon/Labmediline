@@ -533,7 +533,7 @@ REGISTRY = {
     "get_qc_history": (QcHistoryIn, get_qc_history, "QC 원본 행·단위·날짜·건수·다음 페이지 (승인 정본)"),
     "get_cal_history": (CalHistoryIn, get_cal_history, "Cal 원본 기록 및 출처 (승인 정본)"),
     "search_service_history": (ServiceHistoryIn, search_service_history, "승인 서비스리포트 사례·조치·확정 여부·기록 ID"),
-    "draft_master_change": (_wt.DraftMasterChangeIn, _wt.draft_master_change, "거래처·장비 정정/교체/신규 등록 초안만 생성(정본 무변경). 신규는 직원 등록하기로 반영, 정정은 관리자 승인"),
+    "draft_master_change": (_wt.DraftMasterChangeIn, _wt.draft_master_change, "거래처·장비 정정/교체/신규 등록 초안 생성(정본 무변경). CREATE_CUSTOMER=장비 없이 거래처만 신규(changes.canonical_name 필수, region 선택), CREATE_DEVICE=기존 거래처에 장비 신규. 실제 반영은 submit_master_change"),
     "propose_record_registration": (_wt.ProposeRegistrationIn, _wt.propose_record_registration, "첨부 추출 QC·Cal·서비스리포트 후보의 등록 가능 여부(저장은 직원 버튼)"),
     "search_failure_cases": (_cbr_tools.FailureCaseSearchIn, _cbr_tools.search_failure_cases,
         "장애 상황이면 요청 없어도 호출: 과거 서비스 사례(동일 거래처→타 거래처 동일 모델→범위 확대 표시), stats=전체 SQL 집계. "

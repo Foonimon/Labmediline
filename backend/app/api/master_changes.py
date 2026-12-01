@@ -161,6 +161,7 @@ def submit(rid: str, body: SubmitIn | None = None, user: User = Depends(current_
         except mc.Stale as e:
             db.rollback()
             raise err(409, "DUPLICATE", str(e))
+        mc.grant_creator_scope(db, req, user)
         audit(db, org_id=user.org_id, actor_id=user.user_id, action="master_change.direct_create", target_type=req.target_type.lower(),
               target_id=req.target_id, detail={"code": req.request_code, "duplicate_suspects": [x["customer_id"] for x in sus]})
         db.commit()

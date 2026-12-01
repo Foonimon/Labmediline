@@ -20,7 +20,7 @@ PARSER = "ai-planner-draft-1.0"
 
 class DraftMasterChangeIn(BaseModel):
     model_config = ConfigDict(extra="forbid")
-    operation: Literal["UPDATE_DEVICE", "UPDATE_CUSTOMER", "REPLACE_DEVICE", "CREATE_DEVICE"]
+    operation: Literal["UPDATE_DEVICE", "UPDATE_CUSTOMER", "REPLACE_DEVICE", "CREATE_DEVICE", "CREATE_CUSTOMER"]
     device_id: uuid.UUID | None = None
     customer_id: uuid.UUID | None = None
     changes: dict[str, str | None] = {}
@@ -48,6 +48,8 @@ class DraftMasterChangeIn(BaseModel):
             raise ValueError("NEW_MODEL_REQUIRED")
         if op == "CREATE_DEVICE" and not self.new_model:
             raise ValueError("NEW_MODEL_REQUIRED")
+        if op == "CREATE_CUSTOMER" and (self.device_id or self.customer_id or not (self.changes.get("canonical_name") or "").strip()):
+            raise ValueError("CUSTOMER_NAME_REQUIRED")  # 거래처 단독 신규: changes.canonical_name(필수)·region·attr:* 만
         return self
 
 
@@ -77,7 +79,7 @@ def draft_master_change(ctx, a: DraftMasterChangeIn):
         cust = db.get(Customer, a.customer_id)
         if not cust or cust.org_id != user.org_id or cust.customer_id not in ctx.allowed:
             return _out("DENIED", ctx, error="CUSTOMER_SCOPE_DENIED")
-    target_type = "CUSTOMER" if a.operation == "UPDATE_CUSTOMER" else "DEVICE"
+    target_type = "CUSTOMER" if a.operation in ("UPDATE_CUSTOMER", "CREATE_CUSTOMER") else "DEVICE"
     allowed_fields = mc.FIELDS[target_type]
     changes = {}
     for f, v in a.changes.items():
@@ -117,6 +119,8 @@ def draft_master_change(ctx, a: DraftMasterChangeIn):
                    [f"장비 교체 — {_code(old)} 와 짝"] + ([] if a.new_serial_no else ["새 장비 S/N 비어 있음 — 카드에서 입력"]))
         old.parse_notes = (old.parse_notes or []) + [{"pair_request_id": str(new.request_id)}]
         made += [old, new]
+    elif a.operation == "CREATE_CUSTOMER":  # Owner 2026-12-01: 장비 없이 거래처만 신규 등록
+        made.append(make("CREATE", "CUSTOMER", None, changes, ["거래처 단독 신규 — 같은 이름이 있으면 지역으로 구분"]))
     else:  # CREATE_DEVICE
         made.append(make("CREATE", "DEVICE", None,
                          {"customer_id": {"new": str(cust.customer_id), "new_label": cust.canonical_name},
@@ -199,6 +203,7 @@ def submit_master_change(ctx, a: SubmitMasterChangeIn):
     except mc.Stale as e:
         req.status = "DRAFT"
         return _out("ERROR", ctx, error="DUPLICATE", detail=str(e)[:200])
+    mc.grant_creator_scope(db, req, user)
     audit(db, org_id=user.org_id, actor_id=user.user_id, action="master_change.direct_create", target_type=req.target_type.lower(),
           target_id=req.target_id, trace_id=ctx.trace_id, detail={"code": req.request_code, "by": "AI"})
     db.flush()

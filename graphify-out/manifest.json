@@ -156,9 +156,9 @@
     "semantic_hash": ""
   },
   "backend/app/harness/tools.py": {
-    "mtime": 1796117508.1631627,
-    "seen": 1796117705.6722095,
-    "ast_hash": "ec1e169dbed2610febef6addf8006c4c",
+    "mtime": 1796117750.1935863,
+    "seen": 1796117892.0179155,
+    "ast_hash": "1af1578adfcc6a2de9d669610597b30d",
     "semantic_hash": ""
   },
   "backend/app/harness/verifier.py": {
@@ -927,10 +927,10 @@
     "semantic_hash": "df11e675f6342ec40b00ad1ca0f6a88a"
   },
   "backend/app/api/master_changes.py": {
-    "mtime": 1796045104.8506181,
-    "seen": 1796050797.2402751,
-    "ast_hash": "3595556215601411fd0c1ca8f7607e08",
-    "semantic_hash": "3595556215601411fd0c1ca8f7607e08"
+    "mtime": 1796117735.4694748,
+    "seen": 1796117892.0177972,
+    "ast_hash": "e84a8e591b82a17de36bb216e916cba7",
+    "semantic_hash": ""
   },
   "backend/app/api/ops.py": {
     "mtime": 1796032222.5591867,
@@ -999,9 +999,9 @@
     "semantic_hash": "e6834c4bb2a212c8b1549f8f674672c1"
   },
   "backend/app/harness/direct_agent.py": {
-    "mtime": 1796117342.41073,
-    "seen": 1796117469.4970222,
-    "ast_hash": "43d8a1a0fa1eb5967251a4d032c67e00",
+    "mtime": 1796117750.1944225,
+    "seen": 1796117892.017869,
+    "ast_hash": "c613763b55bc81bb7216d1a66d2c2136",
     "semantic_hash": ""
   },
   "backend/app/harness/distance.py": {
@@ -1077,16 +1077,16 @@
     "semantic_hash": "cb344bc5e7460b5874983c2787218981"
   },
   "backend/app/harness/work_tools.py": {
-    "mtime": 1796117270.9314377,
-    "seen": 1796117469.4970498,
-    "ast_hash": "04b94457589b961dc81bf1d4bf8cb722",
+    "mtime": 1796117735.4689531,
+    "seen": 1796117892.0179353,
+    "ast_hash": "eb9a00da876ea39cf24d3d4d597cb219",
     "semantic_hash": ""
   },
   "backend/app/master_changes.py": {
-    "mtime": 1796045101.4304547,
-    "seen": 1796050797.2412612,
-    "ast_hash": "ee2194faa3f888ff714602ef1f758c2c",
-    "semantic_hash": "ee2194faa3f888ff714602ef1f758c2c"
+    "mtime": 1796117735.4691958,
+    "seen": 1796117892.0179594,
+    "ast_hash": "c252942933faf196b24f554d08692826",
+    "semantic_hash": ""
   },
   "backend/app/names.py": {
     "mtime": 1796032222.5650423,
@@ -1812,9 +1812,9 @@
     "semantic_hash": ""
   },
   "backend/tests/test_rv01_audit.py": {
-    "mtime": 1796117521.5433235,
-    "seen": 1796117705.6723926,
-    "ast_hash": "c6e675cc7c4271834618fe5ddf945010",
+    "mtime": 1796117750.2433372,
+    "seen": 1796117892.018115,
+    "ast_hash": "4627bb08ec41f8ad65be451c98918677",
     "semantic_hash": ""
   },
   "docs/qa/RV01_AUDIT_REPORT.md": {

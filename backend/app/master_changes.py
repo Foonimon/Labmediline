@@ -423,3 +423,14 @@ def to_dict(db: Session, req: MasterChangeRequest) -> dict:
             "parse_notes": req.parse_notes or [], "requested_by": u.name if u else None, "requested_by_id": str(req.requested_by), "reviewed_by": r.name if r else None,
             "reviewed_at": jsonish(req.reviewed_at), "review_note": req.review_note, "applied": req.applied,
             "created_at": jsonish(req.created_at), "fields": FIELDS.get(req.target_type, {})}
+
+
+def grant_creator_scope(db: Session, req: MasterChangeRequest, user: User) -> None:
+    """직원이 직접 신규 등록한 거래처는 그 직원의 조회 범위에 추가(범위가 지정된 직원만). 다른 직원·기존 거래처 권한은 바꾸지 않는다."""
+    from .models import UserCustomerScope
+    if req.kind != "CREATE" or req.target_type != "CUSTOMER" or not req.target_id or user.role == "ADMIN":
+        return
+    if db.scalar(select(UserCustomerScope).where(UserCustomerScope.user_id == user.user_id).limit(1)) and \
+            not db.get(UserCustomerScope, (user.user_id, req.target_id)):
+        db.add(UserCustomerScope(user_id=user.user_id, customer_id=req.target_id))
+        db.flush()
