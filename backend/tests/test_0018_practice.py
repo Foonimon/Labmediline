@@ -194,3 +194,18 @@ def test_ai_review_read_only_flags_unsupported_values(staff_a, admin, monkeypatc
     hit = next(x for x in f["items"] if x["activity_id"] == out["bad"][0])
     assert hit["issues"][0]["field"] == "result"
     assert staff_a.get("/api/activities/review/flagged").status_code == 403  # 팀장·관리자만
+
+
+def test_dot_overview_sections_and_no_auto_changes(staff_a):
+    """C16 (A33-DOT-01/02/05): Dot 화면 데이터 — 진행/다음/준비/알림/메모리, 자동 변경 없음, DEMO 모델 노출 없음."""
+    title = "합성 Dot 업무 " + uuid.uuid4().hex[:6]
+    r = staff_a.post("/api/practical/tasks", json={"title": title, "kind": "OTHER", "priority": "URGENT", "request_key": uuid.uuid4().hex})
+    assert r.status_code in (200, 201), r.text
+    before = staff_a.get("/api/practical/tasks").json()
+    d = staff_a.get("/api/personal-agent").json()
+    dot = d["dot"]
+    assert set(dot) >= {"in_progress", "next", "prep", "alerts", "memory", "auto_changes"}
+    assert any(t["title"] == title and t["why"] == "긴급" for t in dot["next"])
+    assert any(a["kind"] == "URGENT" and title in a["text"] for a in dot["alerts"])
+    assert all(m.get("provider") != "fixture" for m in d["models"])
+    assert staff_a.get("/api/practical/tasks").json() == before  # 조회만으로 업무가 바뀌지 않음

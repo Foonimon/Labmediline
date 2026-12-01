@@ -9,7 +9,7 @@ from ..db import get_db
 from ..models import User,Agent,PersonalBriefing,PersonalAgentSetting,WorkJob,AgentMemory,ChatSession
 from ..security import current_user
 from ..providers import test_ai
-from ..harness import personal,practical,schedule_mutations
+from ..harness import dot, personal,practical,schedule_mutations
 from ..audit import audit
 from .common import err,parse_uuid,jsonable
 router=APIRouter(tags=["personal_agent"])
@@ -45,7 +45,7 @@ def overview(user:User=Depends(current_user),db:Session=Depends(get_db)):
     from ..harness import schedule_optimize as opt
     return {"schedule_issues":opt.issues(db,user,now.date()) if d["suggestion_enabled"] else [],
         "agent_id":str(a.agent_id),"active":user.active,"scheduler_enabled":get_settings().personal_agent_scheduler_enabled,
-        "settings":d,"models":[{"provider":"fixture","label":"DEMO"},*test_ai.available_for(user)],
+        "settings":d,"models":test_ai.available_for(user),
         "next_scheduled_at":slot.isoformat() if enabled else None,"last_briefing":personal.visible_briefing(db,user,b) if b else None,
         "jobs":[jsonable({"job_id":j.job_id,"status":j.status,"date":(j.checkpoint or {}).get("briefing_date"),
                          "outcome":(j.checkpoint or {}).get("briefing_outcome")}) for j in recent_jobs],
@@ -55,7 +55,7 @@ def overview(user:User=Depends(current_user),db:Session=Depends(get_db)):
         "summary":practical.summary(db,user),"approval":personal.approval_refs(db,user),
         "schedule_notifications":schedule_mutations.notifications(db,user,a.agent_id),
         "memory_count":db.scalar(select(func.count()).select_from(AgentMemory).where(AgentMemory.agent_id==a.agent_id,AgentMemory.active.is_(True))),
-        "chat_session_id":chat_id}
+        "chat_session_id":chat_id,"dot":dot.build(db,user,a.agent_id)}
 
 class SettingsPatch(BaseModel):
     model_config=ConfigDict(extra="forbid")
