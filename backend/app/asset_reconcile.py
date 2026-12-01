@@ -10,7 +10,7 @@ import io
 import re
 import uuid
 from collections import Counter, defaultdict
-from datetime import datetime, timezone
+from datetime import date, datetime, timezone
 
 from sqlalchemy import select
 
@@ -25,7 +25,7 @@ ACQ = {"임대": "임대", "판매": "판매", "구매": "구매", "지원임대
 OWN_SITE = re.compile(r"랩메디라인|본사|창고")
 CATEGORY_LABEL = {
     "MATCH": "일치", "MOVE": "설치처 변경", "NEW": "DB에 없는 장비(신규 등록 가능)", "NEW_UNRESOLVED": "DB에 없음·거래처 미식별",
-    "MOVE_UNRESOLVED": "설치처 다름·대장 거래처 미식별", "OWN_SITE": "자사 보관(랩메디라인 등)", "NO_SN": "S/N 없음",
+    "MOVE_UNRESOLVED": "설치처 다름·대장 거래처 미식별", "OWN_SITE": "자사 보관(랩메디라인 등)", "NO_SN": "S/N 없음·손상(날짜 변환 등)",
     "DUP_SN": "대장 안 S/N 중복", "DB_MULTI": "DB 안 같은 S/N 여러 대",
 }
 
@@ -73,7 +73,13 @@ def parse_ledger(data: bytes) -> dict:
                         continue
                     raw_model = g("model")
                     model = raw_model.split(",", 1)[1].strip() if "," in raw_model else raw_model
-                    body.append({"row": ri, "sn": _sn(g("sn")), "sn_raw": g("sn"), "category": g("category"), "maker": g("maker"),
+                    raw_sn = rr[col["sn"]] if "sn" in col and col["sn"] < len(rr) else None
+                    # 엑셀이 S/N 을 날짜로 바꿔 저장한 칸(예: '2295-04-01 00:00:00')은 S/N 이 아니다 — 등록·대조하지 않고 문제로 표시
+                    date_sn = isinstance(raw_sn, (datetime, date))
+                    issue = "엑셀이 날짜로 바꾼 S/N — 장비 명판 확인 필요" if date_sn else ("S/N 빈칸" if not g("sn") else
+                                                                                   (None if _sn(g("sn")) else f"S/N 대신 '{g('sn')}'"))
+                    body.append({"row": ri, "sn": "" if date_sn else _sn(g("sn")), "sn_raw": g("sn"), "sn_issue": issue,
+                                 "category": g("category"), "maker": g("maker"),
                                  "model_raw": raw_model, "model": model, "location": g("loc"), "note": g("note")})
                 if best is None or len(body) > len(best["rows"]):
                     best = {"sheet": ws.title, "header_row": hi + 1, "rows": body}
@@ -132,6 +138,7 @@ def reconcile(db, admin, ledger: dict) -> dict:
         it["actions"] = []
         if not r["sn"]:
             it["category_code"] = "NO_SN"
+            it["sn_issue"] = r.get("sn_issue")
             items.append(it)
             continue
         seen_sn.add(r["sn"])

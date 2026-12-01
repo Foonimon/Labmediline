@@ -50,7 +50,7 @@ export default function AssetReconcile() {
             <button className="btn sm pri" disabled={busy || !chosen.length} onClick={apply}>선택 {chosen.length}건 DB 반영</button>
           </div>
           <div className="tbl" style={{ maxHeight: "60vh", overflow: "auto", marginTop: 8 }}><table><thead><tr><th>행</th><th>S/N</th><th>모델(대장)</th><th>현위치(대장)</th><th>DB 현재</th><th>조치</th></tr></thead><tbody>
-            {rows.slice(0, 1000).map((i: any) => <tr key={i.row}><td>{i.row}</td><td>{i.sn_raw || <span className="note">없음</span>}</td><td>{i.model_raw}<div className="note">{i.category} · {i.note}</div></td>
+            {rows.slice(0, 1000).map((i: any) => <tr key={i.row}><td>{i.row}</td><td>{i.sn_raw || <span className="note">없음</span>}{i.sn_issue && <div className="note">⚠ {i.sn_issue}</div>}</td><td>{i.model_raw}<div className="note">{i.category} · {i.note}</div></td>
               <td>{i.location}{i.location_match && i.location_match.status !== "OK" && <div className="note">{i.location_match.status === "AMBIGUOUS" ? `동명 후보: ${i.location_match.candidates.join(", ")}` : i.location_match.status === "FUZZY" ? `유사 이름: ${i.location_match.candidates.join(", ")} (자동 반영 안 함)` : i.location_match.status === "OWN_SITE" ? "자사 보관" : "DB 거래처 없음"}</div>}</td>
               <td>{i.device_id ? <>{i.db_customer}<div className="note">{i.db_model} · {i.db_status}{i.db_acquisition ? ` · ${i.db_acquisition}` : ""}</div></> : <span className="note">DB 에 없음</span>}</td>
               <td>{i.actions.length ? i.actions.map((a: any) => <label key={a.key} className="tg" style={{ display: "block" }}><input type="checkbox" checked={!!sel[a.key]} onChange={(e) => setSel({ ...sel, [a.key]: e.target.checked })} /> {a.label}</label>) : <span className="note">—</span>}</td></tr>)}

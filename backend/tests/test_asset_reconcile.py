@@ -101,3 +101,12 @@ def test_stale_preview_is_not_applied(admin):
         db.commit()
     out = admin.post("/api/admin/asset-reconcile/apply", json={"token": rep["token"], "keys": [key]}).json()
     assert out["applied"] == 0 and out["results"][0]["status"] == "SKIPPED"
+
+
+def test_date_converted_serial_is_not_registered(admin):
+    """엑셀이 S/N 을 날짜로 바꾼 칸은 신규 등록 후보가 아니라 'S/N 손상'으로 분류."""
+    from datetime import datetime
+    data = _ledger([("생화학", "Hitachi", "생화학분석기, 3100(ID", datetime(2295, 4, 1), "가람내과의원", "임대")])
+    rep = admin.post("/api/admin/asset-reconcile/preview", files={"file": ("l.xlsx", data)}).json()
+    (it,) = rep["items"]
+    assert it["category_code"] == "NO_SN" and not it["actions"] and "날짜" in it["sn_issue"]
