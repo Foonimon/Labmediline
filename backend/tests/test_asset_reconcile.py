@@ -121,7 +121,7 @@ def test_partner_registration_hold_and_ai_register(admin, staff_a, monkeypatch):
         ("생화학", "Mindray", "생화학분석기, BS-360S", f"AR-P1-{tag}", f"(주)합성메디칼{tag}", "임대"),
         ("생화학", "Mindray", "생화학분석기, BS-360S", f"AR-P2-{tag}", f"합성메디칼{tag}_POCT", "임대"),
         ("혈액학", "Mindray", "혈액학분석기, BC-30", f"AR-H1-{tag}", f"없는합성내과{tag}", "임대"),
-        ("혈액학", "Mindray", "혈액학분석기, BC-30", None, "다온의원", "임대"),
+        ("혈액학", "Mindray", f"혈액학분석기, BC-30-{tag}", None, "다온의원", "임대"),
     ])
     rep = admin.post("/api/admin/asset-reconcile/preview", files={"file": ("l.xlsx", data)}).json()
     g = [x for x in rep["partner_candidates"] if tag in x["suggested_name"]]
