@@ -228,9 +228,9 @@
     "semantic_hash": "f756df66da9320882f4906a810a5b5c9"
   },
   "backend/app/main.py": {
-    "mtime": 1796068330.2477062,
-    "seen": 1796068632.4001946,
-    "ast_hash": "4a834302b6679870893bad1e84c823b9",
+    "mtime": 1796121212.5372412,
+    "seen": 1796121488.4356768,
+    "ast_hash": "7802c5c8fc2b7e266d62800e0de77c42",
     "semantic_hash": ""
   },
   "backend/app/memory_delivery.py": {
@@ -507,9 +507,9 @@
     "semantic_hash": "161cffb8bf1a900fb65647bb3f4bac75"
   },
   "frontend/components/Shell.tsx": {
-    "mtime": 1796116434.4650667,
-    "seen": 1796116602.4115725,
-    "ast_hash": "29ad85f552c0d9ea52cf97b94c5a5e12",
+    "mtime": 1796121256.8076925,
+    "seen": 1796121488.435934,
+    "ast_hash": "5e3ec549e625a47fdd04acf14e8abd2e",
     "semantic_hash": ""
   },
   "frontend/components/SourceViewer.tsx": {
@@ -1821,6 +1821,36 @@
     "mtime": 1796117545.9049268,
     "seen": 1796117705.6726756,
     "ast_hash": "06286203063adcddd925fceaf7cbf43b",
+    "semantic_hash": ""
+  },
+  "backend/app/api/asset_reconcile.py": {
+    "mtime": 1796121212.5330255,
+    "seen": 1796121488.4355795,
+    "ast_hash": "cd4942989e9ebcfaade9a0aca39a1c76",
+    "semantic_hash": ""
+  },
+  "backend/app/asset_reconcile.py": {
+    "mtime": 1796121200.591334,
+    "seen": 1796121488.4356122,
+    "ast_hash": "059fdea07898dd68c0a995fa8484cc68",
+    "semantic_hash": ""
+  },
+  "backend/tests/test_asset_reconcile.py": {
+    "mtime": 1796121289.7299407,
+    "seen": 1796121488.4357574,
+    "ast_hash": "f82a692c40db72997352c653eec0278d",
+    "semantic_hash": ""
+  },
+  "frontend/app/asset-reconcile/page.tsx": {
+    "mtime": 1796121256.7895374,
+    "seen": 1796121488.4358897,
+    "ast_hash": "879ba614e54a2529c507bc6446f078d3",
+    "semantic_hash": ""
+  },
+  "docs/design/RQ01_AI_MEMORY_DESIGN.md": {
+    "mtime": 1796120843.2299142,
+    "seen": 1796121488.4359574,
+    "ast_hash": "9953e758439ba3078fcf7fc0a2e8d44a",
     "semantic_hash": ""
   }
 }
