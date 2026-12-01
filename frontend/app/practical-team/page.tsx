@@ -1,7 +1,7 @@
 "use client";
 import Link from "next/link";
 import { Guard, useApi } from "@/components/ui";
-import { TaskBoard, TaskSummary } from "@/components/PracticalTasks";
+import { MyTodoList } from "./MyTodoList";
 import { TeamDays } from "@/components/TeamDays";
 
 // 업무 현황(Owner 요청 2026-11-30): 팀원별 한 줄 D-1 / D-day / D+1 일정 + 아래에 본인 실무 업무
@@ -20,7 +20,7 @@ export default function WorkOverview() {
               <td className="r">{m.overdue}</td><td className="r">{m.follow_up}</td>
               <td>{m.tasks.length ? m.tasks.map((t: any, i: number) => <div key={i} className="note">{t.overdue ? "⚠ " : ""}{t.title}{t.customer ? ` · ${t.customer}` : ""} · {t.status}{t.due_date ? ` · ~${t.due_date}` : ""}</div>) : <span className="note">없음</span>}</td></tr>)}
           </tbody></table></div></section>}
-          <p className="note">아래는 본인 실무 업무입니다.</p><TaskSummary summary={d.summary} /><TaskBoard items={d.items} reload={q.reload} /></>}</Guard>
+          <MyTodoList items={d.items} reload={q.reload} /></>}</Guard>
     </>
   );
 }

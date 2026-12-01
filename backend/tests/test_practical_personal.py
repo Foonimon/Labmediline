@@ -200,3 +200,13 @@ def test_briefing_qc_cal_staff_note_provenance(scenario,monkeypatch):
         db.get(CustomerNote,uuid.UUID(nid)).active=False;db.commit()
     v=staff.get("/api/personal-agent/briefings").json()["items"][0]["payload"]["visits"][0]
     assert not v["staff_note_ids"]
+
+def test_team_overview_todo_display_fields(scenario):
+    # 업무 현황 할 일 목록: 본인 업무에 거래처명(권한 범위)·지시자(본인이 아닐 때만)를 표시용으로 붙인다.
+    d,staff,_=scenario
+    t=create(staff,title='합성 할 일',customer_id=d['ref'])
+    item=next(x for x in staff.get('/api/practical/team').json()['items'] if x['task_id']==t['task_id'])
+    assert item['customer_name'] and item['assigned_by'] is None
+    p=patch(staff,t,status='IN_PROGRESS');assert p.status_code==200,p.text
+    p=patch(staff,p.json(),status='COMPLETED',result='할 일 목록에서 완료 체크');assert p.status_code==200,p.text
+    assert patch(staff,p.json(),status='IN_PROGRESS').status_code==409  # 완료 후 재개 불가 → 화면은 지연 확정 방식 실행 취소
