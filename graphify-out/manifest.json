@@ -1740,9 +1740,9 @@
     "semantic_hash": ""
   },
   "docs/handoff/CLAUDE_EXECUTION_CHECKPOINT.md": {
-    "mtime": 1796116987.3216228,
-    "seen": 1796117239.7376661,
-    "ast_hash": "fc996634895405cc3f9a6d6071d814bb",
+    "mtime": 1796133694.86193,
+    "seen": 1796133710.9611785,
+    "ast_hash": "70da9bf2a03539aa80a1e4ecf68c193c",
     "semantic_hash": ""
   },
   "docs/handoff/CODEX_HANDOFF.md": {
@@ -1830,15 +1830,15 @@
     "semantic_hash": ""
   },
   "backend/app/asset_reconcile.py": {
-    "mtime": 1796122872.966828,
-    "seen": 1796123125.9356182,
-    "ast_hash": "d16c070b037d0e9d1d130c7e29c5c1ab",
+    "mtime": 1796123223.4168665,
+    "seen": 1796133710.96085,
+    "ast_hash": "37bc50c2870bd421d632f1a5063ffc3c",
     "semantic_hash": ""
   },
   "backend/tests/test_asset_reconcile.py": {
-    "mtime": 1796122949.9333363,
-    "seen": 1796123125.9357412,
-    "ast_hash": "1dff3f6c25231959ec5441971ed6e2d8",
+    "mtime": 1796123244.481238,
+    "seen": 1796133710.960969,
+    "ast_hash": "1be8e557e03c818e7174a789911f9b89",
     "semantic_hash": ""
   },
   "frontend/app/asset-reconcile/page.tsx": {
@@ -1857,6 +1857,24 @@
     "mtime": 1796122788.0973268,
     "seen": 1796123125.9355848,
     "ast_hash": "fc717f4c78e264535772c36a6fd3c4f6",
+    "semantic_hash": ""
+  },
+  "backend/tests/test_sr_dup_repro.py": {
+    "mtime": 1796125799.572825,
+    "seen": 1796133710.9610107,
+    "ast_hash": "14f8add6a14d6de2bb474df511f669e3",
+    "semantic_hash": ""
+  },
+  "docs/design/RAW_DATA_RETENTION_DESIGN.md": {
+    "mtime": 1796133640.0547364,
+    "seen": 1796133710.9611564,
+    "ast_hash": "2c3d76dd3d04f8788a3cb64fb70bbc34",
+    "semantic_hash": ""
+  },
+  "docs/design/SR_PIPELINE_DESIGN.md": {
+    "mtime": 1796126146.458864,
+    "seen": 1796133710.961159,
+    "ast_hash": "c7f4f564129285e854bc447eb6e8b692",
     "semantic_hash": ""
   }
 }
