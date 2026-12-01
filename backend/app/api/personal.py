@@ -11,6 +11,7 @@ from ..security import current_user
 from ..providers import test_ai
 from ..harness import dot, personal,practical,schedule_mutations
 from ..audit import audit
+from ..harness.direct_agent import INTERNAL_PURPOSE
 from .common import err,parse_uuid,jsonable
 router=APIRouter(tags=["personal_agent"])
 
@@ -55,7 +56,7 @@ def overview(user:User=Depends(current_user),db:Session=Depends(get_db)):
         "summary":practical.summary(db,user),"approval":personal.approval_refs(db,user),
         "schedule_notifications":schedule_mutations.notifications(db,user,a.agent_id),
         "memory_count":db.scalar(select(func.count()).select_from(AgentMemory).where(AgentMemory.agent_id==a.agent_id,AgentMemory.active.is_(True))),
-        "chat_session_id":chat_id,"dot":dot.build(db,user,a.agent_id)}
+        "chat_session_id":chat_id,"dot":dot.build(db,user,a.agent_id),"workspace":dot.workspace(db,user)}
 
 class SettingsPatch(BaseModel):
     model_config=ConfigDict(extra="forbid")
@@ -78,8 +79,11 @@ def personal_chat(user:User=Depends(current_user),db:Session=Depends(get_db)):
     c=db.get(ChatSession,s.chat_session_id) if s.chat_session_id else None
     if not c or c.user_id!=user.user_id or c.org_id!=user.org_id or c.agent_id!=a.agent_id or c.archived:
         c=ChatSession(org_id=user.org_id,user_id=user.user_id,agent_id=a.agent_id,
-                      title="개인 에이전트 업무 대화",settings={"search_mode":"INTERNAL_ONLY","web_enabled":False})
+                      title="에이전트 · 내부 업무 대화",settings={"search_mode":"INTERNAL_ONLY","web_enabled":False,"purpose":INTERNAL_PURPOSE})
         db.add(c);db.flush();s.chat_session_id=c.session_id
+    elif (c.settings or {}).get("purpose")!=INTERNAL_PURPOSE:
+        # C16: 기존 세션도 내부 업무 대화로 표시(기존 JSON 필드, migration 없음)
+        c.settings={**(c.settings or {}),"purpose":INTERNAL_PURPOSE}
     db.commit()
     return {"session_id":str(c.session_id)}
 
