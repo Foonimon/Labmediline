@@ -1,0 +1,148 @@
+"""운영 DB 읽기 전용 조회(조회 토큰). 정해진 조회만 실행하고 건수·분류만 돌려준다.
+
+- 인증: 헤더 X-Ops-Token == 환경 변수 OPS_READONLY_TOKEN(32자 이상). 비어 있으면 기능 꺼짐(404).
+- 실행: 읽기 전용 트랜잭션 + 로그인 불가 역할 lml_readonly(SELECT 만, users 표 제외) 두 겹. 임의 SQL 없음.
+- 결과: 건수·분류·revision 만. 거래처명·내용 같은 실데이터 행은 반환하지 않는다.
+- 역할은 프로세스당 첫 조회 때 1회 보장(멱등: 없으면 생성, 권한 재부여). 실패하면 읽기 전용 트랜잭션만으로 실행하고 role=false 로 알린다.
+"""
+import hmac
+import logging
+import threading
+import time
+
+from fastapi import APIRouter, Header
+from sqlalchemy import text
+
+from ..config import get_settings
+from ..db import engine
+from .common import err
+
+log = logging.getLogger("ops_readonly")
+router = APIRouter(prefix="/api/ops/readonly", tags=["ops-readonly"])
+
+ROLE = "lml_readonly"
+ROLE_SQL = [
+    f"DO $$ BEGIN IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname='{ROLE}') THEN CREATE ROLE {ROLE} NOLOGIN; END IF; END $$",
+    f"GRANT USAGE ON SCHEMA public TO {ROLE}",
+    f"GRANT SELECT ON ALL TABLES IN SCHEMA public TO {ROLE}",
+    f"REVOKE ALL ON users FROM {ROLE}",          # 비밀번호 해시 등 계정 정보 제외
+    f"GRANT {ROLE} TO CURRENT_USER",
+]
+
+_SR_ANCHOR = """
+WITH r AS (
+  SELECT sr.org_id, sr.customer_id, sr.device_id, sr.occurred_at, rc.lineage_id,
+         CASE WHEN sr.source_document_id IS NOT NULL AND sr.source_sheet IS NOT NULL THEN 'xls:'||d.sha256||':'||sr.source_sheet||':'||sr.source_row
+              WHEN sr.source_document_id IS NOT NULL AND coalesce(d.page_count,1)>1 THEN 'docwhole:'||d.sha256
+              WHEN sr.source_document_id IS NOT NULL THEN 'doc:'||d.sha256||':'||coalesce(sr.source_page,1)
+              WHEN sr.source_session_id IS NOT NULL THEN 'chat:'||sr.source_session_id||':'||coalesce(rc.lineage_id::text,'')
+              ELSE NULL END AS anchor
+  FROM service_reports sr LEFT JOIN documents d ON d.document_id=sr.source_document_id
+  LEFT JOIN record_candidates rc ON rc.candidate_id=sr.candidate_id)
+SELECT 'total' k, count(*) v FROM r
+UNION ALL SELECT 'no_source', count(*) FROM r WHERE anchor IS NULL
+UNION ALL SELECT 'multi_page_document', count(*) FROM r WHERE anchor LIKE 'docwhole:%'
+UNION ALL SELECT 'chat_source', count(*) FROM r WHERE anchor LIKE 'chat:%'
+UNION ALL SELECT 'anchor_conflict_groups', count(*) FROM (SELECT 1 FROM r WHERE anchor IS NOT NULL AND anchor NOT LIKE 'chat:%' GROUP BY org_id, anchor HAVING count(*)>1) x
+UNION ALL SELECT 'anchor_conflict_reports', coalesce(sum(n),0) FROM (SELECT count(*) n FROM r WHERE anchor IS NOT NULL AND anchor NOT LIKE 'chat:%' GROUP BY org_id, anchor HAVING count(*)>1) x
+UNION ALL SELECT 'same_lineage_multi_groups', count(*) FROM (SELECT 1 FROM r WHERE lineage_id IS NOT NULL GROUP BY lineage_id HAVING count(*)>1) x
+UNION ALL SELECT 'business_key_dup_groups', count(*) FROM (SELECT 1 FROM r GROUP BY org_id, customer_id, device_id, occurred_at HAVING count(*)>1) x
+"""
+
+COUNT_TABLES = ("orgs", "customers", "devices", "service_reports", "qc_results", "cal_events", "failure_cases", "record_candidates",
+                "record_registrations", "documents", "pages", "messages", "chat_sessions", "agent_runs", "run_events", "tool_calls",
+                "work_jobs", "context_checkpoints", "web_sources", "work_activities", "asset_ledger_holdings", "master_change_requests",
+                "sales_lines", "audit_logs")
+
+# Raw 후보: 달력 3개월(생성 시각 + interval '3 months') 지난 건수 — 삭제하지 않는다.
+_RAW_AGE = """
+SELECT 'messages' k, count(*) FILTER (WHERE created_at < now() - interval '3 months') old, count(*) total FROM messages
+UNION ALL SELECT 'agent_runs', count(*) FILTER (WHERE created_at < now() - interval '3 months'), count(*) FROM agent_runs
+UNION ALL SELECT 'run_events', count(*) FILTER (WHERE created_at < now() - interval '3 months'), count(*) FROM run_events
+UNION ALL SELECT 'tool_calls', count(*) FILTER (WHERE created_at < now() - interval '3 months'), count(*) FROM tool_calls
+UNION ALL SELECT 'context_checkpoints', count(*) FILTER (WHERE created_at < now() - interval '3 months'), count(*) FROM context_checkpoints
+UNION ALL SELECT 'pages_ocr', count(*) FILTER (WHERE processed_at < now() - interval '3 months' AND ocr_text IS NOT NULL), count(*) FILTER (WHERE ocr_text IS NOT NULL) FROM pages
+UNION ALL SELECT 'documents_chat_file', count(*) FILTER (WHERE created_at < now() - interval '3 months' AND data_type='CHAT_FILE'), count(*) FILTER (WHERE data_type='CHAT_FILE') FROM documents
+UNION ALL SELECT 'documents_evidence', count(*) FILTER (WHERE created_at < now() - interval '3 months' AND data_type<>'CHAT_FILE'), count(*) FILTER (WHERE data_type<>'CHAT_FILE') FROM documents
+"""
+
+
+def _rows(conn, sql):
+    return [list(r) for r in conn.execute(text(sql))]
+
+
+QUERIES = {
+    "revision": ("운영 DB migration revision", lambda c: {"alembic_version": [r[0] for r in _rows(c, "SELECT version_num FROM alembic_version")]}),
+    "sr-inventory": ("서비스 리포트 출처 앵커·중복 분류 건수(SR-PIPE §13.1)", lambda c: {k: int(v) for k, v in _rows(c, _SR_ANCHOR)}),
+    "table-counts": ("주요 테이블 행 수", lambda c: {t: int(_rows(c, f"SELECT count(*) FROM {t}")[0][0]) for t in COUNT_TABLES}),
+    "raw-age": ("Raw 후보 중 달력 3개월 경과 건수(삭제 없음, RQ-02)", lambda c: {k: {"older_than_3_months": int(o), "total": int(t)} for k, o, t in _rows(c, _RAW_AGE)}),
+}
+
+_role_ok: bool | None = None
+_lock = threading.Lock()
+_calls: list[float] = []
+
+
+def _ensure_role() -> bool:
+    global _role_ok
+    with _lock:
+        if _role_ok is None:
+            try:
+                with engine.begin() as conn:
+                    for s in ROLE_SQL:
+                        conn.execute(text(s))
+                _role_ok = True
+            except Exception as e:  # 권한 부족 등 — 읽기 전용 트랜잭션만으로 계속
+                log.warning("ops_readonly role setup failed: %s", type(e).__name__)
+                _role_ok = False
+        return _role_ok
+
+
+def _auth(token: str | None) -> None:
+    expected = get_settings().ops_readonly_token
+    if len(expected) < 32:
+        raise err(404, "NOT_FOUND", "없음")
+    if not token or not hmac.compare_digest(token.encode(), expected.encode()):
+        raise err(401, "UNAUTHORIZED", "조회 토큰이 올바르지 않습니다")
+    now = time.monotonic()
+    with _lock:
+        _calls[:] = [t for t in _calls if now - t < 60]
+        if len(_calls) >= 30:
+            raise err(429, "RATE_LIMITED", "잠시 후 다시 시도하세요")
+        _calls.append(now)
+
+
+def execute_readonly(fn):
+    """읽기 전용 트랜잭션 + 읽기 전용 역할 안에서 fn(conn) 실행, 항상 롤백."""
+    role = _ensure_role()
+    with engine.connect() as conn:
+        trans = conn.begin()
+        try:
+            conn.execute(text("SET TRANSACTION READ ONLY"))
+            conn.execute(text("SET LOCAL statement_timeout = '20s'"))
+            if role:
+                conn.execute(text(f"SET LOCAL ROLE {ROLE}"))
+            return role, fn(conn)
+        finally:
+            trans.rollback()
+
+
+def run_query(name: str) -> dict:
+    title, fn = QUERIES[name]
+    role, result = execute_readonly(fn)
+    return {"query": name, "title": title, "read_only": True, "role": role, "result": result}
+
+
+@router.get("")
+def list_queries(x_ops_token: str | None = Header(None)):
+    _auth(x_ops_token)
+    return {"queries": [{"name": k, "title": v[0]} for k, v in QUERIES.items()]}
+
+
+@router.get("/{name}")
+def query(name: str, x_ops_token: str | None = Header(None)):
+    _auth(x_ops_token)
+    if name not in QUERIES:
+        raise err(404, "UNKNOWN_QUERY", "정해진 조회만 실행할 수 있습니다")
+    log.info("ops_readonly query=%s", name)
+    return run_query(name)
