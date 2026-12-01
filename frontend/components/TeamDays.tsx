@@ -28,9 +28,9 @@ export function TeamDays() {
   const onDay = (e: any, day: string) => e.start_date && e.start_date <= day && (e.end_date || e.start_date) >= day;
   return (
     <section className="panel">
-      <div className="row">
+      <div className="td-bar">
         <button className="btn sm" onClick={() => setAnchor(kstDay(-1, anchor))} aria-label="하루 전">◀</button>
-        <b>{label(days[1])} 기준</b>
+        <b className="lbl">{label(days[1])} 기준</b>
         <button className="btn sm" onClick={() => setAnchor(kstDay(1, anchor))} aria-label="하루 후">▶</button>
         {anchor !== today && <button className="btn sm ghost" onClick={() => setAnchor(today)}>오늘</button>}
         {depts.length > 0 && (
@@ -38,7 +38,7 @@ export function TeamDays() {
             <option value="">전체 부서</option>{depts.map((d) => <option key={d}>{d}</option>)}
           </select>
         )}
-        <Link href="/dashboard" className="btn sm" style={{ marginLeft: "auto" }}>캘린더에서 수정</Link>
+        <Link href="/dashboard" className="btn sm sp">캘린더에서 수정</Link>
       </div>
       <Guard q={members}>{(md: any) => <Guard q={events}>{(ed: any) => {
         const rows = (md.items as any[]).filter((m) => m.active && (!dept || m.department === dept));
@@ -52,22 +52,22 @@ export function TeamDays() {
             return (
               <div key={e.event_id} className={`td-ev${e.status === "DONE" ? " done" : ""}${late ? " late" : ""}`} title={e.note || ""}>
                 {e.start_time && <span className="num">{e.start_time} </span>}
-                <span className="tag">{KIND[e.kind] || e.kind}</span> {e.customer_name || e.title}
-                {e.status === "DONE" ? <span className="note"> · 완료</span> : late ? <span className="note"> · 미완료</span> : null}
-                {e.changed_by_other && <span className="note"> · 타인 변경</span>}
+                <span className="tag">{KIND[e.kind] || e.kind}</span><span className="ttl">{e.customer_name || e.title}</span>
+                {e.status === "DONE" ? <span className="pill p-ok">완료</span> : late ? <span className="pill p-bad">미완료</span> : null}
+                {e.changed_by_other && <span className="pill p-warn">타인 변경</span>}
               </div>
             );
           });
         };
         return (
           <div className="tbl teamdays"><table>
-            <thead><tr><th>팀원</th>{days.map((d, i) => <th key={d}>{["D-1", "D-day", "D+1"][i]} <span className="note">{label(d)}</span></th>)}</tr></thead>
+            <thead><tr><th>팀원</th>{days.map((d, i) => <th key={d} className={d === today ? "today" : undefined}>{["D-1", "D-day", "D+1"][i]} <span className="note">{label(d)}</span></th>)}</tr></thead>
             <tbody>
               {rows.map((m) => {
                 const mine = evs.filter((e) => (e.assignee_ids || []).includes(m.member_id));
-                return <tr key={m.member_id}><th scope="row">{m.name}<div className="note">{[m.title, m.department].filter(Boolean).join(" · ")}</div></th>{days.map((d) => <td key={d}>{cell(mine, d)}</td>)}</tr>;
+                return <tr key={m.member_id}><th scope="row">{m.name}<div className="note">{[m.title, m.department].filter(Boolean).join(" · ")}</div></th>{days.map((d) => <td key={d} className={d === today ? "today" : undefined}>{cell(mine, d)}</td>)}</tr>;
               })}
-              {!dept && unassigned.length > 0 && <tr><th scope="row">담당자 미지정</th>{days.map((d) => <td key={d}>{cell(unassigned, d)}</td>)}</tr>}
+              {!dept && unassigned.length > 0 && <tr><th scope="row">담당자 미지정</th>{days.map((d) => <td key={d} className={d === today ? "today" : undefined}>{cell(unassigned, d)}</td>)}</tr>}
               {rows.length === 0 && <tr><td colSpan={4} className="note">등록된 팀원 명단이 없습니다(관리자: 캘린더에서 팀원 명단 등록·계정 연결).</td></tr>}
             </tbody>
           </table></div>

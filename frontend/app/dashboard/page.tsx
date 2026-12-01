@@ -1,6 +1,6 @@
 "use client";
 // 팀 대시보드: 좌측 월간 캘린더 · 우측 일정 생성/날짜 미정 목록 · 끌어다 놓기로 날짜 지정 → 담당자 지정
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useState, type CSSProperties } from "react";
 import { api, kst, qs } from "@/lib/api";
 import { useMe } from "@/components/Shell";
 import { errMsg, Modal, useToast } from "@/components/ui";
@@ -19,6 +19,7 @@ const KINDS: Record<string, string> = { VISIT: "방문", CONTACT: "연락", ETC:
 const KIND_LABEL: Record<string, string> = { ...KINDS, TASK: "할 일", MEETING: "회의", LEAVE: "휴가·부재" };  // 이전 데이터 표시용
 const WD = ["일", "월", "화", "수", "목", "금", "토"];
 const WEEKS = 3;  // 이번 주 기준 3주
+const MAX_CHIPS = 5;  // 날짜 칸에 한 번에 보이는 일정 수(초과분은 "+N개 더")
 const pad = (n: number) => String(n).padStart(2, "0");
 const ymd = (d: Date) => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
 const parse = (s: string) => { const [y, m, d] = s.split("-").map(Number); return new Date(y, m - 1, d); };
@@ -38,6 +39,7 @@ export default function Dashboard() {
   const [roster, setRoster] = useState("");
   const [showRoster, setShowRoster] = useState(false);
   const [overDay, setOverDay] = useState<string | null>(null);
+  const [expanded, setExpanded] = useState<string | null>(null);  // "+N개 더"로 펼친 날짜(표시 전용)
   const blank = { title: "", customer_id: "", kind: "VISIT", note: "", start_time: "", assignee_ids: [] as string[] };
   const [form, setForm] = useState(blank);
   const [withPlanning, setWithPlanning] = useState(false);
@@ -108,18 +110,27 @@ export default function Dashboard() {
     catch (e) { toast(errMsg(e), true); }
   };
 
-  const Chip = ({ e, compact }: { e: Ev; compact?: boolean }) => (
-    <div className={"cal-ev" + (e.status === "DONE" ? " done" : "")} draggable title={`${e.title}${e.note ? `\n${e.note}` : ""}`}
-      style={{ borderLeftColor: color(e) }}
+  // 칩: 캘린더 셀에서는 한 줄(시간·제목·담당자 색 점, 말줄임), 날짜 미정 목록에서는 두 줄. 전체 내용은 title 툴팁.
+  const Chip = ({ e, compact }: { e: Ev; compact?: boolean }) => {
+    const who = e.assignee_ids.map((a) => mem(a)).filter(Boolean) as Member[];
+    const tip = [`${e.start_time ? e.start_time + " " : ""}[${KIND_LABEL[e.kind] || e.kind}] ${e.title}`, who.length ? "담당: " + who.map((m) => m.name).join(", ") : "", e.note,
+      e.changed_by_other ? `타인이 변경함 (${e.changed_by_other.by} · ${kst(e.changed_by_other.at)})` : ""].filter(Boolean).join("\n");
+    return (
+    <div className={"cal-ev" + (e.status === "DONE" ? " done" : "")} draggable title={tip}
+      style={{ "--mc": color(e) } as CSSProperties}
       onDragStart={(x) => { x.dataTransfer.setData("text/plain", "ev:" + e.event_id); x.dataTransfer.effectAllowed = "move"; }}
       onDragOver={(x) => { x.preventDefault(); x.stopPropagation(); }}
       onDrop={(x) => { if (dropOnEvent(e, x.dataTransfer)) { x.preventDefault(); x.stopPropagation(); } }}
       onClick={() => setEdit(e)}>
-      {e.start_time && <span className="muted">{e.start_time} </span>}{compact ? "" : `[${KIND_LABEL[e.kind] || e.kind}] `}{e.title}
-      {e.assignee_ids.length > 0 && <span className="muted"> · {e.assignee_ids.map((a) => mem(a)?.name).filter(Boolean).join(", ")}</span>}
-      {e.changed_by_other && <span className="muted" title={`${e.changed_by_other.by} · ${kst(e.changed_by_other.at)}`}> · 타인이 변경함</span>}
+      {e.start_time && <span className="t">{e.start_time}</span>}
+      {!compact && <span className="tag">{KIND_LABEL[e.kind] || e.kind}</span>}
+      <span className="ttl">{e.title}</span>
+      {compact && who.length > 0 && <span className="ppl" aria-label={"담당 " + who.map((m) => m.name).join(", ")}>{who.slice(0, 3).map((m) => <i key={m.member_id} style={{ background: m.color }} />)}</span>}
+      {compact && e.changed_by_other && <span className="chg" aria-label="타인이 변경함" />}
+      {!compact && (who.length > 0 || e.changed_by_other) && <span className="sub">{who.map((m) => m.name).join(", ")}{e.changed_by_other && `${who.length ? " · " : ""}타인이 변경함`}</span>}
     </div>
-  );
+    );
+  };
 
   return (
     <>
@@ -127,39 +138,44 @@ export default function Dashboard() {
       <div className="dash">
         <section className="panel">
           <header>
-            <div className="row">
+            <div className="cal-nav">
               <button className="btn sm" aria-label="이전 주" onClick={() => setMonth(new Date(month.getFullYear(), month.getMonth(), month.getDate() - 7))}>◀</button>
-              <h2 style={{ margin: 0, minWidth: 200, textAlign: "center", fontSize: "1.1rem" }}>{days[0].slice(5).replace("-", "/")} ~ {days[days.length - 1].slice(5).replace("-", "/")} <span className="note">({WEEKS}주)</span></h2>
+              <h2>{days[0].slice(5).replace("-", "/")} ~ {days[days.length - 1].slice(5).replace("-", "/")} <span className="note">({WEEKS}주)</span></h2>
               <button className="btn sm" aria-label="다음 주" onClick={() => setMonth(new Date(month.getFullYear(), month.getMonth(), month.getDate() + 7))}>▶</button>
               <button className="btn sm" onClick={() => setMonth(weekStart(new Date()))}>이번 주</button>
             </div>
           </header>
           <div className="row mem-filter" role="group" aria-label="팀원별 일정 보기">
             <span className="note">팀원 보기</span>
-            <label className="mem-ck"><input type="checkbox" checked={!filter.length} onChange={() => setFilter([])} /> 전체</label>
+            <label className="mem-ck all"><input type="checkbox" checked={!filter.length} onChange={() => setFilter([])} /> 전체</label>
             {active.map((m) => (
-              <label key={m.member_id} className="mem-ck" style={{ borderLeft: `4px solid ${m.color}` }} draggable
+              <label key={m.member_id} className="mem-ck" draggable
                 onDragStart={(x) => x.dataTransfer.setData("text/plain", "mem:" + m.member_id)} title="체크: 이 사람 일정만 보기 · 끌어서 일정 위에 놓기: 담당자 지정">
                 <input type="checkbox" checked={filter.includes(m.member_id)}
-                  onChange={() => setFilter((f) => (f.includes(m.member_id) ? f.filter((x) => x !== m.member_id) : [...f, m.member_id]))} /> {m.name} {m.title}</label>))}
+                  onChange={() => setFilter((f) => (f.includes(m.member_id) ? f.filter((x) => x !== m.member_id) : [...f, m.member_id]))} /><i className="mdot" style={{ background: m.color }} />{m.name}{m.title && <span className="sub">{m.title}</span>}</label>))}
             {active.length === 0 && <span className="note">팀원 명단을 먼저 등록하세요(우측 아래)</span>}
           </div>
-          <div className="cal">
+          <div className="cal-scroll"><div className="cal">
             {WD.map((w, i) => <div key={w} className={"cal-wd" + (i === 0 ? " sun" : i === 6 ? " sat" : "")}>{w}</div>)}
             {days.map((d) => {
               const dd = parse(d);
               const out = d < today;  // 지난 날짜는 흐리게
               const list = onDay(d);
+              const open = expanded === d || list.length <= MAX_CHIPS;
+              const shown = open ? list : list.slice(0, MAX_CHIPS - 1);
               return (
                 <div key={d} className={"cal-day" + (out ? " out" : "") + (d === today ? " today" : "") + (overDay === d ? " over" : "")}
                   onDragOver={(x) => { x.preventDefault(); setOverDay(d); }} onDragLeave={() => setOverDay((o) => (o === d ? null : o))}
                   onDrop={(x) => { x.preventDefault(); dropDay(d, x.dataTransfer); }}>
                   <div className={"cal-n" + (dd.getDay() === 0 ? " sun" : dd.getDay() === 6 ? " sat" : "")}>{dd.getDate() === 1 || d === days[0] ? `${dd.getMonth() + 1}/${dd.getDate()}` : dd.getDate()}</div>
-                  <div className="cal-list">{list.map((e) => <Chip key={e.event_id} e={e} />)}</div>
+                  <div className="cal-list">{shown.map((e) => <Chip key={e.event_id} e={e} compact />)}
+                    {!open && <button type="button" className="cal-more" onClick={() => setExpanded(d)} title={list.slice(MAX_CHIPS - 1).map((e) => e.title).join("\n")}>+{list.length - shown.length}개 더</button>}
+                    {expanded === d && list.length > MAX_CHIPS && <button type="button" className="cal-more" onClick={() => setExpanded(null)}>접기</button>}
+                  </div>
                 </div>
               );
             })}
-          </div>
+          </div></div>
         </section>
 
         <aside className="panel">
@@ -173,8 +189,8 @@ export default function Dashboard() {
           <fieldset className="mem-pick"><legend className="note">담당자(선택)</legend>
             {active.map((m) => {
               const on = form.assignee_ids.includes(m.member_id);
-              return <label key={m.member_id} className="mem-ck" style={{ borderLeft: `4px solid ${m.color}` }}><input type="checkbox" checked={on}
-                onChange={() => setForm({ ...form, assignee_ids: on ? form.assignee_ids.filter((x) => x !== m.member_id) : [...form.assignee_ids, m.member_id] })} /> {m.name} {m.title}</label>;
+              return <label key={m.member_id} className="mem-ck"><input type="checkbox" checked={on}
+                onChange={() => setForm({ ...form, assignee_ids: on ? form.assignee_ids.filter((x) => x !== m.member_id) : [...form.assignee_ids, m.member_id] })} /><i className="mdot" style={{ background: m.color }} />{m.name}{m.title && <span className="sub">{m.title}</span>}</label>;
             })}
             {active.length === 0 && <span className="note">팀원 명단 등록 후 선택할 수 있습니다</span>}
           </fieldset>
@@ -215,8 +231,8 @@ function EventEditor({ ev, members, onClose, onSave, onDelete }: { ev: Ev; membe
         <fieldset className="mem-pick"><legend className="note">담당자</legend>
           {members.map((m) => {
             const on = f.assignee_ids.includes(m.member_id);
-            return <label key={m.member_id} className="mem-ck" style={{ borderLeft: `4px solid ${m.color}` }}><input type="checkbox" checked={on}
-              onChange={() => setF({ ...f, assignee_ids: on ? f.assignee_ids.filter((x) => x !== m.member_id) : [...f.assignee_ids, m.member_id] })} /> {m.name} {m.title}</label>;
+            return <label key={m.member_id} className="mem-ck"><input type="checkbox" checked={on}
+              onChange={() => setF({ ...f, assignee_ids: on ? f.assignee_ids.filter((x) => x !== m.member_id) : [...f.assignee_ids, m.member_id] })} /><i className="mdot" style={{ background: m.color }} />{m.name}{m.title && <span className="sub">{m.title}</span>}</label>;
           })}</fieldset>
         <div className="row" style={{ flexWrap: "wrap" }}>{Object.entries(KINDS).map(([k, l]) => <button key={k} className={"btn sm" + (f.kind === k ? " pri" : "")} onClick={() => setF({ ...f, kind: k })}>{l}</button>)}</div>
         <div className="row" style={{ flexWrap: "wrap" }}>

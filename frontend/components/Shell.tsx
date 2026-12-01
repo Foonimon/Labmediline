@@ -22,7 +22,7 @@ export function SideSlot({ children }: { children: ReactNode }) {
 export const closeDrawer = () => document.documentElement.removeAttribute("data-drawer");
 
 const NAV: { href: string; label: string; icon: string; admin?: boolean; group?: string }[] = [
-  { href: "/chat", label: "AI 업무 채팅", icon: "M4 5h16v11H8l-4 4z" },
+  { href: "/chat", label: "AI 업무 채팅", icon: "M4 5h16v11H8l-4 4z", group: "업무" },
   { href: "/personal-agent", label: "Dot 개인 비서", icon: "M12 12a4 4 0 1 0 0-8 4 4 0 0 0 0 8zM5 20c0-3 3-6 7-6s7 3 7 6" },
   { href: "/dashboard", label: "캘린더", icon: "M4 6h16v14H4zM4 10h16M8 3v4m8-4v4" },
   { href: "/activities", label: "업무 활동", icon: "M9 11l3 3 8-8M4 4h11v4M4 4v16h16v-9" },
@@ -39,7 +39,7 @@ const NAV: { href: string; label: string; icon: string; admin?: boolean; group?:
   { href: "/quality", label: "품질 평가", icon: "M5 12l4 4 10-10", admin: true },
   { href: "/monitor", label: "운영 모니터링", icon: "M3 12h4l3-8 4 16 3-8h4", admin: true },
   { href: "/users", label: "직원 계정", icon: "M16 11a4 4 0 1 0-8 0M4 20c0-3 4-5 8-5s8 2 8 5", admin: true },
-  { href: "/account", label: "내 계정", icon: "M12 12a4 4 0 1 0 0-8 4 4 0 0 0 0 8zM5 20c0-3.5 3-6 7-6s7 2.5 7 6" },
+  { href: "/account", label: "내 계정", icon: "M12 12a4 4 0 1 0 0-8 4 4 0 0 0 0 8zM5 20c0-3.5 3-6 7-6s7 2.5 7 6", group: "계정" },
   { href: "/settings", label: "설정", icon: "M12 15a3 3 0 1 0 0-6 3 3 0 0 0 0 6zM4 12h2m12 0h2M12 4v2m0 12v2" },
 ];
 export const Ico = ({ d, size = 18 }: { d: string; size?: number }) => (
