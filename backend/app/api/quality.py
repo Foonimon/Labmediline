@@ -61,8 +61,15 @@ def issue_types(user: User = Depends(require_admin), db: Session = Depends(get_d
 
 @router.get("/cases")
 def list_cases(outcome: str | None = None, code: str | None = None, case_type: str | None = None, latest_only: bool = True, issue: str | None = None,
-               paging: Paging = Depends(), user: User = Depends(require_admin), db: Session = Depends(get_db)):
+               discarded: bool = False, paging: Paging = Depends(), user: User = Depends(require_admin), db: Session = Depends(get_db)):
+    from ..candidates import discarded_filter
+
     base = select(ValidationCase).where(ValidationCase.org_id == user.org_id)
+    # 삭제(폐기)된 후보 계보의 검증 사례는 기본 목록에서 제외(사례 자체는 보존), discarded=true 이면 그 사례만
+    gone = select(RecordCandidate.candidate_id).where(RecordCandidate.lineage_id.in_(
+        select(RecordCandidate.lineage_id).where(RecordCandidate.org_id == user.org_id, discarded_filter())))
+    base = base.where(ValidationCase.candidate_id.in_(gone)) if discarded else base.where(
+        ValidationCase.candidate_id.is_(None) | ValidationCase.candidate_id.not_in(gone))
     if issue:
         if issue not in ISSUE_TYPES:
             raise err(422, "UNKNOWN_ISSUE", f"알 수 없는 유형: {issue}")
@@ -85,6 +92,7 @@ def list_cases(outcome: str | None = None, code: str | None = None, case_type: s
         x = row(c, "case_id", "case_no", "case_type", "outcome", "blocking", "candidate_id", "run_id", "candidate_version", "document_id", "session_id", "created_at")
         x |= {"code": f"VF-{c.case_no:03d}", "codes": codes, "rule_score": str(rule.total) if rule and rule.total is not None else None,
               "admin_verdict": admin.verdict if admin else None, "candidate_status": cand.status if cand else None,
+              "candidate_discarded": bool(cand and cand.status == "REJECTED" and (cand.change_reason or "").startswith("[삭제]")),
               "source_type": cand.source_type if cand else "AGENT_RUN", "record_type": cand.record_type if cand else None}
         if c.document_id:
             x["doc_filename"] = db.get(Document, c.document_id).filename
