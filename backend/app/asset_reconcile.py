@@ -49,14 +49,14 @@ def partner_clean(name: str) -> str:
 def partner_hint(loc: str) -> dict:
     """미식별 현위치를 협력업체 후보로 볼지 제안(관리자가 최종 선택). 이름 형식: '협력업체(병원명)', 병원명 모르면 비움."""
     s = (loc or "").strip()
-    if re.match(r"^\d{4}", s):  # '2023나우_대구삼선병원' — 연도 접두 표시가 붙은 병원명
+    if re.match(r"^\d{4}", s):  # '2023합성_가나다병원' — 연도 접두 표시가 붙은 병원명
         return {"type": "HOSPITAL", "suggested_name": None, "confident": False}
     m = re.match(r"^[(（]([^)）]{1,6})[)）]\s*(.+)$", s)
-    if m and MED_HINT.search(m.group(2)):  # '(서진)연세이음정형외과' — 대리점 표시 + 병원
+    if m and MED_HINT.search(m.group(2)):  # '(합성)가나다정형외과' — 대리점 표시 + 병원
         return {"type": "PARTNER", "partner": partner_clean(m.group(1)), "suggested_name": f"{partner_clean(m.group(1))}({m.group(2).strip()})", "confident": False}
     if "_" in s:
         a, b = [x.strip() for x in s.split("_", 1)]
-        if a and b and MED_HINT.search(b) and not MED_HINT.search(a):  # '에이엔바이오_분당보바스병원' → 협력업체(병원명)
+        if a and b and MED_HINT.search(b) and not MED_HINT.search(a):  # '합성바이오_가나다병원' → 협력업체(병원명)
             return {"type": "PARTNER", "partner": partner_clean(a), "suggested_name": f"{partner_clean(a)}({b})", "confident": True}
     if PARTNER_HINT.search(s) and not MED_HINT.search(re.sub(r"\(.*?\)", "", s)):
         return {"type": "PARTNER", "partner": partner_clean(s), "suggested_name": f"{partner_clean(s)}()", "confident": True}
@@ -66,7 +66,7 @@ def partner_hint(loc: str) -> dict:
 
 
 def partner_candidates(items) -> list[dict]:
-    """같은 협력업체의 여러 표기(예: '(주)에이엔바이오_POCT'·'에이엔바이오')는 한 거래처로 묶고 표기는 별칭으로."""
+    """같은 협력업체의 여러 표기(예: '(주)합성바이오_POCT'·'합성바이오')는 한 거래처로 묶고 표기는 별칭으로."""
     locs = Counter(i["location"] for i in items if i.get("category_code") in ("NEW_UNRESOLVED", "MOVE_UNRESOLVED"))
     groups = {}
     for loc, n in locs.most_common():
