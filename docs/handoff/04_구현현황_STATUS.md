@@ -383,3 +383,9 @@ Owner 원문 요지: "일정 조회 등록들도 gemini 가 자체적으로 규�
 - T03~T16: 저장소에 정의 없음(원문 미확보) — 추측 번호 생성 안 함, WP01~WP10 ID로 추적.
 - C01(WP01 권한): 규칙 경로 과거 답변이 권한 회수 후 재노출되던 결함 수정.
 - 신규 클라이언트 요구 A34(전 부서 업무 기록 구조화·KPI) 추적표 등록. 공통 활동 테이블 부재 → migration 0018 필요(배포 전 Owner 백업 gate).
+
+## 2026-12-02 직접 AI 채팅(Gemini) 웹 검색 체크박스 불일치 수정 (로컬, 미배포)
+- 원인: 체크박스는 세션 설정(`PATCH /api/sessions/{id}` → settings.web_enabled)으로 저장·서버 도달까지 정상이었으나, `direct_agent.run` 이 `provider == "claude"` 일 때만 웹 검색을 켰다. Gemini 경로에는 웹 검색 도구가 전혀 없었고 시스템 지침이 "웹 검색은 지금 연결되어 있지 않다"로 고정되어 모델이 그대로 답했다. 기존 `gemini_grounding.py` 는 MockTransport 전용(실호출 차단)이었다.
+- 수정: `app/harness/gemini_web.py` — Gemini 경로에 `web_search` 도구(외부 공개 웹, 회사 DB 아님). 대화·DB 결과 없이 서버가 정제한 질의만 Gemini Native `generateContent` + `google_search` 로 별도 호출(OpenAI 호환 엔드포인트는 google_search 미지원 — 실제 400 확인). 결과는 "웹검색 결과"로 출처(제목·URL·근거 문장)와 함께 모델에 전달, `web_search_requests/web_sources` 기록, 외부 자료 탭·말풍선 상태 표시. 실패·결과 없음·민감정보 차단·상한은 "검색 실패/결과 없음"으로 명시. 체크박스 끔/내부 DB 전용/서버 미활성은 각각 다른 지침·표시.
+- 활성 조건(기본 꺼짐, PROPOSED): `GEMINI_WEB_SEARCH_ENABLED=true` + 기존 Gemini 키. 검색 모델 `GEMINI_WEB_SEARCH_MODEL`(기본 gemini-2.5-flash-lite — 공식 요금표 2026-12-02: 3.x 무료 등급 grounding Not available, 2.5 Flash-Lite 무료 등급 500 RPD). 상한 `WEB_SEARCH_MAX_PER_RUN`(2), `GEMINI_WEB_SEARCH_DAILY_LIMIT`(100/조직/일).
+- 검증: `tests/test_gemini_web_search.py` 8 PASS(MockTransport). 실제 grounding 호출은 이 클라우드 환경 프록시가 Native API 키 헤더를 주입하지 않아 NOT_TESTED. 운영 무료 등급 여부는 Owner 확인 필요.

@@ -28,6 +28,7 @@ class ToolContext:
     allowed: set
     trace_id: str
     calendar_run_id: uuid.UUID | None = None
+    web_tool: object | None = None  # 직접 에이전트 웹 검색(외부 공개 웹, 회사 DB 아님) — 켜진 실행에만
 
 
 def _out(status, ctx, records=None, scope=None, total=None, source_ids=None, next_cursor=None, **extra):

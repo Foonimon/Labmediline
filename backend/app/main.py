@@ -10,7 +10,7 @@ from .api.common import Paging, row
 from . import jobs
 from .config import get_settings
 from .db import engine, get_db
-from .harness import runtime, websearch
+from .harness import gemini_web, runtime, websearch
 from .ingest import ocr, storage
 from .models import AuditLog, Document, User
 from .providers import gateway
@@ -56,7 +56,9 @@ def status(user: User = Depends(current_user), db: Session = Depends(get_db)):
     return {"version": APP_VERSION, "model_gateway": gateway.status(), "policy_version": s.policy_version,
             "web_search": {"provider": websearch.get_provider().name, "is_mock": websearch.get_provider().is_mock, "policy_version": websearch.POLICY_VERSION,
                            "preferred_domains": websearch.PREFERRED_DOMAINS,
-                           "note": "MOCK — 실제 웹 검색 미수행" if websearch.get_provider().is_mock else "UNAVAILABLE — 실제 검색 활성화 미승인"},
+                           "note": "MOCK — 실제 웹 검색 미수행" if websearch.get_provider().is_mock else "UNAVAILABLE — 실제 검색 활성화 미승인",
+                           # 직접 AI 채팅(Gemini) 실제 웹 검색: GEMINI_WEB_SEARCH_ENABLED + Gemini 키(값은 노출하지 않음)
+                           "direct_agent_gemini": {k: v for k, v in gemini_web.availability("test_gemini", {}).items() if k != "requested"}},
             "ocr": {"engine": tver, "langs": s.ocr_langs, "dpi": s.ocr_dpi}, "postgres": pg, "storage_backend": storage.backend().name,
             "document_queue": queue, "phases": {"1-4": "MVP 구현", "5": "Claude API 실연동 (미연결)", "6": "총괄 오케스트레이터 자동화 (미연결)", "7": "실시간 음성 (후속 예정)"}}
 
