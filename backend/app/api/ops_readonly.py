@@ -67,6 +67,21 @@ UNION ALL SELECT 'documents_evidence', count(*) FILTER (WHERE created_at < now()
 """
 
 
+def _hermes_health(_conn):
+    """Hermes 내부망 연결 확인(사이트 설정 HERMES_BASE_URL 의 /health 만, 데이터 없음). 연결 켜짐 여부와 무관하게 확인."""
+    import httpx
+    s = get_settings()
+    base = (s.hermes_base_url or "").rstrip("/")
+    if not base:
+        return {"configured": False}
+    try:
+        r = httpx.get(base + "/health", timeout=5)
+        return {"configured": True, "enabled": s.hermes_enabled, "status_code": r.status_code,
+                "body": r.json() if r.headers.get("content-type", "").startswith("application/json") else None}
+    except Exception as e:
+        return {"configured": True, "enabled": s.hermes_enabled, "error": type(e).__name__}
+
+
 def _rows(conn, sql):
     return [list(r) for r in conn.execute(text(sql))]
 
@@ -75,6 +90,7 @@ QUERIES = {
     "revision": ("운영 DB migration revision", lambda c: {"alembic_version": [r[0] for r in _rows(c, "SELECT version_num FROM alembic_version")]}),
     "sr-inventory": ("서비스 리포트 출처 앵커·중복 분류 건수(SR-PIPE §13.1)", lambda c: {k: int(v) for k, v in _rows(c, _SR_ANCHOR)}),
     "table-counts": ("주요 테이블 행 수", lambda c: {t: int(_rows(c, f"SELECT count(*) FROM {t}")[0][0]) for t in COUNT_TABLES}),
+    "hermes-health": ("Hermes 내부망 연결 상태(/health, 데이터 없음)", _hermes_health),
     "raw-age": ("Raw 후보 중 달력 3개월 경과 건수(삭제 없음, RQ-02)", lambda c: {k: {"older_than_3_months": int(o), "total": int(t)} for k, o, t in _rows(c, _RAW_AGE)}),
 }
 
