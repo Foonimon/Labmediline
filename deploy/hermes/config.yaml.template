@@ -10,8 +10,8 @@ plugins:
   entries:
     claude-subscription-directsdk-experimental:
       settings:
-        extra_usage: stop              # 추가 사용량(유료) 구간이면 요청 거부
-        extra_usage_reserve_percent: 90  # 플랜 한도 90% 에서 미리 거부
+        extra_usage: notify            # setup-token 은 추론 전용이라 사용량 조회 불가 → 확인 거부 대신 경고. 실제 과금 차단은 계정의 Extra usage OFF(Owner 확인 2026-12-02)
+        extra_usage_reserve_percent: 90  # (notify 에서는 미사용)
         max_concurrent: 1              # Claude Code 동시 실행 1개
 mcp_servers:
   labmediline:
