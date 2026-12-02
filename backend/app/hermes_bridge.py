@@ -1,0 +1,253 @@
+"""Hermes Agent 중앙 오케스트레이터 연결 계층 (HM-P3~5, PROPOSED — 기본 꺼짐).
+
+Hermes 는 별도 서비스(내부망)로 돌고, 이 모듈은 기존 사이트 쪽의 '문지기'다.
+- 기존 사이트 → Hermes: 관리자 지시만 전달(HERMES_ENABLED + 비상 중지 해제 + 회로 차단기 닫힘일 때). 시간 제한·민감정보 가림.
+- Hermes → 기존 사이트: MCP(JSON-RPC over HTTP, 고정 Bearer 토큰)로 '읽기 전용 점검 도구'와 '승인 대기 제안'만 연다.
+  임의 SQL·업무 데이터 쓰기·배포·권한 변경 도구는 없다. 제안은 work_jobs(kind=HERMES_TASK, AWAITING_APPROVAL)에 기록되고
+  작업 큐가 집어 가지 않는다(claim 은 QUEUED/RUNNING 만). 승인·거절·중지는 관리자만.
+- 상태(비상 중지)는 audit_logs 의 마지막 hermes.kill / hermes.resume 으로 영속(재시작 후 유지, 새 테이블 없음).
+Hermes 장애는 기존 사이트 기능에 영향을 주지 않는다(호출부만 실패, 회로 차단).
+"""
+import hashlib
+import re
+import threading
+import time
+import uuid
+from datetime import datetime, timedelta, timezone
+
+import httpx
+from sqlalchemy import func, select
+from sqlalchemy.orm import Session
+
+from .audit import audit
+from .config import get_settings
+from .models import AuditLog, Document, OrchestratorRequest, RecordCandidate, User, WorkJob
+
+TASK_KIND = "HERMES_TASK"
+RISKS = ("LOW", "MEDIUM", "HIGH")
+# Human Gate 대상(사이트 정책): 제안은 가능하지만 실행은 항상 관리자 승인 후 기존 결정론 코드가 수행.
+GATED_ACTIONS = ("DB_CHANGE", "MANUAL_CHANGE", "REPROCESS", "BULK_LOAD", "DEPLOY", "PERMISSION_CHANGE", "EXTERNAL_CONNECT",
+                 "COST", "SENSITIVE_EXPORT", "NEW_AUTOMATION", "REPORT", "INVESTIGATE", "OTHER")
+
+
+class HermesUnavailable(RuntimeError):
+    def __init__(self, code: str, msg: str):
+        super().__init__(msg)
+        self.code = code
+
+
+# ------------------------------------------------------------------ 회로 차단기(프로세스 단위)
+class Breaker:
+    def __init__(self, threshold=3, cooldown=60.0):
+        self.threshold, self.cooldown, self.fails, self.opened_at = threshold, cooldown, 0, None
+        self.lock = threading.Lock()
+
+    def allow(self) -> bool:
+        with self.lock:
+            if self.opened_at is None:
+                return True
+            if time.monotonic() - self.opened_at >= self.cooldown:
+                self.opened_at, self.fails = None, self.threshold - 1   # half-open: 한 번 더 실패하면 다시 열림
+                return True
+            return False
+
+    def ok(self):
+        with self.lock:
+            self.fails, self.opened_at = 0, None
+
+    def fail(self):
+        with self.lock:
+            self.fails += 1
+            if self.fails >= self.threshold:
+                self.opened_at = time.monotonic()
+
+    def state(self) -> str:
+        return "OPEN" if self.opened_at is not None and time.monotonic() - self.opened_at < self.cooldown else "CLOSED"
+
+
+BREAKER = Breaker()
+
+
+# ------------------------------------------------------------------ 비상 중지
+def killed(db: Session, org_id) -> bool:
+    last = db.scalar(select(AuditLog.action).where(AuditLog.org_id == org_id, AuditLog.action.in_(("hermes.kill", "hermes.resume")))
+                     .order_by(AuditLog.created_at.desc()).limit(1))
+    return last == "hermes.kill"
+
+
+def set_killed(db: Session, user: User, on: bool, reason: str | None) -> None:
+    audit(db, org_id=user.org_id, actor_id=user.user_id, action="hermes.kill" if on else "hermes.resume", detail={"reason": reason})
+
+
+# ------------------------------------------------------------------ 외부 모델 전송 전 민감정보 가림
+_PATTERNS = [
+    (re.compile(r"\b\d{6}\s*-\s*[1-4]\d{6}\b"), "[주민번호]"),
+    (re.compile(r"\b01[016-9]\s*-?\s*\d{3,4}\s*-?\s*\d{4}\b"), "[전화번호]"),
+    (re.compile(r"\b0\d{1,2}\s*-\s*\d{3,4}\s*-\s*\d{4}\b"), "[전화번호]"),
+    (re.compile(r"[\w.+-]+@[\w-]+\.[\w.]+"), "[이메일]"),
+    (re.compile(r"(?i)\b(sk-[a-z0-9-]{10,}|AIza[0-9A-Za-z_-]{20,}|ghp_[0-9A-Za-z]{20,})\b"), "[비밀값]"),
+]
+
+
+def redact(text: str) -> tuple[str, int]:
+    n = 0
+    for p, rep in _PATTERNS:
+        text, k = p.subn(rep, text)
+        n += k
+    return text, n
+
+
+# ------------------------------------------------------------------ Hermes 호출
+def _cfg():
+    s = get_settings()
+    return s.hermes_enabled, (s.hermes_base_url or "").rstrip("/"), s.hermes_api_key, s.hermes_timeout_seconds
+
+
+def gate(db: Session, org_id) -> None:
+    enabled, base, key, _ = _cfg()
+    if not enabled or not base or not key:
+        raise HermesUnavailable("DISABLED", "Hermes 연결이 꺼져 있습니다(HERMES_ENABLED·주소·키 미설정)")
+    if killed(db, org_id):
+        raise HermesUnavailable("KILLED", "관리자가 Hermes 를 비상 중지했습니다")
+    if not BREAKER.allow():
+        raise HermesUnavailable("CIRCUIT_OPEN", "Hermes 응답 실패가 반복돼 잠시 차단 중입니다")
+
+
+def health() -> dict:
+    enabled, base, key, t = _cfg()
+    if not enabled or not base:
+        return {"reachable": False, "reason": "DISABLED"}
+    try:
+        r = httpx.get(base + "/health", timeout=min(t, 5))
+        return {"reachable": r.status_code == 200, "detail": r.json() if r.status_code == 200 else r.status_code}
+    except Exception as e:
+        return {"reachable": False, "reason": type(e).__name__}
+
+
+def instruct(db: Session, user: User, text: str) -> dict:
+    """관리자 자연어 지시 → Hermes. 세션 키는 관리자별로 고정(Hermes 장기 기억 범위 분리)."""
+    gate(db, user.org_id)
+    _, base, key, t = _cfg()
+    clean, masked = redact(text)
+    body = {"model": "hermes-agent", "messages": [{"role": "user", "content": clean}]}
+    headers = {"Authorization": f"Bearer {key}", "X-Hermes-Session-Key": f"labmediline-admin:{user.user_id}"}
+    started = time.monotonic()
+    try:
+        r = httpx.post(base + "/v1/chat/completions", json=body, headers=headers, timeout=t)
+        r.raise_for_status()
+        data = r.json()
+        BREAKER.ok()
+    except Exception as e:
+        BREAKER.fail()
+        audit(db, org_id=user.org_id, actor_id=user.user_id, action="hermes.instruct", status="ERROR", detail={"error": type(e).__name__})
+        raise HermesUnavailable("CALL_FAILED", f"Hermes 호출 실패: {type(e).__name__}")
+    answer = ((data.get("choices") or [{}])[0].get("message") or {}).get("content") or ""
+    usage = data.get("usage") or {}
+    audit(db, org_id=user.org_id, actor_id=user.user_id, action="hermes.instruct",
+          detail={"chars": len(clean), "masked": masked, "ms": int((time.monotonic() - started) * 1000), "usage": usage})
+    return {"answer": answer, "masked": masked, "usage": usage}
+
+
+# ------------------------------------------------------------------ 제안(승인 대기 작업)
+def propose(db: Session, agent: User, *, title: str, description: str, action_type: str, risk: str) -> tuple[WorkJob, bool]:
+    if action_type not in GATED_ACTIONS:
+        action_type = "OTHER"
+    risk = risk if risk in RISKS else "MEDIUM"
+    day = datetime.now(timezone.utc).strftime("%Y%m%d")
+    key = "hermes-task:" + hashlib.sha256(f"{agent.org_id}|{action_type}|{title.strip()}|{day}".encode()).hexdigest()[:40]
+    existing = db.scalar(select(WorkJob).where(WorkJob.idempotency_key == key))
+    if existing:
+        return existing, False                      # 같은 날 같은 제안 중복 방지(멱등)
+    j = WorkJob(org_id=agent.org_id, kind=TASK_KIND, ref_id=uuid.uuid4(), idempotency_key=key, user_id=agent.user_id, status="AWAITING_APPROVAL",
+                attempts=0, max_attempts=1, needs_admin=True,
+                checkpoint={"title": title[:200], "description": description[:4000], "action_type": action_type, "risk": risk, "proposed_by": "hermes"},
+                history=[{"at": datetime.now(timezone.utc).isoformat(), "outcome": "PROPOSED", "by": "hermes"}])
+    db.add(j)
+    db.flush()
+    audit(db, org_id=agent.org_id, actor_id=agent.user_id, action="hermes.propose", target_type="work_job", target_id=j.job_id,
+          detail={"action_type": action_type, "risk": risk})
+    return j, True
+
+
+def decide(db: Session, admin: User, job_id, decision: str, note: str | None) -> WorkJob:
+    j = db.scalar(select(WorkJob).where(WorkJob.job_id == job_id, WorkJob.org_id == admin.org_id, WorkJob.kind == TASK_KIND).with_for_update())
+    if not j:
+        raise LookupError("NOT_FOUND")
+    allowed = {"APPROVE": ("AWAITING_APPROVAL",), "REJECT": ("AWAITING_APPROVAL",), "STOP": ("AWAITING_APPROVAL", "APPROVED")}
+    if decision not in allowed or j.status not in allowed[decision]:
+        raise ValueError("INVALID_TRANSITION")
+    j.status = {"APPROVE": "APPROVED", "REJECT": "REJECTED", "STOP": "CANCELLED"}[decision]
+    j.needs_admin = False
+    if decision != "APPROVE":
+        j.finished_at = datetime.now(timezone.utc)
+    j.history = (j.history or []) + [{"at": datetime.now(timezone.utc).isoformat(), "outcome": j.status, "by": str(admin.user_id), "note": note}]
+    audit(db, org_id=admin.org_id, actor_id=admin.user_id, action=f"hermes.task.{decision.lower()}", target_type="work_job", target_id=j.job_id,
+          detail={"note": note})
+    return j
+
+
+def task_dict(j: WorkJob) -> dict:
+    c = j.checkpoint or {}
+    return {"task_id": str(j.job_id), "no": j.job_no, "status": j.status, "title": c.get("title"), "description": c.get("description"),
+            "action_type": c.get("action_type"), "risk": c.get("risk"), "history": j.history or [],
+            "created_at": j.created_at.isoformat() if j.created_at else None}
+
+
+# ------------------------------------------------------------------ 읽기 전용 점검 도구(MCP)
+def system_status(db: Session, org_id) -> dict:
+    jobs = db.execute(select(WorkJob.kind, WorkJob.status, func.count()).where(WorkJob.org_id == org_id).group_by(WorkJob.kind, WorkJob.status)).all()
+    docs = db.execute(select(Document.status, func.count()).where(Document.org_id == org_id).group_by(Document.status)).all()
+    cands = db.execute(select(RecordCandidate.record_type, RecordCandidate.status, func.count()).where(RecordCandidate.org_id == org_id)
+                       .group_by(RecordCandidate.record_type, RecordCandidate.status)).all()
+    orch = db.execute(select(OrchestratorRequest.status, func.count()).where(OrchestratorRequest.org_id == org_id).group_by(OrchestratorRequest.status)).all()
+    return {"work_jobs": [{"kind": k, "status": s, "count": n} for k, s, n in jobs],
+            "documents": {s: n for s, n in docs},
+            "candidates": [{"record_type": t, "status": s, "count": n} for t, s, n in cands],
+            "orchestrator_requests": {s: n for s, n in orch}}
+
+
+def failed_jobs(db: Session, org_id, limit: int = 20) -> list[dict]:
+    since = datetime.now(timezone.utc) - timedelta(days=7)
+    rows = db.scalars(select(WorkJob).where(WorkJob.org_id == org_id, WorkJob.status.in_(("FAILED", "DEAD", "QUARANTINED")),
+                                            WorkJob.updated_at >= since).order_by(WorkJob.updated_at.desc()).limit(max(1, min(limit, 50))))
+    return [{"job_no": j.job_no, "kind": j.kind, "status": j.status, "attempts": j.attempts,
+             "error": (redact(j.last_error or "")[0])[:300], "updated_at": j.updated_at.isoformat()} for j in rows]
+
+
+def failed_documents(db: Session, org_id, limit: int = 20) -> list[dict]:
+    rows = db.scalars(select(Document).where(Document.org_id == org_id, Document.status == "FAILED").order_by(Document.updated_at.desc())
+                      .limit(max(1, min(limit, 50))))
+    return [{"doc_no": d.doc_no, "data_type": d.data_type, "attempts": d.attempts, "error": (redact(d.last_error or "")[0])[:300],
+             "updated_at": d.updated_at.isoformat()} for d in rows]
+
+
+MCP_TOOLS = {
+    "get_system_status": ({"type": "object", "properties": {}, "additionalProperties": False},
+                          "작업 큐·문서 처리·검수 후보·총괄 분석 요청의 상태별 건수(읽기 전용, 업무 내용 없음)"),
+    "list_failed_jobs": ({"type": "object", "properties": {"limit": {"type": "integer", "minimum": 1, "maximum": 50}}, "additionalProperties": False},
+                         "최근 7일 실패·격리된 작업(종류·시도·오류 요약). 읽기 전용"),
+    "list_failed_documents": ({"type": "object", "properties": {"limit": {"type": "integer", "minimum": 1, "maximum": 50}}, "additionalProperties": False},
+                              "처리 실패한 업로드 문서(유형·오류 요약). 읽기 전용"),
+    "propose_task": ({"type": "object", "required": ["title", "description", "action_type", "risk"], "additionalProperties": False, "properties": {
+        "title": {"type": "string", "maxLength": 200}, "description": {"type": "string", "maxLength": 4000},
+        "action_type": {"type": "string", "enum": list(GATED_ACTIONS)}, "risk": {"type": "string", "enum": list(RISKS)}}},
+        "관리자 승인 대기 작업 제안(실행하지 않음). DB 변경·재처리·배포·권한·외부 연결·비용·민감정보 전송·새 자동 실행은 반드시 이 도구로 제안만 한다."),
+}
+
+
+def mcp_call(db: Session, agent: User, name: str, args: dict) -> dict:
+    if killed(db, agent.org_id):
+        raise PermissionError("KILLED")
+    if name == "get_system_status":
+        return system_status(db, agent.org_id)
+    if name == "list_failed_jobs":
+        return {"items": failed_jobs(db, agent.org_id, int(args.get("limit") or 20))}
+    if name == "list_failed_documents":
+        return {"items": failed_documents(db, agent.org_id, int(args.get("limit") or 20))}
+    if name == "propose_task":
+        missing = [k for k in ("title", "description", "action_type", "risk") if not str(args.get(k) or "").strip()]
+        if missing:
+            raise ValueError("missing: " + ",".join(missing))
+        j, new = propose(db, agent, title=str(args["title"]), description=str(args["description"]), action_type=str(args["action_type"]), risk=str(args["risk"]))
+        return {"task": task_dict(j), "created": new, "note": "관리자 승인 전에는 실행되지 않습니다"}
+    raise KeyError(name)

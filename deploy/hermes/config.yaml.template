@@ -1,0 +1,14 @@
+# /opt/data(영구 볼륨)에 처음 한 번만 복사된다. 이후 변경은 관리자 승인 절차로만.
+model:
+  default: "__MODEL__"
+  provider: "__PROVIDER__"
+  base_url: "__BASE_URL__"
+approvals:
+  mode: manual            # 위험 명령은 사람 승인 없이는 실행하지 않음(fail-closed)
+cron:
+  allow_agent_scheduling: false   # 에이전트가 스스로 예약 작업을 만들지 못함 — 신규 자동 실행은 관리자 승인 후
+mcp_servers:
+  labmediline:
+    url: "__SITE_MCP_URL__"       # 예: http://api.railway.internal:8000/api/hermes/mcp (내부망)
+    headers:
+      Authorization: "Bearer ${HERMES_MCP_TOKEN}"

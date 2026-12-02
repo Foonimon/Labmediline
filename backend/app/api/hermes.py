@@ -1,0 +1,143 @@
+"""Hermes 중앙 오케스트레이터 — 관리자 지휘 API 와 Hermes 용 MCP 엔드포인트."""
+import hmac
+import json
+
+from fastapi import APIRouter, Depends, Header, Request
+from fastapi.responses import JSONResponse, Response
+from pydantic import BaseModel, Field
+from sqlalchemy import select
+from sqlalchemy.orm import Session
+
+from .. import hermes_bridge as hb
+from ..config import get_settings
+from ..db import get_db
+from ..models import User, WorkJob
+from ..security import require_admin
+from .common import err, parse_uuid
+
+router = APIRouter(tags=["hermes"])
+
+
+def require_owner(admin: User = Depends(require_admin)) -> User:
+    """Hermes 지휘는 Owner 1명 전용(일반 관리자·직원 불가). 기존 사이트 로그인과 별도로 Owner 계정을 설정값으로 고정."""
+    owner = (get_settings().hermes_owner_email or "").strip().lower()
+    if not owner or admin.email.lower() != owner:
+        raise err(403, "OWNER_ONLY", "Hermes 지휘는 Owner 전용입니다")
+    return admin
+
+
+# ------------------------------------------------------------------ 관리자 지휘
+@router.get("/api/admin/hermes/status")
+def status(admin: User = Depends(require_owner), db: Session = Depends(get_db)):
+    s = get_settings()
+    pending = db.query(WorkJob).filter(WorkJob.org_id == admin.org_id, WorkJob.kind == hb.TASK_KIND, WorkJob.status == "AWAITING_APPROVAL").count()
+    return {"enabled": s.hermes_enabled, "configured": bool(s.hermes_base_url and s.hermes_api_key), "mcp_configured": len(s.hermes_mcp_token) >= 32,
+            "killed": hb.killed(db, admin.org_id), "circuit": hb.BREAKER.state(), "health": hb.health(), "pending_approvals": pending}
+
+
+class InstructIn(BaseModel):
+    text: str = Field(min_length=1, max_length=4000)
+
+
+@router.post("/api/admin/hermes/instruct")
+def instruct(body: InstructIn, admin: User = Depends(require_owner), db: Session = Depends(get_db)):
+    try:
+        res = hb.instruct(db, admin, body.text)
+        db.commit()
+        return res
+    except hb.HermesUnavailable as e:
+        db.commit()
+        raise err(503, e.code, str(e))
+
+
+@router.get("/api/admin/hermes/tasks")
+def tasks(status: str | None = None, admin: User = Depends(require_owner), db: Session = Depends(get_db)):
+    q = select(WorkJob).where(WorkJob.org_id == admin.org_id, WorkJob.kind == hb.TASK_KIND)
+    if status:
+        q = q.where(WorkJob.status.in_(status.split(",")))
+    return {"items": [hb.task_dict(j) for j in db.scalars(q.order_by(WorkJob.job_no.desc()).limit(100))]}
+
+
+class DecideIn(BaseModel):
+    decision: str
+    note: str | None = None
+
+
+@router.post("/api/admin/hermes/tasks/{task_id}/decide")
+def decide(task_id: str, body: DecideIn, admin: User = Depends(require_owner), db: Session = Depends(get_db)):
+    try:
+        j = hb.decide(db, admin, parse_uuid(task_id), body.decision.upper(), body.note)
+    except LookupError:
+        raise err(404, "NOT_FOUND", "작업 없음")
+    except ValueError:
+        raise err(409, "INVALID_TRANSITION", "현재 상태에서 할 수 없는 처리입니다")
+    db.commit()
+    return hb.task_dict(j)
+
+
+class KillIn(BaseModel):
+    on: bool
+    reason: str | None = None
+
+
+@router.post("/api/admin/hermes/kill")
+def kill(body: KillIn, admin: User = Depends(require_owner), db: Session = Depends(get_db)):
+    hb.set_killed(db, admin, body.on, body.reason)
+    db.commit()
+    return {"killed": hb.killed(db, admin.org_id)}
+
+
+# ------------------------------------------------------------------ MCP (Streamable HTTP, JSON 응답만)
+def _agent(db: Session) -> User:
+    email = (get_settings().hermes_agent_email or "").strip().lower()
+    u = db.scalar(select(User).where(User.email == email)) if email else None
+    if not u or not u.active:
+        raise err(503, "HERMES_AGENT_NOT_SET", "HERMES_AGENT_EMAIL 활성 계정 없음")
+    return u
+
+
+def _rpc(id_, result=None, error=None):
+    return {"jsonrpc": "2.0", "id": id_, **({"error": error} if error else {"result": result})}
+
+
+@router.post("/api/hermes/mcp")
+async def mcp(request: Request, authorization: str | None = Header(None), db: Session = Depends(get_db)):
+    token = get_settings().hermes_mcp_token
+    if len(token) < 32:
+        raise err(404, "NOT_FOUND", "없음")
+    if not authorization or not hmac.compare_digest(authorization.encode(), f"Bearer {token}".encode()):
+        raise err(401, "UNAUTHORIZED", "토큰 오류")
+    try:
+        msg = json.loads(await request.body())
+    except Exception:
+        return JSONResponse(_rpc(None, error={"code": -32700, "message": "parse error"}))
+    if isinstance(msg, list):
+        return JSONResponse(_rpc(None, error={"code": -32600, "message": "batch not supported"}))
+    method, id_, params = msg.get("method"), msg.get("id"), msg.get("params") or {}
+    if id_ is None:                                   # notification (e.g. notifications/initialized)
+        return Response(status_code=202)
+    if method == "initialize":
+        return JSONResponse(_rpc(id_, {"protocolVersion": params.get("protocolVersion") or "2025-06-18",
+                                        "capabilities": {"tools": {"listChanged": False}},
+                                        "serverInfo": {"name": "labmediline-ops", "version": "0.1.0"},
+                                        "instructions": "랩메디라인 업무지원 사이트 점검 도구. 읽기 전용이며, 변경이 필요하면 propose_task 로 관리자 승인을 요청한다."}))
+    if method == "ping":
+        return JSONResponse(_rpc(id_, {}))
+    if method == "tools/list":
+        return JSONResponse(_rpc(id_, {"tools": [{"name": n, "description": d, "inputSchema": s} for n, (s, d) in hb.MCP_TOOLS.items()]}))
+    if method == "tools/call":
+        agent = _agent(db)
+        name, args = params.get("name"), params.get("arguments") or {}
+        try:
+            out = hb.mcp_call(db, agent, name, args)
+            db.commit()
+            return JSONResponse(_rpc(id_, {"content": [{"type": "text", "text": json.dumps(out, ensure_ascii=False, default=str)}], "isError": False}))
+        except KeyError:
+            return JSONResponse(_rpc(id_, error={"code": -32602, "message": f"unknown tool: {name}"}))
+        except PermissionError:
+            db.rollback()
+            return JSONResponse(_rpc(id_, {"content": [{"type": "text", "text": "관리자가 Hermes 를 비상 중지했습니다"}], "isError": True}))
+        except ValueError as e:
+            db.rollback()
+            return JSONResponse(_rpc(id_, {"content": [{"type": "text", "text": f"입력 오류: {e}"}], "isError": True}))
+    return JSONResponse(_rpc(id_, error={"code": -32601, "message": "method not found"}))

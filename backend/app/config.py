@@ -23,7 +23,15 @@ class Settings(BaseSettings):
     data_import_dir: Path = REPO_DIR / "data_import"
     fixtures_dir: Path = REPO_DIR / "fixtures" / "synthetic"  # 합성 fixture 생성 위치(컨테이너에서는 FIXTURES_DIR 로 지정)
     secret_key: str = ""
-    ops_readonly_token: str = ""  # 운영 DB 읽기 전용 조회 토큰(32자 이상, 비우면 기능 꺼짐)
+    ops_readonly_token: str = ""
+    # Hermes 중앙 오케스트레이터(PROPOSED, 기본 꺼짐) — 키·토큰은 Railway 비밀 변수로만
+    hermes_enabled: bool = False
+    hermes_base_url: str = ""          # 내부망 주소 예: http://hermes.railway.internal:8642
+    hermes_api_key: str = ""           # Hermes API_SERVER_KEY
+    hermes_mcp_token: str = ""         # Hermes → 사이트 MCP 호출 토큰(32자 이상)
+    hermes_agent_email: str = ""       # Hermes 도구 호출을 기록할 서비스 계정
+    hermes_owner_email: str = ""       # Hermes 지휘는 이 Owner 계정 1명만(비우면 지휘 API 전부 차단)
+    hermes_timeout_seconds: int = 60  # 운영 DB 읽기 전용 조회 토큰(32자 이상, 비우면 기능 꺼짐)
     token_ttl_minutes: int = 60 * 12
     cookie_secure: bool = False  # 로컬 http 개발용. 운영(HTTPS)에서는 true
     # 임시 공개 검수(터널) 모드: 로그인 화면 데모 계정 안내 숨김. 비밀번호는 scripts.demo_passwords 로 무작위화
