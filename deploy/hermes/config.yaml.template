@@ -1,14 +1,20 @@
-# /opt/data(영구 볼륨)에 처음 한 번만 복사된다. 이후 변경은 관리자 승인 절차로만.
+# 시작할 때마다 이 템플릿으로 /opt/data/config.yaml 을 다시 만든다(설정은 저장소가 정본, 비밀값은 Railway 변수).
 model:
   default: "__MODEL__"
   provider: "__PROVIDER__"
-  base_url: "__BASE_URL__"
 approvals:
-  mode: manual            # 위험 명령은 사람 승인 없이는 실행하지 않음(fail-closed)
+  mode: manual                     # 위험 명령은 사람 승인 없이는 실행 안 함(응답 없으면 거부)
 cron:
-  allow_agent_scheduling: false   # 에이전트가 스스로 예약 작업을 만들지 못함 — 신규 자동 실행은 관리자 승인 후
+  allow_agent_scheduling: false    # 에이전트가 스스로 예약 작업을 만들지 못함
+plugins:
+  entries:
+    claude-subscription-directsdk-experimental:
+      settings:
+        extra_usage: stop              # 추가 사용량(유료) 구간이면 요청 거부
+        extra_usage_reserve_percent: 90  # 플랜 한도 90% 에서 미리 거부
+        max_concurrent: 1              # Claude Code 동시 실행 1개
 mcp_servers:
   labmediline:
-    url: "__SITE_MCP_URL__"       # 예: http://api.railway.internal:8000/api/hermes/mcp (내부망)
+    url: "__SITE_MCP_URL__"
     headers:
-      Authorization: "Bearer ${HERMES_MCP_TOKEN}"
+      Authorization: "Bearer __MCP_TOKEN__"
