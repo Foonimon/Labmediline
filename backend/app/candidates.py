@@ -116,7 +116,7 @@ def reidentify(db: Session, cand: RecordCandidate) -> None:
         new["customer"], cid = old.get("customer"), cand.customer_id
     if old.get("device_confirmed"):
         new["device"], did = old.get("device"), cand.device_id
-    for k in CONFIRM_KEYS:
+    for k in CONFIRM_KEYS + ("transcript",):  # transcript: 전산화본 가져오기 메타(지정 검토자 등) — 재식별에도 유지
         if k in old:
             new[k] = old[k]
     if did and cid and cand.record_type == "SERVICE_REPORT":

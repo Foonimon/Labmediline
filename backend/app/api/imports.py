@@ -207,6 +207,10 @@ def _get_doc_any_role(db, user, document_id) -> Document:
         raise err(404, "NOT_FOUND", "문서 없음")
     if user.role == "ADMIN":
         return d
+    from ..sr_transcript import is_reviewer
+
+    if any(is_reviewer(c, user) for c in db.scalars(select(RecordCandidate).where(RecordCandidate.document_id == d.document_id))):
+        return d  # 전산화본 지정 검토자: 검수 대상 원본 쪽 열람
     from ..models import ServiceReport
     from ..security import allowed_customer_ids
 

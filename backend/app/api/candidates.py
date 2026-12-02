@@ -20,7 +20,7 @@ from ..models import (
     User,
     ValidationCase,
 )
-from ..security import require_admin
+from ..security import current_user, require_admin
 from .common import Paging, err, jsonable, parse_uuid, row
 
 router = APIRouter(prefix="/api/candidates", tags=["candidates"])
@@ -89,6 +89,16 @@ def _get(db, user, cid) -> RecordCandidate:
     c = db.get(RecordCandidate, parse_uuid(cid))
     if not c or c.org_id != user.org_id:
         raise err(404, "NOT_FOUND", "후보 없음")
+    return c
+
+
+def _get_review(db, user, cid) -> RecordCandidate:
+    """관리자 또는 이 후보(전산화본 가져오기)의 지정 검토자만."""
+    from ..sr_transcript import is_reviewer
+
+    c = _get(db, user, cid)
+    if user.role != "ADMIN" and not is_reviewer(c, user):
+        raise err(403, "FORBIDDEN", "관리자 또는 지정 검토자만 처리할 수 있습니다")
     return c
 
 
@@ -200,8 +210,8 @@ def discard_one(candidate_id: str, body: DiscardOneIn | None = None, user: User 
 
 
 @router.get("/{candidate_id}")
-def get_candidate(candidate_id: str, user: User = Depends(require_admin), db: Session = Depends(get_db)):
-    return candidate_dict(db, _get(db, user, candidate_id))
+def get_candidate(candidate_id: str, user: User = Depends(current_user), db: Session = Depends(get_db)):
+    return candidate_dict(db, _get_review(db, user, candidate_id))
 
 
 class FieldEdit(BaseModel):
@@ -219,8 +229,8 @@ class ReviseIn(BaseModel):
 
 
 @router.patch("/{candidate_id}")
-def revise(candidate_id: str, body: ReviseIn, user: User = Depends(require_admin), db: Session = Depends(get_db)):
-    cand = _get(db, user, candidate_id)
+def revise(candidate_id: str, body: ReviseIn, user: User = Depends(current_user), db: Session = Depends(get_db)):
+    cand = _get_review(db, user, candidate_id)
     if not body.reason or not body.reason.strip():
         raise err(422, "REASON_REQUIRED", "정정 사유를 입력하세요")
     from ..datatypes import field_names
@@ -239,8 +249,8 @@ def revise(candidate_id: str, body: ReviseIn, user: User = Depends(require_admin
 
 
 @router.post("/{candidate_id}/validate")
-def revalidate(candidate_id: str, user: User = Depends(require_admin), db: Session = Depends(get_db)):
-    cand = _get(db, user, candidate_id)
+def revalidate(candidate_id: str, user: User = Depends(current_user), db: Session = Depends(get_db)):
+    cand = _get_review(db, user, candidate_id)
     if cand.status in ("APPROVED", "REGISTERED", "SUPERSEDED", "REJECTED"):
         raise err(409, "NOT_EDITABLE", f"{cand.status} 후보는 재검증 대상이 아닙니다")
     svc.validate(db, cand, actor_id=user.user_id)
@@ -253,8 +263,8 @@ class ApproveIn(BaseModel):
 
 
 @router.post("/{candidate_id}/approve")
-def approve(candidate_id: str, body: ApproveIn, user: User = Depends(require_admin), db: Session = Depends(get_db)):
-    cand = _get(db, user, candidate_id)
+def approve(candidate_id: str, body: ApproveIn, user: User = Depends(current_user), db: Session = Depends(get_db)):
+    cand = _get_review(db, user, candidate_id)
     try:
         res = svc.approve(db, cand.candidate_id, user=user, expected_version=body.expected_version)
         db.commit()
@@ -268,8 +278,8 @@ def approve(candidate_id: str, body: ApproveIn, user: User = Depends(require_adm
 
 
 @router.post("/{candidate_id}/reject")
-def reject(candidate_id: str, body: RejectIn, user: User = Depends(require_admin), db: Session = Depends(get_db)):
-    cand = _get(db, user, candidate_id)
+def reject(candidate_id: str, body: RejectIn, user: User = Depends(current_user), db: Session = Depends(get_db)):
+    cand = _get_review(db, user, candidate_id)
     try:
         svc.reject(db, cand, user=user, reason=body.reason)
         db.commit()
@@ -280,8 +290,8 @@ def reject(candidate_id: str, body: RejectIn, user: User = Depends(require_admin
 
 
 @router.get("/{candidate_id}/customers")
-def customer_options(candidate_id: str, user: User = Depends(require_admin), db: Session = Depends(get_db)):
-    _get(db, user, candidate_id)
+def customer_options(candidate_id: str, user: User = Depends(current_user), db: Session = Depends(get_db)):
+    _get_review(db, user, candidate_id)
     cs = db.scalars(select(Customer).where(Customer.org_id == user.org_id).order_by(Customer.canonical_name, Customer.region)).all()
     return {"items": [jsonable({"customer_id": c.customer_id, "name": c.canonical_name, "region": c.region,
                                 "devices": [row(d, "device_id", "model", "serial_no") for d in devices_for(db, c.customer_id)]}) for c in cs]}

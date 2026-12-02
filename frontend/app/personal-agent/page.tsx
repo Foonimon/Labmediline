@@ -1,6 +1,7 @@
 "use client";
 // C16 에이전트 — 거래처 응대가 아닌 직원 본인의 내부 업무(할 일·메모·일일/주간 보고)를 돕는 AI 업무 채팅.
 // 가운데 대화, 오른쪽에 내 캘린더·팀장 지시사항·TO DO. 에이전트는 제안만 하고 일정·업무를 스스로 바꾸지 않는다.
+import SrReviewQueue from "@/components/SrReviewQueue";
 import Link from "next/link";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { api, kst, newRequestId } from "@/lib/api";
@@ -41,6 +42,7 @@ export default function AgentPage() {
         <AgentChat initialId={d.chat_session_id} />
         <aside className={s.rail} aria-label="내 일정과 할 일">
           <Alerts items={d.dot?.alerts || []} />
+          <SrReviewQueue />
           <CalendarCard ws={d.workspace} />
           <DirectivesCard ws={d.workspace} />
           <TodoCard ws={d.workspace} />
