@@ -115,6 +115,13 @@ class Settings(BaseSettings):
     anthropic_web_search_max_uses: int = 3
     gemini_grounding_model: str = "gemini-3.6-flash"  # independent of chat model; proposed
     web_search_max_per_run: int = 2
+    # 직접 에이전트(Gemini) 실제 웹 검색 — Gemini Native generateContent + google_search grounding(A19 무료 공개정보 검색).
+    # 기본 꺼짐. Owner 가 무료 등급 키·한도를 확인한 뒤 GEMINI_WEB_SEARCH_ENABLED=true 로 켠다.
+    # 검색 모델은 채팅 모델과 별도: 공식 요금표(2026-12-02)상 Gemini 3.x 무료 등급 grounding 'Not available',
+    # 2.5 Flash-Lite 무료 등급 'Free of charge, up to 500 RPD'.
+    gemini_web_search_enabled: bool = False
+    gemini_web_search_model: str = "gemini-2.5-flash-lite"
+    gemini_web_search_daily_limit: int = 100  # 조직 일일 실제 검색 상한(무료 한도보다 작게)
     web_search_policy_version: str = "web-policy-0.1.0"
 
     def db_url(self) -> str:

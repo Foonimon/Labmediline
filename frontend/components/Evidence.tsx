@@ -169,7 +169,7 @@ export function WebPanel({ web }: { web: any }) {
   if (web.status === "SKIPPED_BY_SETTING") return <div className="state">세션 설정(내부 DB 전용 또는 웹 검색 끔)으로 외부 검색을 생략했습니다.</div>;
   return (
     <div className="col">
-      <div className="row">{web.is_mock ? <MockBadge /> : <Pill kind="p-info">실제 검색</Pill>}<St s={web.status} /><span className="note">정제 질의: “{web.query || "—"}”</span></div>
+      <div className="row">{web.is_mock ? <MockBadge /> : <Pill kind="p-info">실제 검색</Pill>}<St s={web.status} /><span className="note">정제 질의: “{web.query || "—"}”</span>{web.provider && <span className="note">{web.provider}{web.model_id ? ` · ${web.model_id}` : ""}</span>}</div>
       {web.redaction?.removed && Object.keys(web.redaction.removed).length > 0 && <div className="note">민감정보 제거: {Object.entries(web.redaction.removed).map(([k, v]) => `${k} ${v}`).join(" · ")}</div>}
       {web.error && <div className="state err">{web.error}</div>}
       {web.results?.length > 0 ? (

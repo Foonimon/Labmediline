@@ -28,6 +28,7 @@ export function Bubble({ m, selected, onSelect, onOpen, onChoice, sessionId }: {
       <div className="meta">
         <Pill kind="p-info">AI · {b.model_id || b.provider}</Pill>
         {b.execution_route === "DIRECT_AGENT" && <Pill kind="p-info" title="AI가 필요한 회사 DB만 도구로 직접 조회(권한은 서버가 확인)">회사 DB 조회 {b.evidence?.direct_tools?.length || 0}회{b.web_available ? " · 웹 검색 가능" : ""}</Pill>}
+        {b.execution_route === "DIRECT_AGENT" && <WebStatePill b={b} />}
         {b.execution_route === "DIRECT_AGENT_FAILED" && <Pill kind="p-bad">AI 응답 실패</Pill>}
         <span>{kst(m.created_at)}</span>
       </div>
@@ -42,8 +43,9 @@ export function Bubble({ m, selected, onSelect, onOpen, onChoice, sessionId }: {
       {b.kind === "master_change" && (b.request_ids || (b.request_id ? [b.request_id] : [])).map((id: string) => <MasterChangeCard key={id} id={id} />)}
       {Array.isArray(b.registration_proposals) && [...new Set(b.registration_proposals.map((x: any) => x.document_id || ""))].map((doc: any) =>
         <DirectSourcePanel key={doc || "session"} sessionId={urlSid(sessionId)} documentId={doc || undefined} />)}
-      {b.evidence?.direct_tools?.length > 0 && <div className="row" style={{ marginTop: 6 }}>
-        <button className="chip" onClick={(e) => { e.stopPropagation(); onOpen("ev"); }}>근거·출처 보기</button></div>}
+      {(b.evidence?.direct_tools?.length > 0 || b.evidence?.web) && <div className="row" style={{ marginTop: 6 }}>
+        {b.evidence?.direct_tools?.length > 0 && <button className="chip" onClick={(e) => { e.stopPropagation(); onOpen("ev"); }}>근거·출처 보기</button>}
+        {b.evidence?.web && <button className="chip" onClick={(e) => { e.stopPropagation(); onOpen("web"); }}>웹검색 출처 보기</button>}</div>}
     </div>
   );
   return (
@@ -175,4 +177,17 @@ export function ScheduleUndo({changeId}: {changeId: string}) {
       setBusy(false);
     }
   }}>{undone ? "되돌림 완료" : "일정 되돌리기"}</button>;
+}
+
+/** 웹 검색 상태(사용자 설정 ↔ 서버 실제 실행 분리 표시). MOCK 은 실제 검색으로 표시하지 않는다. */
+function WebStatePill({ b }: { b: any }) {
+  const w = b.evidence?.web;
+  if (w) {
+    if (w.is_mock) return <Pill kind="p-warn">웹검색 MOCK · 실제 검색 아님</Pill>;
+    if (w.status === "OK") return <Pill kind="p-info" title="외부 공개 웹(Google 검색) — 회사 DB 아님, 미검증">웹검색 실행 · 출처 {w.count}건</Pill>;
+    return <Pill kind="p-bad" title={w.error || ""}>웹검색 {w.status === "NO_RESULTS" || w.status === "NOT_EXECUTED" ? "결과 없음" : "실패"}</Pill>;
+  }
+  const ws = b.web_search;
+  if (ws?.requested && !ws.available) return <Pill kind="p-warn" title={`서버 설정: ${ws.reason}`}>웹 검색 켜짐 · 서버 미연결(실제 검색 안 함)</Pill>;
+  return null;
 }

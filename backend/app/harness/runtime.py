@@ -164,9 +164,11 @@ def _direct_agent(db, run, sess, user, umsg, text, task, allowed, findings, t0):
         db.commit()
         return (code, trace)
     tools_used = [{k: v for k, v in t.items() if k != "result"} | {"result": _trim_result(t["result"])} for t in out["trace"]]
-    evidence = {"direct_tools": tools_used}
+    evidence = {"direct_tools": [t for t in tools_used if t["tool"] != "web_search"]}  # 회사 DB 조회만(웹검색은 evidence.web)
     if out["web_sources"]:
         evidence["web_sources"] = out["web_sources"]
+    if out.get("web_evidence"):  # 외부 자료 탭(WebPanel) — 웹검색 결과는 회사 DB 조회(direct_tools)와 분리
+        evidence["web"] = out["web_evidence"]
     # Owner 2026-11-30: 직접 경로에는 답변 검증기(규칙 엔진 후처리)를 두지 않는다. AI 답을 그대로 전달하고,
     # 사실 검증은 향후 총괄 AI 오케스트레이터 하네스에서 다룬다. 권한·범위는 도구 실행 시 서버가 강제한다.
     run.model_id = out["model_id"]
@@ -176,7 +178,7 @@ def _direct_agent(db, run, sess, user, umsg, text, task, allowed, findings, t0):
     h01.put_task(sess, {**task, "intent": "DIRECT", "status": "COMPLETED"})
     blocks = {"provider": run.provider, "is_demo": out["is_demo"], "model_id": out["model_id"], "evidence": evidence,
               "verification": run.verification, "trace_id": run.trace_id, "execution_route": "DIRECT_AGENT",
-              "agent_usage": out["usage"], "web_available": out["web_available"], "task": (run.plan or {}).get("task")}
+              "agent_usage": out["usage"], "web_available": out["web_available"], "web_search": out.get("web"), "task": (run.plan or {}).get("task")}
     # AI 가 만든 초안·등록 제안은 채팅 카드로 직원이 확정(원본 trace 의 전체 결과 사용)
     ok = [t for t in out["trace"] if (t.get("result") or {}).get("status") == "OK"]
     mc = [x["request_id"] for t in ok if t["tool"] == "draft_master_change" for x in t["result"].get("records") or [] if x.get("request_id")]

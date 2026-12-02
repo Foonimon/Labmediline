@@ -80,10 +80,23 @@ class AgentError(Exception):
         self.code, self.detail = code, detail
 
 
-def system_prompt(user, web_available: bool, today: str) -> str:
-    web = ("웹 검색 도구를 쓸 수 있다. 최신 정보·제조사 자료·일반 사실 확인이 필요하면 검색하고 출처를 밝힌다."
-           if web_available else
-           "웹 검색은 지금 연결되어 있지 않다. 웹에서 찾았다고 말하지 말고, 일반 지식으로 답할 때는 그렇다고 짧게 밝힌다.")
+WEB_ON = ("웹 검색 도구(web_search, 외부 공개 웹)를 쓸 수 있다. 사용자가 웹 검색을 요청하거나 매뉴얼·수리/점검 방법·에러 코드·최신 제품 정보 등 "
+          "공개 자료가 필요하면 실제로 검색한다. 검색어에는 장비 모델·증상 같은 공개 용어만 쓰고 거래처명·개인정보·S/N 은 넣지 않는다. "
+          "답에서는 '웹검색 결과'와 '회사 DB 조회 결과'를 구분해 쓰고 웹 출처(제목·링크)를 붙인다. 검색이 실패하거나 결과가 없으면 "
+          "그렇다고 분명히 말하고 웹에서 찾은 것처럼 쓰지 않는다.")
+WEB_UNAVAILABLE = ("사용자가 이 대화에서 웹 검색을 켰지만, 이 서버에는 실제 외부 웹 검색이 아직 연결(활성화)되어 있지 않다. "
+                   "웹 검색을 요청받으면 '현재 웹 검색 기능이 서버에서 활성화되어 있지 않아 실제 검색을 하지 못했다(관리자 설정 필요)'고 밝히고, "
+                   "웹에서 찾았다고 말하지 않는다. 일반 지식으로 답할 때는 그렇다고 짧게 밝힌다.")
+WEB_OFF = ("사용자가 이 대화에서 웹 검색을 껐다(또는 내부 DB 전용). 외부 웹 검색을 하지 않는다. 웹 검색을 요청받으면 "
+           "채팅창의 '웹 검색' 설정을 켜야 한다고 안내하고, 웹에서 찾았다고 말하지 않는다.")
+
+
+def system_prompt(user, web_available, today: str) -> str:
+    """web_available: bool(이전 호출 호환) 또는 availability dict."""
+    if isinstance(web_available, dict):
+        web = WEB_ON if web_available.get("available") else (WEB_UNAVAILABLE if web_available.get("requested") else WEB_OFF)
+    else:
+        web = WEB_ON if web_available else WEB_UNAVAILABLE
     return f"""너는 체외진단 의료기기 유통·기술지원 회사 Labmediline 직원의 AI 업무 비서다. 일반 Claude·Gemini 웹 채팅처럼 자연스럽고 빠르게 한국어로 답한다.
 오늘(KST) {today}. 사용자: {user.name} · {user.department or '부서 미지정'}.
 - 일반 지식·의학/장비 기술 상식·용어 해석은 아는 대로 바로 답한다(예: A1c·HbA1c = 당화혈색소, 해당 장비는 당화혈색소 분석기).
@@ -169,6 +182,8 @@ def _exec(ctx, trace, name, args):
     t = time.time()
     if name not in ctx_allowed_tools(ctx):
         res = {"status": "DENIED", "error": "unknown_tool"}
+    elif name == "web_search":  # 외부 공개 웹(회사 DB 아님) — 정제 질의만 별도 호출
+        res = ctx.web_tool(args if isinstance(args, dict) else {})
     else:
         res = tools.execute(ctx, name, args if isinstance(args, dict) else {})
     trace.append({"tool": name, "args": args, "status": res.get("status"), "total": res.get("total_count"),
@@ -179,7 +194,7 @@ def _exec(ctx, trace, name, args):
 
 
 def ctx_allowed_tools(ctx) -> set:
-    return set(READ_TOOLS) | ({"apply_schedule"} if ctx.calendar_run_id else set())
+    return set(READ_TOOLS) | ({"apply_schedule"} if ctx.calendar_run_id else set()) | ({"web_search"} if ctx.web_tool else set())
 
 
 WRITE_TOOLS = {"apply_schedule", "draft_master_change", "submit_master_change", "propose_record_registration", "classify_attachment",
@@ -411,20 +426,25 @@ def _claude(ctx, system, msgs, specs, max_rounds, trace, web_on, budget, on_text
 
 
 def run(db, user, sess, run_obj, umsg, text, allowed, *, provider: str, allow_schedule_write: bool) -> dict:
+    from . import gemini_web
     s = get_settings()
     ctx = tools.ToolContext(db=db, user=user, allowed=allowed, trace_id=run_obj.trace_id,
                             calendar_run_id=run_obj.run_id if allow_schedule_write else None)
     names = READ_TOOLS + (["apply_schedule"] if allow_schedule_write else [])
-    web_on = provider == "claude" and s.web_search_provider in ("anthropic", "auto") and bool(
-        (sess.settings or {}).get("web_enabled", True))
+    # 체크박스(세션 설정)와 서버 활성 설정을 분리 판정 — 켜졌지만 미연결이면 모델·UI 모두 그렇다고 밝힌다
+    web = gemini_web.availability(provider, {"search_mode": "AUTO", "web_enabled": True, **(sess.settings or {})})
+    web_on = web["available"]
+    budget = Budget(ctx, s.chat_agent_deadline_seconds)
+    web_tool = None
+    if web_on and provider != "claude":
+        web_tool = ctx.web_tool = gemini_web.WebSearchTool(ctx, run_obj, budget)
     today = datetime.now(ZoneInfo("Asia/Seoul")).strftime("%Y-%m-%d(%a)")
-    system = system_prompt(user, web_on, today)
+    system = system_prompt(user, web, today)
     if (sess.settings or {}).get("purpose") == INTERNAL_PURPOSE:
         system += INTERNAL_GUIDE
     msgs = history(db, sess, umsg, s.chat_agent_history_turns) + [{"role": "user", "content": text}]
     trace: list = []
     t0 = time.time()
-    budget = Budget(ctx, s.chat_agent_deadline_seconds)
     if provider == "claude":
         from . import live
         try:
@@ -439,7 +459,8 @@ def run(db, user, sess, run_obj, umsg, text, allowed, *, provider: str, allow_sc
     else:
         from . import live
         try:
-            answer, model_id, usage, web_sources = _gemini(ctx, system, msgs, tool_specs(names), s.chat_agent_max_rounds, trace, budget,
+            specs = tool_specs(names) + ([gemini_web.SPEC] if web_tool else [])
+            answer, model_id, usage, web_sources = _gemini(ctx, system, msgs, specs, s.chat_agent_max_rounds, trace, budget,
                                                            on_text=lambda t: live.set_text(run_obj.run_id, t))
         except Exception as e:
             e.trace = trace  # FX-02
@@ -452,6 +473,9 @@ def run(db, user, sess, run_obj, umsg, text, allowed, *, provider: str, allow_sc
         err.trace = trace
         raise err
     usage["latency_ms"] = int((time.time() - t0) * 1000)
-    return {"answer": answer, "model_id": model_id, "provider": provider, "transport": transport,
+    web_evidence = web_tool.evidence() if web_tool else None
+    if web_evidence:
+        web_sources = web_sources + [{"url": r["url"], "title": r["title"], "is_mock": r["is_mock"]} for r in web_evidence["results"]]
+    return {"web": web, "web_evidence": web_evidence, "answer": answer, "model_id": model_id, "provider": provider, "transport": transport,
             "is_demo": transport == "MOCK_HTTP", "usage": usage, "trace": trace, "web_sources": web_sources,
             "web_available": web_on}
