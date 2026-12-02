@@ -1,5 +1,5 @@
 "use client";
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { api } from "@/lib/api";
 import { errMsg, useApi, useToast } from "@/components/ui";
 
@@ -10,14 +10,24 @@ export default function HermesConsole() {
   const tasks = useApi<any>("/api/admin/hermes/tasks");
   const [text, setText] = useState("");
   const [busy, setBusy] = useState(false);
-  const [answer, setAnswer] = useState<any>(null);
+  const [msgs, setMsgs] = useState<{ role: "user" | "assistant"; content: string; meta?: string }[]>([]);
+  const end = useRef<HTMLDivElement>(null);
+  const KEY = "lml-hermes-chat";
+  useEffect(() => { try { const v = localStorage.getItem(KEY); if (v) setMsgs(JSON.parse(v)); } catch { /* 저장소 없음 */ } }, []);
+  useEffect(() => { try { localStorage.setItem(KEY, JSON.stringify(msgs.slice(-60))); } catch { /* 저장소 없음 */ } end.current?.scrollIntoView({ block: "end" }); }, [msgs]);
   const reload = () => { st.reload(); tasks.reload(); };
 
   const send = async () => {
-    if (!text.trim()) return;
-    setBusy(true);
-    try { setAnswer(await api.post("/api/admin/hermes/instruct", { text })); tasks.reload(); }
-    catch (e) { toast(errMsg(e)); } finally { setBusy(false); st.reload(); }
+    const q = text.trim();
+    if (!q || busy) return;
+    const history = msgs.map(({ role, content }) => ({ role, content }));
+    setMsgs(m => [...m, { role: "user", content: q }]); setText(""); setBusy(true);
+    try {
+      const r = await api.post("/api/admin/hermes/instruct", { text: q, history });
+      setMsgs(m => [...m, { role: "assistant", content: r.answer || "(빈 응답)", meta: `${r.masked ? `가린 항목 ${r.masked}개 · ` : ""}토큰 ${r.usage?.total_tokens ?? "?"}` }]);
+      tasks.reload();
+    } catch (e) { setMsgs(m => [...m, { role: "assistant", content: "⚠ " + errMsg(e) }]); }
+    finally { setBusy(false); st.reload(); }
   };
   const decide = async (id: string, decision: string) => {
     try { await api.post(`/api/admin/hermes/tasks/${id}/decide`, { decision }); tasks.reload(); st.reload(); } catch (e) { toast(errMsg(e)); }
@@ -46,15 +56,23 @@ export default function HermesConsole() {
       </> : <span className="note">상태 불러오는 중…</span>}
     </div>
     <div className="card" style={{ marginTop: 16 }}>
-      <h3>지시</h3>
-      <textarea rows={3} style={{ width: "100%" }} value={text} onChange={e => setText(e.target.value)}
-        placeholder="예: 데이터 처리 실패와 미처리 업무를 점검하고 필요한 조치를 승인 대기로 제안해 줘" />
-      <div style={{ display: "flex", gap: 8, alignItems: "center" }}>
-        <button className="btn primary" disabled={busy || !s?.enabled || s?.killed} onClick={send}>{busy ? "Hermes 처리 중…" : "보내기"}</button>
-        <span className="note">전화번호·주민번호·이메일·키 형태는 보내기 전에 가려집니다.</span>
+      <div style={{ display: "flex", alignItems: "center" }}><h3 style={{ margin: 0 }}>Hermes 1:1 대화 (Owner 전용)</h3>
+        <button className="btn" style={{ marginLeft: "auto" }} onClick={() => setMsgs([])}>새 대화</button></div>
+      <div style={{ maxHeight: 460, overflow: "auto", margin: "12px 0", display: "grid", gap: 8 }}>
+        {!msgs.length && <p className="note">데이터 점검·정합성 검증·파이프라인 상태·정책 정리 등을 지시하세요. 변경이 필요하면 Hermes 는 아래 '제안 작업'에 승인 대기로만 올립니다.</p>}
+        {msgs.map((m, i) => <div key={i} style={{ justifySelf: m.role === "user" ? "end" : "start", maxWidth: "85%", whiteSpace: "pre-wrap",
+          padding: "8px 12px", borderRadius: 12, background: m.role === "user" ? "var(--accent-soft, #1f3a3a)" : "var(--surface-2, #2a2a2a)" }}>
+          {m.content}{m.meta && <div className="note">{m.meta}</div>}</div>)}
+        {busy && <div className="note">Hermes 처리 중…</div>}
+        <div ref={end} />
       </div>
-      {answer && <div style={{ marginTop: 12, whiteSpace: "pre-wrap" }}>{answer.answer}
-        <div className="note">{answer.masked ? `가린 항목 ${answer.masked}개 · ` : ""}토큰 {answer.usage?.total_tokens ?? "?"}</div></div>}
+      <textarea rows={3} style={{ width: "100%" }} value={text} onChange={e => setText(e.target.value)}
+        onKeyDown={e => { if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) { e.preventDefault(); send(); } }}
+        placeholder="예: 최근 실패한 데이터 적재를 점검하고 원인과 재처리 방안을 정리해 줘 (Enter 전송, Shift+Enter 줄바꿈)" />
+      <div style={{ display: "flex", gap: 8, alignItems: "center" }}>
+        <button className="btn primary" disabled={busy || !s?.enabled || s?.killed} onClick={send}>보내기</button>
+        <span className="note">대화는 이 브라우저에만 보관됩니다. 전화번호·주민번호·이메일·키 형태는 보내기 전에 가려집니다.</span>
+      </div>
     </div>
     <div className="card" style={{ marginTop: 16 }}>
       <h3>제안 작업</h3>

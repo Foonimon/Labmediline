@@ -35,14 +35,20 @@ def status(admin: User = Depends(require_owner), db: Session = Depends(get_db)):
             "killed": hb.killed(db, admin.org_id), "circuit": hb.BREAKER.state(), "health": hb.health(), "pending_approvals": pending}
 
 
+class ChatMsg(BaseModel):
+    role: str
+    content: str = Field(max_length=20000)
+
+
 class InstructIn(BaseModel):
     text: str = Field(min_length=1, max_length=4000)
+    history: list[ChatMsg] = Field(default_factory=list, max_length=40)
 
 
 @router.post("/api/admin/hermes/instruct")
 def instruct(body: InstructIn, admin: User = Depends(require_owner), db: Session = Depends(get_db)):
     try:
-        res = hb.instruct(db, admin, body.text)
+        res = hb.instruct(db, admin, body.text, [m.model_dump() for m in body.history])
         db.commit()
         return res
     except hb.HermesUnavailable as e:

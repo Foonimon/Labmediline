@@ -124,12 +124,18 @@ def health() -> dict:
         return {"reachable": False, "reason": type(e).__name__}
 
 
-def instruct(db: Session, user: User, text: str) -> dict:
-    """관리자 자연어 지시 → Hermes. 세션 키는 관리자별로 고정(Hermes 장기 기억 범위 분리)."""
+def instruct(db: Session, user: User, text: str, history: list[dict] | None = None) -> dict:
+    """Owner 1:1 채팅 → Hermes. 최근 대화(최대 20개)를 함께 보내 맥락 유지, 세션 키는 Owner 별 고정(장기 기억 범위)."""
     gate(db, user.org_id)
     _, base, key, t = _cfg()
     clean, masked = redact(text)
-    body = {"model": "hermes-agent", "messages": [{"role": "user", "content": clean}]}
+    msgs = []
+    for m in (history or [])[-20:]:
+        if m.get("role") in ("user", "assistant") and isinstance(m.get("content"), str):
+            c, k = redact(m["content"][:8000])
+            masked += k
+            msgs.append({"role": m["role"], "content": c})
+    body = {"model": "hermes-agent", "messages": msgs + [{"role": "user", "content": clean}]}
     headers = {"Authorization": f"Bearer {key}", "X-Hermes-Session-Key": f"labmediline-admin:{user.user_id}"}
     started = time.monotonic()
     try:
