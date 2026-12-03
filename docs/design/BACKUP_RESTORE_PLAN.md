@@ -55,3 +55,13 @@
 1. 볼륨 백업 일정(세 볼륨 Daily+Weekly) 활성화 — 월 최대 약 $0.53.
 2. 볼륨 확장: Postgres 500MB → 2GB 이상(복원 시험·P3 적재 대비), api 볼륨 확장 여부. 비용은 사용량 기준 과금으로 추정(UNKNOWN, 대시보드 확인).
 3. 논리 덤프·주기 복원 시험 구현(api 이미지에 PostgreSQL 18 클라이언트 추가, 코드·배포) 착수.
+
+
+## 7. Owner 결정 반영 (ADR-OWNER-20261203-B 1·5·6, 2026-12-03)
+- 볼륨 백업 일정·수동 백업: **Hobby 에서 불가**(Railway API 응답 "only available for Pro workspaces") → 실행 안 함. 플랜 변경(Pro)은 별도 결정.
+- 볼륨 5GB 확장: 문서상 Hobby 라이브 확장 가능, 사용량 기준 과금($0.15/GB·월), 확장 자체 추가 요금 언급 없음. 공개 API 에 확장 기능이 없어 **Owner 가 대시보드(볼륨 설정)에서 실행** 필요. 축소 불가.
+- 논리 백업(`app/backup.py`, `BACKUP_ENABLED=true` 운영 api):
+  - 매일 KST 03시 이후 1회: 한 시점 스냅샷(`pg_export_snapshot`)으로 PG18 `pg_dump -Fc` + 같은 스냅샷의 revision·표별 행 수·핵심 10표 해시 기록, sha256, `pg_restore --list` 확인. 원본 볼륨 `_backups/` 에 최근 2개.
+  - 전체 복원 시험: 최초 1회·7일마다·관리자 수동(`POST /api/ops/backup/run`, 중요 변경 전). 컨테이너 임시 폴더에 PG18 임시 클러스터(포트·TCP 없음, 소켓만) → 복원 → 지문 대조 → 정본↔문서·후보 참조 고아 검사, 원본 파일 존재·sha256 대조 → 클러스터 삭제. 상시 서버 없음.
+  - 결과: audit `backup.check` 구조화 요약 → 관리자 `/api/ops/backup/status`, Hermes `get_system_status.backup`, 운영 읽기 전용 `backup-status`.
+  - 한계: 덤프가 운영과 **같은 Railway 프로젝트(api 볼륨)** 에 있음 — 프로젝트·볼륨 손실에는 대비 못 함(외부 보관은 신규 서비스·비용 → 별도 결정). api 볼륨 500MB 라 덤프 2개 보관.
