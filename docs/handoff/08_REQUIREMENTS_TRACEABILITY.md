@@ -430,3 +430,16 @@ T01 검증 ID T01-01~12는 A33-AI-01/03/04/05, R-AI31-02/03 및 F06/F07/F08/F10 
 | A33-MASTER-01 / A33-ROLE-04 / A33 §12 | 직원 신규 거래처·장비 직접 등록(제출 즉시 중복 검사 후 반영, 동명 거래처는 직원 확인+지역 필수, 기존 Master 정정은 승인 유지). Gemini 안내문의 'QC·Cal·SR 관리자 승인' 문구 수정(A33 §19). 기존 A15 기대값(신규도 승인) 시험 3곳 SUPERSEDED 갱신 — test_c12_direct_master | IMPLEMENTED · LOCAL_PASS. Excel 일괄 업로드(§12.2)는 잔여 |
 | ADR-OWNER-20261130-DIRECT-CHAT · R-AI31-01/02 · A33-AI-01/03/04 | 직접 대화형 에이전트(일반 지식 + 회사 DB 도구 + Claude 웹검색 준비), 줄임말 거래처 해석 — test_direct_agent 6 | IMPLEMENTED · MOCK_PASS. 운영 배포는 Owner 확인 대기(회사 DB 조회 결과의 외부 모델 전송 방식 변경) |
 | A19 §6 / A3-9·10 / ADR-012·050 | 직접 AI 채팅(Gemini) 실제 웹 검색 도구 web_search — 체크박스·서버 활성 분리, 정제 질의 별도 Native grounding 호출, 웹검색 결과/회사 DB 구분, 실패·결과 없음 명시, MOCK 표시 — test_gemini_web_search 8 | IMPLEMENTED · MOCK_PASS. 실제 grounding NOT_TESTED(이 환경 Native 키 미주입). 운영 활성 `GEMINI_WEB_SEARCH_ENABLED=true` 는 Owner 무료 등급 확인 후(PROPOSED) |
+
+## OD — Owner 확정 결정 2026-12-03 (ADR-OWNER-20261203-OD, `OWNER_APPROVED_PLAN_2026-12-03.md`)
+| ID | 요구 | 상태(2026-12-03 실측) |
+|---|---|---|
+| OD-01 | Hermes 운영·약관 해결 완료(재검증 없음), 직원 자동 위임은 비활성 유지 | CONFIRMED · 위임 도구 없음(직원 에이전트 도구 목록에 Hermes 호출 없음) |
+| OD-02/04 | Hermes 자율 데이터 운영 후 보고, 사전 승인 경계(스키마·영구삭제·코드/배포·계정/보안/과금) | PENDING — 현재 운영 Hermes 는 읽기 3종+propose_task 만(DEPLOYED f193cef). 자율 쓰기는 OD-09 백업·복구·권한 검증 후 |
+| OD-03 | Hermes 업무 채팅 원문 독립 검수(개인 기억·업무 외·인증정보 제외) | PENDING — 도구 미구현, 활성화 전 직원 고지·외부 전송·감사·분리 확인 필요 |
+| OD-05 | Hydrogen·모델 분리 반려 | CONFIRMED(구현 안 함) |
+| OD-06 | 기억·스킬·평가 분리, Raw 3개월 미리보기만 | PENDING(RQ-01·RQ-03·Raw 미리보기 미구현) |
+| OD-07 | 초기 적재/신규 판독 분리, 정본 ID·개정 보존, R2 수정 선행 | IN PROGRESS(P1-T1 R2) |
+| OD-08 | 팀장 지정·공용 메모 메뉴 복원, 실제 역할 기준 지시 판별, 개인 메모 분리 | PENDING(P4) |
+| OD-09 | Claude Pro·Extra Usage OFF·동시 1·토큰 절감·백업/복구/롤백·보고 | PARTIAL — Pro 연결·동시 1·Extra OFF(Owner) DEPLOYED/LIVE(Owner 화면). 토큰 기준선·백업 복구·일일 보고 PENDING. 운영 Postgres 백업 0건(기존 확인) |
+| OD-10 | P1~P5 순서, 2026-12-31 목표 | CONFIRMED |
