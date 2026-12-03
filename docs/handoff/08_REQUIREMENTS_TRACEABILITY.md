@@ -441,5 +441,5 @@ T01 검증 ID T01-01~12는 A33-AI-01/03/04/05, R-AI31-02/03 및 F06/F07/F08/F10 
 | OD-06 | 기억·스킬·평가 분리, Raw 3개월 미리보기만 | PENDING(RQ-01·RQ-03·Raw 미리보기 미구현) |
 | OD-07 | 초기 적재/신규 판독 분리, 정본 ID·개정 보존, R2 수정 선행 | R2: LOCAL_PASS(재처리=같은 계보 새 버전, 승인=정본 개정·감사 전후값, 반려 계보 비연속, 옛 버전 되돌리기 차단, 직접 등록은 개정 경로로 유도). 운영 미배포 |
 | OD-08 | 팀장 지정·공용 메모 메뉴 복원, 실제 역할 기준 지시 판별, 개인 메모 분리 | PENDING(P4) |
-| OD-09 | Claude Pro·Extra Usage OFF·동시 1·토큰 절감·백업/복구/롤백·보고 | PARTIAL — Pro 연결·동시 1·Extra OFF(Owner) DEPLOYED/LIVE(Owner 화면). 토큰 기준선·백업 복구·일일 보고 PENDING. 운영 Postgres 백업 0건(기존 확인) |
+| OD-09 | Claude Pro·Extra Usage OFF·동시 1·토큰 절감·백업/복구/롤백·보고 | PARTIAL — Pro 연결·동시 1·Extra OFF(Owner) DEPLOYED/LIVE(Owner 화면). 토큰 절감 DEPLOYED(Owner 점검 30,995). 백업·복구·롤백 격리 훈련 LOCAL_PASS(`docs/design/BACKUP_RESTORE_PLAN.md`, `deploy/backup/restore_drill.py`). 운영 볼륨 백업 0건·일정 없음 — 플랜 확인·비용 승인 대기. 일일 보고 PENDING |
 | OD-10 | P1~P5 순서, 2026-12-31 목표 | CONFIRMED |
