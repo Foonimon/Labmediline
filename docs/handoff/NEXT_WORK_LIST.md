@@ -2,7 +2,7 @@
 
 근거: ADR-OWNER-20261203-OD(OD-01~10), `OWNER_APPROVED_PLAN_2026-12-03.md`. 이전판(2026-12-02 `e8ac0bf`)의 A/B/C 번호는 괄호로 유지(대체 관계 추적). 이전 예약 작업은 되살리지 않음.
 상태 표기: IMPLEMENTED · MOCK_PASS · LOCAL_PASS · LIVE_PASS · DEPLOYED · OWNER_ACCEPTED · BLOCKED.
-기준(실측 2026-12-03 밤): GitHub wip = Railway api/web/hermes **`146eb10`**(GitHub 배포 상태 3개 success). 운영 DB revision **0019**(ops 읽기 전용 조회로 확인, 0020 미작성). Railway 플랜: Owner 확인 **Trial**(API 표시 HOBBY) — Hobby 전환 예정 2026-12-04 또는 12-08(화). 볼륨 백업(수동·일정)은 API 상 Pro 전용, 볼륨 3개 각 500MB(확장은 전환 후). 외부 백업 보관 없이 진행(Owner). Owner 결정 8건: ADR-OWNER-20261203-B.
+기준(실측 2026-12-03 밤): GitHub wip = Railway api/web/hermes **`8703a89`**(GitHub 배포 상태 3개 success, P2 도구 포함). 운영 DB revision **0019**(ops 읽기 전용 조회로 확인, 0020 미작성). Railway 플랜: Owner 확인 **Trial**(API 표시 HOBBY) — Hobby 전환 예정 2026-12-04 또는 12-08(화). 볼륨 백업(수동·일정)은 API 상 Pro 전용, 볼륨 3개 각 500MB(확장은 전환 후). 외부 백업 보관 없이 진행(Owner). Owner 결정 8건: ADR-OWNER-20261203-B.
 
 ## 종료·반려
 - (B5) 신규 Gemini 모델(Hydrogen) — **반려**(OD-05).
@@ -26,7 +26,7 @@
 ## P2 Hermes 완성 (백업·복구·권한 검증 통과 전 운영 자율 쓰기 금지)
 | ID | 작업 | 상태 |
 |---|---|---|
-| P2-C1 | 작업별 선택 로딩 읽기 도구: MCP `load_tool_group`·`call_read_tool` — 검수 대기·차단 코드·직접 등록·독립 검수·CBR 읽기 8종·일일 보고 | **IMPLEMENTED·LOCAL_PASS**(`app/hermes_tools.py`, 시험 4건). tools/list 는 7개로 유지(묶음 정의는 필요할 때만). CBR 10종 중 세션 쓰기 2종(분석 요청·세션 전달)은 개별 에이전트 전용이라 제외 |
+| P2-C1 | 작업별 선택 로딩 읽기 도구: MCP `load_tool_group`·`call_read_tool` — 검수 대기·차단 코드·직접 등록·독립 검수·CBR 읽기 8종·일일 보고 | **DEPLOYED**(`8703a89`) · LOCAL_PASS(`app/hermes_tools.py`, 시험 4건) · 운영 Hermes 화면 확인 대기. tools/list 는 7개로 유지(묶음 정의는 필요할 때만). CBR 10종 중 세션 쓰기 2종(분석 요청·세션 전달)은 개별 에이전트 전용이라 제외 |
 | P2-REPORT | 일일·중대 오류 보고(`daily_report`: 24시간 실패 작업·문서·신규 후보·등록·백업·Hermes 변경, CRITICAL 판정) | **IMPLEMENTED·LOCAL_PASS** · Hermes 정기 호출(예약)은 미설정 — cron 중복 방지 원칙상 서버 예약 대신 Owner 요청·이벤트 기반 |
 | P2-OD03 | 업무 채팅 원문 검수(`chat_review` 묶음): 업무 신호 세션만, 인증정보·연락처 가림, 웹 근거 답변 제외, 접근 감사 | **IMPLEMENTED·LOCAL_PASS**(시험 2건) · **기본 꺼짐**(`HERMES_CHAT_REVIEW_ENABLED`) — 직원 고지 확인 후 Owner 지시로 켬 |
 | P2-OD02/04 | 자율 정정(`call_change_tool`): 실패 문서 재처리 대기·거래처 별칭 추가·되돌리기만, 변경 ID·전후 값 감사, 사람 수정 시 되돌림 거부 | **IMPLEMENTED·LOCAL_PASS**(시험 7건: 게이트·감사·롤백·비상 중지·경로 제한) · **기본 꺼짐**(`HERMES_AUTONOMOUS_WRITES_ENABLED`) — OD-09 게이트(매 호출: 쓰기 스위치·비상 중지·백업 30시간·복원 8일) |
