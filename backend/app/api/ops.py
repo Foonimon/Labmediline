@@ -59,3 +59,28 @@ def reject_pending(body: RejectIn, user: User = Depends(require_admin), db=Depen
     audit(db, org_id=user.org_id, actor_id=user.user_id, action="ops.reject_pending", detail={"document_id": body.document_id, **res})
     db.commit()
     return res
+
+
+class BackupRunIn(BaseModel):
+    restore: bool = True
+
+
+@router.get("/backup/status")
+def backup_status(admin: User = Depends(require_admin)):
+    """최근 논리 백업·복원 시험 구조화 요약(덤프 내용 없음)."""
+    from .. import backup
+    from ..db import SessionLocal
+    with SessionLocal() as db:
+        return {"available": backup.available(), "summary": backup.summary(db)}
+
+
+@router.post("/backup/run", status_code=202)
+def backup_run(body: BackupRunIn, admin: User = Depends(require_admin)):
+    """관리자 수동 실행(중요 변경 전 전체 복원 시험). 백그라운드로 돌고 결과는 /backup/status."""
+    import threading
+
+    from .. import backup
+    if not backup.available():
+        raise err(409, "UNAVAILABLE", "PostgreSQL 18 백업 도구가 없는 환경입니다")
+    threading.Thread(target=backup.run, kwargs={"restore": body.restore, "actor_id": admin.user_id, "reason": "manual"}, daemon=True).start()
+    return {"started": True, "restore": body.restore}

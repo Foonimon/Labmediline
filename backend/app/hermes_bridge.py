@@ -209,7 +209,8 @@ def system_status(db: Session, org_id) -> dict:
     return {"work_jobs": [{"kind": k, "status": s, "count": n} for k, s, n in jobs],
             "documents": {s: n for s, n in docs},
             "candidates": [{"record_type": t, "status": s, "count": n} for t, s, n in cands],
-            "orchestrator_requests": {s: n for s, n in orch}}
+            "orchestrator_requests": {s: n for s, n in orch},
+            "backup": _backup_summary(db)}  # 백업·복원 검증 구조화 요약만(P1-T7)
 
 
 def failed_jobs(db: Session, org_id, limit: int = 20) -> list[dict]:
@@ -242,6 +243,13 @@ MCP_TOOLS = {
 
 
 def mcp_call(db: Session, agent: User, name: str, args: dict) -> dict:
+    """Hermes 도구 응답은 모두 grounding_guard.scrub 을 거친다 — Google 검색 그라운딩 결과·검색 제안이
+    Hermes 의 기억·스킬로 들어가지 않게 한다(P1-T9 R4). 업무 채팅 검수 도구(OD-03)를 추가해도 이 출구를 지난다."""
+    from .harness import grounding_guard
+    return grounding_guard.scrub(_mcp_call(db, agent, name, args))
+
+
+def _mcp_call(db: Session, agent: User, name: str, args: dict) -> dict:
     if killed(db, agent.org_id):
         raise PermissionError("KILLED")
     if name == "get_system_status":
@@ -257,3 +265,8 @@ def mcp_call(db: Session, agent: User, name: str, args: dict) -> dict:
         j, new = propose(db, agent, title=str(args["title"]), description=str(args["description"]), action_type=str(args["action_type"]), risk=str(args["risk"]))
         return {"task": task_dict(j), "created": new, "note": "관리자 승인 전에는 실행되지 않습니다"}
     raise KeyError(name)
+
+
+def _backup_summary(db):
+    from .backup import summary
+    return summary(db)

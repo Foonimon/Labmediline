@@ -294,16 +294,12 @@ def release_dead_local_locks() -> int:
 def loop(poll: float | None = None, stop: threading.Event | None = None) -> None:
     stop = stop or _stop
     poll = poll or get_settings().job_poll_seconds
-    last_sweep = last_purge = 0.0
+    last_sweep = 0.0
     while not stop.is_set():
         try:
-            if time.time() - last_purge > 6 * 3600:  # 웹검색 그라운딩 결과 2년 보관 기한 정리(P1-T9)
-                from .harness.web_retention import purge_expired
-                with SessionLocal() as db:
-                    purge_expired(db)
-                last_purge = time.time()
             if time.time() - last_sweep > 30:
                 _enqueue_sweep()
+                _maybe_backup()
                 if get_settings().personal_agent_scheduler_enabled:
                     from .harness.personal import enqueue_due
                     with SessionLocal() as db:
@@ -314,6 +310,19 @@ def loop(poll: float | None = None, stop: threading.Event | None = None) -> None
         except Exception as e:  # noqa: BLE001 — DB 일시 장애 시 종료하지 않고 대기
             print(f"[jobs] 오류 — {type(e).__name__}: {str(e)[:150]} · 5초 후 재시도", flush=True)
             stop.wait(5)
+
+
+def _maybe_backup() -> None:
+    """매일 KST 03시 이후 1회 논리 백업(필요 시 복원 시험). 별도 스레드 — 채팅·업무 처리를 막지 않는다."""
+    if not get_settings().backup_enabled:
+        return
+    from . import backup
+    if not backup.available():
+        return
+    with SessionLocal() as db:
+        if not backup.due(db):
+            return
+    threading.Thread(target=backup.run, kwargs={"reason": "daily"}, name="backup", daemon=True).start()
 
 
 def _enqueue_sweep() -> None:

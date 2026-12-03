@@ -6,7 +6,7 @@ from sqlalchemy.orm import Session
 
 from ..audit import audit
 from ..db import get_db
-from ..models import AdminReview, Document, FailureItem, Message, Page, RecordCandidate, Score, User, ValidationCase
+from ..models import AdminReview, ChatSession, Document, FailureItem, Message, Page, RecordCandidate, Score, User, ValidationCase
 from ..security import require_admin
 from ..validation.scoring import SCORING_VERSION
 from .candidates import case_dict
@@ -100,6 +100,14 @@ def list_cases(outcome: str | None = None, code: str | None = None, case_type: s
     return paging.wrap(items, total)
 
 
+def _msg_for(m, owner_id, viewer) -> dict:
+    """관리자 검수 화면: 웹검색(Google) 근거 AI 답변은 질문 직원 본인 외에는 표지로(P1-T9 R3). 그 밖은 그대로."""
+    from ..harness import grounding_guard
+    d = row(m, "message_id", "seq", "role", "content", "created_at")
+    d["content"] = grounding_guard.for_viewer(m.role, m.content, m.content_blocks, owner_id=owner_id, viewer_id=viewer.user_id)
+    return d
+
+
 @router.get("/cases/{case_id}")
 def case_detail(case_id: str, user: User = Depends(require_admin), db: Session = Depends(get_db)):
     c = db.get(ValidationCase, parse_uuid(case_id))
@@ -113,7 +121,8 @@ def case_detail(case_id: str, user: User = Depends(require_admin), db: Session =
         run = db.get(AgentRun, c.run_id)
         ids = [i for i in (run.user_message_id, run.assistant_message_id) if i]
         out["run"] = row(run, "run_id", "status", "provider", "model_id", "trace_id", "policy_version", "prompt_version", "plan", "verification", "created_at")
-        out["messages"] = [row(m, "message_id", "seq", "role", "content", "created_at") for m in db.scalars(select(Message).where(Message.message_id.in_(ids)).order_by(Message.seq))]
+        owner = db.get(ChatSession, run.session_id).user_id if run.session_id else None
+        out["messages"] = [_msg_for(m, owner, user) for m in db.scalars(select(Message).where(Message.message_id.in_(ids)).order_by(Message.seq))]
         # 약관(P1-T9 A안): 그라운딩 결과는 질문한 사용자에게만 → 관리자 품질 화면은 건수·도메인만(제목·링크·발췌 비표시)
         out["web_sources"] = [row(w, "rank", "domain", "tier", "verification_status", "is_mock")
                               for w in db.scalars(select(WebSource).where(WebSource.run_id == run.run_id).order_by(WebSource.rank))]
@@ -131,7 +140,8 @@ def case_detail(case_id: str, user: User = Depends(require_admin), db: Session =
     if cand.source_message_ids:
         import uuid as _u
         msgs = db.scalars(select(Message).where(Message.message_id.in_([_u.UUID(m) for m in cand.source_message_ids])).order_by(Message.seq)).all()
-        out["messages"] = [row(m, "message_id", "seq", "role", "content", "created_at") for m in msgs]
+        owner = db.get(ChatSession, cand.session_id).user_id if cand.session_id else None
+        out["messages"] = [_msg_for(m, owner, user) for m in msgs]
     history = []
     prev = c.previous_case_id
     while prev:

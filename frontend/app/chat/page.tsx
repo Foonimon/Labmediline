@@ -27,6 +27,7 @@ export default function ChatPage() {
   const [tab, setTab] = useState("wr");
   const [wrVer, setWrVer] = useState(0);
   const [selMsg, setSelMsg] = useState<string | null>(null);
+  const [chips, setChips] = useState<Record<string, string[]>>({});  // Google 검색 제안: 응답 시점에만 받아 화면 메모리에만 둠(저장 안 함)
   const [sheet, setSheet] = useState(false);
   const [loadErr, setLoadErr] = useState<string | null>(null);
   const taRef = useRef<HTMLTextAreaElement>(null);
@@ -127,6 +128,7 @@ export default function ChatPage() {
       if (!TERMINAL.includes(r.status) && r.status !== "WAITING_MANUAL") { setTimeout(() => sidRef.current === runSid && follow(runId, runSid), 1500); return; } // 아직 생성 중 → 재연결
       await loadSessions();
       if (sidRef.current !== runSid) return;  // 다른 세션을 보고 있으면 목록만 갱신(돌아오면 결과 표시)
+      if (r.assistant_message_id && r.search_suggestions?.length) setChips((c) => ({ ...c, [r.assistant_message_id]: r.search_suggestions }));
       setRun(r.status === "WAITING_MANUAL" ? r : null);
       await loadMessages(runSid);
       setLiveText("");
@@ -215,7 +217,8 @@ export default function ChatPage() {
 
   const assistantMsgs = useMemo(() => (data?.items || []).filter((m) => m.role === "assistant" && m.content_blocks?.evidence), [data]);
   const focus = useMemo(() => assistantMsgs.find((m) => m.message_id === selMsg) || assistantMsgs[assistantMsgs.length - 1], [assistantMsgs, selMsg]);
-  const ev = focus?.content_blocks?.evidence;
+  const ev0 = focus?.content_blocks?.evidence;
+  const ev = ev0?.web ? { ...ev0, web: { ...ev0.web, search_suggestions: chips[focus.message_id] } } : ev0;
   const busy = run && !["COMPLETED", "FAILED", "NEEDS_INPUT", "CANCELLED", "WAITING_MANUAL"].includes(run.status) && events.every((e) => e.type !== "done");
   // 새 메시지·도구 진행·첨부 처리 상태가 바뀔 때 하단 추적(읽는 중이면 버튼만)
   const itemCount = data?.items.length || 0;

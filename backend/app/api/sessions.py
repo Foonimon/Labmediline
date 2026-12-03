@@ -144,6 +144,8 @@ def _run_dict(db, user: User, r: AgentRun, *, include_assistant: bool = False) -
             out["verification"] = {"status": "NOT_VERIFIED", "reason": "SCOPE_CHANGED"}
         if include_assistant:
             out["assistant_message"] = message
+            from ..harness import live
+            out["search_suggestions"] = live.get_suggestions(r.run_id, user.user_id)  # 질문한 본인에게만, 응답 시점(메모리)만(R2)
     return out
 
 

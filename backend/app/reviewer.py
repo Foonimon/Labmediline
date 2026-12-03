@@ -67,7 +67,8 @@ def execute(db, j) -> None:
     snapshot = {k: (getattr(a, k).isoformat() if hasattr(getattr(a, k), "isoformat") else getattr(a, k)) for k in FIELDS}
     snapshot["customer"] = db.get(Customer, a.customer_id).canonical_name if a.customer_id else None
     msgs = [db.get(Message, __import__("uuid").UUID(m)) for m in (a.source_message_ids or [])]
-    source = "\n".join(m.content for m in msgs if m)
+    from .harness import grounding_guard  # 검수 AI 는 질문자가 아님 → 웹검색 근거 답변 본문은 넣지 않음(P1-T9 R4, 약관 분석 금지)
+    source = "\n".join(grounding_guard.for_viewer(m.role, m.content, m.content_blocks, owner_id=None, viewer_id=None) or "" for m in msgs if m)
     version = a.version
     db.rollback()  # 외부 호출 동안 트랜잭션·잠금을 잡지 않는다
     t0 = time.monotonic()

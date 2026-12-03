@@ -36,7 +36,7 @@ def test_unknown_query_rejected(client):
 def test_all_fixed_queries_return_counts_only(client):
     h = {"X-Ops-Token": TOKEN}
     names = [q["name"] for q in client.get("/api/ops/readonly", headers=h).json()["queries"]]
-    assert set(names) == {"revision", "sr-inventory", "table-counts", "raw-age", "hermes-health"}
+    assert set(names) == {"revision", "sr-inventory", "table-counts", "raw-age", "hermes-health", "search-suggestion-stored", "sr-anchor-survey", "backup-status"}
     for n in names:
         r = client.get(f"/api/ops/readonly/{n}", headers=h)
         assert r.status_code == 200, r.text
@@ -51,6 +51,11 @@ def test_all_fixed_queries_return_counts_only(client):
     assert all(isinstance(v, int) for v in inv.values()) and "total" in inv
     raw = client.get("/api/ops/readonly/raw-age", headers=h).json()["result"]
     assert all(set(v) == {"older_than_3_months", "total"} for v in raw.values())
+    assert {"web_sources", "web_search_queries", "messages_web_evidence", "agent_runs_web"} <= set(raw)   # P1-T9 R1: 웹 결과도 Raw 3개월 공통 분류
+    chip = client.get("/api/ops/readonly/search-suggestion-stored", headers=h).json()["result"]
+    assert set(chip) == {"messages", "bytes", "sessions", "first_day", "last_day"} and isinstance(chip["messages"], int)
+    anc = client.get("/api/ops/readonly/sr-anchor-survey", headers=h).json()["result"]
+    assert {"lineages", "anchors", "anchor_conflicts", "lineage_multi_report"} <= set(anc) and all(isinstance(v, int) for v in anc.values())
 
 
 def test_writes_blocked_and_users_hidden():

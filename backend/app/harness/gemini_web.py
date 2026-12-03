@@ -146,7 +146,10 @@ class WebSearchTool:
                         "verification_status": src.verification_status, "injection_flags": flags, "conflicts": [], "is_mock": self.is_mock,
                         "tool": "google_search", "source_kind": "GROUNDING_CHUNK"})
         self.searches.append({"search_id": str(req.search_id), "status": status, "query": q or None, "redaction": redaction,
-                              "results": out, "error": error, "search_suggestion_html": suggestion_html})
+                              "results": out, "error": error})
+        if suggestion_html:  # 칩은 저장하지 않고 응답 시점 표시용 메모리에만(R2)
+            from . import live
+            live.put_suggestion(self.run.run_id, self.ctx.user.user_id, suggestion_html)
         return out
 
     def __call__(self, args: dict) -> dict:
@@ -224,5 +227,5 @@ class WebSearchTool:
         return {"status": status, "is_mock": self.is_mock, "provider": PROVIDER, "model_id": get_settings().gemini_web_search_model,
                 "query": " | ".join(x["query"] for x in self.searches if x["query"]) or None, "redaction": {"removed": removed},
                 "results": results, "count": len(results), "searches": len(self.searches),
-                "search_suggestions": [x["search_suggestion_html"] for x in self.searches if x.get("search_suggestion_html")],
+                "search_suggestions_at_response_only": True,  # 칩은 응답 시점에만 표시(저장 안 함, R2)
                 "error": next((x["error"] for x in reversed(self.searches) if x["error"] and x["status"] != "OK"), None) if status != "OK" else None}

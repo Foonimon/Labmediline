@@ -15,6 +15,7 @@ from sqlalchemy import text
 
 from ..config import get_settings
 from ..db import engine
+from ..sr_anchor import SURVEY_SQL as _SR_ANCHOR_SURVEY
 from .common import err
 
 log = logging.getLogger("ops_readonly")
@@ -64,6 +65,17 @@ UNION ALL SELECT 'context_checkpoints', count(*) FILTER (WHERE created_at < now(
 UNION ALL SELECT 'pages_ocr', count(*) FILTER (WHERE processed_at < now() - interval '3 months' AND ocr_text IS NOT NULL), count(*) FILTER (WHERE ocr_text IS NOT NULL) FROM pages
 UNION ALL SELECT 'documents_chat_file', count(*) FILTER (WHERE created_at < now() - interval '3 months' AND data_type='CHAT_FILE'), count(*) FILTER (WHERE data_type='CHAT_FILE') FROM documents
 UNION ALL SELECT 'documents_evidence', count(*) FILTER (WHERE created_at < now() - interval '3 months' AND data_type<>'CHAT_FILE'), count(*) FILTER (WHERE data_type<>'CHAT_FILE') FROM documents
+UNION ALL SELECT 'web_sources', count(*) FILTER (WHERE retrieved_at < now() - interval '3 months'), count(*) FROM web_sources
+UNION ALL SELECT 'web_search_queries', count(*) FILTER (WHERE created_at < now() - interval '3 months' AND sanitized_query IS NOT NULL), count(*) FILTER (WHERE sanitized_query IS NOT NULL) FROM web_search_requests
+UNION ALL SELECT 'messages_web_evidence', count(*) FILTER (WHERE created_at < now() - interval '3 months'), count(*) FROM messages WHERE content_blocks #> '{evidence,web}' IS NOT NULL OR content_blocks #> '{evidence,web_sources}' IS NOT NULL
+UNION ALL SELECT 'agent_runs_web', count(*) FILTER (WHERE created_at < now() - interval '3 months'), count(*) FROM agent_runs WHERE retrieval ? 'web'
+"""
+# P1-T9 R2: 95f4059~ 에서 대화 메시지에 저장된 Google 검색 제안 HTML(삭제 대상 범위 조사, 내용 반환 없음)
+_CHIP_STORED = """
+SELECT count(*), coalesce(sum(length((content_blocks #> '{evidence,web,search_suggestions}')::text)),0),
+       count(DISTINCT session_id), to_char(min(created_at),'YYYY-MM-DD'), to_char(max(created_at),'YYYY-MM-DD')
+FROM messages WHERE jsonb_typeof(content_blocks #> '{evidence,web,search_suggestions}') = 'array'
+  AND jsonb_array_length(content_blocks #> '{evidence,web,search_suggestions}') > 0
 """
 
 
@@ -82,6 +94,13 @@ def _hermes_health(_conn):
         return {"configured": True, "enabled": s.hermes_enabled, "error": type(e).__name__}
 
 
+def _backup_summary():
+    from ..backup import summary
+    from ..db import SessionLocal
+    with SessionLocal() as db:
+        return summary(db)
+
+
 def _rows(conn, sql):
     return [list(r) for r in conn.execute(text(sql))]
 
@@ -91,6 +110,9 @@ QUERIES = {
     "sr-inventory": ("서비스 리포트 출처 앵커·중복 분류 건수(SR-PIPE §13.1)", lambda c: {k: int(v) for k, v in _rows(c, _SR_ANCHOR)}),
     "table-counts": ("주요 테이블 행 수", lambda c: {t: int(_rows(c, f"SELECT count(*) FROM {t}")[0][0]) for t in COUNT_TABLES}),
     "hermes-health": ("Hermes 내부망 연결 상태(/health, 데이터 없음)", _hermes_health),
+    "search-suggestion-stored": ("저장된 Google 검색 제안 HTML 범위(P1-T9 R2, 건수·크기만)", lambda c: dict(zip(("messages", "bytes", "sessions", "first_day", "last_day"), _rows(c, _CHIP_STORED)[0]))),
+    "sr-anchor-survey": ("SR 원본 쪽 앵커 Backfill 조사(P1-T8 S4, 건수만)", lambda c: _rows(c, _SR_ANCHOR_SURVEY)[0][0]),
+    "backup-status": ("논리 백업·복원 시험 최근 결과(구조화 요약, P1-T7)", lambda c: _backup_summary()),
     "raw-age": ("Raw 후보 중 달력 3개월 경과 건수(삭제 없음, RQ-02)", lambda c: {k: {"older_than_3_months": int(o), "total": int(t)} for k, o, t in _rows(c, _RAW_AGE)}),
 }
 
