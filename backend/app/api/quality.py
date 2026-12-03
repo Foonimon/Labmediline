@@ -114,7 +114,8 @@ def case_detail(case_id: str, user: User = Depends(require_admin), db: Session =
         ids = [i for i in (run.user_message_id, run.assistant_message_id) if i]
         out["run"] = row(run, "run_id", "status", "provider", "model_id", "trace_id", "policy_version", "prompt_version", "plan", "verification", "created_at")
         out["messages"] = [row(m, "message_id", "seq", "role", "content", "created_at") for m in db.scalars(select(Message).where(Message.message_id.in_(ids)).order_by(Message.seq))]
-        out["web_sources"] = [row(w, "rank", "url", "domain", "title", "tier", "published_at", "retrieved_at", "verification_status", "injection_flags", "conflicts", "is_mock")
+        # 약관(P1-T9 A안): 그라운딩 결과는 질문한 사용자에게만 → 관리자 품질 화면은 건수·도메인만(제목·링크·발췌 비표시)
+        out["web_sources"] = [row(w, "rank", "domain", "tier", "verification_status", "is_mock")
                               for w in db.scalars(select(WebSource).where(WebSource.run_id == run.run_id).order_by(WebSource.rank))]
         out["retrieval_summary"] = {k: (v.get("status") if isinstance(v, dict) else [x.get("status") for x in v]) for k, v in (run.retrieval or {}).items() if k in ("service_history", "qc_history", "cal_history", "consultations", "manuals", "similar_cases", "web")}
         out["history"], out["next_case_id"] = [], None

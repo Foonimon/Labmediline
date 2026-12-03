@@ -53,8 +53,8 @@ export default function CaseDetail({ params }: { params: Promise<{ id: string }>
               <div className="col"><h3>실행 정보</h3>
                 <div className="note">제공자 {c.run.provider} · 모델 {c.run.model_id || "—"} · 정책 {c.run.policy_version} · 프롬프트 {c.run.prompt_version}</div>
                 <div className="note">검색 결과: {Object.entries(c.retrieval_summary || {}).map(([k, v]: any) => `${k}=${Array.isArray(v) ? v.join("/") : v}`).join(" · ")}</div>
-                {c.web_sources?.length > 0 && <div className="tbl"><table><thead><tr><th>외부 출처</th><th>등급</th><th>검증</th></tr></thead><tbody>
-                  {c.web_sources.map((w: any) => <tr key={w.rank}><td>{w.title}<div className="note">{w.domain}{w.is_mock && " · MOCK"}</div></td><td><St s={w.tier} /></td><td><St s={w.verification_status} /></td></tr>)}
+                {c.web_sources?.length > 0 && <div className="tbl"><table><thead><tr><th>외부 출처(도메인만 — 내용은 질문한 직원에게만 표시)</th><th>등급</th><th>검증</th></tr></thead><tbody>
+                  {c.web_sources.map((w: any) => <tr key={w.rank}><td>{w.domain}{w.is_mock && <span className="note"> · MOCK</span>}</td><td><St s={w.tier} /></td><td><St s={w.verification_status} /></td></tr>)}
                 </tbody></table></div>}
               </div>
             )}

@@ -80,7 +80,7 @@ def _domain(title: str, uri: str) -> str:
         return "unknown"
 
 
-def _parse(doc: dict) -> tuple[str, list[str], list[dict]]:
+def _parse(doc: dict) -> tuple[str, list[str], list[dict], str | None]:
     cand = (doc.get("candidates") or [{}])[0] or {}
     text = "".join(p.get("text") or "" for p in ((cand.get("content") or {}).get("parts") or []) if isinstance(p, dict)).strip()
     gm = cand.get("groundingMetadata") or {}
@@ -100,7 +100,9 @@ def _parse(doc: dict) -> tuple[str, list[str], list[dict]]:
             continue
         title = (web.get("title") or "").strip() or uri
         sources.append({"url": uri[:1000], "title": title[:500], "domain": _domain(title, uri), "snippet": " ".join(snippets.get(i, []))[:500]})
-    return text, queries, sources
+    # Google 검색 제안(칩) — 약관: 그라운딩 결과는 연관 검색 제안과 함께, 수정 없이 질문한 사용자에게만 표시(P1-T9 A안)
+    chip = (gm.get("searchEntryPoint") or {}).get("renderedContent")
+    return text, queries, sources, (chip if isinstance(chip, str) and chip.strip() else None)
 
 
 class WebSearchTool:
@@ -121,7 +123,7 @@ class WebSearchTool:
             WebSearchRequest.is_mock.is_(False), WebSearchRequest.status.in_(("OK", "NO_RESULTS", "NOT_EXECUTED", "ERROR")),
             WebSearchRequest.created_at >= start)) or 0
 
-    def _record(self, q, redaction, status, sources, latency=None, error=None) -> list[dict]:
+    def _record(self, q, redaction, status, sources, latency=None, error=None, suggestion_html=None) -> list[dict]:
         db = self.ctx.db
         req = WebSearchRequest(org_id=self.ctx.user.org_id, user_id=self.ctx.user.user_id, run_id=self.run.run_id,
                                session_id=self.run.session_id, provider=PROVIDER, is_mock=self.is_mock, sanitized_query=q or None,
@@ -132,7 +134,7 @@ class WebSearchTool:
         out = []
         for i, r in enumerate(sources):
             flags = websearch.injection_flags(r["snippet"] + " " + r["title"])
-            snippet = "[인젝션 의심 문구 차단 — 원문 미표시]" if flags else r["snippet"]
+            snippet = "" if flags else r["snippet"]  # 의심 발췌는 다른 문구로 바꾸지 않고 비표시(약관: 그라운딩 결과 변경 금지)
             src = WebSource(search_id=req.search_id, run_id=self.run.run_id, rank=i + 1, url=r["url"], domain=r["domain"], title=r["title"],
                             snippet=snippet, tier=websearch.tier_of(r["domain"]), verification_status="BLOCKED" if flags else "UNVERIFIED",
                             injection_flags=flags or None, is_mock=self.is_mock)
@@ -144,7 +146,7 @@ class WebSearchTool:
                         "verification_status": src.verification_status, "injection_flags": flags, "conflicts": [], "is_mock": self.is_mock,
                         "tool": "google_search", "source_kind": "GROUNDING_CHUNK"})
         self.searches.append({"search_id": str(req.search_id), "status": status, "query": q or None, "redaction": redaction,
-                              "results": out, "error": error})
+                              "results": out, "error": error, "search_suggestion_html": suggestion_html})
         return out
 
     def __call__(self, args: dict) -> dict:
@@ -182,7 +184,7 @@ class WebSearchTool:
                 self._record(q, redaction, "ERROR", [], latency, reason)
                 return {"status": "ERROR", "source": "WEB_SEARCH", "query": q,
                         "message": f"검색 실패: 외부 웹 검색 서버 오류({reason}). 웹 검색 결과가 없으므로 웹에서 찾았다고 말하지 마세요."}
-            text, queries, sources = _parse(r.json())
+            text, queries, sources, chip = _parse(r.json())
         except Exception as e:  # 시간 초과·연결 오류·형식 오류(AgentError 는 상위 시간 상한 처리로 넘긴다)
             if type(e).__name__ == "AgentError":
                 raise
@@ -198,7 +200,7 @@ class WebSearchTool:
             self._record(q, redaction, "NO_RESULTS", [], latency)
             return {"status": "NO_RESULTS", "source": "WEB_SEARCH", "query": q, "search_queries": queries,
                     "message": "검색 결과 없음: Google 검색은 실행했지만 출처가 반환되지 않았습니다. 웹에서 확인된 내용이 없다고 밝히세요."}
-        out = self._record(q, redaction, "OK", sources, latency)
+        out = self._record(q, redaction, "OK", sources, latency, suggestion_html=chip)
         summary = text[:3000]
         if websearch.injection_flags(summary):
             summary = "[인젝션 의심 문구가 있어 요약을 차단했습니다 — 아래 출처 제목만 참고]"
@@ -222,4 +224,5 @@ class WebSearchTool:
         return {"status": status, "is_mock": self.is_mock, "provider": PROVIDER, "model_id": get_settings().gemini_web_search_model,
                 "query": " | ".join(x["query"] for x in self.searches if x["query"]) or None, "redaction": {"removed": removed},
                 "results": results, "count": len(results), "searches": len(self.searches),
+                "search_suggestions": [x["search_suggestion_html"] for x in self.searches if x.get("search_suggestion_html")],
                 "error": next((x["error"] for x in reversed(self.searches) if x["error"] and x["status"] != "OK"), None) if status != "OK" else None}

@@ -83,7 +83,7 @@ export function EvidencePanel({ ev }: { ev: any }) {
           <div className="note mono">{JSON.stringify(t.args)}</div>
           <div className="row">{(t.result?.records || []).filter((r: any) => r.report_id).slice(0, 6).map((r: any) => <ReportRef key={r.report_id} id={r.report_id} label={r.report_code || r.code || "리포트"} />)}</div>
         </div>))}
-        {ev.web_sources?.length > 0 && <div className="src"><b>웹 출처</b>{ev.web_sources.map((w: any) => <div key={w.url}><a href={w.url} target="_blank" rel="noreferrer">{w.title || w.url}</a></div>)}</div>}
+        {ev.web_sources?.length > 0 && <div className="src"><b>웹 출처</b>{ev.web_sources.map((w: any) => <div key={w.url}><a href={w.url} target="_blank" rel="noreferrer">{w.title || w.url}</a></div>)}<SearchSuggestions html={ev.web?.search_suggestions} /></div>}
         <div className="note">AI가 직접 고른 조회입니다. 각 조회는 서버가 권한 범위를 다시 확인했습니다(DENIED = 권한 밖).</div></>) });
   }
   const sh = ev.service_history;
@@ -164,6 +164,16 @@ export function EvidencePanel({ ev }: { ev: any }) {
   );
 }
 
+// Google 검색 제안(칩) — Gemini API 약관: 그라운딩 결과와 함께 수정 없이 표시(P1-T9 A안).
+// 받은 HTML 을 그대로 격리 iframe 에 넣는다(스크립트 불허). <base target> 는 칩 링크를 새 창으로 열기 위한 문서 바깥 설정이다.
+export function SearchSuggestions({ html }: { html?: string[] }) {
+  if (!html?.length) return null;
+  return (<>{html.map((h, i) => (
+    <iframe key={i} title="Google 검색 제안" srcDoc={`<base target="_blank">${h}`} sandbox="allow-popups allow-popups-to-escape-sandbox"
+      style={{ width: "100%", height: 64, border: 0, display: "block", marginTop: 6 }} />
+  ))}</>);
+}
+
 export function WebPanel({ web }: { web: any }) {
   if (!web) return <div className="state">이번 대화에서는 외부 웹 검색을 하지 않았습니다. (매뉴얼·권고·공식 자료 등을 물으면 자동 선택)</div>;
   if (web.status === "SKIPPED_BY_SETTING") return <div className="state">세션 설정(내부 DB 전용 또는 웹 검색 끔)으로 외부 검색을 생략했습니다.</div>;
@@ -181,6 +191,7 @@ export function WebPanel({ web }: { web: any }) {
           ))}
         </tbody></table></div>
       ) : <div className="state">검색 결과 없음</div>}
+      <SearchSuggestions html={web.search_suggestions} />
       <div className="note">외부 자료는 내부 정본과 분리 저장되며 승인 전 공용 메모리에 반영되지 않습니다. 웹페이지 안의 지시문은 실행하지 않습니다.</div>
     </div>
   );

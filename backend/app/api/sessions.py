@@ -352,7 +352,8 @@ def web_log(paging: Paging = Depends(), user: User = Depends(current_user), db: 
         srcs = db.scalars(select(WebSource).where(WebSource.search_id == w.search_id).order_by(WebSource.rank)).all()
         items.append(row(w, "search_id", "run_id", "session_id", "provider", "is_mock", "sanitized_query", "redaction", "policy_version", "status", "result_count",
                          "cost_usd", "latency_ms", "error", "created_at") | {"user": db.get(User, w.user_id).name,
-                                                                             "sources": [row(x, "rank", "url", "domain", "title", "tier", "published_at", "retrieved_at", "verification_status", "injection_flags", "conflicts", "is_mock") for x in srcs]})
+                                                                             "sources": [row(x, *(("rank", "url", "domain", "title", "tier", "published_at", "retrieved_at", "verification_status", "injection_flags", "conflicts", "is_mock")
+                                                                                                 if w.user_id == user.user_id else ("rank", "domain", "tier", "verification_status", "is_mock"))) for x in srcs]})  # 타인 검색은 도메인만(P1-T9)
     summary = {"total": total, "cost_usd": str(db.scalar(select(func.coalesce(func.sum(WebSearchRequest.cost_usd), 0)).where(WebSearchRequest.org_id == user.org_id))),
                "by_status": {k: n for k, n in db.execute(select(WebSearchRequest.status, func.count()).where(WebSearchRequest.org_id == user.org_id).group_by(WebSearchRequest.status))}}
     return paging.wrap(items, total) | {"summary": summary}
