@@ -147,9 +147,7 @@ def process(document_id: uuid.UUID) -> None:
             db.commit()
             return
         if doc.data_type == "SERVICE_REPORT":
-            ex = extract([(p.page_no, p.ocr_text, p.words) for p in pages])
-            candidates.create_from_extraction(db, doc, ex)
-            detail = {"pages": n, "fields": sum(1 for f in ex.fields.values() if f["raw"]), "rows": len(ex.rows)}
+            detail = candidates.create_from_pages(db, doc, [(p.page_no, p.ocr_text, p.words) for p in pages])  # D-6 쪽 분할(P1-T8)
         elif doc.data_type in ("MANUAL", "CONSULTATION"):
             detail = integration.process_pdf_document(db, doc, pages)
             for c in db.scalars(select(candidates.RecordCandidate).where(candidates.RecordCandidate.document_id == doc.document_id)):

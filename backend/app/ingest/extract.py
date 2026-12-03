@@ -182,6 +182,21 @@ def _parse_cal_row(line: Line, row_no: int) -> dict:
     return row
 
 
+SR_TITLE_KEYS = ("서비스리포트", "servicereport")
+_HEADER_LABELS = ("visit_date", "hospital")
+
+
+def is_sr_header_page(text: str | None) -> bool:
+    """SR 양식 머리글이 있는 쪽인지(쪽 분할 판정, D-6). 양식 제목 + 방문일·병원명 라벨이 모두 있어야 한다. 추측 없음."""
+    if not text:
+        return False
+    if not any(k in norm_key(text) for k in SR_TITLE_KEYS):
+        return False
+    res = dict(LABEL_RES)
+    lines = text.splitlines()
+    return all(any(res[n].match(ln) for ln in lines) for n in _HEADER_LABELS)
+
+
 def extract(pages: list[tuple[int, str, list | None]]) -> Extraction:
     """pages: [(page_no, text, words)]"""
     ex = Extraction()

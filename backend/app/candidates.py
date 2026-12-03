@@ -117,7 +117,7 @@ def reidentify(db: Session, cand: RecordCandidate) -> None:
         new["customer"], cid = old.get("customer"), cand.customer_id
     if old.get("device_confirmed"):
         new["device"], did = old.get("device"), cand.device_id
-    for k in CONFIRM_KEYS + ("transcript",):  # transcript: 전산화본 가져오기 메타(지정 검토자 등) — 재식별에도 유지
+    for k in CONFIRM_KEYS + ("transcript", "source_page", "split_review"):  # 전산화본 메타·쪽 분할 계보 키(D-6) — 재식별에도 유지
         if k in old:
             new[k] = old[k]
     if did and cid and cand.record_type == "SERVICE_REPORT":
@@ -207,12 +207,17 @@ def _persist_case(db: Session, cand: RecordCandidate, findings, actor_id) -> Val
 
 
 # ------------------------------------------------------------------ create
-def _document_lineage(db: Session, doc: Document):
-    """같은 원본 문서(쪽 구분 없는 워커 추출)의 기존 SR 계보 — 재처리는 새 계보가 아니라 같은 계보의 새 버전(R2, OD-07).
-    반려(삭제 포함)만 남은 계보는 잇지 않는다. 전산화본 가져오기(쪽별, identification.transcript)는 대상 아님."""
+def _doc_candidates(db: Session, doc: Document) -> list:
     rows = db.scalars(select(RecordCandidate).where(RecordCandidate.document_id == doc.document_id, RecordCandidate.record_type == "SERVICE_REPORT",
                                                     RecordCandidate.source_type == "DOCUMENT").order_by(RecordCandidate.version.desc())).all()
-    rows = [c for c in rows if not (c.identification or {}).get("transcript")]
+    return [c for c in rows if not (c.identification or {}).get("transcript")]
+
+
+def _document_lineage(db: Session, doc: Document, source_page: int | None = None):
+    """같은 원본 문서·같은 쪽(source_page, None=문서 전체)의 기존 SR 계보 — 재처리는 새 계보가 아니라 같은 계보의 새 버전(R2, OD-07).
+    쪽 분할(D-6, P1-T8) 후에는 계보 키가 (문서, 쪽). 반려(삭제 포함)만 남은 계보는 잇지 않는다.
+    전산화본 가져오기(쪽별, identification.transcript)는 대상 아님."""
+    rows = [c for c in _doc_candidates(db, doc) if (c.identification or {}).get("source_page") == source_page]
     live = [c for c in rows if c.status != "REJECTED"]
     if not live:
         return None, 0, None
@@ -221,9 +226,45 @@ def _document_lineage(db: Session, doc: Document):
     return lineage, max(c.version for c in same), max(same, key=lambda c: c.version)
 
 
-def create_from_extraction(db: Session, doc: Document, ex) -> RecordCandidate:
+def create_from_pages(db: Session, doc: Document, pages: list) -> dict:
+    """SR 원본 문서 → 후보(D-6 쪽 분할, P1-T8 S2). pages: [(page_no, text, words)].
+    - 모든 쪽에 SR 양식 머리글이 있으면 쪽마다 후보 1건(계보 = 문서·쪽).
+    - 일부 쪽만 머리글이면 추측하지 않고 문서 전체 1건 + split_review(사람 확인).
+    - 문서 전체 계보가 이미 살아 있으면(이전 처리) 자동 분할하지 않는다 → 정본 중복 방지.
+    - 이전에 쪽 분할된 문서는 재처리에서도 쪽 단위를 유지한다(머리글 판독이 흔들려도 문서 전체 계보를 새로 만들지 않음)."""
+    from .ingest.extract import extract, is_sr_header_page
+
+    heads = [no for no, text, _ in pages if is_sr_header_page(text)]
+    prior = _doc_candidates(db, doc)
+    live = [c for c in prior if c.status != "REJECTED"]
+    was_split = any((c.identification or {}).get("source_page") is not None for c in live)
+    whole_live = any((c.identification or {}).get("source_page") is None for c in live)
+    multi = len(pages) > 1
+    review = None
+    split = multi and len(heads) == len(pages)
+    if was_split:
+        split = True
+        if len(heads) != len(pages):
+            review = "HEADER_MISSING_ON_REPROCESS"
+    elif split and whole_live:
+        split, review = False, "WHOLE_REPORT_EXISTS"
+    elif multi and 1 < len(heads) < len(pages):
+        review = "PARTIAL_HEADERS"
+    if split:
+        made = [create_from_extraction(db, doc, extract([p]), source_page=p[0], split_review=review) for p in pages]
+    else:
+        made = [create_from_extraction(db, doc, extract(pages), split_review=review)]
+    return {"pages": len(pages), "candidates": len(made), "split": split, "header_pages": len(heads), "split_review": review,
+            "fields": sum(1 for c in made for f in fields_of(db, c.candidate_id) if f.raw_value), "rows": sum(len(rows_of(db, c.candidate_id)) for c in made)}
+
+
+def create_from_extraction(db: Session, doc: Document, ex, source_page: int | None = None, split_review: str | None = None) -> RecordCandidate:
     ident, customer_id, device_id = identify(db, doc.org_id, ex.fields)
-    lineage, last_version, parent = _document_lineage(db, doc)
+    if source_page is not None:
+        ident["source_page"] = source_page
+    if split_review:
+        ident["split_review"] = split_review
+    lineage, last_version, parent = _document_lineage(db, doc, source_page)
     if lineage is None:
         lineage, last_version, parent = uuid.uuid4(), 0, None
     else:

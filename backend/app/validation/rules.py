@@ -193,6 +193,12 @@ def run_rules(ctx: dict) -> list[Finding]:
     if cc and cc not in UNCONFIRMED and "원인미확인" in oc:
         f.append(Finding("CON-01", "MAJOR", "확정 원인 기재와 결과(원인 미확인)가 모순", target="field:confirmed_cause"))
 
+    # ---- SPLIT: 다쪽 SR 문서 분할을 자동으로 확정하지 못함(D-6) — 경고만, 검수자가 원본과 확인
+    sr = (ctx.get("identification") or {}).get("split_review")
+    if sr:
+        f.append(Finding("SPLIT-01", "MINOR", {"PARTIAL_HEADERS": "일부 쪽에만 SR 양식 머리글 — 여러 리포트가 한 건으로 합쳐졌을 수 있음",
+                                               "WHOLE_REPORT_EXISTS": "이미 문서 전체로 처리된 원본 — 쪽 분할은 사람 확인 후",
+                                               "HEADER_MISSING_ON_REPROCESS": "재처리에서 일부 쪽 머리글 판독 실패 — 쪽 단위 유지"}.get(sr, sr), target="record"))
     # ---- DUP
     for rn in ctx.get("duplicates") or []:
         f.append(Finding("DUP-01", "MAJOR", f"동일 거래처·장비·방문일의 승인 정본 존재 (SR-{rn:04d})", target="record"))
