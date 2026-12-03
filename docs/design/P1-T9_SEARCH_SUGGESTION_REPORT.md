@@ -1,6 +1,6 @@
 # P1-T9 Google 검색 제안 칩 — 공식 조건·현재 구현 차이·영향 보고 (결정 대기)
 
-- 작성 2026-12-03. 상태: **보고만, 코드 변경 없음**(B2: 구현 여부는 Owner 별도 결정).
+- 작성 2026-12-03. 상태: **Owner A안 결정(2026-12-03) → 구현 LOCAL_PASS**. 남은 위험: 관리자 품질 화면의 '관련 채팅 원문'(AI 답변 본문)에 그라운딩 내용이 섞일 수 있음(OD-03 업무 채팅 검수 범위) — 필요 시 별도 결정.
 - 출처(2026-12-03 조회): Gemini API 약관 https://aistudio.google.com/docs/terms ("Effective March 23, 2026" — 이후 개정 여부 미확인), Google 검색 그라운딩 문서 https://aistudio.google.com/docs/google-search (ai.google.dev 주소에서 이동, 갱신일 표시 없음). generateContent 응답 필드명(`searchEntryPoint.renderedContent`)은 이번에 공식 문서로 재확인하지 않음 → 구현 시 실제 응답으로 확인.
 
 ## 1. 공식 조건 (요지 — 원문 인용)
