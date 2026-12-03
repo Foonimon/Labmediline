@@ -245,15 +245,20 @@ def import_transcript(db: Session, admin: User, *, pdf_name: str, pdf: bytes, pp
     if reg["outcome"] == "REJECTED":
         raise TranscriptError("원본 PDF 등록 실패: " + reg.get("detail", ""))
     doc = db.get(Document, uuid.UUID(reg["document_id"]))
+    svc.lock_document(db, doc.document_id)  # OCR 워커와 동시 실행 직렬화(S3)
     if reg["outcome"] == "DUPLICATE":
+        # 같은 원본의 전산화본 후보가 남아 있으면 재가져오기 차단. OCR 후보만 있으면 같은 쪽 계보의 새 처리 버전으로 연결(S3).
         live = db.scalar(select(RecordCandidate.candidate_id).where(RecordCandidate.document_id == doc.document_id,
+                                                                  RecordCandidate.extractor_version == EXTRACTOR,
                                                                   RecordCandidate.status.not_in(("REJECTED", "SUPERSEDED"))).limit(1))
         if live:
             raise TranscriptError("이미 가져온 원본입니다(같은 파일의 검수 후보가 남아 있음)")
     n = _pdf_pages(storage.original_path(doc.storage_key))
     if n != len(pages):
         raise TranscriptError(f"원본 PDF {n}쪽과 PPT {len(pages)}장이 다릅니다")
-    doc.status, doc.page_count, doc.locked_by, doc.lease_until = "NEEDS_REVIEW", n, None, None   # 워커 자동 추출 안 함
+    doc.page_count = n
+    if reg["outcome"] != "DUPLICATE" or doc.status not in ("QUEUED", "PROCESSING"):   # 워커 자동 추출 안 함(기존 원본이 OCR 처리 중이면 그대로 둠)
+        doc.status, doc.locked_by, doc.lease_until = "NEEDS_REVIEW", None, None
     db.flush()
     _render(doc, n)
     existing_pages = {p.page_no: p for p in db.scalars(select(Page).where(Page.document_id == doc.document_id))}
@@ -262,14 +267,23 @@ def import_transcript(db: Session, admin: User, *, pdf_name: str, pdf: bytes, pp
         cand_fields = to_candidate_fields(pg)
         text = "\n".join(v for v, _ in cand_fields.values() if v) + "\n" + "\n".join(extra_fields(pg).values())
         p = existing_pages.get(pg["page"]) or Page(document_id=doc.document_id, page_no=pg["page"])
-        p.status, p.text_source, p.ocr_text, p.ocr_engine, p.engine_version = "DONE", "TRANSCRIPT", text, "transcript-pptx", EXTRACTOR
+        if not (p.status == "DONE" and p.text_source not in (None, "TRANSCRIPT")):   # OCR 원문이 있는 쪽은 덮어쓰지 않음(S3)
+            p.status, p.text_source, p.ocr_text, p.ocr_engine, p.engine_version = "DONE", "TRANSCRIPT", text, "transcript-pptx", EXTRACTOR
         db.add(p)
         ident_fields = {k: {"normalized": nv, "raw": rv} for k, (rv, nv) in cand_fields.items()}
         ident, customer_id, device_id = svc.identify(db, admin.org_id, ident_fields)
         ident["transcript"] = {"reviewer_user_id": str(reviewer.user_id), "batch_id": str(batch.batch_id), "slide": pg["page"],
                                "layout": pg["layout"], "issuer": pg["issuer"], "work_types": pg["work_types"],
-                               "unmapped": pg["unmapped"], "markers": {k: marker(v) for k, v in pg["fields"].items()}}
-        cand = RecordCandidate(org_id=admin.org_id, lineage_id=uuid.uuid4(), version=1, source_type="DOCUMENT", document_id=doc.document_id,
+                               "unmapped": pg["unmapped"], "markers": {k: marker(v) for k, v in pg["fields"].items()},
+                               "page_text": text}   # 전산화본 처리 버전의 근거 텍스트(쪽 OCR 원문과 분리 보존)
+        ident["source_page"] = pg["page"]
+        lineage, last_version, parent = svc._document_lineage(db, doc, pg["page"])   # 같은 원본·같은 쪽 = 같은 계보(S3)
+        if lineage is None:
+            lineage, last_version, parent = uuid.uuid4(), 0, None
+        else:
+            svc.supersede_pending(db, lineage, "전산화본 처리 버전 추가")
+        cand = RecordCandidate(org_id=admin.org_id, lineage_id=lineage, version=last_version + 1,
+                               parent_candidate_id=parent.candidate_id if parent else None, source_type="DOCUMENT", document_id=doc.document_id,
                                customer_id=customer_id, device_id=device_id, identification=ident, status="VALIDATING",
                                schema_version=svc.SCHEMA_VERSION, extractor_version=EXTRACTOR, created_by=admin.user_id)
         db.add(cand)
@@ -287,7 +301,7 @@ def import_transcript(db: Session, admin: User, *, pdf_name: str, pdf: bytes, pp
                          title=f"서비스리포트 전산화본 {len(created)}건 원본 대조 검수·승인", kind="SERVICE", status="OPEN", priority="HIGH",
                          description=(f"원본 PDF '{pdf_name}' {n}쪽을 쪽마다 검수 후보로 올렸습니다. 판독불명·추정 칸은 비워 두었으니 "
                                       "원본 이미지와 비교해 고친 뒤 승인해 주세요. 에이전트 화면 'SR 검수 대기' 또는 /review 에서 확인."),
-                         result="", follow_up="", revision=1, request_key=f"sr-transcript:{doc.document_id}")
+                         result="", follow_up="", revision=1, request_key=f"sr-transcript:{doc.document_id}:{batch.batch_id}")  # 재가져오기(새 처리 버전)마다 검수 업무 1건
     db.add(task)
     db.flush()
     from .harness.practical import record_revision

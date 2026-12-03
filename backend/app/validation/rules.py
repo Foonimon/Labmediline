@@ -199,6 +199,10 @@ def run_rules(ctx: dict) -> list[Finding]:
         f.append(Finding("SPLIT-01", "MINOR", {"PARTIAL_HEADERS": "일부 쪽에만 SR 양식 머리글 — 여러 리포트가 한 건으로 합쳐졌을 수 있음",
                                                "WHOLE_REPORT_EXISTS": "이미 문서 전체로 처리된 원본 — 쪽 분할은 사람 확인 후",
                                                "HEADER_MISSING_ON_REPROCESS": "재처리에서 일부 쪽 머리글 판독 실패 — 쪽 단위 유지"}.get(sr, sr), target="record"))
+    # ---- SRC-CMP: 같은 원본 쪽의 전산화본·OCR 처리 버전 값이 다름(S3) — 경고, 검수자가 원본과 대조
+    diff = [m["field"] for m in ((ctx.get("origin_compare") or {}).get("mismatches") or []) if m["kind"] == "DIFFERENT"]
+    if diff:
+        f.append(Finding("SRC-CMP-01", "MINOR", "전산화본·OCR 값 불일치: " + ", ".join(diff), target="record"))
     # ---- DUP
     for rn in ctx.get("duplicates") or []:
         f.append(Finding("DUP-01", "MAJOR", f"동일 거래처·장비·방문일의 승인 정본 존재 (SR-{rn:04d})", target="record"))

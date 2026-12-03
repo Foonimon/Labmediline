@@ -7,7 +7,7 @@ import uuid
 from datetime import date
 from decimal import Decimal
 
-from sqlalchemy import select
+from sqlalchemy import select, text
 from sqlalchemy.orm import Session
 from sqlalchemy.orm.attributes import flag_modified
 
@@ -80,7 +80,11 @@ def _sources(db: Session, cand: RecordCandidate) -> dict:
 
         return sources_for(db, cand)
     if cand.source_type == "DOCUMENT":
-        return {p.page_no: p.ocr_text or "" for p in db.scalars(select(Page).where(Page.document_id == cand.document_id))}
+        pages = {p.page_no: p.ocr_text or "" for p in db.scalars(select(Page).where(Page.document_id == cand.document_id))}
+        t = (cand.identification or {}).get("transcript") or {}
+        if cand.extractor_version == TRANSCRIPT_EXTRACTOR and t.get("page_text") is not None and t.get("slide"):
+            pages[t["slide"]] = t["page_text"]  # 전산화본 처리 버전의 근거는 전산화본 텍스트(쪽 OCR 원문은 따로 보존, S3)
+        return pages
     ids = [uuid.UUID(m) for m in cand.source_message_ids or []]
     return {str(m.message_id): m.content for m in db.scalars(select(Message).where(Message.message_id.in_(ids)))} if ids else {}
 
@@ -160,7 +164,8 @@ def validate(db: Session, cand: RecordCandidate, actor_id=None) -> ValidationCas
                      "page_no": r.page_no, "source_text": r.source_text, "origin": r.origin, "manual_verified": r.manual_verified})
     ctx = {"source_type": cand.source_type, "fields": flds, "rows": rows, "sources": _sources(db, cand),
            "identification": cand.identification or {}, "customer_id": cand.customer_id, "device_id": cand.device_id,
-           "duplicates": _duplicates(db, cand, (flds.get("visit_date") or {}).get("normalized"))}
+           "duplicates": _duplicates(db, cand, (flds.get("visit_date") or {}).get("normalized")),
+           "origin_compare": origin_compare(db, cand)}
     return _persist_case(db, cand, run_rules(ctx), actor_id)
 
 
@@ -207,23 +212,87 @@ def _persist_case(db: Session, cand: RecordCandidate, findings, actor_id) -> Val
 
 
 # ------------------------------------------------------------------ create
+TRANSCRIPT_EXTRACTOR = "transcript-pptx-1.0"  # sr_transcript.EXTRACTOR (순환 import 회피)
+ORIGIN_KO = {"TRANSCRIPT_PPT": "전산화본(PPT)", "OCR": "OCR 추출"}
+
+
+def processing_origin(c: RecordCandidate) -> str:
+    """처리 버전의 출처(S3). 검토자 정정 버전은 원래 처리 출처를 이어받는다(extractor_version 복사)."""
+    return "TRANSCRIPT_PPT" if c.extractor_version == TRANSCRIPT_EXTRACTOR else "OCR"
+
+
+def _cand_page(c: RecordCandidate):
+    i = c.identification or {}
+    sp = i.get("source_page")
+    return sp if sp is not None else (i.get("transcript") or {}).get("slide")
+
+
+def _norm_page(doc: Document, sp):
+    """계보 키의 쪽 번호. 1쪽 문서는 '문서 전체'와 '1쪽'이 같은 원본 쪽이다."""
+    return 1 if sp is None and (doc.page_count or 1) == 1 else sp
+
+
+def lock_document(db: Session, document_id) -> None:
+    """같은 원본 문서의 후보 생성(OCR 워커·전산화본 가져오기)을 직렬화 — 동시 실행에서 계보·정본 중복 방지(S3)."""
+    db.execute(text("select pg_advisory_xact_lock(hashtextextended(:k,0))"), {"k": "sr-doc:" + str(document_id)})
+
+
 def _doc_candidates(db: Session, doc: Document) -> list:
-    rows = db.scalars(select(RecordCandidate).where(RecordCandidate.document_id == doc.document_id, RecordCandidate.record_type == "SERVICE_REPORT",
+    return db.scalars(select(RecordCandidate).where(RecordCandidate.document_id == doc.document_id, RecordCandidate.record_type == "SERVICE_REPORT",
                                                     RecordCandidate.source_type == "DOCUMENT").order_by(RecordCandidate.version.desc())).all()
-    return [c for c in rows if not (c.identification or {}).get("transcript")]
 
 
 def _document_lineage(db: Session, doc: Document, source_page: int | None = None):
     """같은 원본 문서·같은 쪽(source_page, None=문서 전체)의 기존 SR 계보 — 재처리는 새 계보가 아니라 같은 계보의 새 버전(R2, OD-07).
-    쪽 분할(D-6, P1-T8) 후에는 계보 키가 (문서, 쪽). 반려(삭제 포함)만 남은 계보는 잇지 않는다.
-    전산화본 가져오기(쪽별, identification.transcript)는 대상 아님."""
-    rows = [c for c in _doc_candidates(db, doc) if (c.identification or {}).get("source_page") == source_page]
+    쪽 분할(D-6, P1-T8) 후 계보 키는 (문서, 쪽). OCR 워커와 전산화본 가져오기는 같은 쪽이면 같은 계보(S3).
+    반려(삭제 포함)만 남은 계보는 잇지 않는다."""
+    key = _norm_page(doc, source_page)
+    rows = [c for c in _doc_candidates(db, doc) if _norm_page(doc, _cand_page(c)) == key]
     live = [c for c in rows if c.status != "REJECTED"]
     if not live:
         return None, 0, None
     lineage = live[0].lineage_id
     same = [c for c in rows if c.lineage_id == lineage]
     return lineage, max(c.version for c in same), max(same, key=lambda c: c.version)
+
+
+def supersede_pending(db: Session, lineage, reason: str) -> None:
+    for c in db.scalars(select(RecordCandidate).where(RecordCandidate.lineage_id == lineage, RecordCandidate.status.in_(("VALIDATING", "VERIFIED", "NEEDS_INPUT", "FAILED")))):
+        c.status, c.change_reason = "SUPERSEDED", reason
+
+
+def reviewer_designation(parent: RecordCandidate | None) -> dict | None:
+    """계보에 지정 검토자가 있으면 새 처리 버전에도 지정만 이어준다(전산화본 판독 메타는 복사하지 않음)."""
+    t = ((parent.identification or {}).get("transcript") or {}) if parent else {}
+    d = {k: t[k] for k in ("reviewer_user_id", "batch_id", "slide") if k in t}
+    return d or None
+
+
+def origin_compare(db: Session, cand: RecordCandidate) -> dict | None:
+    """같은 계보의 처리 출처별 최신 버전(전산화본·OCR) 필드 비교 — 검수 화면 불일치 표시(S3)."""
+    if cand.record_type != "SERVICE_REPORT" or cand.source_type != "DOCUMENT":
+        return None
+    rows = db.scalars(select(RecordCandidate).where(RecordCandidate.lineage_id == cand.lineage_id, RecordCandidate.status != "REJECTED")
+                      .order_by(RecordCandidate.version.desc())).all()
+    latest: dict = {}
+    for c in rows:
+        latest.setdefault(processing_origin(c), c)
+    if len(latest) < 2:
+        return None
+    vals = {o: {f.field_name: (f.normalized_value or f.raw_value) for f in fields_of(db, c.candidate_id)} for o, c in latest.items()}
+
+    def norm(v):
+        return " ".join(str(v).split()) if v not in (None, "") else None
+    mism = []
+    for n in TEXT_FIELDS:
+        per = {o: vals[o].get(n) for o in vals}
+        present = {norm(v) for v in per.values() if norm(v) is not None}
+        if len(present) > 1:
+            mism.append({"field": n, "kind": "DIFFERENT", "values": per})
+        elif present and any(norm(v) is None for v in per.values()):
+            mism.append({"field": n, "kind": "MISSING", "values": per})
+    return {"versions": {o: {"candidate_id": str(c.candidate_id), "version": c.version, "status": c.status, "label": ORIGIN_KO.get(o, o)}
+                         for o, c in latest.items()}, "mismatches": mism}
 
 
 def create_from_pages(db: Session, doc: Document, pages: list) -> dict:
@@ -234,11 +303,11 @@ def create_from_pages(db: Session, doc: Document, pages: list) -> dict:
     - 이전에 쪽 분할된 문서는 재처리에서도 쪽 단위를 유지한다(머리글 판독이 흔들려도 문서 전체 계보를 새로 만들지 않음)."""
     from .ingest.extract import extract, is_sr_header_page
 
-    heads = [no for no, text, _ in pages if is_sr_header_page(text)]
-    prior = _doc_candidates(db, doc)
-    live = [c for c in prior if c.status != "REJECTED"]
-    was_split = any((c.identification or {}).get("source_page") is not None for c in live)
-    whole_live = any((c.identification or {}).get("source_page") is None for c in live)
+    lock_document(db, doc.document_id)
+    heads = [no for no, txt, _ in pages if is_sr_header_page(txt)]
+    live = [c for c in _doc_candidates(db, doc) if c.status != "REJECTED"]
+    was_split = any(_cand_page(c) is not None for c in live)  # 쪽 분할된 OCR 또는 전산화본(쪽별) 후보가 있음
+    whole_live = any(_cand_page(c) is None for c in live)
     multi = len(pages) > 1
     review = None
     split = multi and len(heads) == len(pages)
@@ -264,12 +333,14 @@ def create_from_extraction(db: Session, doc: Document, ex, source_page: int | No
         ident["source_page"] = source_page
     if split_review:
         ident["split_review"] = split_review
+    lock_document(db, doc.document_id)
     lineage, last_version, parent = _document_lineage(db, doc, source_page)
     if lineage is None:
         lineage, last_version, parent = uuid.uuid4(), 0, None
     else:
-        for c in db.scalars(select(RecordCandidate).where(RecordCandidate.lineage_id == lineage, RecordCandidate.status.in_(("VALIDATING", "VERIFIED", "NEEDS_INPUT", "FAILED")))):
-            c.status, c.change_reason = "SUPERSEDED", "같은 원본 재처리로 새 버전 생성"
+        supersede_pending(db, lineage, "같은 원본 재처리로 새 버전 생성")
+        if reviewer_designation(parent):
+            ident["transcript"] = reviewer_designation(parent)
     cand = RecordCandidate(org_id=doc.org_id, lineage_id=lineage, version=last_version + 1, parent_candidate_id=parent.candidate_id if parent else None,
                            source_type="DOCUMENT", document_id=doc.document_id,
                            customer_id=customer_id, device_id=device_id, identification=ident, status="VALIDATING",

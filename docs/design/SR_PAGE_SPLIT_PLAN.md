@@ -1,4 +1,4 @@
-# P1-T8 D-6 쪽 분할 후속 연결 계획 (S1·S2 구현 LOCAL_PASS 2026-12-03, S3·S4 남음)
+# P1-T8 D-6 쪽 분할 후속 연결 계획 (S1·S2·S3 LOCAL_PASS, S4 설계·격리 시험 PASS — 운영 migration 미적용)
 
 - 작성 2026-12-03. 선행: P1-T1(R2 정본 중복 수정, DEPLOYED `b99e543`). 근거: `SR_PIPELINE_DESIGN.md` D-6·§12 A-2·§13·§13.1.
 - 운영 볼륨(Trial 500MB) 영향 없음 — 설계·격리 시험 단계는 운영 데이터를 늘리지 않는다.
@@ -40,3 +40,31 @@
 
 ## 5. Owner 결정 필요 (S2 착수 전)
 - 없음(S1·S2 는 기존 승인 범위: 코드 변경·격리 시험·배포는 OD 계획 P1 범위). S4 migration 은 백업 확보 후 별도 승인.
+
+
+## 6. S3 구현 결과 (2026-12-03, LOCAL_PASS)
+| 규칙 | 구현 |
+|---|---|
+| 계보 키 통일 | (문서, 쪽). 쪽 = `identification.source_page` → 없으면 전산화본 `transcript.slide` → 1쪽 문서는 문서 전체 = 1쪽. OCR 워커·전산화본 가져오기 모두 `_document_lineage` 사용 |
+| 처리 버전 | 출처 = `extractor_version`(전산화본 `transcript-pptx-1.0` / OCR `form-parser-1.0`). 새 처리 버전 = 같은 계보 `version+1`, 이전 미확정 버전은 SUPERSEDED 로 **보존**(삭제 없음). 최신 버전이 검수 대상(R2 규칙 그대로) |
+| 원문 보존 | 전산화본 텍스트는 후보 `transcript.page_text` 에 따로 보존, 쪽 OCR 원문(`pages.ocr_text`)을 덮어쓰지 않음. 전산화본만 있던 쪽은 OCR 재처리 시 실제 OCR 수행(이전 가져오기 텍스트는 먼저 후보로 옮김) |
+| 정본 | 같은 계보 새 버전 승인 = 기존 정본 개정(report_id 유지, revision=버전). 옛 버전 승인 차단 유지 |
+| 지정 검토자 | 전산화본 계보에 OCR 버전이 붙어도 검토자 지정만 이어받음(판독 메타는 복사 안 함) |
+| 불일치 표시 | 후보 상세 `origin_compare`(출처별 최신 버전 필드 비교: 값 다름 / 한쪽만 있음), 검수 화면 '처리 버전 비교' 표 + '이 값 사용'(자동 선택 없음), 검증 경고 SRC-CMP-01(MINOR) |
+| 동시 실행 | 문서 단위 advisory lock(`sr-doc:<document_id>`)으로 OCR·전산화본 후보 생성 직렬화 |
+| 재처리 경로 | 관리자 `POST /api/imports/documents/{id}/reprocess`(SR 원본만, 처리 중이면 409) |
+| 결함 수정 | 같은 원본 전산화본 재가져오기 시 검수 업무 키 중복(500) → 키에 가져오기 묶음 포함 |
+
+시험 `tests/test_sr_s3_link.py` 6건: OCR→전산화본, 전산화본→OCR(+재가져오기), 재가져오기 차단 유지, 동시 실행 3회. 전체 272 PASS(기존 266 기대값 변경 없음).
+남은 한계: 워커의 실제 OCR 루프(전산화본 쪽 재OCR)는 빈 합성 PDF 라 판독 단계는 모의(워커와 같은 함수 호출). 검수 대상 우선순위는 "최신 버전" — 전산화본을 OCR 보다 항상 우선할지는 Owner 결정 사항(§8).
+
+## 7. S4 앵커 고유 제약 — 설계·격리 시험 (운영 미적용)
+- 테이블 `sr_source_anchors(org_id, anchor, lineage_id, document_id, source_page)`, 고유 `(org_id, anchor)`·`(lineage_id)`. 앵커 = `doc:<sha256>:<쪽>`, 쪽 구분 없는 다쪽 문서 = `docwhole:<sha256>`.
+- Backfill: 앵커 충돌(한 앵커에 계보 2개+)·계보가 앵커 2개+ 인 경우는 만들지 않고 목록만(§13.1 사람 결정). 재실행 멱등.
+- 다운그레이드: 행이 있으면 거부(0018·0019 와 같은 보호).
+- 격리 시험 `backend/scripts/s4_anchor_drill.py`(QA DB 복제본에서만, alembic 폴더 밖 → 배포 시 자동 적용 안 됨): revision 0019, 계보 55·앵커 55·충돌 0 → 인위 충돌 1건 주입 시 검출·해당 2계보 Backfill 제외(54), 중복 앵커·중복 계보 삽입 DB 거부, 재실행 추가 0, 다운그레이드 보호 확인 → **PASS**.
+- 운영 적용 조건: Railway 백업 확보 + Owner 승인 → 같은 SQL 로 증분 migration 0020 작성, 서비스 코드에서 계보 생성 시 앵커 삽입(advisory lock 과 이중 보호). 운영 Backfill 전 조사 결과(분류별 건수)만 먼저 보고.
+
+## 8. Owner 결정 필요
+1. 검수 대상 우선순위: 현재 "같은 쪽의 최신 처리 버전"(OCR 이 나중이면 OCR 버전이 검수 대상, 전산화본 값은 비교표에서 선택). 대안: 전산화본이 있으면 전산화본 버전을 항상 검수 대상으로 유지(OCR 은 대조용). 권장: 현행 유지(규칙 단순·R2 와 동일), 필요 시 대안 전환.
+2. S4 운영 migration 0020 — 백업 확보 후 승인 여부.

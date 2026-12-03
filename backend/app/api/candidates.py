@@ -48,6 +48,7 @@ def candidate_dict(db: Session, cand: RecordCandidate) -> dict:
               "source_message_ids", "customer_id", "device_id", "identification", "status", "schema_version", "extractor_version", "change_reason", "created_at")
     out["fields"] = [row(f, "field_name", "raw_value", "normalized_value", "page_no", "bbox", "source_text", "source_ref", "confidence", "origin", "manual_verified")
                      for f in svc.fields_of(db, cand.candidate_id)]
+    out["origin_compare"] = svc.origin_compare(db, cand)  # 전산화본·OCR 처리 버전 비교(S3)
     from ..datatypes import FIELD_SPECS, labels
 
     out["field_labels"] = labels(cand.record_type)

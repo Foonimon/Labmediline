@@ -170,6 +170,21 @@ def document_detail(document_id: str, user: User = Depends(require_admin), db: S
             "candidates": [row(c, "candidate_id", "version", "status", "created_at", "change_reason") for c in cands]}
 
 
+@router.post("/api/imports/documents/{document_id}/reprocess")
+def reprocess(document_id: str, user: User = Depends(require_admin), db: Session = Depends(get_db)):
+    """SR 원본 OCR 재처리(관리자) — 같은 원본·같은 쪽 계보의 새 OCR 처리 버전을 만든다. 정본은 승인 시 개정(새 정본 없음, S3).
+    전산화본 가져오기만 된 원본은 실제 OCR 을 수행해 대조 버전을 만든다. 원본 파일·기존 후보는 바꾸지 않는다."""
+    d = _get_doc(db, user, document_id)
+    if d.data_type != "SERVICE_REPORT":
+        raise err(409, "NOT_SR", "서비스 리포트 원본만 재처리할 수 있습니다")
+    if d.status in ("QUEUED", "PROCESSING"):
+        raise err(409, "IN_PROGRESS", f"이미 처리 중입니다 (현재 {d.status})")
+    d.status, d.attempts, d.last_error, d.locked_by, d.lease_until = "QUEUED", 0, None, None, None
+    audit(db, org_id=user.org_id, actor_id=user.user_id, action="import.reprocess", target_type="document", target_id=d.document_id)
+    db.commit()
+    return _doc_dict(d)
+
+
 @router.post("/api/imports/documents/{document_id}/retry")
 def retry(document_id: str, user: User = Depends(require_admin), db: Session = Depends(get_db)):
     d = _get_doc(db, user, document_id)

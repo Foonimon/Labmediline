@@ -107,6 +107,17 @@ export default function ReviewDetail({ params }: { params: Promise<{ id: string 
                 );
               })}
             </tbody></table></div>
+            {c.origin_compare && (<><h3>처리 버전 비교 (같은 원본 쪽)</h3>
+              <div className="note">{Object.values(c.origin_compare.versions).map((v: any) => `${v.label} v${v.version} · ${v.status}`).join("  /  ")} — 불일치 {c.origin_compare.mismatches.filter((m: any) => m.kind === "DIFFERENT").length}건 · 한쪽만 있음 {c.origin_compare.mismatches.filter((m: any) => m.kind === "MISSING").length}건. 원본 쪽 이미지와 대조해 고르세요(자동 선택 없음).</div>
+              {c.origin_compare.mismatches.length > 0 && <div className="tbl fields"><table><thead><tr><th>필드</th>{Object.entries(c.origin_compare.versions).map(([o, v]: any) => <th key={o}>{v.label}</th>)}<th></th></tr></thead><tbody>
+                {c.origin_compare.mismatches.map((m: any) => (
+                  <tr key={m.field} style={m.kind === "DIFFERENT" ? { background: "var(--warn-bg, rgba(255,170,0,.08))" } : undefined}>
+                    <td>{c.field_labels?.[m.field] || m.field}<div className="note">{m.kind === "DIFFERENT" ? "값 다름" : "한쪽만 있음"}</div></td>
+                    {Object.keys(c.origin_compare.versions).map((o) => <td key={o}>{m.values[o] ?? <span className="muted">(없음)</span>}
+                      {editable && m.values[o] && <div><button className="btn sm" onClick={() => setFe({ ...fe, [m.field]: { value: String(m.values[o]), verified_against_original: false } })}>이 값 사용</button></div>}</td>)}
+                    <td />
+                  </tr>))}
+              </tbody></table></div>}</>)}
             {c.rows.length > 0 && (<><h3>QC·Cal 행 (원본 수치)</h3>
               <div className="tbl fields"><table><thead><tr><th>#</th>{ROW_COLS.map(([k, l]) => <th key={k}>{l}</th>)}<th>원본 확인</th></tr></thead><tbody>
                 {c.rows.map((r: any) => {

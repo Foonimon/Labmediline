@@ -110,12 +110,13 @@ def process(document_id: uuid.UUID) -> None:
                 db.add(p)
                 existing[i] = p
         db.commit()
+        _keep_transcript_text(db, doc, existing)
         workdir = storage.derived_dir(str(doc.document_id))
         failed = []
         for i in range(1, n + 1):
             p = existing[i]
-            if p.status == "DONE":
-                continue  # 체크포인트: 처리 완료 페이지는 재처리하지 않음
+            if p.status == "DONE" and p.text_source != "TRANSCRIPT":
+                continue  # 체크포인트: 처리 완료 페이지는 재처리하지 않음(전산화본 텍스트만 있는 쪽은 실제 OCR 필요, S3)
             if _stop:
                 raise KeyboardInterrupt
             try:
@@ -170,6 +171,22 @@ def process(document_id: uuid.UUID) -> None:
         _fail(db, doc, f"SYS: {e}\n{traceback.format_exc()[-800:]}", retryable=True)
     finally:
         db.close()
+
+
+def _keep_transcript_text(db, doc, pages: dict) -> None:
+    """전산화본 텍스트만 있는 쪽을 OCR 하기 전에, 그 텍스트를 근거로 쓰는 전산화본 후보에 보존한다(S3 이전 가져오기 호환)."""
+    from sqlalchemy.orm.attributes import flag_modified
+    tx = {i: p.ocr_text for i, p in pages.items() if p.text_source == "TRANSCRIPT" and p.ocr_text}
+    if not tx:
+        return
+    for c in db.scalars(select(candidates.RecordCandidate).where(candidates.RecordCandidate.document_id == doc.document_id,
+                                                                 candidates.RecordCandidate.extractor_version == candidates.TRANSCRIPT_EXTRACTOR)):
+        t = dict((c.identification or {}).get("transcript") or {})
+        if t.get("slide") in tx and t.get("page_text") is None:
+            t["page_text"] = tx[t["slide"]]
+            c.identification = {**(c.identification or {}), "transcript": t}
+            flag_modified(c, "identification")
+    db.commit()
 
 
 def run(once: bool = False):
