@@ -15,11 +15,11 @@
 |---|---|---|---|
 | P1-T1 (C7) | SR R2 정본 중복 수정: 같은 원본 재처리 = 같은 계보·새 버전, 정본은 개정(report_id 유지) | `test_sr_dup_repro` R2 strict xfail → PASS, 전체 회귀 PASS | **LOCAL_PASS**(격리 QA 256 PASS, xfail 0) · 운영 배포 전(승인 대기) |
 | P1-T2 (A1) | 운영 웹검색 실제 출처 확인 | Owner 화면에서 "웹검색 실행 · 출처 n건" + web_sources>0 | BLOCKED(Owner QA) |
-| P1-T3 (A2) | Hermes 실제 도구 호출·제안 생성 | Owner "시스템 상태 점검" → 도구 호출·제안 | BLOCKED(Owner QA) |
+| P1-T3 (A2) | Hermes 실제 도구 호출·제안 생성 | Owner "시스템 상태 점검" → 도구 호출·제안 | **LIVE_PASS**(2026-12-03 Owner 화면: 운영 상태·실패 문서·격리 작업·후보 분포 보고, 토큰 30,995) |
 | P1-T4 (A3) | Claude Pro 사용량 차감 실측 | claude.ai 사용량 화면 전후 | BLOCKED(Owner QA) |
 | P1-T5 (A4) | 12/02 배포 UI 확인 | Owner 확인 | BLOCKED(Owner QA) |
 | P1-T6 (C3) | Hermes 토큰 기준선(요청당 입력 4.9만~9.7만) 원인 계측·절감안 | 격리 동일 시나리오 전후 비교 | **LOCAL_PASS**(호출당 -50%, 점검 -45%) · DEPLOYED 후 Owner 화면 토큰 확인 |
-| P1-T7 | 백업·복구·롤백 설계와 격리 시험(운영 Postgres 백업 0건) | 격리 복원 시험 PASS, 운영 적용은 Owner 승인(비용 시) | PENDING |
+| P1-T7 | 백업·복구·롤백 설계와 격리 시험(운영 Postgres 백업 0건) | 격리 복원 시험 PASS, 운영 적용은 Owner 승인(비용 시) | **LOCAL_PASS**(`BACKUP_RESTORE_PLAN.md`, DB·롤백·파일·Hermes 폴더) · 운영 백업 미활성(플랜·비용 승인 대기) |
 | P1-T8 | D-6 쪽 분할 후속 연결 계획 | R2 수정 후 | PENDING |
 | P1-T9 (B2) | Google 검색 제안 칩 공식 조건·영향 보고 | 보고 후 Owner 결정 | PENDING |
 
