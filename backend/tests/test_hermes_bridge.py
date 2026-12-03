@@ -38,7 +38,7 @@ def test_mcp_auth_and_tool_list(cfg):
     r = rpc(c, "initialize", {"protocolVersion": "2025-06-18"})
     assert r.json()["result"]["serverInfo"]["name"] == "labmediline-ops"
     names = {t["name"] for t in rpc(c, "tools/list").json()["result"]["tools"]}
-    assert names == {"get_system_status", "list_failed_jobs", "list_failed_documents", "propose_task"}   # 쓰기·SQL 도구 없음
+    assert names == {"get_system_status", "list_failed_jobs", "list_failed_documents", "propose_task", "load_tool_group", "call_read_tool", "call_change_tool"}   # 쓰기·SQL 도구 없음
     st = json.loads(rpc(c, "tools/call", {"name": "get_system_status", "arguments": {}}).json()["result"]["content"][0]["text"])
     assert set(st) == {"work_jobs", "documents", "candidates", "orchestrator_requests", "backup"}
     assert rpc(c, "tools/call", {"name": "run_sql", "arguments": {"q": "drop table x"}}).json()["error"]["code"] == -32602

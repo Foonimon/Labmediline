@@ -235,6 +235,16 @@ MCP_TOOLS = {
                          "최근 7일 실패·격리된 작업(종류·시도·오류 요약). 읽기 전용"),
     "list_failed_documents": ({"type": "object", "properties": {"limit": {"type": "integer", "minimum": 1, "maximum": 50}}, "additionalProperties": False},
                               "처리 실패한 업로드 문서(유형·오류 요약). 읽기 전용"),
+    "load_tool_group": ({"type": "object", "properties": {"group": {"type": "string", "enum": ["review", "registration", "independent_review", "cbr", "chat_review", "ops"]}},
+                         "additionalProperties": False},
+                        "작업별 읽기 도구 묶음 정의 불러오기(group 생략 = 묶음 목록). 필요한 묶음만 불러와 call_read_tool 로 실행"),
+    "call_read_tool": ({"type": "object", "required": ["name"], "additionalProperties": False,
+                        "properties": {"name": {"type": "string", "maxLength": 60}, "arguments": {"type": "object"}}},
+                       "load_tool_group 으로 불러온 읽기 전용 도구 실행(검수·차단 코드·직접 등록·독립 검수·CBR·일일 보고). 쓰기 없음"),
+    "call_change_tool": ({"type": "object", "required": ["name"], "additionalProperties": False,
+                          "properties": {"name": {"type": "string", "enum": ["describe", "retry_failed_document", "add_customer_alias", "rollback_change"]},
+                                         "arguments": {"type": "object"}}},
+                         "제한된 데이터 정정(기본 꺼짐, OD-09 게이트). name=describe 로 도구·조건 확인. 변경마다 변경 ID·전후 값 감사, rollback_change 로 되돌림. 게이트가 닫혀 있으면 propose_task 사용"),
     "propose_task": ({"type": "object", "required": ["title", "description", "action_type", "risk"], "additionalProperties": False, "properties": {
         "title": {"type": "string", "maxLength": 200}, "description": {"type": "string", "maxLength": 4000},
         "action_type": {"type": "string", "enum": list(GATED_ACTIONS)}, "risk": {"type": "string", "enum": list(RISKS)}}},
@@ -258,6 +268,20 @@ def _mcp_call(db: Session, agent: User, name: str, args: dict) -> dict:
         return {"items": failed_jobs(db, agent.org_id, int(args.get("limit") or 20))}
     if name == "list_failed_documents":
         return {"items": failed_documents(db, agent.org_id, int(args.get("limit") or 20))}
+    if name == "load_tool_group":
+        from . import hermes_tools
+        return hermes_tools.load_group(args.get("group"))
+    if name == "call_read_tool":
+        from . import hermes_tools
+        return hermes_tools.call(db, agent, str(args.get("name") or ""), args.get("arguments") or {})
+    if name == "call_change_tool":
+        from . import hermes_changes
+        if args.get("name") == "describe":
+            return hermes_changes.describe() | {"gate_closed": hermes_changes.gate(db, agent.org_id)}
+        try:
+            return hermes_changes.call(db, agent, str(args.get("name") or ""), args.get("arguments") or {})
+        except hermes_changes.GateClosed as e:
+            raise ValueError(f"자율 정정 게이트 닫힘: {e} — propose_task 로 제안하세요")
     if name == "propose_task":
         missing = [k for k in ("title", "description", "action_type", "risk") if not str(args.get(k) or "").strip()]
         if missing:

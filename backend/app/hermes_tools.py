@@ -1,0 +1,310 @@
+"""Hermes 작업별 선택 로딩 읽기 도구 (P2-C1).
+
+- Hermes 기본 도구 목록에는 메타 도구 2개(load_tool_group·call_read_tool)만 추가한다. 묶음별 도구 정의는 필요할 때만 불러온다
+  (요청당 입력 토큰 절감 — P1-T6 기준 유지).
+- 전부 읽기 전용. 임의 SQL 없음. 호출은 tool_calls(caller=HERMES)에 기록. 출력은 hermes_bridge.mcp_call 출구에서
+  grounding_guard.scrub 을 한 번 더 지난다(웹검색 그라운딩 결과 유입 차단).
+- 검수·등록 묶음은 건수·코드·ID 만 돌려준다(업무 원문 없음). CBR 묶음은 기존 총괄 도구 10종 중 읽기 8종을 같은 계산 코드로 노출
+  (request_orchestrator_analysis·publish_session_context 는 세션 쓰기라 제외).
+"""
+import re
+import time
+import uuid
+from datetime import datetime, timedelta, timezone
+
+from pydantic import BaseModel, Field, ValidationError
+from sqlalchemy import func, select
+from sqlalchemy.orm import Session
+
+from . import cbr
+from .models import (Document, FailureCase, FailureItem, RecordCandidate, RecordRegistration, ToolCall, User, ValidationCase, WorkActivity,
+                     WorkJob)
+from .harness import orchestrator as orch
+from .security import allowed_customer_ids
+
+
+class NoArgs(BaseModel):
+    pass
+
+
+class DaysIn(BaseModel):
+    days: int = Field(default=7, ge=1, le=90)
+
+
+class LimitIn(BaseModel):
+    limit: int = Field(default=20, ge=1, le=50)
+
+
+def _now():
+    return datetime.now(timezone.utc)
+
+
+# ------------------------------------------------------------------ 검수·차단
+def review_queue_summary(db, org, _user, a: NoArgs) -> dict:
+    rows = db.execute(select(RecordCandidate.record_type, RecordCandidate.source_type, RecordCandidate.status, func.count(), func.min(RecordCandidate.created_at))
+                      .where(RecordCandidate.org_id == org, RecordCandidate.status.in_(("VALIDATING", "VERIFIED", "NEEDS_INPUT", "FAILED")))
+                      .group_by(RecordCandidate.record_type, RecordCandidate.source_type, RecordCandidate.status)).all()
+    return {"pending": [{"record_type": t, "source_type": s, "status": st, "count": n,
+                         "oldest_days": (_now() - oldest).days if oldest else None} for t, s, st, n, oldest in rows],
+            "total": sum(r[3] for r in rows)}
+
+
+def blocked_codes(db, org, _user, a: LimitIn) -> dict:
+    """검수 대기 후보의 최신 검증 사례 차단 코드별 건수와 예시 후보 ID(내용 없음)."""
+    latest = (select(ValidationCase.candidate_id, func.max(ValidationCase.case_no).label("n"))
+              .join(RecordCandidate, RecordCandidate.candidate_id == ValidationCase.candidate_id)
+              .where(RecordCandidate.org_id == org, RecordCandidate.status.in_(("NEEDS_INPUT", "FAILED")))
+              .group_by(ValidationCase.candidate_id).subquery())
+    rows = db.execute(select(FailureItem.code, FailureItem.severity, ValidationCase.candidate_id)
+                      .join(ValidationCase, ValidationCase.case_id == FailureItem.case_id)
+                      .join(latest, (latest.c.candidate_id == ValidationCase.candidate_id) & (latest.c.n == ValidationCase.case_no))).all()
+    agg: dict = {}
+    for code, sev, cid in rows:
+        e = agg.setdefault(code, {"code": code, "severity": sev, "count": 0, "examples": []})
+        e["count"] += 1
+        if len(e["examples"]) < 5:
+            e["examples"].append(str(cid))
+    items = sorted(agg.values(), key=lambda x: -x["count"])[: a.limit]
+    return {"codes": items, "candidates_blocked": len({r[2] for r in rows})}
+
+
+# ------------------------------------------------------------------ 직접 등록·독립 검수
+def direct_registrations(db, org, _user, a: DaysIn) -> dict:
+    since = _now() - timedelta(days=a.days)
+    by = db.execute(select(RecordRegistration.review_status, func.count()).where(RecordRegistration.org_id == org, RecordRegistration.registered_at >= since)
+                    .group_by(RecordRegistration.review_status)).all()
+    kind = db.execute(select(RecordCandidate.record_type, func.count()).join(RecordRegistration, RecordRegistration.candidate_id == RecordCandidate.candidate_id)
+                      .where(RecordRegistration.org_id == org, RecordRegistration.registered_at >= since).group_by(RecordCandidate.record_type)).all()
+    recent = db.execute(select(RecordRegistration.candidate_id, RecordRegistration.version, RecordRegistration.review_status, RecordRegistration.registered_at)
+                        .where(RecordRegistration.org_id == org).order_by(RecordRegistration.registered_at.desc()).limit(20)).all()
+    return {"days": a.days, "by_review_status": {s: n for s, n in by}, "by_record_type": {t: n for t, n in kind},
+            "recent": [{"candidate_id": str(c), "version": v, "review_status": s, "registered_at": t.isoformat()} for c, v, s, t in recent]}
+
+
+def independent_review_status(db, org, _user, a: NoArgs) -> dict:
+    act = db.execute(select(WorkActivity.review_status, func.count(), func.min(WorkActivity.updated_at)).where(WorkActivity.org_id == org)
+                     .group_by(WorkActivity.review_status)).all()
+    reg = db.execute(select(RecordRegistration.review_status, func.count(), func.min(RecordRegistration.registered_at)).where(RecordRegistration.org_id == org)
+                     .group_by(RecordRegistration.review_status)).all()
+    q = db.execute(select(WorkJob.kind, WorkJob.status, func.count()).where(WorkJob.org_id == org, WorkJob.kind.in_(("AI_REVIEW", "RECORD_REVIEW")))
+                   .group_by(WorkJob.kind, WorkJob.status)).all()
+    fmt = lambda rows: {s: {"count": n, "oldest_days": (_now() - t).days if t else None} for s, n, t in rows}  # noqa: E731
+    return {"work_activities": fmt(act), "registrations": fmt(reg), "review_jobs": [{"kind": k, "status": s, "count": n} for k, s, n in q],
+            "note": "독립 검수는 업무 기록을 바꾸지 않고 상태·감사만 남긴다(A32)."}
+
+
+# ------------------------------------------------------------------ CBR(기존 총괄 도구 10종 중 읽기 8종)
+def _allowed(db, user):
+    return allowed_customer_ids(db, user)
+
+
+def cbr_resolve_model(db, org, user, a: orch.ResolveModelIn):
+    return cbr.resolve_equipment_model(db, org, a.text)
+
+
+def cbr_expand_symptom(db, org, user, a: orch.ExpandSymptomIn):
+    codes = cbr.classify_symptom(db, org, a.text)
+    syms = {s.code: s for s in cbr.symptom_dict(db, org)}
+    return {"codes": codes, "labels": [syms[c].label for c in codes if c in syms], "dictionary_version": cbr.dictionary_version(db, org)}
+
+
+def _agg(db, org, user, a):
+    return cbr.aggregate(db, org, _allowed(db, user), a.model, a.symptom_codes, getattr(a, "date_from", None), getattr(a, "date_to", None))
+
+
+def cbr_similar_cases(db, org, user, a: orch.SimilarCasesIn):
+    agg = _agg(db, org, user, a)
+    rows = cbr.case_rows(agg, db)[-a.limit:][::-1]
+    return {"items": rows, "total_count": agg["stats"]["unique_cases"], "note": "상세 Top-K — 통계 계산에 쓰지 말 것(aggregate 사용)"}
+
+
+def cbr_failure_history(db, org, user, a: orch.FailureHistoryIn):
+    allowed = _allowed(db, user)
+    rows = db.scalars(select(FailureCase).where(FailureCase.org_id == org, FailureCase.device_id == a.device_id, FailureCase.customer_id.in_(allowed))
+                      .order_by(FailureCase.occurred_at.desc()).limit(50)).all()
+    return {"items": [{"case_no": c.case_no, "occurred_at": c.occurred_at.isoformat(), "model": c.model, "symptom_code": c.symptom_code,
+                       "error_code": c.error_code, "is_repeat": c.is_repeat, "resolution_status": c.resolution_status,
+                       "recurrence_status": c.recurrence_status} for c in rows], "total_count": len(rows)}
+
+
+def cbr_aggregate(db, org, user, a: orch.AggregateIn):
+    agg = _agg(db, org, user, a)
+    return {"stats": agg["stats"], "actions": agg["actions"], "params": agg["params"], "approved_only": True}
+
+
+def cbr_recurrence(db, org, user, a: orch.AggregateIn):
+    return {"recurrence": _agg(db, org, user, a)["stats"]["recurrence"]}
+
+
+def cbr_rank_actions(db, org, user, a: orch.RankIn):
+    agg = _agg(db, org, user, a)
+    guides, _, old_conf = cbr.guidelines_for(db, org, a.model)
+    return {"items": cbr.rank_actions(agg, guides, old_conf, agg["params"]), "rule": "규칙 정렬(AI 판단 아님), 제조사 금지 조치 제외"}
+
+
+def cbr_validate_sources(db, org, user, a: orch.ValidateIn):
+    agg = _agg(db, org, user, a)
+    return cbr.validate_sources(db, org, _allowed(db, user), agg, a.model, a.symptom_codes)
+
+
+# ------------------------------------------------------------------ 일일·중대 오류 보고
+def daily_report(db, org, _user, a: NoArgs) -> dict:
+    """최근 24시간 운영 요약 + 중대 항목 판정(결정론). 업무 원문 없음."""
+    from .backup import summary as backup_summary
+    from .hermes_bridge import killed
+    since = _now() - timedelta(hours=24)
+    jobs = db.execute(select(WorkJob.kind, WorkJob.status, func.count()).where(WorkJob.org_id == org, WorkJob.updated_at >= since,
+                                                                               WorkJob.status.in_(("FAILED", "DEAD", "QUARANTINED")))
+                      .group_by(WorkJob.kind, WorkJob.status)).all()
+    docs_failed = db.scalar(select(func.count()).select_from(Document).where(Document.org_id == org, Document.status == "FAILED", Document.updated_at >= since)) or 0
+    new_cands = db.execute(select(RecordCandidate.status, func.count()).where(RecordCandidate.org_id == org, RecordCandidate.created_at >= since)
+                           .group_by(RecordCandidate.status)).all()
+    regs = db.scalar(select(func.count()).select_from(RecordRegistration).where(RecordRegistration.org_id == org, RecordRegistration.registered_at >= since)) or 0
+    bk = backup_summary(db)
+    critical = []
+    if not bk:
+        critical.append("BACKUP_NEVER_RUN")
+    else:
+        if not bk.get("ok"):
+            critical.append("BACKUP_FAILED")
+        if _now() - datetime.fromisoformat(bk["last_at"]) > timedelta(hours=30):
+            critical.append("BACKUP_STALE")
+        lr = bk.get("last_restore")
+        if not lr or not lr.get("ok") or _now() - datetime.fromisoformat(lr["at"]) > timedelta(days=8):
+            critical.append("RESTORE_CHECK_MISSING_OR_FAILED")
+    if any(s == "DEAD" for _, s, _n in jobs):
+        critical.append("DEAD_JOBS")
+    if killed(db, org):
+        critical.append("HERMES_KILLED")
+    from .hermes_changes import recent_changes
+    changes = [c for c in recent_changes(db, org, 50) if c["at"] >= since.isoformat()]
+    return {"window_hours": 24, "hermes_changes": changes, "failed_jobs": [{"kind": k, "status": s, "count": n} for k, s, n in jobs], "failed_documents": docs_failed,
+            "new_candidates": {s: n for s, n in new_cands}, "new_registrations": regs, "backup": bk, "critical": critical,
+            "severity": "CRITICAL" if critical else "OK"}
+
+
+# ------------------------------------------------------------------ OD-03 업무 채팅 원문 검수(기본 꺼짐)
+class ChatListIn(BaseModel):
+    days: int = Field(default=7, ge=1, le=30)
+    limit: int = Field(default=20, ge=1, le=50)
+
+
+class ChatReadIn(BaseModel):
+    session_id: uuid.UUID
+    limit: int = Field(default=50, ge=1, le=200)
+
+
+_CRED = re.compile(r"(?i)(비밀\s*번호|패스워드|password|passwd|pw|암호|인증\s*번호|otp|api\s*key|토큰|token)\s*[:=은는이]?\s*\S+")
+
+
+def _work_session_ids(db, org, since):
+    """업무 신호가 있는 세션만: 업무 기록·검수 후보·첨부가 있는 세션(업무 외 대화 세션은 제외, OD-03)."""
+    from .models import ChatSession, Message, SessionWorkRecord
+    wr = select(SessionWorkRecord.session_id).where(SessionWorkRecord.org_id == org)
+    rc = select(RecordCandidate.session_id).where(RecordCandidate.org_id == org, RecordCandidate.session_id.is_not(None))
+    at = select(Message.session_id).where(Message.content_blocks["kind"].astext == "attachment")
+    return select(ChatSession.session_id).where(ChatSession.org_id == org, ChatSession.updated_at >= since,
+                                                ChatSession.session_id.in_(wr.union(rc, at)))
+
+
+def _enabled():
+    from .config import get_settings
+    if not get_settings().hermes_chat_review_enabled:
+        raise ValueError("업무 채팅 원문 검수는 꺼져 있습니다(직원 고지 확인 후 Owner 가 HERMES_CHAT_REVIEW_ENABLED 로 켬)")
+
+
+def list_work_chats(db, org, user, a: ChatListIn) -> dict:
+    _enabled()
+    from .models import ChatSession, Message
+    since = _now() - timedelta(days=a.days)
+    rows = db.execute(select(ChatSession.session_id, ChatSession.title, ChatSession.updated_at, User.name, func.count(Message.message_id))
+                      .join(User, User.user_id == ChatSession.user_id).join(Message, Message.session_id == ChatSession.session_id)
+                      .where(ChatSession.session_id.in_(_work_session_ids(db, org, since)))
+                      .group_by(ChatSession.session_id, ChatSession.title, ChatSession.updated_at, User.name)
+                      .order_by(ChatSession.updated_at.desc()).limit(a.limit)).all()
+    return {"items": [{"session_id": str(i), "title": t, "updated_at": u.isoformat(), "staff": n, "messages": c} for i, t, u, n, c in rows],
+            "scope": "업무 신호(업무 기록·검수 후보·첨부)가 있는 세션만. 개인 메모·업무 외 세션 제외"}
+
+
+def read_work_chat(db, org, user, a: ChatReadIn) -> dict:
+    """업무 세션 원문(접근 감사). 인증정보·연락처 가림, 웹검색 근거 답변은 표지(약관), 개인 메모(agent_memories)는 대상 아님."""
+    _enabled()
+    from .audit import audit
+    from .harness import grounding_guard
+    from .hermes_bridge import redact
+    from .models import Message
+    from .models import ChatSession
+    work = _work_session_ids(db, org, _now() - timedelta(days=3650)).where(ChatSession.session_id == a.session_id)
+    if not db.scalar(select(func.count()).select_from(work.subquery())):
+        raise ValueError("업무 신호가 없는 세션은 열람할 수 없습니다(OD-03 범위 밖)")
+    msgs = db.scalars(select(Message).where(Message.session_id == a.session_id).order_by(Message.seq.desc()).limit(a.limit)).all()[::-1]
+    out, masked = [], 0
+    for m in msgs:
+        txt = grounding_guard.for_viewer(m.role, m.content, m.content_blocks, owner_id=None, viewer_id=None) or ""
+        txt, n = redact(txt)
+        txt, k = _CRED.subn(lambda mm: mm.group(1) + " [인증정보]", txt)
+        masked += n + k
+        out.append({"seq": m.seq, "role": m.role, "content": txt[:4000], "created_at": m.created_at.isoformat()})
+    audit(db, org_id=org, actor_id=user.user_id, action="hermes.chat_review.read", target_type="chat_session", target_id=a.session_id,
+          detail={"messages": len(out), "masked": masked})
+    return {"session_id": str(a.session_id), "messages": out, "masked": masked}
+
+
+# ------------------------------------------------------------------ 묶음 정의
+GROUPS: dict[str, dict] = {
+    "review": {"title": "검수 대기·차단 코드", "tools": {
+        "review_queue_summary": (NoArgs, "검수 대기 후보 유형·출처·상태별 건수와 가장 오래된 대기 일수", review_queue_summary),
+        "blocked_codes": (LimitIn, "검수 차단(NEEDS_INPUT·FAILED) 후보의 최신 검증 차단 코드별 건수·예시 ID", blocked_codes)}},
+    "registration": {"title": "직원 직접 등록", "tools": {
+        "direct_registrations": (DaysIn, "최근 N일 직접 등록 건수(검수 상태·자료 유형별)와 최근 20건 ID", direct_registrations)}},
+    "independent_review": {"title": "독립 검수", "tools": {
+        "independent_review_status": (NoArgs, "업무 활동·직접 등록의 독립 검수 상태별 건수·대기 일수, 검수 작업 큐", independent_review_status)}},
+    "cbr": {"title": "장애 사례 분석(CBR) 읽기 8종 — 승인 정본만, 결정론 계산", "tools": {
+        "resolve_equipment_model": (orch.ResolveModelIn, "장비 모델 표준명 식별", cbr_resolve_model),
+        "expand_symptom_query": (orch.ExpandSymptomIn, "표준 장애 분류·동의어 확장", cbr_expand_symptom),
+        "search_similar_service_cases": (orch.SimilarCasesIn, "유사 장애 사례 상세 Top-K(통계 계산 금지)", cbr_similar_cases),
+        "get_equipment_failure_history": (orch.FailureHistoryIn, "특정 장비 장애 사례 이력", cbr_failure_history),
+        "aggregate_action_outcomes": (orch.AggregateIn, "승인 사례 SQL 집계(해결·조치·출처)", cbr_aggregate),
+        "analyze_recurrence": (orch.AggregateIn, "관찰 기간 충족 사례 재발 분석", cbr_recurrence),
+        "rank_supported_actions": (orch.RankIn, "제조사 지침+사례 결과 규칙 정렬(금지 조치 제외)", cbr_rank_actions),
+        "validate_case_sources": (orch.ValidateIn, "ID·날짜·권한·집계 재계산 독립 검증", cbr_validate_sources)}},
+    "chat_review": {"title": "업무 채팅 원문 검수(OD-03, 직원 고지 확인 후 활성)", "tools": {
+        "list_work_chats": (ChatListIn, "최근 업무 세션 목록(제목·직원·메시지 수)", list_work_chats),
+        "read_work_chat": (ChatReadIn, "업무 세션 원문 열람(인증정보·연락처 가림, 웹검색 근거 답변 제외, 접근 감사 기록)", read_work_chat)}},
+    "ops": {"title": "운영 보고", "tools": {
+        "daily_report": (NoArgs, "최근 24시간 실패 작업·문서·신규 후보·등록·백업 상태와 중대 항목(CRITICAL) 판정", daily_report)}},
+}
+_INDEX = {name: (g, spec) for g, d in GROUPS.items() for name, spec in d["tools"].items()}
+
+
+def load_group(group: str | None) -> dict:
+    if not group:
+        return {"groups": [{"group": g, "title": d["title"], "tools": list(d["tools"])} for g, d in GROUPS.items()],
+                "how": "load_tool_group(group) 로 도구 정의를 불러온 뒤 call_read_tool(name, arguments) 로 실행"}
+    if group not in GROUPS:
+        raise ValueError(f"unknown group: {group}")
+    return {"group": group, "tools": [{"name": n, "description": d, "input_schema": m.model_json_schema()} for n, (m, d, _f) in GROUPS[group]["tools"].items()]}
+
+
+def call(db: Session, agent: User, name: str, arguments: dict) -> dict:
+    if name not in _INDEX:
+        raise ValueError(f"unknown read tool: {name}")
+    group, (model, _desc, fn) = _INDEX[name]
+    t0 = time.time()
+    try:
+        a = model.model_validate(arguments or {})
+    except ValidationError as e:
+        raise ValueError(str(e)[:300])
+    status, err, out = "OK", None, None
+    try:
+        out = fn(db, agent.org_id, agent, a)
+        return {"tool": name, "group": group, "result": out}
+    except Exception as e:
+        status, err = "ERROR", str(e)[:300]
+        raise
+    finally:
+        safe = {k: (str(v) if not isinstance(v, (int, float, list, type(None))) else v) for k, v in (arguments or {}).items()}
+        db.add(ToolCall(org_id=agent.org_id, caller="HERMES", tool=name, args=safe, status=status,
+                        total_count=(out or {}).get("total_count") if isinstance(out, dict) else None,
+                        latency_ms=int((time.time() - t0) * 1000), error=err))
+        db.flush()

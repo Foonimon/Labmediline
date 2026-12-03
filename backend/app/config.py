@@ -41,6 +41,8 @@ class Settings(BaseSettings):
     db_pool_size: int = 10
     db_max_overflow: int = 20
     db_pool_timeout: int = 30
+    hermes_autonomous_writes_enabled: bool = False  # OD-02/04 자율 정정 — OD-09 게이트(백업·복원·권한·감사·롤백 검증) 통과 + Owner 지시 전 금지
+    hermes_chat_review_enabled: bool = False  # OD-03 업무 채팅 원문 검수 — 직원 고지 확인(Owner) 후에만 켬
     backup_enabled: bool = False       # 매일 논리 덤프·주기 복원 시험(P1-T7). 운영 api 서비스에서만 켬
     pg_bin_dir: str = "/usr/lib/postgresql/18/bin"  # PostgreSQL 18 도구(서버와 같은 메이저 버전)
     job_loop_in_api: bool = True       # API 프로세스 안에서 job loop 실행(별도 worker 없이도 재시작 복구)

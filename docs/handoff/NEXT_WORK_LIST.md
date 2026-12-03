@@ -24,10 +24,13 @@
 | P1-T9 (B2) | Google 검색 그라운딩 약관 정합 | R1·R2·R3·R4 적용 | **IMPLEMENTED·LOCAL_PASS**(`146eb10`): 칩 응답 시점 메모리만, 웹 결과 Raw 3개월 미리보기 편입(2년 정리 제거), 타인·검수 AI·Hermes 출구 차단(`grounding_guard`) · 기존 저장 칩 HTML **운영 0건 확인 → 삭제 대상 없음** · 실제 칩 화면 Owner 확인 대기 |
 
 ## P2 Hermes 완성 (백업·복구·권한 검증 통과 전 운영 자율 쓰기 금지)
-- (C1) 작업별 선택 로딩 읽기 도구: 검수 후보·차단 코드·직접 등록·독립 검수·CBR 10종.
-- OD-03 업무 채팅 원문 검수 도구(개인 기억·업무 외·인증정보 제외, 접근 감사, 직원 고지 확인 후 활성).
-- OD-02/04 자율 데이터 정정 도구(제한된 관리 도구, 변경 전후 근거·작업 ID·롤백), Gemini 업무 지침 버전 관리.
-- (C2) 검증 기준, (C4) 기억·스킬 분리·승격, 일일/중대 오류 보고, 스케줄러·cron 중복 방지, 재시작 복구 시험.
+| ID | 작업 | 상태 |
+|---|---|---|
+| P2-C1 | 작업별 선택 로딩 읽기 도구: MCP `load_tool_group`·`call_read_tool` — 검수 대기·차단 코드·직접 등록·독립 검수·CBR 읽기 8종·일일 보고 | **IMPLEMENTED·LOCAL_PASS**(`app/hermes_tools.py`, 시험 4건). tools/list 는 7개로 유지(묶음 정의는 필요할 때만). CBR 10종 중 세션 쓰기 2종(분석 요청·세션 전달)은 개별 에이전트 전용이라 제외 |
+| P2-REPORT | 일일·중대 오류 보고(`daily_report`: 24시간 실패 작업·문서·신규 후보·등록·백업·Hermes 변경, CRITICAL 판정) | **IMPLEMENTED·LOCAL_PASS** · Hermes 정기 호출(예약)은 미설정 — cron 중복 방지 원칙상 서버 예약 대신 Owner 요청·이벤트 기반 |
+| P2-OD03 | 업무 채팅 원문 검수(`chat_review` 묶음): 업무 신호 세션만, 인증정보·연락처 가림, 웹 근거 답변 제외, 접근 감사 | **IMPLEMENTED·LOCAL_PASS**(시험 2건) · **기본 꺼짐**(`HERMES_CHAT_REVIEW_ENABLED`) — 직원 고지 확인 후 Owner 지시로 켬 |
+| P2-OD02/04 | 자율 정정(`call_change_tool`): 실패 문서 재처리 대기·거래처 별칭 추가·되돌리기만, 변경 ID·전후 값 감사, 사람 수정 시 되돌림 거부 | **IMPLEMENTED·LOCAL_PASS**(시험 7건: 게이트·감사·롤백·비상 중지·경로 제한) · **기본 꺼짐**(`HERMES_AUTONOMOUS_WRITES_ENABLED`) — OD-09 게이트(매 호출: 쓰기 스위치·비상 중지·백업 30시간·복원 8일) |
+| P2-REST | (C2) 검증 기준 문서화, (C4) 기억·스킬 분리·승격 절차, Hermes 재시작 복구 운영 시험, Gemini 업무 지침 버전 관리 점검 | PENDING |
 
 ## P3 업무 데이터
 - (C5) 책갈피1 SR 35쪽 적재(배포된 기능, Owner 업로드·지정 검토자), 수량 대사.
