@@ -20,8 +20,8 @@
 | P1-T5 (A4) | 12/02 배포 UI 확인 | Owner 확인 | BLOCKED(Owner QA) |
 | P1-T6 (C3) | Hermes 토큰 기준선(요청당 입력 4.9만~9.7만) 원인 계측·절감안 | 격리 동일 시나리오 전후 비교 | **LOCAL_PASS**(호출당 -50%, 점검 -45%) · DEPLOYED 후 Owner 화면 토큰 확인 |
 | P1-T7 | 백업·복구·롤백 설계와 격리 시험(운영 Postgres 백업 0건) | 격리 복원 시험 PASS, 운영 적용은 Owner 승인(비용 시) | **LOCAL_PASS**(`BACKUP_RESTORE_PLAN.md`, DB·롤백·파일·Hermes 폴더) · 운영 백업 미활성(플랜·비용 승인 대기) |
-| P1-T8 | D-6 쪽 분할 후속 연결 계획 | R2 수정 후 | PENDING |
-| P1-T9 (B2) | Google 검색 제안 칩 공식 조건·영향 보고 | 보고 후 Owner 결정 | PENDING |
+| P1-T8 | D-6 쪽 분할 후속 연결 계획 | R2 수정 후 | **IMPLEMENTED(계획)** `docs/design/SR_PAGE_SPLIT_PLAN.md` — S1·S2(migration 없음) 착수 가능, S4 앵커 제약은 백업 후 |
+| P1-T9 (B2) | Google 검색 제안 칩 공식 조건·영향 보고 | 보고 후 Owner 결정 | **보고 완료** `docs/design/P1-T9_SEARCH_SUGGESTION_REPORT.md` — 현행 칩 미표시·타 사용자 열람·보관 기한 없음, Owner 결정 대기(권장 A) |
 
 ## P2 Hermes 완성 (백업·복구·권한 검증 통과 전 운영 자율 쓰기 금지)
 - (C1) 작업별 선택 로딩 읽기 도구: 검수 후보·차단 코드·직접 등록·독립 검수·CBR 10종.
