@@ -2,7 +2,7 @@
 
 근거: ADR-OWNER-20261203-OD(OD-01~10), `OWNER_APPROVED_PLAN_2026-12-03.md`. 이전판(2026-12-02 `e8ac0bf`)의 A/B/C 번호는 괄호로 유지(대체 관계 추적). 이전 예약 작업은 되살리지 않음.
 상태 표기: IMPLEMENTED · MOCK_PASS · LOCAL_PASS · LIVE_PASS · DEPLOYED · OWNER_ACCEPTED · BLOCKED.
-기준(실측 2026-12-03): GitHub wip = Railway api/web/hermes `f193cef`, 운영 DB revision 0019, SR·QC·Cal 0건.
+기준(실측 2026-12-03 저녁): GitHub wip = Railway api/web/hermes **`37ad1b7`**(GitHub 배포 상태 3개 서비스 success, 운영 health 200). 운영 DB revision **0019**(0020 미작성·미적용, 이번 배포들에 migration 없음 — revision 직접 조회는 미실시). Railway 플랜 **HOBBY**, 볼륨 3개 각 500MB·백업 0건·일정 0건. 이후 문서 커밋은 세션 브랜치에만 있을 수 있음.
 
 ## 종료·반려
 - (B5) 신규 Gemini 모델(Hydrogen) — **반려**(OD-05).
@@ -13,15 +13,15 @@
 ## P1 안정화
 | ID | 작업 | 완료 조건 | 상태 |
 |---|---|---|---|
-| P1-T1 (C7) | SR R2 정본 중복 수정: 같은 원본 재처리 = 같은 계보·새 버전, 정본은 개정(report_id 유지) | `test_sr_dup_repro` R2 strict xfail → PASS, 전체 회귀 PASS | **LOCAL_PASS**(격리 QA 256 PASS, xfail 0) · 운영 배포 전(승인 대기) |
+| P1-T1 (C7) | SR R2 정본 중복 수정: 같은 원본 재처리 = 같은 계보·새 버전, 정본은 개정(report_id 유지) | `test_sr_dup_repro` R2 strict xfail → PASS, 전체 회귀 PASS | **DEPLOYED**(`b99e543`, 이후 S3 에서 계보 키 확장) · 운영 재처리 사례 미확인 |
 | P1-T2 (A1) | 운영 웹검색 실제 출처 확인 | Owner 화면에서 "웹검색 실행 · 출처 n건" + web_sources>0 | BLOCKED(Owner QA) |
 | P1-T3 (A2) | Hermes 실제 도구 호출·제안 생성 | Owner "시스템 상태 점검" → 도구 호출·제안 | **LIVE_PASS**(2026-12-03 Owner 화면: 운영 상태·실패 문서·격리 작업·후보 분포 보고, 토큰 30,995) |
 | P1-T4 (A3) | Claude Pro 사용량 차감 실측 | claude.ai 사용량 화면 전후 | BLOCKED(Owner QA) |
 | P1-T5 (A4) | 12/02 배포 UI 확인 | Owner 확인 | BLOCKED(Owner QA) |
-| P1-T6 (C3) | Hermes 토큰 기준선(요청당 입력 4.9만~9.7만) 원인 계측·절감안 | 격리 동일 시나리오 전후 비교 | **LOCAL_PASS**(호출당 -50%, 점검 -45%) · DEPLOYED 후 Owner 화면 토큰 확인 |
-| P1-T7 | 백업·복구·롤백 설계와 격리 시험(운영 Postgres 백업 0건) | 격리 복원 시험 PASS, 운영 적용은 Owner 승인(비용 시) | **LOCAL_PASS**(`BACKUP_RESTORE_PLAN.md`, DB·롤백·파일·Hermes 폴더) · 운영 백업 미활성(플랜·비용 승인 대기) |
-| P1-T8 | D-6 쪽 분할 후속 연결 계획 | R2 수정 후 | **LOCAL_PASS** S1·S2 구현(`create_from_pages`, 쪽별 계보, SPLIT-01 경고) — `test_sr_page_split` 7건·전체 266 PASS. S3 전산화본 연결·S4 앵커 제약(migration, 백업 후) 남음 |
-| P1-T9 (B2) | Google 검색 제안 칩 공식 조건·영향 보고 | 보고 후 Owner 결정 | **LOCAL_PASS** Owner A안 결정(2026-12-03) 구현: 칩 원문 격리 표시, 타 직원 웹 출처 도메인만, 2년 보관 정리, 의심 발췌 비표시 — MockTransport 시험 3건. 실제 칩 화면은 배포 후 Owner 확인 |
+| P1-T6 (C3) | Hermes 토큰 기준선(요청당 입력 4.9만~9.7만) 원인 계측·절감안 | 격리 동일 시나리오 전후 비교 | **DEPLOYED**(`1ca5b8c`) · Owner 운영 점검 30,995 토큰(절감 전 동일 시나리오 34,255 격리 측정) |
+| P1-T7 | 백업·복구·롤백 설계와 격리 시험(운영 Postgres 백업 0건) | 격리 복원 시험 PASS, 운영 적용은 Owner 승인(비용 시) | **LOCAL_PASS**(격리 훈련 DB·롤백·파일·Hermes 폴더) · 플랜 HOBBY 확인, 비용·부하 산정(§6) · 운영 백업 미활성 — **BLOCKED(Owner 승인: 백업 일정·볼륨 확장·덤프 작업)** |
+| P1-T8 | D-6 쪽 분할 후속 연결 계획 | R2 수정 후 | S1·S2 **DEPLOYED**(`2996649`/`95f4059`) · S3 **DEPLOYED**(`37ad1b7`, 전산화본·OCR 같은 쪽 계보·처리 버전 보존·불일치 비교·문서 잠금, `test_sr_s3_link` 6건, 전체 272 PASS) · S4 앵커 제약 **설계·격리 시험 PASS**(`scripts/s4_anchor_drill.py`) — 운영 migration 0020 **BLOCKED(백업 + Owner 승인)** · 실제 SR 원본 운영 확인은 P3 |
+| P1-T9 (B2) | Google 검색 제안 칩 공식 조건·영향 보고 | 보고 후 Owner 결정 | A안 **DEPLOYED**(`95f4059`, MockTransport 시험 3건) · 실제 칩 화면 Owner 확인 대기 · **정책 재점검 보고**(`P1-T9_POLICY_RECHECK.md`): 칩 HTML 저장은 약관 허용 목록 밖, 2년 정리는 Raw 3개월과 불일치, 관리자 채팅 원문·향후 Hermes 검수 노출 경로 — **Owner 결정 대기(정책 미변경)** |
 
 ## P2 Hermes 완성 (백업·복구·권한 검증 통과 전 운영 자율 쓰기 금지)
 - (C1) 작업별 선택 로딩 읽기 도구: 검수 후보·차단 코드·직접 등록·독립 검수·CBR 10종.
