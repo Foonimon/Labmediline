@@ -18,7 +18,7 @@
 | P1-T3 (A2) | Hermes 실제 도구 호출·제안 생성 | Owner "시스템 상태 점검" → 도구 호출·제안 | BLOCKED(Owner QA) |
 | P1-T4 (A3) | Claude Pro 사용량 차감 실측 | claude.ai 사용량 화면 전후 | BLOCKED(Owner QA) |
 | P1-T5 (A4) | 12/02 배포 UI 확인 | Owner 확인 | BLOCKED(Owner QA) |
-| P1-T6 (C3) | Hermes 토큰 기준선(요청당 입력 4.9만~9.7만) 원인 계측·절감안 | 격리 동일 시나리오 전후 비교 | PENDING |
+| P1-T6 (C3) | Hermes 토큰 기준선(요청당 입력 4.9만~9.7만) 원인 계측·절감안 | 격리 동일 시나리오 전후 비교 | **LOCAL_PASS**(호출당 -50%, 점검 -45%) · DEPLOYED 후 Owner 화면 토큰 확인 |
 | P1-T7 | 백업·복구·롤백 설계와 격리 시험(운영 Postgres 백업 0건) | 격리 복원 시험 PASS, 운영 적용은 Owner 승인(비용 시) | PENDING |
 | P1-T8 | D-6 쪽 분할 후속 연결 계획 | R2 수정 후 | PENDING |
 | P1-T9 (B2) | Google 검색 제안 칩 공식 조건·영향 보고 | 보고 후 Owner 결정 | PENDING |

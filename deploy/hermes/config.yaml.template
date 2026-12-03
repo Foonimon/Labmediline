@@ -6,6 +6,10 @@ approvals:
   mode: manual                     # 위험 명령은 사람 승인 없이는 실행 안 함(응답 없으면 거부)
 cron:
   allow_agent_scheduling: false    # 에이전트가 스스로 예약 작업을 만들지 못함
+# P1-T6 토큰 절감·최소 권한(OD-04/09): API(Owner 1:1) 에서는 기억·스킬·할일·세션 검색 + 사이트 MCP 만.
+# 웹·브라우저·터미널·파일·코드 실행·이미지·위임·예약·외부 연결 도구 제외(요청당 입력 약 50% 감소, 격리 실측).
+platform_toolsets:
+  api_server: [memory, session_search, skills, todo]
 plugins:
   entries:
     claude-subscription-directsdk-experimental:
