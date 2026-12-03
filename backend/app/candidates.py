@@ -89,8 +89,9 @@ def _duplicates(db: Session, cand: RecordCandidate, visit: str | None) -> list[i
     if not (cand.customer_id and visit):
         return []
     d = parse_date(visit)
+    same_lineage = select(RecordCandidate.candidate_id).where(RecordCandidate.lineage_id == cand.lineage_id)
     q = select(ServiceReport.report_no).where(ServiceReport.customer_id == cand.customer_id, ServiceReport.occurred_at == d,
-                                              ServiceReport.candidate_id != cand.candidate_id)
+                                              ServiceReport.candidate_id.not_in(same_lineage))  # 같은 계보(같은 원본 재처리)의 정본은 중복이 아니라 개정 대상
     q = q.where(ServiceReport.device_id == cand.device_id) if cand.device_id else q.where(ServiceReport.device_id.is_(None))
     return list(db.scalars(q))
 
@@ -206,10 +207,30 @@ def _persist_case(db: Session, cand: RecordCandidate, findings, actor_id) -> Val
 
 
 # ------------------------------------------------------------------ create
+def _document_lineage(db: Session, doc: Document):
+    """같은 원본 문서(쪽 구분 없는 워커 추출)의 기존 SR 계보 — 재처리는 새 계보가 아니라 같은 계보의 새 버전(R2, OD-07).
+    반려(삭제 포함)만 남은 계보는 잇지 않는다. 전산화본 가져오기(쪽별, identification.transcript)는 대상 아님."""
+    rows = db.scalars(select(RecordCandidate).where(RecordCandidate.document_id == doc.document_id, RecordCandidate.record_type == "SERVICE_REPORT",
+                                                    RecordCandidate.source_type == "DOCUMENT").order_by(RecordCandidate.version.desc())).all()
+    rows = [c for c in rows if not (c.identification or {}).get("transcript")]
+    live = [c for c in rows if c.status != "REJECTED"]
+    if not live:
+        return None, 0, None
+    lineage = live[0].lineage_id
+    same = [c for c in rows if c.lineage_id == lineage]
+    return lineage, max(c.version for c in same), max(same, key=lambda c: c.version)
+
+
 def create_from_extraction(db: Session, doc: Document, ex) -> RecordCandidate:
     ident, customer_id, device_id = identify(db, doc.org_id, ex.fields)
-    lineage = uuid.uuid4()
-    cand = RecordCandidate(org_id=doc.org_id, lineage_id=lineage, version=1, source_type="DOCUMENT", document_id=doc.document_id,
+    lineage, last_version, parent = _document_lineage(db, doc)
+    if lineage is None:
+        lineage, last_version, parent = uuid.uuid4(), 0, None
+    else:
+        for c in db.scalars(select(RecordCandidate).where(RecordCandidate.lineage_id == lineage, RecordCandidate.status.in_(("VALIDATING", "VERIFIED", "NEEDS_INPUT", "FAILED")))):
+            c.status, c.change_reason = "SUPERSEDED", "같은 원본 재처리로 새 버전 생성"
+    cand = RecordCandidate(org_id=doc.org_id, lineage_id=lineage, version=last_version + 1, parent_candidate_id=parent.candidate_id if parent else None,
+                           source_type="DOCUMENT", document_id=doc.document_id,
                            customer_id=customer_id, device_id=device_id, identification=ident, status="VALIDATING",
                            schema_version=SCHEMA_VERSION, extractor_version=EXTRACTOR_VERSION)
     db.add(cand)
@@ -433,6 +454,36 @@ def _approve_generic(db: Session, cand: RecordCandidate, user, expected_version)
     return res
 
 
+REVISED_FIELDS = ("customer_id", "device_id", "occurred_at", "symptom", "suspected_cause", "confirmed_cause", "action", "outcome", "technician", "follow_up")
+
+
+def _revise_report(db: Session, rep: ServiceReport, cand: RecordCandidate, user, flds: dict, occurred) -> ServiceReport:
+    """같은 계보의 새 버전 승인 = 정본 개정(report_id·report_no 유지, revision=후보 버전). 새 정본을 만들지 않는다(R2).
+    변경 전후 값은 감사 기록에 남긴다. 연결된 QC/Cal·CBR 사례는 자동으로 바꾸지 않는다(Owner 결정: 개정됨 표시·사람 수정)."""
+    before = {k: str(getattr(rep, k)) if getattr(rep, k) is not None else None for k in REVISED_FIELDS}
+    new_vals = {"customer_id": cand.customer_id, "device_id": cand.device_id, "occurred_at": occurred, "symptom": flds.get("symptom"),
+                "suspected_cause": flds.get("suspected_cause"), "confirmed_cause": flds.get("confirmed_cause"), "action": flds.get("action"),
+                "outcome": flds.get("outcome"), "technician": flds.get("technician"), "follow_up": flds.get("follow_up")}
+    for k, v in new_vals.items():
+        setattr(rep, k, v)
+    old_candidate = rep.candidate_id
+    rep.candidate_id, rep.revision, rep.approved_by = cand.candidate_id, cand.version, user.user_id
+    from sqlalchemy import func as _f
+    rep.approved_at = _f.now()
+    cand.status = "APPROVED"
+    after = {k: str(v) if v is not None else None for k, v in new_vals.items()}
+    audit(db, org_id=cand.org_id, actor_id=user.user_id, action="report.revise", target_type="service_report", target_id=rep.report_id,
+          detail={"from_candidate": str(old_candidate), "to_candidate": str(cand.candidate_id), "revision": cand.version,
+                  "changed": {k: {"before": before[k], "after": after[k]} for k in REVISED_FIELDS if before[k] != after[k]},
+                  "qc_cal_rows": "not_resynced"})
+    db.flush()
+    if cand.document_id:
+        from .integration import refresh_document_status
+
+        refresh_document_status(db, cand.document_id)
+    return rep
+
+
 def _approve_report(db: Session, cand: RecordCandidate, user, expected_version) -> ServiceReport:
     existing = db.scalar(select(ServiceReport).where(ServiceReport.candidate_id == cand.candidate_id))
     if existing:
@@ -442,6 +493,10 @@ def _approve_report(db: Session, cand: RecordCandidate, user, expected_version) 
     occurred = parse_date(flds.get("visit_date"))
     if not (cand.customer_id and occurred):
         raise CandidateError("VALIDATION_BLOCKED", "거래처와 방문일이 확정되어야 합니다")
+    lineage_ids = select(RecordCandidate.candidate_id).where(RecordCandidate.lineage_id == cand.lineage_id)
+    prev = db.scalar(select(ServiceReport).where(ServiceReport.candidate_id.in_(lineage_ids)).with_for_update())
+    if prev is not None:
+        return _revise_report(db, prev, cand, user, flds, occurred)
     report = ServiceReport(org_id=cand.org_id, customer_id=cand.customer_id, device_id=cand.device_id, occurred_at=occurred,
                            symptom=flds.get("symptom"), suspected_cause=flds.get("suspected_cause"), confirmed_cause=flds.get("confirmed_cause"),
                            action=flds.get("action"), outcome=flds.get("outcome"),

@@ -100,6 +100,9 @@ def register(db,user,candidate_id,expected_version,session_id=None):
         scoped(db,user,existing.customer_id,existing.device_id)
         return existing
     if c.status!="VERIFIED":fail("BASIC_VALIDATION_REQUIRED","미확인 또는 오류 자료는 원본과 후보를 보존합니다.")
+    if c.record_type=="SERVICE_REPORT" and c.version>1 and db.scalar(select(ServiceReport.report_id).where(ServiceReport.candidate_id.in_(
+            select(RecordCandidate.candidate_id).where(RecordCandidate.lineage_id==c.lineage_id)))):
+        fail("REPORT_REVISION_VIA_REVIEW","이미 등록된 리포트의 새 버전은 원본 비교 검수에서 개정 승인합니다.")
     svc._gate(db,c,user,expected_version)
     scoped(db,user,c.customer_id,c.device_id)
     fields={f.field_name:f for f in svc.fields_of(db,c.candidate_id)}

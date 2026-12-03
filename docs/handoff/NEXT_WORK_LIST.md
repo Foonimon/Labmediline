@@ -13,7 +13,7 @@
 ## P1 안정화
 | ID | 작업 | 완료 조건 | 상태 |
 |---|---|---|---|
-| P1-T1 (C7) | SR R2 정본 중복 수정: 같은 원본 재처리 = 같은 계보·새 버전, 정본은 개정(report_id 유지) | `test_sr_dup_repro` R2 strict xfail → PASS, 전체 회귀 PASS | IN PROGRESS |
+| P1-T1 (C7) | SR R2 정본 중복 수정: 같은 원본 재처리 = 같은 계보·새 버전, 정본은 개정(report_id 유지) | `test_sr_dup_repro` R2 strict xfail → PASS, 전체 회귀 PASS | **LOCAL_PASS**(격리 QA 256 PASS, xfail 0) · 운영 배포 전(승인 대기) |
 | P1-T2 (A1) | 운영 웹검색 실제 출처 확인 | Owner 화면에서 "웹검색 실행 · 출처 n건" + web_sources>0 | BLOCKED(Owner QA) |
 | P1-T3 (A2) | Hermes 실제 도구 호출·제안 생성 | Owner "시스템 상태 점검" → 도구 호출·제안 | BLOCKED(Owner QA) |
 | P1-T4 (A3) | Claude Pro 사용량 차감 실측 | claude.ai 사용량 화면 전후 | BLOCKED(Owner QA) |

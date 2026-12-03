@@ -104,32 +104,70 @@ def reports(o, **flt):
 
 
 # ---------------------------------------------------------------- R1·R2 같은 원본 반복 추출
-def test_r1_same_page_reextract_creates_new_lineage_but_identical_values_blocked(org):
+def test_r1_same_page_reextract_reuses_lineage_and_revises_report(org):
+    """D-1 수정: 같은 원본 재처리는 같은 계보의 새 버전, 승인은 기존 정본 개정(report_id·report_no 유지)."""
     o, admin = org, org["login"]()
     v = _values(org)
-    doc = make_doc(o, v)
+    doc = make_doc(o, {**v, "action_note": "합성 실링 교체 및 재점검"})   # 원본 쪽에 두 판독 근거가 모두 있음
     c1, l1, s1 = extract(o, doc, v)
     assert s1 == "VERIFIED", s1
-    assert approve(admin, c1).status_code == 200
-    c2, l2, s2 = extract(o, doc, v)          # 같은 문서·같은 쪽 재처리
-    assert l2 != l1                            # D-1 재현: 재처리가 기존 계보를 잇지 않고 새 계보를 만든다
-    assert s2 == "NEEDS_INPUT"                 # 값이 같으면 DUP-01(거래처·장비·방문일)이 막는다
-    r = approve(admin, c2)
-    assert r.status_code == 409 and r.json()["detail"]["code"] in ("NOT_VERIFIED", "VALIDATION_BLOCKED"), r.text
+    r1 = approve(admin, c1).json()
+    c2, l2, s2 = extract(o, doc, {**v, "action": "합성 실링 교체 및 재점검"})   # 같은 문서·같은 쪽 재처리
+    assert l2 == l1 and s2 == "VERIFIED"
+    with SessionLocal() as db:
+        assert db.get(RecordCandidate, c2).version == 2
+    r2 = approve(admin, c2)
+    assert r2.status_code == 200, r2.text
+    assert r2.json()["report_id"] == r1["report_id"] and r2.json()["code"] == r1["code"]
     assert reports(o, source_document_id=doc) == 1
+    with SessionLocal() as db:
+        sr = db.get(ServiceReport, uuid.UUID(r1["report_id"]))
+        assert sr.revision == 2 and sr.action == "합성 실링 교체 및 재점검" and sr.candidate_id == c2
+        from app.models import AuditLog
+        aud = db.query(AuditLog).filter(AuditLog.action == "report.revise", AuditLog.target_id == r1["report_id"]).one()
+        assert aud.detail["changed"]["action"]["before"] == "합성 실링 교체"
 
 
-@pytest.mark.xfail(strict=True, reason="결함 재현: 같은 원본 쪽 재처리에서 날짜가 달리 판독되면 같은 쪽으로 정본 2건 생성(쪽 단위 앵커 없음)")
 def test_r2_same_page_reextract_with_ocr_variance_must_not_create_second_report(org):
+    """R2 수정(OD-07): 재처리에서 날짜가 다르게 판독돼도 같은 원본 쪽은 정본 1건 — 날짜는 개정으로 바뀌고 이력이 남는다."""
     o, admin = org, org["login"]()
     v = _values(org)
     doc = make_doc(o, {**v, "visit_date2": "2026-03-05"})   # 원문에 두 날짜 표기(판독 흔들림 근거)
     c1, _, _ = extract(o, doc, v)
     assert approve(admin, c1).status_code == 200
     c2, _, s2 = extract(o, doc, {**v, "visit_date": "2026-03-05"})   # 재처리에서 방문일을 하루 다르게 판독
-    assert s2 == "VERIFIED"                        # 다른 방문일이므로 DUP-01 미해당 → 통과
-    assert approve(admin, c2).status_code == 200   # 같은 원본 쪽에서 두 번째 정본 생성(재현 확인: 2건)
+    assert s2 == "VERIFIED"
+    assert approve(admin, c2).status_code == 200
     assert reports(o, source_document_id=doc) == 1
+    with SessionLocal() as db:
+        sr = db.scalar(select(ServiceReport).where(ServiceReport.source_document_id == doc))
+        assert sr.occurred_at == date(2026, 3, 5) and sr.revision == 2
+
+
+def test_r2b_superseded_old_version_cannot_be_approved_and_old_candidate_does_not_revert(org):
+    o, admin = org, org["login"]()
+    v = _values(org)
+    doc = make_doc(o, {**v, "action_note": "합성 3차"})
+    c1, _, _ = extract(o, doc, v)
+    c2, _, _ = extract(o, doc, v)                       # 승인 전 재처리 → v1 은 SUPERSEDED
+    with SessionLocal() as db:
+        assert db.get(RecordCandidate, c1).status == "SUPERSEDED"
+    assert approve(admin, c1).status_code == 409
+    assert approve(admin, c2).status_code == 200
+    c3, _, _ = extract(o, doc, {**v, "action": "합성 3차"})
+    assert approve(admin, c3).status_code == 200
+    assert approve(admin, c2).status_code == 409            # 이미 반영된 옛 버전으로 되돌리기 없음
+    assert reports(o, source_document_id=doc) == 1
+
+
+def test_r2c_rejected_lineage_is_not_continued(org):
+    o, admin = org, org["login"]()
+    v = _values(org)
+    doc = make_doc(o, v)
+    c1, l1, _ = extract(o, doc, v)
+    assert admin.post(f"/api/candidates/{c1}/reject", json={"reason": "합성 반려"}).status_code == 200
+    c2, l2, _ = extract(o, doc, v)
+    assert l2 != l1                                          # 반려만 남은 계보는 잇지 않음
 
 
 # ---------------------------------------------------------------- R3 등록 후 정정·재처리
