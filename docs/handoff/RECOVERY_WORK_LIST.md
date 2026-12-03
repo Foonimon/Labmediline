@@ -1,0 +1,98 @@
+# 복구 작업 목록 (RECOVERY_WORK_LIST) — 전수 감사 결과
+
+- 작성 2026-12-04(전수 감사, HEAD `1b29267`). **Owner 결정 전 구현 착수 금지.** 우선순위: P0(권한·데이터 안전) > P1(Owner 필수 회귀·핵심 업무 흐름) > P2(기능 누락) > P3(정리).
+- 이미 구현된 기능은 다시 만들지 않는다(각 항목의 "재사용"에 기존 코드 명시). 근거·판정 상세: `docs/qa/DEVELOPMENT_INTERRUPTION_AUDIT.md`, `REQUIREMENTS_COMPLETENESS_MATRIX.md`, `REGRESSION_COVERAGE_AUDIT.md`.
+
+## P0 — 권한·데이터 안전
+### AF-01 권한 회수 후 과거 답변이 AI 모델로 재전송
+- 요구: F10/N02, R-AI31-03, A33-EVID-03, C01, ADR-OWNER-20261130-DIRECT-CHAT("유지: 권한 회수 후 과거 답변 재노출 차단")
+- 코드: `backend/app/harness/direct_agent.py:140` `history()` — 과거 assistant 메시지를 권한 검사 없이 그대로 전송. 화면·API 는 `schedule_runtime.historical_visible()`(`api/sessions.py:90`)로 숨김
+- 관련 커밋: `421b6db`(직접 에이전트), `b6248f8`(R1)
+- 중단 근거: R1 커밋 메시지는 "권한 회수 후 답변 숨김 direct 로 전환 유지" — 시험(`test_ai_answer_hidden_after_scope_revoked`)은 API 노출만 확인, 모델 전송 경로는 미검사
+- 현재 상태: **REGRESSION — 감사 중 격리 DB 재현**(API 표시=False, 모델 전송=True, 트랜잭션 롤백으로 데이터 무변경)
+- 영향: 거래처 담당 해제·권한 축소 뒤에도 같은 세션에서 해당 거래처 정보가 AI 입력으로 들어가 새 답변에 다시 나올 수 있음
+- 복구: `history()` 에서 assistant 메시지마다 `historical_visible()` 적용(불가 시 "권한 변경으로 생략" 표지), 첨부 표지도 소유 검사 재사용
+- 완료 시험: 권한 회수 → 다음 실행의 모델 요청 본문(MockTransport 수신값)에 해당 내용 없음 / 다른 거래처 권한 변경 시 유지
+
+### AF-13 웹검색(그라운딩) 내용의 공용 데이터·타 제공자 유입
+- 요구: P1-T9 R3·R4(ADR-OWNER-20261203-B 4), Gemini API 약관(그라운딩 결과 질문자만·분석/학습 금지)
+- 코드: `harness/work_tools.py` `save_customer_note`·`update_work_record`·`record_activity`(같은 실행에서 web_search 결과를 받은 뒤 저장 가능), `direct_agent.history()`(세션 중 Gemini→Claude 전환 시 그라운딩 답변을 다른 제공자에 전송)
+- 관련 커밋: `146eb10`(R3·R4 — 화면·검수·Hermes 출구만 차단)
+- 현재 상태: PARTIAL — 공용 쓰기 도구·제공자 전환 경로 미차단
+- 영향: 웹 결과가 공용 특이사항으로 저장되면 다른 직원에게 노출, 다른 모델 제공자로 재전송
+- 복구: 같은 실행에서 web_search 가 OK 였으면 공용 쓰기 도구에 "웹 근거 포함 여부" 확인 필수(웹 내용 저장 금지 또는 출처만), history() 의 그라운딩 답변은 제공자가 바뀌면 표지로
+- 완료 시험: 웹검색 후 save_customer_note 시 웹 문구 저장 거부 / 제공자 전환 실행의 요청 본문에 그라운딩 본문 없음
+
+## P1 — Owner 필수 회귀·핵심 흐름 (R1 전환 후 대체 미완)
+### AF-02 장기 맥락·개인 기억·공용 메모리 전달이 AI 경로에서 끊김
+- 요구: R-CHAT-05, R-CTX-01/02/03/07, R-REC-01(공용 메모리 전달), A9 §3, A33-AI-03/WP01, R-ARCH-02(개인 메모리)
+- 코드: `harness/context.py`(`prepare`·`restore_related`·`select_memories` 호출자 0), `direct_agent.py:140`(최근 12턴·턴당 4,000자만), `runtime.py:368`(inbox 전달 처리 — 직접 경로 retrieval 에 inbox 없음), `memory_delivery.py`(전달은 생성)
+- 관련 커밋: `b6248f8`(R1)
+- 중단 근거: Owner 지시(11-30 15:25 "물리적 하네스 치워라") 중 R1 진행 → 사용량 한도 중단 후 재개·커밋. 맥락·기억 대체 경로 미구현, 관련 시험 6건 삭제(`REGRESSION_COVERAGE_AUDIT` §3-C)
+- 현재 상태: **REGRESSION / INTERRUPTED**
+- 영향: "기억해" 로 저장한 개인 메모·승인된 공용 메모리가 AI 답변에 쓰이지 않음, 긴 대화 앞부분 유실, 한도 초과 시 제공자 오류로만 실패
+- 복구(재사용): 기존 `select_memories`(관련성 필터)·`session_inbox` 를 직접 에이전트 system/이력 앞에 붙이는 얇은 연결 + 기억 조회 도구(읽기) / 긴 세션은 기존 checkpoint 요약 재사용. RQ-01 구조화 기억(설계 `RQ01_AI_MEMORY_DESIGN.md`)과 순서 결정 필요
+- 완료 시험: 개인 메모 관련성 필터(관련만 포함), 승인 메모리 → 다음 실행 요청에 포함·전달 표시, 13턴 이상 세션에서 앞 업무 ID 유지, 한도 초과 시 모델 호출 전 차단
+
+### AF-03 S-014 필수 회귀·업무 완료 검증 소실
+- 요구: A18 §2.6~2.8 원문 "S-014 는 모델·하네스 변경 시 반드시 재실행하는 필수 회귀", §2.7 Task Completion Verification, H01
+- 코드: `tests/test_h01_s014.py`(남은 시험 1건: 모델 토큰), `harness/h01.py`(`lookup` 호출자 0), 직접 경로 완료 판정 없음(`direct_agent.unbacked_write_claim` 은 쓰기 허위 보고만)
+- 관련 커밋: `b6248f8`(시험 3건 삭제)
+- 현재 상태: **REGRESSION**
+- 영향: 동일 장비 병원 검색·교체 후 최신 모델 기준 검색·검색 미실행 완료 표시 같은 Owner 실사례가 다시 생겨도 감지 못함
+- 복구: S-014 시나리오를 직접 에이전트 기준 시험으로 재작성(MockTransport 로 모델 도구 호출 순서 고정 + 실 DB: 동명 선택→교체 승인→`search_devices_org` 최신 모델 5곳, 5곳 미만·없음·미승인 변경 차단) + 요청 조건 대비 실행 도구 기록의 완료 상태 표시(완료/부분/검색 없음/미실행)
+- 완료 시험: S-014 2.8 목록 10항목
+
+### AF-09 사실·수치 근거 검증과 하네스 회귀의 대체 미구현
+- 요구: F05·R-F05-01/02·A33-CBR-06·A33-EVID-01, R-QUAL-02/R-HAR-01, Owner 11-30 15:08 "검증기는 총괄 AI 오케스트레이터 하네스로"
+- 코드: `runtime.py:175` `VERIFIER_REMOVED_OWNER_20261130`, `harness/versions.py`(AGENT_RUN 재현은 verifier 기록 필요 → 직접 실행은 재현 불가), 시스템 프롬프트·도구 묶음 버전 관리 없음
+- 중단 근거: 검증기 수정 작업 도중 Owner 지시로 제거(I-04), 대체 "총괄 AI 하네스" 미착수
+- 현재 상태: INTERRUPTED
+- 영향: 회사 사실 답변의 근거 없는 수치·기록 ID·인과 단정 자동 차단 없음, 프롬프트·도구 변경의 회귀·롤백 기준 없음
+- 복구 선택지(Owner 결정): ① Hermes 사후 검수(OD-02/03 경로)로 AI 답변 표본 검증 ② 프롬프트·도구 버전(HarnessVersion 재사용)+S-014 등 고정 시나리오 회귀 ③ 경량 사실 검증 재도입
+- 완료 시험: 선택안별 — 예: 프롬프트 버전 변경 시 회귀 미통과면 활성 차단
+
+### AF-04 도구 결과 6,000자 절단의 무결성
+- 요구: A33-CBR-05(잘린 결과는 PARTIAL+제한 설명), F06 전송 무결성
+- 코드: `direct_agent.py:174` `_compact()` — 문자열 절단 후 `…"}` 덧붙임(유효 JSON 아님), 절단 위치 뒤 필드(전체 건수·다음 페이지) 유실 가능
+- 관련 커밋: `421b6db`·`7ce738c`
+- 현재 상태: PARTIAL
+- 복구: 레코드 단위로 줄이고 `total_count`·`truncated:true`·`returned` 를 항상 앞에 유지하는 구조 절단
+- 완료 시험: 큰 결과(300행)에서 모델 입력 JSON 파싱 가능·total_count 유지·truncated 표시
+
+## P2 — 기능 누락
+| ID | 요구 | 코드·근거 | 현재 | 복구(재사용) | 완료 시험 |
+|---|---|---|---|---|---|
+| AF-05 | R-MAP-01 지도·거리, R-WEB-REAL-01 URL Context·Web Fetch | `harness/distance.py`(시험만), 채팅·API 미연결 / Web Fetch 없음 | MISSING(연결) | 기존 `rank_candidates`+`search_devices_org` 를 읽기 도구로 노출(직선 거리, Routes 는 유료 승인 후) / Gemini `url_context` 검토(무료·약관 확인 후) | 동일 모델 전체 후보→거리 상위 5, 위치 없음 표시 |
+| AF-06 | A33-CBR-07 직접 등록·검수 대기 자료 참고 검색 | `direct_records.trusted()`(검수 상태 무관 전부 제외), 소비처 cbr·integration·records·personal·tools | MISSING | 검수 상태별 필터 분리(확정 근거=기존 trusted, 참고=REGISTERED 중 이상 아님) + 결과에 "검수 대기" 표시 | 참고 검색에 나오고 통계·해결률엔 안 들어감 |
+| AF-07 | 공동 담당·공동 수행·활동↔업무 ID | `work_activities.co_performer_ids`·`incident_ref_*` 사용 0, `record_activity` 입력에 없음 | MISSING | 입력·저장·KPI 반영(공동 수행 중복 집계 규칙 Owner 결정) | 공동 수행 활동 1건이 각 직원 조회에 보이고 KPI 중복 없음 |
+| AF-08 | 08:00 브리핑·업무 이벤트·재시작 복구 | `harness/personal.py` 기본 꺼짐(운영 값 미확인) | BLOCKED | 활성 승인 후 운영 시험(재시작·중복) | 같은 직원·날짜 1건, 재시작 후 미발송분 1회 |
+| AF-10 | 검색형 거래처·장비 선택 전 화면 | `components/Pickers.tsx` 사용 3곳 | PARTIAL | records·review·direct-records·activities·캘린더에 같은 컴포넌트 | e2e `a33_pickers` 확장 |
+| AF-14 | 정본 개정 시 CBR·공용 메모리 최신성 | `candidates._revise_report` — `cbr.rebuild_device`·MemoryVersion 갱신 없음, QC/Cal `not_resynced`, 개정 표시는 리포트 rev 만 | PARTIAL | 개정 시 `cbr.rebuild_device` 호출·메모리 새 버전, QC/Cal 화면 "정본 개정됨" 표시(사람 재확인은 Owner 결정 유지) | 개정 후 CBR 사례 조치 값 갱신 |
+| AF-18 | 일정 추천·제안의 AI 채팅 사용 | Registry `get_schedule_recommendation`·`propose_schedule` 가 `READ_TOOLS` 에 없음 | PARTIAL | 노출 여부 Owner 결정(쓰기 아님) | 채팅에서 추천 후보 조회 |
+| AF-20 | A34-KPI-02 콜 접수→배정→처리→해결, A34-ORCH-02 경영진 보고 | 코드 없음 | MISSING | P3 범위(OWNER_APPROVED_PLAN) — 데이터 모델 Owner 확정 후 | — |
+| AF-21 | 소실 시험의 업무 흐름(A33-ATT-02 첨부 복귀, 조회 오류≠없음, Master 정정 stale·권한) | 시험 소실 | NOT_TESTED | 직접 에이전트 기준 시험 재작성 | 각 1건 |
+| — | A33-QCLOT-06 Lot 전후 비교, A33-TEAM-04 담당자 추천, OD-08 팀장 지정 메뉴, RQ-01/RQ-03, P2-REST | 미구현 | MISSING | 기존 로드맵 P2~P4 | — |
+
+## P3 — 정리·문서
+| ID | 내용 | 복구 |
+|---|---|---|
+| AF-12 | 주 E2E `run_e2e.cjs`·`a33_report_popup` 이 R1 이전 기대값(DEMO·규칙 엔진) — 격리 환경에서 E04 중단 | 외부 AI 응답을 모의하는 E2E 모드(서버 MockTransport) 또는 화면 단위 시험으로 재작성 |
+| AF-15 | 레거시 배지·`RuleBadge`·`verifier`(F09 재현 전용)·`h01`·맥락 압축 코드 잔존 | AF-02/03/09 결정 후 사용·삭제 확정 |
+| AF-16 | 정본 문서 지연: 08 추적표 OD 행·A33 map 상태가 C/P 작업 이전 값, 04 STATUS 최신 미반영 | 이 감사 매트릭스 기준으로 갱신 |
+| AF-17 | 불안정 시험 `test_attachment_in_history_and_ocr_text_readable`(무작위 S/N O/0 오독) | OCR 혼동 문자 제외한 S/N 생성 |
+| AF-19 | graphify 상시 최신화(Owner 11-30) 중단 | 감사에서 HEAD 로 갱신 — 이후 커밋 단위 갱신 규칙 유지 |
+
+## 권장 실행 순서(Owner 결정 후)
+1. AF-01(P0, 작은 수정·시험) → AF-13
+2. AF-03 S-014 회귀 재작성(현재 동작 측정 — 실패하면 그대로 결함 목록에 추가)
+3. AF-02 기억·맥락 연결(RQ-01 와 범위 결정 필요) · AF-04
+4. AF-09 대체 방식 결정(Hermes 사후 검수 vs 버전 회귀 vs 경량 검증)
+5. AF-06·AF-14·AF-10·AF-05·AF-07 · E2E 재작성(AF-12)
+6. 문서 동기화(AF-16)
+
+## Owner 결정 필요
+- AF-02 기억 연결 범위(기존 개인 메모·공용 메모리 즉시 연결 vs RQ-01 구조화 기억과 함께)
+- AF-09 사실 검증 대체 방식
+- AF-07 공동 수행 KPI 집계 규칙, AF-18 일정 추천 채팅 노출
+- AF-08 08:00 예약 운영 활성화
