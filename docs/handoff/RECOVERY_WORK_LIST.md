@@ -69,7 +69,7 @@
 | AF-08 | 08:00 브리핑·업무 이벤트·재시작 복구 | `harness/personal.py` 기본 꺼짐(운영 값 미확인) | BLOCKED | 활성 승인 후 운영 시험(재시작·중복) | 같은 직원·날짜 1건, 재시작 후 미발송분 1회 |
 | AF-10 | 검색형 거래처·장비 선택 전 화면 | `components/Pickers.tsx` 사용 3곳 | PARTIAL | records·review·direct-records·activities·캘린더에 같은 컴포넌트 | e2e `a33_pickers` 확장 |
 | AF-14 | 정본 개정 시 CBR·공용 메모리 최신성 | `candidates._revise_report` — `cbr.rebuild_device`·MemoryVersion 갱신 없음, QC/Cal `not_resynced`, 개정 표시는 리포트 rev 만 | PARTIAL | 개정 시 `cbr.rebuild_device` 호출·메모리 새 버전, QC/Cal 화면 "정본 개정됨" 표시(사람 재확인은 Owner 결정 유지) | 개정 후 CBR 사례 조치 값 갱신 |
-| AF-18 | 일정 추천·제안의 AI 채팅 사용 | Registry `get_schedule_recommendation`·`propose_schedule` 가 `READ_TOOLS` 에 없음 | PARTIAL | 노출 여부 Owner 결정(쓰기 아님) | 채팅에서 추천 후보 조회 |
+| AF-18 | 일정 추천·제안의 AI 채팅 사용 | Registry에는 있으나 `READ_TOOLS` 미포함 | **DECIDED — 인터뷰 16 옵션 1**(추천+제안 모두 연결), 구현 대기 | `get_schedule_recommendation`·`propose_schedule`을 직접 채팅에 노출하되 제안은 명시적 확정 전 쓰기 금지 | 조회·제안·확정 전 무변경·확정 직전 권한/충돌/만료 재검증 |
 | AF-20 | A34-KPI-02 콜 접수→배정→처리→해결, A34-ORCH-02 경영진 보고 | 코드 없음 | MISSING | P3 범위(OWNER_APPROVED_PLAN) — 데이터 모델 Owner 확정 후 | — |
 | AF-21 | 소실 시험의 업무 흐름(A33-ATT-02 첨부 복귀, 조회 오류≠없음, Master 정정 stale·권한) | 시험 소실 | NOT_TESTED | 직접 에이전트 기준 시험 재작성 | 각 1건 |
 | — | A33-QCLOT-06 Lot 전후 비교, A33-TEAM-04 담당자 추천, OD-08 팀장 지정 메뉴, RQ-01/RQ-03, P2-REST | 미구현 | MISSING | 기존 로드맵 P2~P4 | — |
@@ -91,8 +91,9 @@
 5. AF-06·AF-14·AF-10·AF-05·AF-07 · E2E 재작성(AF-12)
 6. 문서 동기화(AF-16)
 
-## Owner 결정 필요
-- AF-02 기억 연결 범위(기존 개인 메모·공용 메모리 즉시 연결 vs RQ-01 구조화 기억과 함께)
-- AF-09 사실 검증 대체 방식
-- AF-07 공동 수행 KPI 집계 규칙, AF-18 일정 추천 채팅 노출
-- AF-08 08:00 예약 운영 활성화
+## Owner 결정 상태
+- AF-02 — **결정됨(인터뷰 12 옵션 1):** 기존 개인 기억과 승인된 공용 메모리를 먼저 연결하고 이후 RQ-01 구조화 기억을 개발. 구현·시험 상태는 별도 추적.
+- AF-09 — **결정됨(인터뷰 14 옵션 3):** 경량 서버 측 사실 근거 검증 게이트 방향 채택. 해당 인터뷰는 설계 방향 결정이며 코드 수정·시험 승인으로 확대 해석하지 않는다.
+- AF-07 — **결정됨(인터뷰 15 옵션 1):** 실제 공동 수행 참여자 각자 개인 실적 1건, 팀 전체는 고유 활동 ID당 1건. 구현·시험 상태는 별도 추적.
+- AF-18 — **결정됨(인터뷰 16 옵션 1):** 일정 추천·제안 도구 모두 직접 AI 채팅에 연결. 실제 일정 변경은 사용자 명시적 확정과 서버 재검증 필수. 구현·시험 상태는 별도 추적.
+- AF-08 — **Owner 결정 대기:** 08:00 개인 업무 브리핑 스케줄러의 운영 활성화 여부. 서버 전역 설정과 직원별 opt-in은 별개이며, 직원별 기본값은 비활성화.
