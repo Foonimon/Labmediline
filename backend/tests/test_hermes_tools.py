@@ -112,7 +112,7 @@ def test_chat_review_web_only_scope_masking_audit_and_delegation(cfg, monkeypatc
         db.commit()
     try:
         ids = {i["session_id"] for i in call(cfg, "list_work_chats", {"days": 1, "limit": 100, "staff_user_id": uid})["items"]}
-        assert kid in ids and oid not in ids                                       # 위임 중: 그 직원 업무 신호 세션 포함
+        assert kid in ids and oid in ids                                           # REC-03: 위임 처리 중에는 그 직원의 대화 전체
         r = call(cfg, "read_work_chat", {"session_id": kid})
         assert "합성 업무 발화" in json.dumps(r, ensure_ascii=False)
         r = call(cfg, "read_work_chat", {"session_id": wid})

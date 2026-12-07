@@ -150,6 +150,8 @@ def _customer_ids(v, out: set) -> set:
         for k, x in v.items():
             if k == "customer_id" and isinstance(x, str):
                 out.add(x)
+            elif k == "evidence_customer_ids" and isinstance(x, list):   # 저장 시 잘린 기록의 거래처 ID(REC-03)
+                out.update(str(i) for i in x)
             else:
                 _customer_ids(x, out)
     elif isinstance(v, list):
@@ -236,6 +238,27 @@ def confirmed_context(sess, allowed=None) -> str:
             + "\n".join(f"- {r['name']}{'(' + r['region'] + ')' if r.get('region') else ''} customer_id={r['customer_id']}" for r in rows))
 
 
+def recent_work_context(db, user, sess, allowed=None, limit: int = 20) -> str:
+    """REC-03: 새 세션·장기 대화에서 관련 업무 복원 — 이 직원의 최근 다른 대화(제목·날짜·확인 거래처·마지막 업무 상태) 목록.
+    본인 세션만, 보관(삭제) 세션 제외, 권한 밖 거래처는 빼고 보낸다. 내용이 필요하면 ask_hermes 로 Hermes 에 찾아 달라고 한다."""
+    from ..models import ChatSession
+    rows = db.scalars(select(ChatSession).where(ChatSession.user_id == user.user_id, ChatSession.org_id == user.org_id,
+                                                ChatSession.session_id != sess.session_id, ChatSession.archived.is_(False))
+                      .order_by(ChatSession.updated_at.desc()).limit(limit)).all()
+    ok = {str(x) for x in allowed} if allowed is not None else None
+    lines = []
+    for s in rows:
+        c = s.context or {}
+        custs = [f"{r.get('name')}(customer_id={r.get('customer_id')})" for r in (c.get("confirmed_customers") or [])[:5]
+                 if ok is None or r.get("customer_id") in ok]
+        st = ((c.get("task") or {}).get("task_status") or {}).get("state") or ""
+        lines.append(f"- {s.updated_at:%Y-%m-%d} '{s.title or '제목 없음'}'" + (f" · 거래처: {', '.join(custs)}" if custs else "") + (f" · 업무 상태: {st}" if st else ""))
+    if not lines:
+        return ""
+    return ("\n\n## 이 직원의 최근 다른 대화(최근순) — 사용자가 '지난번/그때 그 건'을 말하면 여기서 찾고, 내용이 필요하면 ask_hermes 로 요청\n"
+            + "\n".join(lines))
+
+
 def memory_context(db, user, sess) -> tuple[str, list[str]]:
     """저장된 기억(Owner 2026-12-07: 개수 제한 없이 최대) — 이 직원의 개인 기억 전부 + 이 세션에 전달된 승인 공용 메모리.
     반환: (시스템 지침에 붙일 문단, 전달 처리할 inbox ID 목록)."""
@@ -252,21 +275,39 @@ def memory_context(db, user, sess) -> tuple[str, list[str]]:
     return ("\n\n" + "\n\n".join(parts)) if parts else "", [str(i.inbox_id) for i in inbox if not i.delivered_at]
 
 
-_DROP = {"trace_id", "source_ids", "next_cursor", "scope"}
+_DROP = {"trace_id"}   # REC-03: 전체 건수(total_count)·다음 페이지(next_cursor)·근거 ID(source_ids)·조회 조건(scope)은 보존
 
 
-def _slim(v):
-    """모델에 돌려줄 도구 결과에서 빈 값·내부 추적 필드를 뺀다(토큰·지연 절감, 내용은 그대로)."""
+def _slim(v, top=True):
+    """모델에 돌려줄 도구 결과에서 빈 값·내부 추적 필드(최상위 trace_id)만 뺀다(내용·페이지 정보는 그대로)."""
     if isinstance(v, dict):
-        return {k: _slim(x) for k, x in v.items() if k not in _DROP and x not in (None, "", [], {})}
+        return {k: _slim(x, False) for k, x in v.items() if not (top and k in _DROP) and x not in (None, "", [], {})}
     if isinstance(v, list):
-        return [_slim(x) for x in v]
+        return [_slim(x, False) for x in v]
     return v
 
 
 def _compact(result: dict) -> str:
-    """도구 결과 전체를 유효한 JSON 으로 전달(Owner 2026-12-07: 글자 수 제한 없음). 빈 값·내부 추적 필드만 뺀다."""
-    return json.dumps(_slim(result), ensure_ascii=False, default=str)
+    """도구 결과 전체를 유효한 JSON 으로 전달(Owner 2026-12-07: 글자 수 제한 없음).
+    REC-03: 결과 1건이 모델 입력 안전 한도(chat_agent_tool_result_max_chars)를 넘을 때만 앞 기록부터 담고,
+    잘렸다는 사실·보낸 건수·전체 건수·다음 페이지 안내를 명시한다(데이터 손실을 숨기지 않음, 항상 유효한 JSON)."""
+    slim = _slim(result)
+    out = json.dumps(slim, ensure_ascii=False, default=str)
+    cap = get_settings().chat_agent_tool_result_max_chars
+    recs = slim.get("records") if isinstance(slim, dict) else None
+    if len(out) <= cap or not isinstance(recs, list) or not recs:
+        return out
+    lo, hi = 0, len(recs)
+    while lo < hi:   # 한도 안에 들어가는 최대 기록 수(이진 탐색)
+        mid = (lo + hi + 1) // 2
+        if len(json.dumps({**slim, "records": recs[:mid]}, ensure_ascii=False, default=str)) + 400 <= cap:
+            lo = mid
+        else:
+            hi = mid - 1
+    total = slim.get("total_count") if isinstance(slim.get("total_count"), int) else len(recs)
+    return json.dumps({**slim, "records": recs[:lo], "truncated_for_model_limit": True, "records_sent": lo, "records_in_result": len(recs),
+                       "total_count": total, "note": f"모델 입력 한도로 {len(recs)}건 중 앞 {lo}건만 전달함 — 나머지는 조건을 좁히거나 다음 페이지(next_cursor)로 다시 조회"},
+                      ensure_ascii=False, default=str)
 
 
 def _exec(ctx, trace, name, args):
@@ -535,7 +576,7 @@ def run(db, user, sess, run_obj, umsg, text, allowed, *, provider: str, allow_sc
     if (sess.settings or {}).get("purpose") == INTERNAL_PURPOSE:
         system += INTERNAL_GUIDE
     mem_text, inbox_ids = memory_context(db, user, sess)
-    system += mem_text + confirmed_context(sess, allowed)
+    system += mem_text + confirmed_context(sess, allowed) + recent_work_context(db, user, sess, allowed)
     msgs = history(db, sess, umsg, s.chat_agent_history_turns, allowed, web_ok=provider != "claude") + [{"role": "user", "content": text}]
     trace: list = []
     t0 = time.time()

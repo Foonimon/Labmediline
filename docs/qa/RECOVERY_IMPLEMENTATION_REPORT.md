@@ -49,3 +49,20 @@
 
 §2.7 업무 완료 검증: `harness/task_status.py`(신규) — 실행한 도구 기록·결과 건수로 완료/부분 완료/확인 필요/승인 대기/검색 결과 없음/실행 실패/조회 미실행 판정(사실 검증과 분리, 답변 본문 불변). 답변 `content_blocks.task_status`·세션 task 상태에 저장, 채팅 배지 '업무 상태: …'.
 판정: IMPLEMENTED · LOCAL_PASS(백엔드 전체 318 passed, 재seed 후) · tsc·next build 통과. LIVE(실제 Gemini) 미검증.
+
+## REC-03 — 기억·맥락·도구 결과 (AF-02, AF-04, AF-09) · 2026-12-07
+
+| 점검 항목 | 결과 | 조치 | 시험(`tests/test_rec03_context.py` 외) |
+|---|---|---|---|
+| 개인·공용 기억의 실제 모델 입력 연결 | 정상(개인 기억 전부·세션 전달 공용 기억 → 시스템 지침, 전달 처리) | — | `test_owner_20261207::test_memories_…`, `test_new_session_gets_personal_memory_and_recent_work` |
+| 새 세션·장기 대화에서 관련 업무 복원 | **누락: 새 세션은 이전 대화 맥락이 전혀 없음** | `recent_work_context` — 이 직원의 최근 다른 대화 20개(제목·날짜·확인 거래처·업무 상태)를 시스템 지침에. 본인 세션·미보관만, 권한 밖 거래처 제외, 내용은 ask_hermes | `test_recent_work_index_own_sessions_only_and_scope_filtered`, `test_new_session_…` |
+| 복수 업무·거래처 전환 중 맥락 | 정상(최근 전환이 앞, 중복 없음, 최대 20) | — | `test_customer_switching_keeps_recent_first_and_cap` |
+| 첨부 맥락·권한 경계 | 정상(첨부는 현재 본인 세션만, 이력에 첨부 표지) | — | 기존 `test_direct_agent` |
+| Hermes 위임 성공·실패·타임아웃·중복 | 중복=작업 1건(메시지 키), 일시 장애=큐 재시도, 꺼짐 등=실패 안내 메시지, 작업 제한 시간 > Hermes 제한 시간. **보강: 위임 처리 중 Hermes 가 그 직원의 일반 대화(업무 흔적 없는 세션)도 찾을 수 있게** — 본인·미보관 세션만, 개인 기억 제외 | `_work_session_ids` 위임 범위 | `test_delegation_idempotent_and_failure_states`, `test_hermes_tools::…delegation` |
+| 300행 이상 도구 결과 | **결함: 모델에 줄 때 다음 페이지(next_cursor)·근거 ID(source_ids)·조회 조건(scope)을 지움** | 최상위 trace_id 만 제거, 나머지 보존 | `test_tool_result_keeps_page_info_ids_and_total_for_300_rows` |
+| 모델 입력 한도 초과 | 결과 1건이 한도를 넘으면 모델 호출 실패 위험(숨은 손실 아님이나 실패) | `chat_agent_tool_result_max_chars`(300,000자)를 넘을 때만 앞 기록부터 담고 `truncated_for_model_limit`·보낸 건수·전체 건수·다음 페이지 안내 명시(유효 JSON). 대화 이력은 기존대로 오래된 것부터 생략·안내. 고정 12턴·6,000자 절단 재도입 없음 | `test_over_model_limit_truncation_is_explicit_and_valid_json` |
+| 저장 근거 잘림과 권한 회수 검사 | **결함: 답변 근거는 앞 20건만 저장되어 21번째 이후 거래처는 REC-01 재노출 검사에서 빠짐** | 잘라도 전체 기록의 거래처 ID(`evidence_customer_ids`) 보존, 검사에 사용 | `test_stored_evidence_keeps_all_customer_ids_for_revocation_check` |
+| 사실·수치 근거 검증 경로·표시 | ADR-OWNER-20261207-C 그대로(웹 답변 Hermes 비동기 이중 검수 배지, DB 답변은 설정으로만). 업무 완료 상태는 REC-02 | — | `test_owner_20261207::test_only_web_answers_…` |
+
+판정: IMPLEMENTED · LOCAL_PASS(백엔드 전체 325 passed, 재seed 후) · tsc·next build 통과. LIVE(실제 Gemini·Hermes) 미검증.
+RQ-01 구조화 기억(데이터 모델 변경)은 이번 복구 범위 밖 — 기존 로드맵에서 추적.

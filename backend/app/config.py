@@ -110,6 +110,7 @@ class Settings(BaseSettings):
     chat_agent_mode: str = "direct"          # direct | planner(기존 JSON 계획 경로)
     chat_agent_max_rounds: int = 6           # 도구 왕복 상한
     chat_agent_history_turns: int = 0        # 세션 대화 이력 전송 범위(0=전체, Owner 2026-12-07 최대화)
+    chat_agent_tool_result_max_chars: int = 300_000  # REC-03: 도구 결과 1건의 모델 입력 안전 한도(넘으면 앞 기록만 보내고 잘림·전체 건수·다음 페이지를 명시)
     chat_agent_history_max_chars: int = 400_000  # 모델 입력 한도 보호(넘으면 가장 오래된 대화부터 생략·표시)
     chat_agent_deadline_seconds: int = 50    # 전체 응답 시간 상한(작업 lease 60초 안). 넘으면 실패로 안내
     # 직접 에이전트 Gemini 모델 체인(Owner 2026-11-30: Sonnet 전환 전까지 flash-lite 고정). 앞에서부터 시도,

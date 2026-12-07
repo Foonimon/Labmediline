@@ -283,6 +283,9 @@ def _trim_result(res: dict) -> dict:
     if res.get("status") in ("DENIED", "ERROR"):
         return {"status": res["status"], "error": res.get("error"), "records": []}  # 요청한 대상 ID 는 남기지 않음
     if isinstance(res.get("records"), list) and len(res["records"]) > 20:
+        from .direct_agent import _customer_ids   # REC-03: 잘라도 전체 기록의 거래처 ID 는 남긴다(권한 회수 재노출 검사가 빠지지 않게)
+        res["evidence_customer_ids"] = sorted(_customer_ids(res["records"], set()))
+        res["records_total_in_answer"] = len(res["records"])
         res["records"] = res["records"][:20]
         res["records_truncated"] = True
     return res

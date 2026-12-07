@@ -209,15 +209,13 @@ def _web_msg():
 
 def _work_session_ids(db, org, since, staff_user_id=None):
     """검수 대상 세션. Owner 2026-12-07 C: 업무 채팅 검수는 웹검색 답변이 있는 세션만(직원 답변 대기 없음 — 검수는 비동기).
-    예외: 그 직원이 Hermes 에 위임(ask_hermes)한 작업이 진행 중이면 그 직원의 업무 신호 세션도 찾을 수 있다(위임 해결용)."""
+    예외: 그 직원이 Hermes 에 위임(ask_hermes)한 작업을 Hermes 가 처리 중이면 그 직원의 보관되지 않은 대화 전체(위임 해결용, REC-03).
+    개인 기억(agent_memories)은 어느 경우에도 대상 아님."""
     from .models import ChatSession, Message, SessionWorkRecord
     web = select(Message.session_id).where(Message.role == "assistant", _web_msg())
     q = select(ChatSession.session_id).where(ChatSession.org_id == org, ChatSession.updated_at >= since)
-    if staff_user_id and _delegation_open(db, org, staff_user_id):
-        wr = select(SessionWorkRecord.session_id).where(SessionWorkRecord.org_id == org)
-        rc = select(RecordCandidate.session_id).where(RecordCandidate.org_id == org, RecordCandidate.session_id.is_not(None))
-        at = select(Message.session_id).where(Message.content_blocks["kind"].astext == "attachment")
-        return q.where(ChatSession.user_id == staff_user_id, ChatSession.session_id.in_(web.union(wr, rc, at)))
+    if staff_user_id and _delegation_open(db, org, staff_user_id):   # REC-03: 위임 처리 중에는 그 직원의 보관되지 않은 대화 전체
+        return q.where(ChatSession.user_id == staff_user_id, ChatSession.archived.is_(False))
     return q.where(ChatSession.session_id.in_(web))
 
 
@@ -245,7 +243,7 @@ def list_work_chats(db, org, user, a: ChatListIn) -> dict:
                       .order_by(ChatSession.updated_at.desc()).limit(a.limit)).all()
     deleg = bool(a.staff_user_id and _delegation_open(db, org, a.staff_user_id))
     return {"items": [{"session_id": str(i), "title": t, "updated_at": u.isoformat(), "staff": n, "messages": c} for i, t, u, n, c in rows],
-            "scope": ("위임 진행 중인 직원의 업무 신호·웹검색 세션" if deleg else "웹검색 답변이 있는 세션만(Owner 2026-12-07 C)") + ". 개인 메모·업무 외 세션 제외"}
+            "scope": ("위임 처리 중인 직원의 대화 전체" if deleg else "웹검색 답변이 있는 세션만(Owner 2026-12-07 C)") + ". 개인 메모·업무 외 세션 제외"}
 
 
 def read_work_chat(db, org, user, a: ChatReadIn) -> dict:
