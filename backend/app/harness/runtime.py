@@ -181,10 +181,14 @@ def _direct_agent(db, run, sess, user, umsg, text, task, allowed, findings, t0):
                      "inbox": [{"inbox_id": i} for i in out.get("inbox") or []]}  # 공용 메모리 전달 완료 처리(_finish)
     cbr_tools.remember_cases(sess, run.run_id, [{"tool": t["tool"], "result": t["result"]} for t in tools_used])
     direct_agent.remember_customers(db, sess, out["trace"])  # S-014: 확인한 거래처 ID 를 다음 대화로 이어 줌
-    h01.put_task(sess, {**task, "intent": "DIRECT", "status": "COMPLETED"})
+    from . import task_status
+    ts = task_status.classify(out["trace"], out["answer"], text)   # A18 §2.7 업무 완료 상태(실행 도구 기록 기준, REC-02)
+    h01.put_task(sess, {**task, "intent": "DIRECT", "status": (ts or {}).get("state") or "COMPLETED", "task_status": ts})
+    run.retrieval["task_status"] = ts
     blocks = {"provider": run.provider, "is_demo": out["is_demo"], "model_id": out["model_id"], "evidence": evidence,
               "verification": run.verification, "trace_id": run.trace_id, "execution_route": "DIRECT_AGENT",
-              "agent_usage": out["usage"], "web_available": out["web_available"], "web_search": out.get("web"), "task": (run.plan or {}).get("task")}
+              "agent_usage": out["usage"], "web_available": out["web_available"], "web_search": out.get("web"), "task": (run.plan or {}).get("task"),
+              **({"task_status": ts} if ts else {})}
     # AI 가 만든 초안·등록 제안은 채팅 카드로 직원이 확정(원본 trace 의 전체 결과 사용)
     ok = [t for t in out["trace"] if (t.get("result") or {}).get("status") == "OK"]
     mc = [x["request_id"] for t in ok if t["tool"] == "draft_master_change" for x in t["result"].get("records") or [] if x.get("request_id")]

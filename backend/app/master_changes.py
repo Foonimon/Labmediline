@@ -307,6 +307,16 @@ def validate(db: Session, req: MasterChangeRequest, allowed: set) -> list[str]:
     return errs
 
 
+def replace_partner(db: Session, req: MasterChangeRequest) -> MasterChangeRequest | None:
+    """장비 교체(REPLACE)의 신규 장비 CREATE 요청이면 짝인 기존 장비 상태 변경 요청을 돌려준다.
+    REC-02(S-014 §2.8 미승인 변경 차단·현재/이전 장비 구분): 교체 짝의 신규 장비는 직원 직접 등록 대상이 아니라
+    기존 장비 처리와 함께 관리자 승인 후 반영한다(승인 전 두 장비가 모두 현재 장비로 보이지 않게)."""
+    if req.kind != "CREATE" or req.target_type != "DEVICE":
+        return None
+    return db.scalar(select(MasterChangeRequest).where(MasterChangeRequest.org_id == req.org_id,
+                     MasterChangeRequest.parse_notes.contains([{"pair_request_id": str(req.request_id)}])))
+
+
 def duplicate_suspects(db: Session, req: MasterChangeRequest) -> list[dict]:
     """A33 §12: 신규 등록 전 중복 의심. 동일 이름이라는 이유로 자동 병합하지 않고, 직원에게 보여 주고 판단을 받는다."""
     new = {f: (v or {}).get("new") for f, v in (req.changes or {}).items()}

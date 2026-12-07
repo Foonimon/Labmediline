@@ -186,7 +186,7 @@ def submit_master_change(ctx, a: SubmitMasterChangeIn):
     errs = mc.validate(db, req, ctx.allowed)
     if errs:
         return _out("NEEDS_INPUT", ctx, error="INVALID", detail=" · ".join(errs))
-    if req.kind != "CREATE":
+    if req.kind != "CREATE" or mc.replace_partner(db, req):   # 정정·교체 짝 신규 장비는 관리자 승인 대기(REC-02)
         req.status = "PROPOSED"
         audit(db, org_id=user.org_id, actor_id=user.user_id, action="master_change.submit", target_type="master_change",
               target_id=req.request_id, trace_id=ctx.trace_id, detail={"code": req.request_code, "by": "AI"})

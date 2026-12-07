@@ -57,6 +57,10 @@ export function Bubble({ m, selected, onSelect, onOpen, onChoice, sessionId }: {
           title={b.hermes_verification.notes || ""}>{b.hermes_verification.scope === "WEB" ? "Hermes 웹 이중 검수" : "Hermes 검증"}: {(b.hermes_verification.scope === "WEB"
             ? { OK: "웹 재확인 일치", MISMATCH: "웹 재확인 불일치", UNSURE: "판단 보류", NOT_RUN: "미실행" }
             : { OK: "DB 와 일치", MISMATCH: "DB 와 불일치", UNSURE: "판단 보류", NOT_RUN: "미실행" } as Record<string, string>)[b.hermes_verification.verdict] || b.hermes_verification.verdict}</Pill>}
+        {b.task_status?.state && <Pill kind={b.task_status.state === "COMPLETED" ? "p-ok" : ["FAILED", "NOT_EXECUTED"].includes(b.task_status.state) ? "p-bad" : "p-warn"}
+          title={`실행 도구: ${(b.task_status.tools || []).join(", ") || "없음"}${b.task_status.note ? " · " + b.task_status.note : ""}`}>
+          업무 상태: {({ COMPLETED: "완료", PARTIAL: "부분 완료", NEEDS_CONFIRMATION: "확인 필요", PENDING_APPROVAL: "승인 대기", NO_RESULTS: "검색 결과 없음", FAILED: "실행 실패", NOT_EXECUTED: "조회 미실행" } as Record<string, string>)[b.task_status.state] || b.task_status.state}
+          {b.task_status.note ? ` · ${b.task_status.note}` : ""}</Pill>}
         {b.kind === "hermes_reply" && <Pill kind="p-info" title="직원 요청으로 Hermes(총괄 AI)가 대화·회사 DB 에서 찾아 답함">Hermes 답변</Pill>}
         {b.execution_route === "RESTRICTED_LEGACY" && <Pill kind="p-warn" title="모델 주도 도구 계획이 아닌 기존 제한 처리 경로">제한 모드 · AI-first 미실행</Pill>}
         {b.execution_route === "DEMO_PLANNER" && <Pill kind="p-warn">모의 Planner · 실제 AI 아님</Pill>}

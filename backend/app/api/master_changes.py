@@ -146,7 +146,7 @@ def submit(rid: str, body: SubmitIn | None = None, user: User = Depends(current_
     errs = mc.validate(db, req, allowed_customer_ids(db, user))
     if errs:
         raise err(422, "INVALID", " · ".join(errs))
-    if req.kind == "CREATE":
+    if req.kind == "CREATE" and not mc.replace_partner(db, req):   # 교체 짝 신규 장비는 승인 대기(REC-02)
         # A33 §12 / A33-ROLE-04: 확실히 식별된 정상 신규 거래처·장비는 관리자 사전 승인 없이 직원이 직접 등록.
         # 기존 Master 정정·병합·소속 변경·삭제(UPDATE)는 기존 승인 정책 유지.
         sus = mc.duplicate_suspects(db, req)
