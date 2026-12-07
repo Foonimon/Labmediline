@@ -128,7 +128,7 @@ async def mcp(request: Request, authorization: str | None = Header(None), db: Se
                                         "serverInfo": {"name": "labmediline-ops", "version": "0.1.0"},
                                         "instructions": ("랩메디라인 업무지원 사이트 도구. 읽기 전용이며, 변경이 필요하면 propose_task 로 관리자 승인을 요청한다(자율 정정은 call_change_tool, 게이트가 열렸을 때만). "
                                                          "규칙(Owner 2026-12-07): ① 웹검색 결과는 직원이 '사내 DB로 저장'을 승인해 저장된 것(공용 지식·거래처 특이사항)만 회사 자료로 취급한다. "
-                                                         "② web_check 결과는 검증 판정에만 쓰고 기억·스킬에 저장하지 않는다. ③ 직원 위임 요청은 그 직원의 업무 대화(chat_review)와 회사 DB 로 찾아 답하고, 못 찾으면 못 찾았다고 한다. "
+                                                         "② web_check 결과는 검수 판정에만 쓰고 기억·스킬에 저장하지 않는다. 내부 DB 답변 검증은 get_answer_evidence 결과와만 대조한다. ③ 직원 위임 요청은 그 직원의 업무 대화(chat_review)와 회사 DB 로 찾아 답하고, 못 찾으면 못 찾았다고 한다. "
                                                          "④ Owner 가 변경 내용을 물으면 recent_db_changes(ops 묶음)로 직원 DB 변경을 보고한다.")}))
     if method == "ping":
         return JSONResponse(_rpc(id_, {}))

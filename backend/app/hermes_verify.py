@@ -1,12 +1,16 @@
-"""웹 근거 답변 Hermes 자동 사후 검증 (Owner 2026-12-07: 사실 검증은 외부 웹 검증만, Hermes 가 답변 후 개입).
+"""Hermes 검증 (Owner 2026-12-07 최종: 내부 DB 사실은 Hermes 가 답변 후 검증, 외부 웹 내용은 사내 DB 에 넣기 전에 Hermes 가 검수).
 
-- 직원 AI 답변에 실제 웹검색 결과가 쓰였으면(evidence.web OK, MOCK 아님) 작업 큐에 HERMES_VERIFY 를 넣는다(설정 HERMES_WEB_VERIFY_ENABLED).
-- Hermes 는 MCP 도구 web_check(독립 재검색)로 답변의 외부 사실을 다시 확인하고 마지막 줄에 판정 JSON 을 낸다.
-- 판정은 그 메시지 content_blocks.web_verification 에 기록 → 채팅에 '웹 재확인: 확인됨 / 불일치 / 불확실' 표시. 답변 본문은 바꾸지 않는다.
-- 회사 DB 사실 검증은 하지 않는다(Owner 결정 범위 밖).
+1) 답변 검증(ANSWER): 직원 AI 답변이 회사 DB 도구 결과에 근거했으면(evidence.direct_tools 가 있음) 작업 큐 HERMES_VERIFY 를 넣는다.
+   Hermes 는 MCP 도구 get_answer_evidence(그 답변이 실제로 받은 DB 조회 결과)로 답변의 모델·S/N·날짜·수치·기록 ID 등을 대조하고
+   판정 JSON 을 낸다 → 메시지 content_blocks.hermes_verification 에 기록(답변 본문은 바꾸지 않음).
+2) 웹 자료 검수(FINDING): 직원이 승인해 저장한 웹 자료는 'Hermes 검수 대기'로 저장되고, Hermes 가 web_check(독립 재검색)로 확인한다.
+   OK → 공용 지식(WEB_FINDING) 또는 팀장 승인 대기 특이사항(PROPOSED). 불일치 → 반영하지 않음(WEB_FINDING_REJECTED / REJECTED_HERMES).
+   결과는 직원 대화에 알린다.
+설정: HERMES_VERIFY_ENABLED(둘 다). Hermes 동시 1 이라 대기할 수 있고 Claude Pro 사용량이 늘어난다.
 """
 import json
 import re
+import uuid
 
 from sqlalchemy import select
 from sqlalchemy.orm.attributes import flag_modified
@@ -14,16 +18,30 @@ from sqlalchemy.orm.attributes import flag_modified
 VERDICTS = {"OK", "MISMATCH", "UNSURE"}
 
 
-def should_verify(blocks: dict) -> bool:
+def _enabled() -> bool:
     from .config import get_settings
-    web = ((blocks or {}).get("evidence") or {}).get("web") or {}
-    return bool(get_settings().hermes_web_verify_enabled and web.get("status") == "OK" and web.get("results") and not web.get("is_mock"))
+    return bool(get_settings().hermes_verify_enabled)
+
+
+def should_verify(blocks: dict) -> bool:
+    """내부 DB 근거 답변만(회사 DB 도구 결과가 있는 답변)."""
+    return bool(_enabled() and ((blocks or {}).get("evidence") or {}).get("direct_tools"))
 
 
 def enqueue(db, message, user) -> None:
     from . import jobs
     jobs.enqueue(db, org_id=user.org_id, kind="HERMES_VERIFY", ref_id=message.message_id, key=f"hermes-verify:{message.message_id}",
                  user_id=user.user_id, session_id=message.session_id, max_attempts=2)
+
+
+def enqueue_finding(db, user, session_id, target: str, target_id) -> None:
+    from . import jobs
+    if not _enabled():
+        return
+    j = jobs.enqueue(db, org_id=user.org_id, kind="HERMES_VERIFY", ref_id=target_id, key=f"hermes-verify-finding:{target_id}",
+                     user_id=user.user_id, session_id=session_id, max_attempts=2)
+    if "finding" not in (j.checkpoint or {}):
+        j.checkpoint = {**(j.checkpoint or {}), "finding": target}
 
 
 def parse_verdict(text: str) -> dict:
@@ -37,31 +55,82 @@ def parse_verdict(text: str) -> dict:
     return {"verdict": "UNSURE", "notes": "Hermes 판정 형식을 읽지 못함"}
 
 
-def execute(db, j) -> None:
-    from . import hermes_bridge, jobs
-    from .models import Message
-    m = db.get(Message, j.ref_id)
-    if m is None:
-        jobs.complete_in_tx(db)
-        db.commit()
-        return
-    question = db.scalar(select(Message.content).where(Message.session_id == m.session_id, Message.seq < m.seq,
-                                                                                Message.role == "user").order_by(Message.seq.desc()).limit(1)) or ""
-    srcs = [f"- {r.get('title')} ({r.get('url')})" for r in (((m.content_blocks or {}).get("evidence") or {}).get("web") or {}).get("results") or []][:10]
-    prompt = ("[웹 근거 답변 사후 검증] 직원 AI 가 웹검색을 근거로 아래처럼 답했습니다. 외부 공개 정보에 해당하는 주장만 "
-              "labmediline 도구(load_tool_group 'web' → call_read_tool 'web_check')로 독립 재검색해 확인하세요. 회사 내부 정보는 검증하지 않습니다. "
-              "마지막 줄에 JSON 한 줄만: {\"verdict\": \"OK|MISMATCH|UNSURE\", \"notes\": \"틀린 부분·근거 출처 요약\"}\n\n"
-              f"질문: {question[:2000]}\n\n답변: {(m.content or '')[:8000]}\n\n원래 출처:\n" + "\n".join(srcs))
+def answer_evidence(db, org_id, message_id) -> dict:
+    """그 답변이 실제로 받은 회사 DB 조회 결과(Hermes 검증용). 웹 결과는 제외."""
+    from .models import ChatSession, Message
+    m = db.get(Message, message_id)
+    if not m or m.role != "assistant" or db.get(ChatSession, m.session_id).org_id != org_id:
+        raise ValueError("답변 메시지 없음")
+    tools = ((m.content_blocks or {}).get("evidence") or {}).get("direct_tools") or []
+    return {"message_id": str(m.message_id), "answer": m.content, "db_tool_results": tools}
+
+
+def _call(db, j, prompt, action):
+    from . import hermes_bridge
     try:
-        answer, _ = hermes_bridge._call(db, j.org_id, j.user_id, prompt, f"labmediline-verify:{j.org_id}", "hermes.web_verify", m.session_id,
-                                        {"message_id": str(m.message_id)})
-        res = parse_verdict(answer)
+        answer, _ = hermes_bridge._call(db, j.org_id, j.user_id, prompt, f"labmediline-verify:{j.org_id}", action, j.session_id,
+                                        {"ref_id": str(j.ref_id)})
+        return parse_verdict(answer)
     except hermes_bridge.HermesUnavailable as e:
         if e.code in ("CALL_FAILED", "CIRCUIT_OPEN"):
             raise
-        res = {"verdict": "NOT_RUN", "notes": str(e)}
+        return {"verdict": "NOT_RUN", "notes": str(e)}
+
+
+def _notify(db, session_id, text):
+    from .harness.runtime import _next_seq
+    from .models import Message
+    if session_id:
+        db.add(Message(session_id=session_id, seq=_next_seq(db, session_id), role="assistant", content=text,
+                       content_blocks={"kind": "hermes_reply", "provider": "hermes", "status": "VERIFY"}))
+
+
+def _verify_finding(db, j, target: str) -> None:
+    from .models import CustomerNote, MemoryVersion
+    from .harness.memory_tools import PENDING_TYPE
+    row = db.get(CustomerNote, j.ref_id) if target == "CUSTOMER_NOTE" else db.get(MemoryVersion, j.ref_id)
+    if row is None:
+        return
+    body = row.content if target == "CUSTOMER_NOTE" else row.summary
+    prompt = ("[사내 DB 반영 전 웹 자료 검수] 직원이 웹검색 결과를 사내 DB 에 저장하겠다고 승인했습니다. 반영 전에 "
+              "labmediline 도구(load_tool_group 'web' → call_read_tool 'web_check')로 독립 재검색해 내용이 공개 자료와 맞는지 확인하세요. "
+              "마지막 줄에 JSON 한 줄만: {\"verdict\": \"OK|MISMATCH|UNSURE\", \"notes\": \"틀린 부분·근거 요약\"}\n\n저장할 내용:\n" + body[:6000])
+    res = _call(db, j, prompt, "hermes.finding_verify")
+    ok = res["verdict"] == "OK"
+    if target == "CUSTOMER_NOTE":   # 상태 제약(0018) 안에서: 대기=PROPOSED+비활성, 통과=활성(팀장 승인 대기), 불일치=REJECTED
+        if ok:
+            row.active, row.review_reason = True, None
+        elif res["verdict"] == "MISMATCH":
+            row.status, row.review_reason = "REJECTED", ("Hermes 웹 검수 불일치: " + res.get("notes", ""))[:1000]
+    else:
+        row.subject_type = "WEB_FINDING" if ok else ("WEB_FINDING_REJECTED" if res["verdict"] == "MISMATCH" else PENDING_TYPE)
+    label = {"OK": "확인됨 — 사내 DB 에 반영했습니다" + (" (거래처 특이사항은 팀장 승인 후 공유)" if target == "CUSTOMER_NOTE" else ""),
+             "MISMATCH": "불일치 — 사내 DB 에 반영하지 않았습니다", "UNSURE": "판단 보류 — 검수 대기로 남겨 두었습니다",
+             "NOT_RUN": "Hermes 를 사용할 수 없어 검수 대기로 남겨 두었습니다"}.get(res["verdict"], res["verdict"])
+    _notify(db, j.session_id, f"[Hermes 웹 자료 검수] {label}." + (f" 메모: {res['notes']}" if res.get("notes") else ""))
+
+
+def _verify_answer(db, j) -> None:
+    from .models import Message
+    m = db.get(Message, j.ref_id)
+    if m is None:
+        return
+    prompt = ("[내부 DB 근거 답변 사후 검증] 직원 AI 답변이 회사 DB 조회 결과와 맞는지 확인하세요. "
+              f"labmediline 도구 load_tool_group 'verify' → call_read_tool 'get_answer_evidence' {{\"message_id\": \"{m.message_id}\"}} 로 "
+              "답변과 실제 조회 결과를 받아 장비 모델·S/N·날짜·수치·기록 ID·거래처가 조회 결과와 일치하는지 대조합니다. 조회 결과에 없는 회사 사실은 MISMATCH. "
+              "일반 상식·웹 내용은 판정 대상이 아닙니다. 마지막 줄에 JSON 한 줄만: {\"verdict\": \"OK|MISMATCH|UNSURE\", \"notes\": \"틀린 주장 요약\"}")
+    res = _call(db, j, prompt, "hermes.answer_verify")
     m = db.get(Message, j.ref_id, with_for_update=True)
-    m.content_blocks = {**(m.content_blocks or {}), "web_verification": res}
+    m.content_blocks = {**(m.content_blocks or {}), "hermes_verification": res}
     flag_modified(m, "content_blocks")
+
+
+def execute(db, j) -> None:
+    from . import jobs
+    target = (j.checkpoint or {}).get("finding")
+    if target:
+        _verify_finding(db, j, target)
+    else:
+        _verify_answer(db, j)
     jobs.complete_in_tx(db)
     db.commit()

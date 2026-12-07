@@ -10,8 +10,8 @@
 | AF-02 | LOCAL_PASS — 이력 전체·개인/공용 기억 주입·확인 거래처 이어짐·Hermes 위임 |
 | AF-03 | LOCAL_PASS(S-014 서버 보장 부분) — 실제 모델 판단은 미시험 |
 | AF-04 | LOCAL_PASS — 절단 제거 |
-| AF-09 | LOCAL_PASS(웹 근거 답변 Hermes 사후 검증) — 회사 DB 사실 검증은 결정상 범위 밖 |
-| AF-13 | 결정 2로 재정의 — 승인 저장만 허용(LOCAL_PASS) |
+| AF-09 | LOCAL_PASS — 내부 DB 근거 답변 Hermes 사후 검증 + 웹 자료 사내 DB 반영 전 Hermes 검수(12-07 추가 확인) |
+| AF-13 | 재정의 — 직원 승인 저장 → Hermes 검수 통과분만 반영(LOCAL_PASS) |
 | 나머지(AF-05~08·10·12·14~21) | 대기(P2·P3 보류 범위 포함) |
 
 ## P0 — 권한·데이터 안전

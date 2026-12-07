@@ -2,7 +2,8 @@
 
 - save_personal_memory: '기억해'(개인) → 이 직원의 개인 기억(agent_memories). 다음 대화부터 자동으로 AI 에 전달된다.
 - save_web_finding: 웹검색으로 찾은 내용을 직원 승인 후에만 사내 DB 에 저장 — 거래처 관련이면 거래처 특이사항(팀장 승인 후 공유),
-  장비·일반 지식이면 공용 지식(memory_versions, subject_type=WEB_FINDING). 서버 확인: 바로 앞 AI 답변이 웹검색 근거 답변이고
+  장비·일반 지식이면 공용 지식(memory_versions). 저장 직후에는 'Hermes 검수 대기'이고, Hermes 가 웹으로 재확인해 통과해야
+  공용 지식(WEB_FINDING)·팀장 승인 대기 특이사항(PROPOSED)이 된다. 서버 확인: 바로 앞 AI 답변이 웹검색 근거 답변이고
   "사내 DB로 저장할까요?"를 물었으며, 지금 사용자 메시지가 그 질문에 대한 답(승인)이어야 한다. 출처 URL·저장 직원·시각을 남긴다.
   약관 메모: Gemini 그라운딩 결과는 '직원이 개별 결과를 직접 저장'하는 경우만 허용 범위에 가깝고, 자동 수집·데이터베이스 구축은 금지 —
   그래서 자동 저장은 하지 않고 직원 승인 1건씩만 저장한다(ADR-OWNER-20261207).
@@ -15,6 +16,8 @@ from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy import or_, select
 
 SAVE_PROMPT = "사내 DB로 저장할까요?"
+NOTE_PENDING = "Hermes 웹 검수 대기"
+PENDING_TYPE = "WEB_FINDING_PENDING"   # Hermes 웹 검수 전(검색 대상 아님) → 통과 시 WEB_FINDING, 불일치 시 WEB_FINDING_REJECTED
 
 
 class SavePersonalMemoryIn(BaseModel):
@@ -91,20 +94,24 @@ def save_web_finding(ctx, a: SaveWebFindingIn):
             return _out("DENIED", ctx, error="CUSTOMER_SCOPE_DENIED")
         note = db.scalar(select(CustomerNote).where(CustomerNote.source_message_id == um.message_id, CustomerNote.customer_id == cust.customer_id))
         if note is None:
-            note = CustomerNote(org_id=user.org_id, customer_id=cust.customer_id, content=body, created_by=user.user_id, source_message_id=um.message_id)
+            note = CustomerNote(org_id=user.org_id, customer_id=cust.customer_id, content=body, created_by=user.user_id, source_message_id=um.message_id,
+                                status="PROPOSED", active=False, review_reason=NOTE_PENDING)  # 비활성 = 어디에도 안 보임. Hermes 통과 시 활성(팀장 승인 대기)
             db.add(note)
             db.flush()
-        rec, tid = {"saved_to": "거래처 특이사항", "customer": cust.canonical_name, "note_id": str(note.note_id),
-                    "visibility": "팀장 승인 후 모든 직원에게 공유"}, note.note_id
+        rec, tid = {"saved_to": "거래처 특이사항(Hermes 검수 대기)", "customer": cust.canonical_name, "note_id": str(note.note_id),
+                    "visibility": "Hermes 웹 검수 통과 → 팀장 승인 후 모든 직원에게 공유"}, note.note_id
     else:
-        mv = db.scalar(select(MemoryVersion).where(MemoryVersion.subject_type == "WEB_FINDING", MemoryVersion.subject_id == key))
+        mv = db.scalar(select(MemoryVersion).where(MemoryVersion.subject_type.like("WEB_FINDING%"), MemoryVersion.subject_id == key))
         if mv is None:
-            mv = MemoryVersion(org_id=user.org_id, subject_type="WEB_FINDING", subject_id=key, version=1, summary=body, approved_by=user.user_id)
+            mv = MemoryVersion(org_id=user.org_id, subject_type=PENDING_TYPE, subject_id=key, version=1, summary=body, approved_by=user.user_id)
             db.add(mv)
             db.flush()
-        rec, tid = {"saved_to": "공용 지식", "memory_version_id": str(mv.memory_version_id), "visibility": "모든 직원 AI 검색 대상"}, mv.memory_version_id
+        rec, tid = {"saved_to": "공용 지식(Hermes 검수 대기)", "memory_version_id": str(mv.memory_version_id),
+                    "visibility": "Hermes 웹 검수 통과 후 모든 직원 AI 검색 대상"}, mv.memory_version_id
     audit(db, org_id=user.org_id, actor_id=user.user_id, action="web_finding.save", target_type=a.target.lower(), target_id=tid,
           trace_id=ctx.trace_id, detail={"sources": len(urls), "approved_message": str(um.message_id)})
+    from .. import hermes_verify
+    hermes_verify.enqueue_finding(db, user, um.session_id, a.target, tid)  # 사내 DB 반영 전 Hermes 웹 검수(Owner 2026-12-07)
     return _out("OK", ctx, records=[rec | {"content": body}], total=1)
 
 
@@ -112,7 +119,7 @@ def search_shared_knowledge(ctx, a: SearchSharedKnowledgeIn):
     from ..models import MemoryVersion
     from .tools import _out
     terms = [t for t in a.query.split() if len(t) >= 2][:6]
-    q = select(MemoryVersion).where(MemoryVersion.org_id == ctx.user.org_id)
+    q = select(MemoryVersion).where(MemoryVersion.org_id == ctx.user.org_id, MemoryVersion.subject_type.not_in((PENDING_TYPE, "WEB_FINDING_REJECTED")))
     if terms:
         q = q.where(or_(*[MemoryVersion.summary.ilike(f"%{t}%") for t in terms]))
     rows = ctx.db.scalars(q.order_by(MemoryVersion.created_at.desc()).limit(a.limit)).all()

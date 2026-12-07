@@ -295,6 +295,16 @@ def web_check(db, org, user, a: WebCheckIn) -> dict:
             "rule": "검증 판정에만 사용. Hermes 기억·스킬에 저장 금지(Google 약관: 분석·학습 금지)."}
 
 
+class AnswerEvidenceIn(BaseModel):
+    message_id: uuid.UUID
+
+
+def get_answer_evidence(db, org, _user, a: AnswerEvidenceIn) -> dict:
+    """답변 검증용: 그 답변 본문과 답변이 실제로 받은 회사 DB 조회 결과(웹 결과 제외)."""
+    from .hermes_verify import answer_evidence
+    return answer_evidence(db, org, a.message_id)
+
+
 # ------------------------------------------------------------------ 묶음 정의
 GROUPS: dict[str, dict] = {
     "review": {"title": "검수 대기·차단 코드", "tools": {
@@ -316,7 +326,9 @@ GROUPS: dict[str, dict] = {
     "chat_review": {"title": "업무 채팅 원문 검수(OD-03, 직원 고지 확인 후 활성)", "tools": {
         "list_work_chats": (ChatListIn, "최근 업무 세션 목록(제목·직원·메시지 수)", list_work_chats),
         "read_work_chat": (ChatReadIn, "업무 세션 원문 열람(인증정보·연락처 가림, 웹검색 근거 답변 제외, 접근 감사 기록)", read_work_chat)}},
-    "web": {"title": "외부 웹 재확인(웹 근거 답변 사후 검증 전용)", "tools": {
+    "verify": {"title": "내부 DB 근거 답변 검증", "tools": {
+        "get_answer_evidence": (AnswerEvidenceIn, "답변 본문과 그 답변이 받은 회사 DB 조회 결과(대조용)", get_answer_evidence)}},
+    "web": {"title": "외부 웹 재확인(웹 자료 사내 DB 반영 전 검수 전용)", "tools": {
         "web_check": (WebCheckIn, "공개 웹을 독립 재검색해 주장 확인(회사 내부 정보 넣지 말 것)", web_check)}},
     "ops": {"title": "운영 보고", "tools": {
         "daily_report": (NoArgs, "최근 24시간 실패 작업·문서·신규 후보·등록·백업 상태와 중대 항목(CRITICAL) 판정", daily_report),

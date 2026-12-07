@@ -273,7 +273,7 @@ MCP_TOOLS = {
                          "최근 7일 실패·격리된 작업(종류·시도·오류 요약). 읽기 전용"),
     "list_failed_documents": ({"type": "object", "properties": {"limit": {"type": "integer", "minimum": 1, "maximum": 50}}, "additionalProperties": False},
                               "처리 실패한 업로드 문서(유형·오류 요약). 읽기 전용"),
-    "load_tool_group": ({"type": "object", "properties": {"group": {"type": "string", "enum": ["review", "registration", "independent_review", "cbr", "chat_review", "web", "ops"]}},
+    "load_tool_group": ({"type": "object", "properties": {"group": {"type": "string", "enum": ["review", "registration", "independent_review", "cbr", "chat_review", "verify", "web", "ops"]}},
                          "additionalProperties": False},
                         "작업별 읽기 도구 묶음 정의 불러오기(group 생략 = 묶음 목록). 필요한 묶음만 불러와 call_read_tool 로 실행"),
     "call_read_tool": ({"type": "object", "required": ["name"], "additionalProperties": False,

@@ -128,30 +128,45 @@ def _grounded_prev(db, email, prev_text, customer=True):
     return u, s, um
 
 
-def test_web_finding_saved_only_after_prompt_and_approval(monkeypatch):
+def test_web_finding_saved_only_after_prompt_and_approval_then_hermes_review(monkeypatch):
+    """직원 승인 후 저장 → 'Hermes 검수 대기'(검색·공유 안 됨) → Hermes 웹 검수 통과 시에만 사내 DB 반영(Owner 2026-12-07)."""
+    from app import hermes_bridge, hermes_verify
     from app.harness import memory_tools as mt, tools
+    monkeypatch.setattr(get_settings(), "hermes_verify_enabled", True)
+    tok = "합성검수" + uuid.uuid4().hex[:8]
     with SessionLocal() as db:
         u, s, um = _grounded_prev(db, "staff.a@demo.local", "합성 웹 답변(저장 질문 없음)")
         run = _run(db, u, s, um)
         ctx = tools.ToolContext(db=db, user=u, allowed=allowed_customer_ids(db, u), trace_id=run.trace_id)
-        r = mt.save_web_finding(ctx, mt.SaveWebFindingIn(target="SHARED_KNOWLEDGE", content="합성 점검 주기 6개월", source_urls=["https://maker.example/manual"]))
+        r = mt.save_web_finding(ctx, mt.SaveWebFindingIn(target="SHARED_KNOWLEDGE", content=f"{tok} 점검 주기 6개월", source_urls=["https://maker.example/manual"]))
         assert r["status"] == "DENIED" and r["error"] == "NOT_APPROVED"
         prev = db.scalar(select(Message).where(Message.session_id == s.session_id, Message.role == "assistant"))
         prev.content = "합성 웹 답변. " + mt.SAVE_PROMPT
         db.flush()
-        r = mt.save_web_finding(ctx, mt.SaveWebFindingIn(target="SHARED_KNOWLEDGE", content="합성 점검 주기 6개월", source_urls=["https://maker.example/manual"]))
+        r = mt.save_web_finding(ctx, mt.SaveWebFindingIn(target="SHARED_KNOWLEDGE", content=f"{tok} 점검 주기 6개월", source_urls=["https://maker.example/manual"]))
         assert r["status"] == "OK"
-        mv = db.scalar(select(MemoryVersion).where(MemoryVersion.subject_type == "WEB_FINDING", MemoryVersion.summary.like("%합성 점검 주기 6개월%")))
-        assert mv and "maker.example" in mv.summary and mv.approved_by == u.user_id
-        again = mt.save_web_finding(ctx, mt.SaveWebFindingIn(target="SHARED_KNOWLEDGE", content="합성 점검 주기 6개월", source_urls=[]))
-        assert db.scalar(select(func.count()).select_from(MemoryVersion).where(MemoryVersion.subject_type == "WEB_FINDING",
-                                                                                MemoryVersion.summary.like("%합성 점검 주기 6개월%"))) == 1  # 재시도 중복 없음
+        mv = db.scalar(select(MemoryVersion).where(MemoryVersion.summary.like(f"%{tok}%")))
+        assert mv.subject_type == mt.PENDING_TYPE and "maker.example" in mv.summary and mv.approved_by == u.user_id
+        assert mt.search_shared_knowledge(ctx, mt.SearchSharedKnowledgeIn(query=tok))["status"] == "EMPTY"   # 검수 전 검색 불가
+        mt.save_web_finding(ctx, mt.SaveWebFindingIn(target="SHARED_KNOWLEDGE", content=f"{tok} 점검 주기 6개월", source_urls=[]))
+        assert db.scalar(select(func.count()).select_from(MemoryVersion).where(MemoryVersion.summary.like(f"%{tok}%"))) == 1  # 재시도 중복 없음
         cust = db.scalar(select(Customer).where(Customer.customer_id.in_(ctx.allowed)).limit(1))
-        r2 = mt.save_web_finding(ctx, mt.SaveWebFindingIn(target="CUSTOMER_NOTE", customer_id=cust.customer_id, content="합성 거래처 웹 메모"))
-        assert r2["status"] == "OK" and db.scalar(select(CustomerNote).where(CustomerNote.source_message_id == um.message_id)).content.startswith("합성 거래처 웹 메모")
-        found = mt.search_shared_knowledge(ctx, mt.SearchSharedKnowledgeIn(query="점검 주기"))
+        assert mt.save_web_finding(ctx, mt.SaveWebFindingIn(target="CUSTOMER_NOTE", customer_id=cust.customer_id, content="합성 거래처 웹 메모"))["status"] == "OK"
+        note = db.scalar(select(CustomerNote).where(CustomerNote.source_message_id == um.message_id))
+        assert note.status == "PROPOSED" and note.active is False and note.review_reason == mt.NOTE_PENDING
+        jobs_ = {j.checkpoint["finding"]: j for j in db.scalars(select(WorkJob).where(WorkJob.kind == "HERMES_VERIFY", WorkJob.session_id == s.session_id))}
+        assert set(jobs_) == {"SHARED_KNOWLEDGE", "CUSTOMER_NOTE"}
+        monkeypatch.setattr(hermes_bridge, "_call", lambda *a, **k: ('확인\n{"verdict": "OK", "notes": "제조사 자료 일치"}', {}))
+        hermes_verify.execute(db, jobs_["SHARED_KNOWLEDGE"])
+        monkeypatch.setattr(hermes_bridge, "_call", lambda *a, **k: ('{"verdict": "MISMATCH", "notes": "공개 자료와 다름"}', {}))
+        hermes_verify.execute(db, jobs_["CUSTOMER_NOTE"])
+        assert db.get(MemoryVersion, mv.memory_version_id).subject_type == "WEB_FINDING"
+        n2 = db.get(CustomerNote, note.note_id)
+        assert n2.status == "REJECTED" and n2.active is False and "불일치" in n2.review_reason   # 불일치 → 반영 안 함
+        found = mt.search_shared_knowledge(ctx, mt.SearchSharedKnowledgeIn(query=tok))
         assert found["status"] == "OK" and any("6개월" in x["summary"] for x in found["records"])
-        assert again["status"] == "OK"
+        notes = [m.content for m in db.scalars(select(Message).where(Message.session_id == s.session_id, Message.role == "assistant"))]
+        assert any("반영했습니다" in t for t in notes) and any("반영하지 않았습니다" in t for t in notes)
         db.rollback()
 
 
@@ -190,26 +205,29 @@ def test_delegate_requires_flag(monkeypatch):
 
 
 # ---------------------------------------------------------------- N5
-def test_web_verify_only_for_real_grounded_answers_and_verdict_recorded(monkeypatch):
+def test_db_answer_verified_by_hermes_against_actual_tool_results(monkeypatch):
+    """내부 DB 근거 답변만 Hermes 사후 검증(Owner 2026-12-07) — Hermes 는 그 답변이 실제로 받은 조회 결과와 대조. 웹만 쓴 답변은 대상 아님."""
     from app import hermes_bridge, hermes_verify
-    blocks = {"evidence": {"web": {"status": "OK", "results": [{"url": "https://x.example", "title": "x"}], "is_mock": False}}}
-    assert not hermes_verify.should_verify(blocks)                                 # 기본 꺼짐
-    monkeypatch.setattr(get_settings(), "hermes_web_verify_enabled", True)
-    assert hermes_verify.should_verify(blocks)
-    assert not hermes_verify.should_verify({"evidence": {"web": {**blocks["evidence"]["web"], "is_mock": True}}})
-    assert not hermes_verify.should_verify({"evidence": {"direct_tools": []}})
-    assert hermes_verify.parse_verdict('검토함\n{"verdict": "MISMATCH", "notes": "주기 다름"}')["verdict"] == "MISMATCH"
+    from app.hermes_tools import AnswerEvidenceIn, get_answer_evidence
+    db_blocks = {"evidence": {"direct_tools": [{"tool": "list_devices", "status": "OK", "result": {"records": [{"model": "SX-100", "serial_no": "SYN-1"}]}}]}}
+    web_only = {"evidence": {"web": {"status": "OK", "results": [{"url": "https://x.example"}], "is_mock": False}}}
+    assert not hermes_verify.should_verify(db_blocks)                              # 기본 꺼짐
+    monkeypatch.setattr(get_settings(), "hermes_verify_enabled", True)
+    assert hermes_verify.should_verify(db_blocks) and not hermes_verify.should_verify(web_only)
+    assert hermes_verify.parse_verdict('검토\n{"verdict": "MISMATCH", "notes": "S/N 다름"}')["verdict"] == "MISMATCH"
     assert hermes_verify.parse_verdict("형식 없음")["verdict"] == "UNSURE"
     with SessionLocal() as db:
-        u, s, um = _session_with(db, "staff.a@demo.local", [("user", "점검 주기?")])
-        m = Message(session_id=s.session_id, seq=um.seq + 1, role="assistant", content="6개월(웹)", content_blocks=blocks)
+        u, s, um = _session_with(db, "staff.a@demo.local", [("user", "장비 S/N?")])
+        m = Message(session_id=s.session_id, seq=um.seq + 1, role="assistant", content="SX-100, S/N SYN-9", content_blocks=db_blocks)
         db.add(m); db.flush()
+        ev = get_answer_evidence(db, u.org_id, u, AnswerEvidenceIn(message_id=m.message_id))
+        assert ev["db_tool_results"][0]["result"]["records"][0]["serial_no"] == "SYN-1" and ev["answer"] == "SX-100, S/N SYN-9"
         hermes_verify.enqueue(db, m, u)
         j = db.scalar(select(WorkJob).where(WorkJob.kind == "HERMES_VERIFY", WorkJob.ref_id == m.message_id))
-        monkeypatch.setattr(hermes_bridge, "_call", lambda *a, **k: ('확인\n{"verdict": "OK", "notes": "제조사 자료 일치"}', {}))
+        monkeypatch.setattr(hermes_bridge, "_call", lambda *a, **k: ('{"verdict": "MISMATCH", "notes": "S/N SYN-9 는 조회 결과에 없음"}', {}))
         hermes_verify.execute(db, j)
-        assert db.get(Message, m.message_id).content_blocks["web_verification"] == {"verdict": "OK", "notes": "제조사 자료 일치"}
-        assert db.get(Message, m.message_id).content == "6개월(웹)"                 # 답변 본문은 바꾸지 않음
+        got = db.get(Message, m.message_id)
+        assert got.content_blocks["hermes_verification"]["verdict"] == "MISMATCH" and got.content == "SX-100, S/N SYN-9"
 
 
 def test_hermes_web_check_tool_uses_sanitized_grounding(monkeypatch):
