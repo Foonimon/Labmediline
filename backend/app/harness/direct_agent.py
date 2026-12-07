@@ -13,6 +13,7 @@
 from __future__ import annotations
 
 import json
+import uuid
 import logging
 import re
 import time
@@ -39,8 +40,8 @@ READ_TOOLS = [
     "search_failure_cases", "get_service_report", "search_service_history", "get_qc_history", "get_cal_history",
     "search_consultations", "search_manuals", "get_team_members", "get_schedule", "get_schedule_event",
     "get_practical_tasks", "get_my_activities", "get_activity_kpi", "search_asset_holdings", "register_asset_holding", "prepare_visit", "get_session_attachments", "classify_attachment", "save_customer_note", "update_work_record", "record_activity", "link_record_material", "draft_master_change", "submit_master_change", "propose_record_registration",
+    "save_personal_memory", "save_web_finding", "search_shared_knowledge", "ask_hermes",
 ]
-RESULT_CHARS = 6000
 
 # Tests inject MockTransport here (httpx for Gemini, httpx2 for Claude). Production uses the real network.
 GEMINI_TRANSPORT = None
@@ -108,7 +109,9 @@ def system_prompt(user, web_available, today: str) -> str:
 - 거래처·장비 신규 등록/정정은 draft_master_change 로 초안을 만든다. 장비 없이 거래처만 등록할 수도 있다(CREATE_CUSTOMER). 사용자가 등록·반영하라고 했고 필요한 값(모델·S/N 등)이 확인됐으면 이어서 submit_master_change 로 실제 처리한다(신규는 바로 등록, 정정은 관리자 승인 요청). 결과 OK 일 때만 등록됐다고 말하고, 아니면 사유를 알려 준다.
 - {web}
 - 사용자가 사진·캡처·파일을 첨부하면 get_session_attachments 로 OCR 원문을 읽고 대화 맥락에 맞게 처리한다(예: 'S/N 캡처 보낼게' 뒤의 사진 → S/N 을 읽어 진행 중인 장비 등록 초안을 S/N 포함으로 다시 만든다). 첨부는 자동으로 등록 후보가 되지 않는다. 사용자가 서비스리포트·QC/Cal 등으로 등록하려 하면 classify_attachment → get_session_attachments → propose_record_registration 순으로 처리한다.
-- '기억해: …'처럼 거래처 특이사항을 남기라고 하면 save_customer_note 로 저장한다(거래처 먼저 확인). 팀장 승인 후 공유된다고 알려 준다.
+- '기억해: …'처럼 거래처 특이사항을 남기라고 하면 save_customer_note 로 저장한다(거래처 먼저 확인). 팀장 승인 후 공유된다고 알려 준다. 거래처와 무관한 본인 메모·선호는 save_personal_memory 로 저장한다.
+- 아래에 주어지는 '개인 기억'·'승인된 공용 업무 기억'과 앞선 대화를 최대한 이어서 활용한다. 회사 공용 지식(직원이 저장한 웹 자료 등)이 필요하면 search_shared_knowledge 로 찾는다. 그래도 필요한 이전 맥락·기억을 찾지 못하면 ask_hermes 로 Hermes 에 대신 찾아 달라고 요청하고, 답은 잠시 후 이 대화에 붙는다고 알려 준다.
+- 웹검색 결과로 답했으면 답변 맨 끝에 반드시 "사내 DB로 저장할까요?" 라고 묻는다. 사용자가 다음 메시지에서 승인하면 save_web_finding 으로 저장한다(거래처 관련=CUSTOMER_NOTE, 장비·일반 지식=SHARED_KNOWLEDGE, 출처 URL 포함). 승인 없이 웹 내용을 save_customer_note·update_work_record·record_activity 등 다른 저장 도구에 넣지 않는다.
 - 직원이 한 일(방문·원격 지원·통화·교육·영업 접촉 등)을 말하면 record_activity 로 업무 활동 초안을 남기고 카드에서 확인하라고 안내한다. 시간·결과는 말한 것만 넣는다. 결과가 DUPLICATE_SUSPECT 면 이미 있는 기록을 알려 주고, 사용자가 별개 활동이라고 할 때만 allow_duplicate=true 로 다시 기록한다.
 - 직원이 현장 업무(증상·원인·조치·결과 등)를 보고하면 update_work_record 로 업무 기록(Staging)에 말한 내용만 반영하고, 빠진 핵심 항목이 있으면 짧게 묻는다.
 - 장비를 DB 에서 못 찾으면 search_asset_holdings 로 자산 대장 보류함도 찾아본다. 사용자가 등록을 원하면 거래처를 확인하고(없으면 거래처부터 등록, 협력업체는 '협력업체(병원명)' 형식) register_asset_holding 으로 등록한다. S/N 이 없거나 손상이면 명판 S/N 을 물어본다.
@@ -138,9 +141,10 @@ def tool_specs(names: list[str]) -> list[dict]:
 
 
 def history(db, sess, umsg, turns: int) -> list[dict]:
-    rows = list(db.scalars(select(Message).where(Message.session_id == sess.session_id, Message.seq < umsg.seq,
-                                                  Message.role.in_(("user", "assistant")))
-                           .order_by(Message.seq.desc()).limit(turns * 2)))[::-1]
+    """세션 대화 이력(Owner 2026-12-07: 개수 제한 없이 최대). turns<=0 이면 전체. 메시지별 글자 절단 없음.
+    모델 입력 한도 보호를 위해 전체 글자 수가 chat_agent_history_max_chars 를 넘으면 가장 오래된 대화부터 빼고 그 사실을 표시한다."""
+    q = select(Message).where(Message.session_id == sess.session_id, Message.seq < umsg.seq, Message.role.in_(("user", "assistant")))
+    rows = list(db.scalars(q.order_by(Message.seq.desc()).limit(turns * 2) if turns and turns > 0 else q.order_by(Message.seq.desc())))[::-1]
     out = []
     for m in rows:
         text = (m.content or "").strip()
@@ -153,10 +157,64 @@ def history(db, sess, umsg, turns: int) -> list[dict]:
             out.append({"role": "user", "content": text})
             continue
         if text:
-            out.append({"role": m.role, "content": text[:4000]})
+            out.append({"role": m.role, "content": text})
+    limit, dropped = get_settings().chat_agent_history_max_chars, 0
+    while out and sum(len(x["content"]) for x in out) > limit:
+        out.pop(0)
+        dropped += 1
     while out and out[0]["role"] != "user":
         out.pop(0)
+        dropped += 1
+    if dropped and out:
+        out[0] = {"role": "user", "content": f"[앞선 대화 {dropped}건은 모델 입력 한도로 생략됨 — 필요하면 사용자에게 다시 묻거나 Hermes 에 요청]\n" + out[0]["content"]}
     return out
+
+
+def remember_customers(db, sess, trace: list) -> None:
+    """이번 실행에서 도구 인수로 실제 쓴 거래처 ID(=AI 가 확정해 조회한 거래처)를 세션 맥락에 최근순으로 저장(최대 20)."""
+    from ..models import Customer
+    ids = []
+    for t in trace or []:
+        args = t.get("args") if isinstance(t.get("args"), dict) else {}
+        cid = args.get("customer_id")
+        if cid and t.get("status") in ("OK", "EMPTY", "NO_MATCH") and cid not in ids:
+            ids.append(str(cid))
+    if not ids:
+        return
+    prev = [c for c in ((sess.context or {}).get("confirmed_customers") or []) if c.get("customer_id") not in ids]
+    new = []
+    for cid in reversed(ids):
+        try:
+            c = db.get(Customer, uuid.UUID(cid))
+        except ValueError:
+            c = None
+        if c and c.org_id == sess.org_id:
+            new.append({"customer_id": cid, "name": c.canonical_name, "region": c.region})
+    sess.context = {**(sess.context or {}), "confirmed_customers": (new + prev)[:20]}
+
+
+def confirmed_context(sess) -> str:
+    rows = (sess.context or {}).get("confirmed_customers") or []
+    if not rows:
+        return ""
+    return ("\n\n## 이 대화에서 이미 확인·조회한 거래처(최근순) — 사용자가 다시 지칭하면 되묻지 말고 이 ID 로 이어서 처리\n"
+            + "\n".join(f"- {r['name']}{'(' + r['region'] + ')' if r.get('region') else ''} customer_id={r['customer_id']}" for r in rows))
+
+
+def memory_context(db, user, sess) -> tuple[str, list[str]]:
+    """저장된 기억(Owner 2026-12-07: 개수 제한 없이 최대) — 이 직원의 개인 기억 전부 + 이 세션에 전달된 승인 공용 메모리.
+    반환: (시스템 지침에 붙일 문단, 전달 처리할 inbox ID 목록)."""
+    from ..models import Agent, AgentMemory, SessionInbox
+    agent = db.scalar(select(Agent).where(Agent.user_id == user.user_id))
+    mems = list(db.scalars(select(AgentMemory).where(AgentMemory.agent_id == agent.agent_id, AgentMemory.active.is_(True))
+                           .order_by(AgentMemory.created_at.desc()))) if agent else []
+    inbox = list(db.scalars(select(SessionInbox).where(SessionInbox.session_id == sess.session_id).order_by(SessionInbox.created_at)))
+    parts = []
+    if mems:
+        parts.append("## 이 직원이 저장한 개인 기억(본인 확인 사실, 최신순)\n" + "\n".join(f"- {m.content}" for m in mems))
+    if inbox:
+        parts.append("## 승인된 공용 업무 기억(이 대화에 전달됨)\n" + "\n".join(f"- {i.summary}" for i in inbox if i.summary))
+    return ("\n\n" + "\n\n".join(parts)) if parts else "", [str(i.inbox_id) for i in inbox if not i.delivered_at]
 
 
 _DROP = {"trace_id", "source_ids", "next_cursor", "scope"}
@@ -172,10 +230,8 @@ def _slim(v):
 
 
 def _compact(result: dict) -> str:
-    s = json.dumps(_slim(result), ensure_ascii=False, default=str)
-    if len(s) > RESULT_CHARS:
-        s = s[:RESULT_CHARS] + '…(잘림: 필요한 경우 조건을 좁혀 다시 조회)"}'
-    return s
+    """도구 결과 전체를 유효한 JSON 으로 전달(Owner 2026-12-07: 글자 수 제한 없음). 빈 값·내부 추적 필드만 뺀다."""
+    return json.dumps(_slim(result), ensure_ascii=False, default=str)
 
 
 def _exec(ctx, trace, name, args):
@@ -198,7 +254,8 @@ def ctx_allowed_tools(ctx) -> set:
 
 
 WRITE_TOOLS = {"apply_schedule", "draft_master_change", "submit_master_change", "propose_record_registration", "classify_attachment",
-               "save_customer_note", "update_work_record", "record_activity", "link_record_material", "register_asset_holding"}
+               "save_customer_note", "update_work_record", "record_activity", "link_record_material", "register_asset_holding",
+               "save_personal_memory", "save_web_finding"}
 _CLAIM = re.compile(r"(등록|변경|취소|추가|반영|생성|잡아?)\s*(을|를)?\s*(완료|했|하였|됐|되었|드렸|두었|놓았)")
 
 
@@ -442,6 +499,8 @@ def run(db, user, sess, run_obj, umsg, text, allowed, *, provider: str, allow_sc
     system = system_prompt(user, web, today)
     if (sess.settings or {}).get("purpose") == INTERNAL_PURPOSE:
         system += INTERNAL_GUIDE
+    mem_text, inbox_ids = memory_context(db, user, sess)
+    system += mem_text + confirmed_context(sess)
     msgs = history(db, sess, umsg, s.chat_agent_history_turns) + [{"role": "user", "content": text}]
     trace: list = []
     t0 = time.time()
@@ -476,6 +535,6 @@ def run(db, user, sess, run_obj, umsg, text, allowed, *, provider: str, allow_sc
     web_evidence = web_tool.evidence() if web_tool else None
     if web_evidence:
         web_sources = web_sources + [{"url": r["url"], "title": r["title"], "is_mock": r["is_mock"]} for r in web_evidence["results"]]
-    return {"web": web, "web_evidence": web_evidence, "answer": answer, "model_id": model_id, "provider": provider, "transport": transport,
+    return {"inbox": inbox_ids, "web": web, "web_evidence": web_evidence, "answer": answer, "model_id": model_id, "provider": provider, "transport": transport,
             "is_demo": transport == "MOCK_HTTP", "usage": usage, "trace": trace, "web_sources": web_sources,
             "web_available": web_on}

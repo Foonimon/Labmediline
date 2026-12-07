@@ -1,7 +1,18 @@
 # 복구 작업 목록 (RECOVERY_WORK_LIST) — 전수 감사 결과
 
-- 작성 2026-12-04(전수 감사, HEAD `1b29267`). **Owner 결정 전 구현 착수 금지.** 우선순위: P0(권한·데이터 안전) > P1(Owner 필수 회귀·핵심 업무 흐름) > P2(기능 누락) > P3(정리).
+- 작성 2026-12-04(전수 감사, HEAD `1b29267`). **2026-12-07 Owner 결정(ADR-OWNER-20261207) 반영 상태는 아래 '진행 현황'.** 우선순위: P0(권한·데이터 안전) > P1(Owner 필수 회귀·핵심 업무 흐름) > P2(기능 누락) > P3(정리).
 - 이미 구현된 기능은 다시 만들지 않는다(각 항목의 "재사용"에 기존 코드 명시). 근거·판정 상세: `docs/qa/DEVELOPMENT_INTERRUPTION_AUDIT.md`, `REQUIREMENTS_COMPLETENESS_MATRIX.md`, `REGRESSION_COVERAGE_AUDIT.md`.
+
+## 진행 현황 (2026-12-07, LOCAL_PASS — 전체 304 PASS)
+| ID | 상태 |
+|---|---|
+| AF-01 | SUPERSEDED — 전 직원 전체 거래처 권한(결정 1) |
+| AF-02 | LOCAL_PASS — 이력 전체·개인/공용 기억 주입·확인 거래처 이어짐·Hermes 위임 |
+| AF-03 | LOCAL_PASS(S-014 서버 보장 부분) — 실제 모델 판단은 미시험 |
+| AF-04 | LOCAL_PASS — 절단 제거 |
+| AF-09 | LOCAL_PASS(웹 근거 답변 Hermes 사후 검증) — 회사 DB 사실 검증은 결정상 범위 밖 |
+| AF-13 | 결정 2로 재정의 — 승인 저장만 허용(LOCAL_PASS) |
+| 나머지(AF-05~08·10·12·14~21) | 대기(P2·P3 보류 범위 포함) |
 
 ## P0 — 권한·데이터 안전
 ### AF-01 권한 회수 후 과거 답변이 AI 모델로 재전송

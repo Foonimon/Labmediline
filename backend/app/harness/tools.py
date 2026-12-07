@@ -509,6 +509,7 @@ def get_session_attachments(ctx,a):
                 source_ids=[x["document_id"] for x in records],scope={"session_id":str(sess.session_id),"extraction_not_independent_review":True})
 
 from . import work_tools as _wt
+from . import memory_tools as _mt
 from . import cbr_tools as _cbr_tools
 from . import visit_prep as _visit_prep  # noqa: E402
 from . import schedule_mutations  # noqa: E402
@@ -555,6 +556,14 @@ LIVE_REGISTRY = {
         "직원이 한 업무(방문·원격·통화·교육·영업 접촉·견적·설치 등)를 공통 업무 활동 초안으로 기록(직원 확인 후 확정). 말한 값만 넣는다."),
     "link_record_material": (_wt.LinkMaterialIn, _wt.link_record_material,
         "QC·Cal 기록에 쓴 물질(Control·Calibrator·Reagent)의 제품명·Lot 연결. 원문에서 읽힌 값만."),
+    "save_personal_memory": (_mt.SavePersonalMemoryIn, _mt.save_personal_memory,
+        "'기억해: …'처럼 직원 본인의 개인 기억(거래처와 무관한 메모·선호·업무 습관)을 저장. 본인만 보이고 다음 대화부터 AI 가 참고."),
+    "save_web_finding": (_mt.SaveWebFindingIn, _mt.save_web_finding,
+        "웹검색으로 찾은 내용을 사내 DB 에 저장(직원 승인 후에만). 거래처 관련=CUSTOMER_NOTE(거래처 특이사항), 장비·일반 지식=SHARED_KNOWLEDGE(공용 지식). 출처 URL 포함."),
+    "ask_hermes": (_mt.AskHermesIn, _mt.ask_hermes,
+        "대화·저장된 기억·회사 DB 에서 필요한 맥락을 찾지 못했을 때만 Hermes(총괄 AI)에 대신 찾아 달라고 요청. 답은 나중에 이 대화에 붙는다."),
+    "search_shared_knowledge": (_mt.SearchSharedKnowledgeIn, _mt.search_shared_knowledge,
+        "공용 지식(직원이 승인 저장한 웹 자료)·승인된 업무 기억 검색."),
     "save_customer_note": (_wt.SaveCustomerNoteIn, _wt.save_customer_note,
         "'기억해: ○○병원은 …' 같은 거래처 공용 특이사항 저장(권한 있는 모든 직원에게 보임). 사용자가 기억·메모를 요청할 때만."),
     "update_work_record": (_wt.UpdateWorkRecordIn, _wt.update_work_record,

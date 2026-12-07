@@ -41,7 +41,10 @@ class Settings(BaseSettings):
     db_pool_size: int = 10
     db_max_overflow: int = 20
     db_pool_timeout: int = 30
+    all_staff_all_customers: bool = False  # Owner 2026-12-07 결정 — 운영은 Railway 변수로 켬(시험은 기존 범위 규칙 유지)
     hermes_autonomous_writes_enabled: bool = False  # OD-02/04 자율 정정 — OD-09 게이트(백업·복원·권한·감사·롤백 검증) 통과 + Owner 지시 전 금지
+    hermes_web_verify_enabled: bool = False  # 웹 근거 답변 Hermes 사후 검증(Owner 2026-12-07) — 운영 Railway 변수로 켬
+    hermes_staff_delegation_enabled: bool = False  # 직원 → Hermes 위임(Owner 2026-12-07 OD-01 변경) — 운영은 Railway 변수로 켬
     hermes_chat_review_enabled: bool = False  # OD-03 업무 채팅 원문 검수 — 직원 고지 확인(Owner) 후에만 켬
     backup_enabled: bool = False       # 매일 논리 덤프·주기 복원 시험(P1-T7). 운영 api 서비스에서만 켬
     pg_bin_dir: str = "/usr/lib/postgresql/18/bin"  # PostgreSQL 18 도구(서버와 같은 메이저 버전)
@@ -105,7 +108,8 @@ class Settings(BaseSettings):
     chat_ai_all_staff: bool = True           # Owner 2026-12-01: 전 직원 AI 대화(개별 허용 목록 불필요). 연결(키·활성화)은 별도
     chat_agent_mode: str = "direct"          # direct | planner(기존 JSON 계획 경로)
     chat_agent_max_rounds: int = 6           # 도구 왕복 상한
-    chat_agent_history_turns: int = 12       # 세션 대화 이력 전송 범위
+    chat_agent_history_turns: int = 0        # 세션 대화 이력 전송 범위(0=전체, Owner 2026-12-07 최대화)
+    chat_agent_history_max_chars: int = 400_000  # 모델 입력 한도 보호(넘으면 가장 오래된 대화부터 생략·표시)
     chat_agent_deadline_seconds: int = 50    # 전체 응답 시간 상한(작업 lease 60초 안). 넘으면 실패로 안내
     # 직접 에이전트 Gemini 모델 체인(Owner 2026-11-30: Sonnet 전환 전까지 flash-lite 고정). 앞에서부터 시도,
     # 429/5xx/호출 시간 초과 시 다음 모델. 비우면 TEST_AI_GEMINI_MODEL + 기존 대체 체인을 쓴다.

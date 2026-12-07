@@ -229,3 +229,15 @@ class WebSearchTool:
                 "results": results, "count": len(results), "searches": len(self.searches),
                 "search_suggestions_at_response_only": True,  # 칩은 응답 시점에만 표시(저장 안 함, R2)
                 "error": next((x["error"] for x in reversed(self.searches) if x["error"] and x["status"] != "OK"), None) if status != "OK" else None}
+
+
+def standalone_search(db, user, query: str) -> dict:
+    """대화 실행 밖 단독 웹 검색(Hermes 사후 검증용 web_check). 같은 정제·일일 상한·기록 규칙을 그대로 쓴다."""
+    from types import SimpleNamespace
+
+    class _Budget:
+        def before_http(self):
+            return 25.0
+
+    tool = WebSearchTool(SimpleNamespace(db=db, user=user), SimpleNamespace(run_id=None, session_id=None), _Budget())
+    return tool({"query": query})

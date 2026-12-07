@@ -1,0 +1,293 @@
+"""Owner 2026-12-07 결정 시험(합성 데이터, 외부 호출 없음 — Gemini·Hermes 는 모의).
+N1 전 직원 전체 거래처 권한·Hermes DB 변경 보고 / N2 기억·맥락 최대화·도구 결과 무절단 / N3 웹 결과 승인 저장 /
+N4 직원→Hermes 위임 / N5 웹 근거 답변 Hermes 사후 검증 / S-014 필수 회귀(직접 에이전트 기준)."""
+import json
+import uuid
+
+import httpx
+import pytest
+from sqlalchemy import func, select
+
+from app.config import get_settings
+from app.db import SessionLocal
+from app.harness import direct_agent, gemini_web
+from app.models import (Agent, AgentMemory, AuditLog, ChatSession, Customer, CustomerNote, Device, EquipmentModel, MemoryVersion, Message,
+                        SessionInbox, User, UserCustomerScope, WorkJob)
+from app.security import allowed_customer_ids
+from tests import direct_mock as dm
+from tests.conftest import client_for
+
+
+def _user(db, email):
+    return db.scalar(select(User).where(User.email == email))
+
+
+# ---------------------------------------------------------------- N1
+def test_all_staff_all_customers_flag_overrides_scope_without_deleting_rows(monkeypatch):
+    with SessionLocal() as db:
+        u = _user(db, "staff.b@demo.local")
+        scoped = set(db.scalars(select(UserCustomerScope.customer_id).where(UserCustomerScope.user_id == u.user_id)))
+        total = db.scalar(select(func.count()).select_from(Customer).where(Customer.org_id == u.org_id))
+        assert scoped and len(allowed_customer_ids(db, u)) == len(scoped)
+        monkeypatch.setattr(get_settings(), "all_staff_all_customers", True)
+        assert len(allowed_customer_ids(db, u)) == total
+        assert set(db.scalars(select(UserCustomerScope.customer_id).where(UserCustomerScope.user_id == u.user_id))) == scoped  # 범위 행 보존
+
+
+def test_hermes_recent_db_changes_lists_staff_changes():
+    from app.hermes_tools import ChangesIn, recent_db_changes
+    with SessionLocal() as db:
+        u = _user(db, "staff.a@demo.local")
+        c = db.scalar(select(Customer).where(Customer.org_id == u.org_id).limit(1))
+        from app.audit import audit
+        audit(db, org_id=u.org_id, actor_id=u.user_id, action="customer_note.create", target_type="customer", target_id=c.customer_id, detail={"by": "AI"})
+        db.flush()
+        r = recent_db_changes(db, u.org_id, u, ChangesIn(hours=1))
+        assert r["by_action"].get("customer_note.create", 0) >= 1 and any(i["staff"] == u.name for i in r["items"])
+        db.rollback()
+
+
+# ---------------------------------------------------------------- N2
+def _session_with(db, email, pairs):
+    u = _user(db, email)
+    ag = db.scalar(select(Agent).where(Agent.user_id == u.user_id))
+    s = ChatSession(agent_id=ag.agent_id, user_id=u.user_id, org_id=u.org_id, title="합성 2026-12-07")
+    db.add(s)
+    db.flush()
+    seq = 0
+    for role, content in pairs:
+        seq += 1
+        db.add(Message(session_id=s.session_id, seq=seq, role=role, content=content))
+    um = Message(session_id=s.session_id, seq=seq + 1, role="user", content="다음")
+    db.add(um)
+    db.flush()
+    return u, s, um
+
+
+def test_history_unlimited_no_per_message_cut_and_oldest_dropped_only_over_model_limit(monkeypatch):
+    long = "가" * 9000
+    pairs = [(("user", "assistant")[i % 2], f"턴{i} {long}") for i in range(40)]
+    with SessionLocal() as db:
+        _, s, um = _session_with(db, "staff.a@demo.local", pairs)
+        h = direct_agent.history(db, s, um, 0)
+        assert len(h) == 40 and all(len(x["content"]) > 9000 for x in h)          # 12턴·4,000자 제한 없음
+        monkeypatch.setattr(get_settings(), "chat_agent_history_max_chars", 100_000)
+        h2 = direct_agent.history(db, s, um, 0)
+        assert sum(len(x["content"]) for x in h2) <= 100_000 + 200 and "앞선 대화" in h2[0]["content"] and h2[-1]["content"].startswith("턴39")
+        db.rollback()
+
+
+def test_tool_result_not_truncated_and_valid_json():
+    big = {"status": "OK", "records": [{"i": i, "text": "나" * 200} for i in range(300)], "total_count": 300}
+    out = direct_agent._compact(big)
+    assert len(out) > 60_000 and json.loads(out)["total_count"] == 300
+
+
+def test_memories_and_shared_memory_reach_model_and_inbox_marked_delivered(monkeypatch):
+    with SessionLocal() as db:
+        u = _user(db, "staff.a@demo.local")
+        ag = db.scalar(select(Agent).where(Agent.user_id == u.user_id))
+        mem = AgentMemory(agent_id=ag.agent_id, content="합성기억-" + uuid.uuid4().hex[:6])
+        db.add(mem)
+        db.commit()
+        mtext = mem.content
+    seen = dm.install(monkeypatch, "staff.a@demo.local", lambda n, last: dm.text("확인"))
+    c = client_for("staff.a@demo.local")
+    sid, run, _ = dm.run(c, "내 기억 확인")
+    assert mtext in seen[0]["messages"][0]["content"]                            # 개인 기억 전부 시스템 지침에
+    with SessionLocal() as db:                                                    # 공용 메모리 전달 → 다음 실행에 포함·전달 처리
+        from app.models import Outbox
+        ev = Outbox(org_id=u.org_id, event_type="synthetic", dedupe_key="syn:" + uuid.uuid4().hex, payload={})
+        db.add(ev); db.flush()
+        db.add(SessionInbox(session_id=uuid.UUID(sid), event_id=ev.event_id, summary="합성공용기억-" + uuid.uuid4().hex[:6]))
+        db.commit()
+        inbox_text = db.scalar(select(SessionInbox.summary).where(SessionInbox.session_id == uuid.UUID(sid)))
+    r = c.post("/api/v1/agent/runs", json={"session_id": sid, "text": "다시", "request_id": uuid.uuid4().hex})
+    c.get(f"/api/v1/agent/runs/{r.json()['run_id']}")
+    assert inbox_text in seen[-1]["messages"][0]["content"]
+    with SessionLocal() as db:
+        assert db.scalar(select(SessionInbox.delivered_at).where(SessionInbox.session_id == uuid.UUID(sid))) is not None
+
+
+def _run(db, u, s, um):
+    from app.models import AgentRun
+    run = AgentRun(org_id=u.org_id, agent_id=s.agent_id, user_id=u.user_id, session_id=s.session_id, user_message_id=um.message_id,
+                   request_id=uuid.uuid4().hex, status="RUNNING", policy_version="t", prompt_version="t", provider="test_gemini",
+                   trace_id="trace-" + uuid.uuid4().hex)
+    db.add(run)
+    db.flush()
+    return run
+
+
+# ---------------------------------------------------------------- N3
+def _grounded_prev(db, email, prev_text, customer=True):
+    u, s, um = _session_with(db, email, [("user", "웹으로 찾아줘"), ("assistant", prev_text)])
+    prev = db.scalar(select(Message).where(Message.session_id == s.session_id, Message.role == "assistant"))
+    prev.content_blocks = {"evidence": {"web": {"status": "OK", "results": [{"url": "https://maker.example/manual", "title": "합성 매뉴얼"}]}}}
+    db.commit()
+    return u, s, um
+
+
+def test_web_finding_saved_only_after_prompt_and_approval(monkeypatch):
+    from app.harness import memory_tools as mt, tools
+    with SessionLocal() as db:
+        u, s, um = _grounded_prev(db, "staff.a@demo.local", "합성 웹 답변(저장 질문 없음)")
+        run = _run(db, u, s, um)
+        ctx = tools.ToolContext(db=db, user=u, allowed=allowed_customer_ids(db, u), trace_id=run.trace_id)
+        r = mt.save_web_finding(ctx, mt.SaveWebFindingIn(target="SHARED_KNOWLEDGE", content="합성 점검 주기 6개월", source_urls=["https://maker.example/manual"]))
+        assert r["status"] == "DENIED" and r["error"] == "NOT_APPROVED"
+        prev = db.scalar(select(Message).where(Message.session_id == s.session_id, Message.role == "assistant"))
+        prev.content = "합성 웹 답변. " + mt.SAVE_PROMPT
+        db.flush()
+        r = mt.save_web_finding(ctx, mt.SaveWebFindingIn(target="SHARED_KNOWLEDGE", content="합성 점검 주기 6개월", source_urls=["https://maker.example/manual"]))
+        assert r["status"] == "OK"
+        mv = db.scalar(select(MemoryVersion).where(MemoryVersion.subject_type == "WEB_FINDING", MemoryVersion.summary.like("%합성 점검 주기 6개월%")))
+        assert mv and "maker.example" in mv.summary and mv.approved_by == u.user_id
+        again = mt.save_web_finding(ctx, mt.SaveWebFindingIn(target="SHARED_KNOWLEDGE", content="합성 점검 주기 6개월", source_urls=[]))
+        assert db.scalar(select(func.count()).select_from(MemoryVersion).where(MemoryVersion.subject_type == "WEB_FINDING",
+                                                                                MemoryVersion.summary.like("%합성 점검 주기 6개월%"))) == 1  # 재시도 중복 없음
+        cust = db.scalar(select(Customer).where(Customer.customer_id.in_(ctx.allowed)).limit(1))
+        r2 = mt.save_web_finding(ctx, mt.SaveWebFindingIn(target="CUSTOMER_NOTE", customer_id=cust.customer_id, content="합성 거래처 웹 메모"))
+        assert r2["status"] == "OK" and db.scalar(select(CustomerNote).where(CustomerNote.source_message_id == um.message_id)).content.startswith("합성 거래처 웹 메모")
+        found = mt.search_shared_knowledge(ctx, mt.SearchSharedKnowledgeIn(query="점검 주기"))
+        assert found["status"] == "OK" and any("6개월" in x["summary"] for x in found["records"])
+        assert again["status"] == "OK"
+        db.rollback()
+
+
+def test_prompt_tells_model_to_ask_before_saving_web():
+    from types import SimpleNamespace
+    p = direct_agent.system_prompt(SimpleNamespace(name="합성", department=None), {"available": True}, "2026-12-07")
+    assert "사내 DB로 저장할까요?" in p and "save_web_finding" in p and "ask_hermes" in p
+
+
+# ---------------------------------------------------------------- N4
+def test_ask_hermes_disabled_then_enqueued_and_reply_posted(monkeypatch):
+    from app.harness import memory_tools as mt, tools
+    from app import hermes_bridge
+    with SessionLocal() as db:
+        u, s, um = _session_with(db, "staff.a@demo.local", [("user", "지난주 그 장비 기억나?")])
+        run = _run(db, u, s, um)
+        ctx = tools.ToolContext(db=db, user=u, allowed=set(), trace_id=run.trace_id)
+        assert mt.ask_hermes(ctx, mt.AskHermesIn(question="지난주 장비"))["status"] == "DENIED"
+        monkeypatch.setattr(get_settings(), "hermes_staff_delegation_enabled", True)
+        assert mt.ask_hermes(ctx, mt.AskHermesIn(question="지난주 장비"))["status"] == "OK"
+        j = db.scalar(select(WorkJob).where(WorkJob.kind == "HERMES_DELEGATE", WorkJob.ref_id == um.message_id))
+        assert j and j.checkpoint["question"] == "지난주 장비"
+        monkeypatch.setattr(hermes_bridge, "delegate", lambda db_, staff, q, sid: {"answer": "합성 Hermes 답: 지난주 장비는 합성장비", "masked": 0})
+        mt.execute_delegate(db, j)
+        rep = db.scalar(select(Message).where(Message.session_id == s.session_id).order_by(Message.seq.desc()).limit(1))
+        assert rep.role == "assistant" and rep.content_blocks["kind"] == "hermes_reply" and "합성 Hermes 답" in rep.content
+
+
+def test_delegate_requires_flag(monkeypatch):
+    from app import hermes_bridge
+    with SessionLocal() as db:
+        u = _user(db, "staff.a@demo.local")
+        with pytest.raises(hermes_bridge.HermesUnavailable) as e:
+            hermes_bridge.delegate(db, u, "질문", uuid.uuid4())
+        assert e.value.code == "DELEGATION_DISABLED"
+
+
+# ---------------------------------------------------------------- N5
+def test_web_verify_only_for_real_grounded_answers_and_verdict_recorded(monkeypatch):
+    from app import hermes_bridge, hermes_verify
+    blocks = {"evidence": {"web": {"status": "OK", "results": [{"url": "https://x.example", "title": "x"}], "is_mock": False}}}
+    assert not hermes_verify.should_verify(blocks)                                 # 기본 꺼짐
+    monkeypatch.setattr(get_settings(), "hermes_web_verify_enabled", True)
+    assert hermes_verify.should_verify(blocks)
+    assert not hermes_verify.should_verify({"evidence": {"web": {**blocks["evidence"]["web"], "is_mock": True}}})
+    assert not hermes_verify.should_verify({"evidence": {"direct_tools": []}})
+    assert hermes_verify.parse_verdict('검토함\n{"verdict": "MISMATCH", "notes": "주기 다름"}')["verdict"] == "MISMATCH"
+    assert hermes_verify.parse_verdict("형식 없음")["verdict"] == "UNSURE"
+    with SessionLocal() as db:
+        u, s, um = _session_with(db, "staff.a@demo.local", [("user", "점검 주기?")])
+        m = Message(session_id=s.session_id, seq=um.seq + 1, role="assistant", content="6개월(웹)", content_blocks=blocks)
+        db.add(m); db.flush()
+        hermes_verify.enqueue(db, m, u)
+        j = db.scalar(select(WorkJob).where(WorkJob.kind == "HERMES_VERIFY", WorkJob.ref_id == m.message_id))
+        monkeypatch.setattr(hermes_bridge, "_call", lambda *a, **k: ('확인\n{"verdict": "OK", "notes": "제조사 자료 일치"}', {}))
+        hermes_verify.execute(db, j)
+        assert db.get(Message, m.message_id).content_blocks["web_verification"] == {"verdict": "OK", "notes": "제조사 자료 일치"}
+        assert db.get(Message, m.message_id).content == "6개월(웹)"                 # 답변 본문은 바꾸지 않음
+
+
+def test_hermes_web_check_tool_uses_sanitized_grounding(monkeypatch):
+    from app.hermes_tools import WebCheckIn, web_check
+    s = get_settings()
+    for k, v in {"test_ai_enabled": True, "test_ai_gemini_api_key": "synthetic-key", "gemini_web_search_enabled": True}.items():
+        monkeypatch.setattr(s, k, v)
+    sent = []
+    grounded = {"candidates": [{"content": {"parts": [{"text": "합성 요약"}]}, "groundingMetadata": {"webSearchQueries": ["q"],
+                "groundingChunks": [{"web": {"uri": "https://vertexaisearch.cloud.google.com/x", "title": "maker.example"}}]}}]}
+    monkeypatch.setattr(gemini_web, "TRANSPORT", httpx.MockTransport(lambda req: (sent.append(json.loads(req.content)), httpx.Response(200, json=grounded))[1]))
+    with SessionLocal() as db:
+        u = _user(db, "admin@demo.local")
+        r = web_check(db, u.org_id, u, WebCheckIn(query="AFIAS-6 점검 주기 010-1234-5678"))
+        assert r["status"] == "OK" and r["sources"] and "010-1234-5678" not in json.dumps(sent, ensure_ascii=False)
+        db.rollback()
+
+
+# ---------------------------------------------------------------- S-014 (Owner 원문 A18 §2.6~2.8 필수 회귀, 직접 에이전트 기준)
+@pytest.fixture
+def s014():
+    sfx = uuid.uuid4().hex[:5].upper()
+    with SessionLocal() as db:
+        admin = _user(db, "admin@demo.local")
+        org = admin.org_id
+        new, similar, old = f"QX{sfx}AU480", f"QX{sfx}AU4800", f"QX{sfx}3100"
+        for m in (new, similar, old):
+            db.add(EquipmentModel(org_id=org, standard_name=m, manufacturer="합성", synonyms=[]))
+        db.flush()
+        mid = {m.standard_name: m.model_id for m in db.scalars(select(EquipmentModel).where(EquipmentModel.standard_name.in_((new, similar, old))))}
+        name = f"합성S014병원{sfx}"
+        base = Customer(org_id=org, canonical_name=name, region="시약"); twin = Customer(org_id=org, canonical_name=name, region="장비")
+        db.add_all([base, twin]); db.flush()
+        for i in range(7):   # 9대 보유 시약 거래처(기타 장비 7 + 교체 전 3100 + 승인된 AU480)
+            db.add(Device(org_id=org, customer_id=base.customer_id, model=f"QX{sfx}ETC{i}", serial_no=f"S{sfx}E{i}", status="ACTIVE", attributes={}))
+        db.add(Device(org_id=org, customer_id=base.customer_id, model_id=mid[old], model=old, serial_no=f"S{sfx}OLD", status="REPLACED", attributes={}))
+        db.add(Device(org_id=org, customer_id=base.customer_id, model_id=mid[new], model=new, serial_no=f"S{sfx}NEW", status="ACTIVE", attributes={}))
+        others = []
+        for i in range(7):
+            c = Customer(org_id=org, canonical_name=f"합성동일장비병원{sfx}{i}", region="합성"); db.add(c); db.flush(); others.append(c.customer_id)
+            db.add(Device(org_id=org, customer_id=c.customer_id, model_id=mid[new], model=new, serial_no=f"S{sfx}O{i}", status="ACTIVE", attributes={}))
+        sim = Customer(org_id=org, canonical_name=f"합성유사모델병원{sfx}", region="합성"); db.add(sim); db.flush()
+        db.add(Device(org_id=org, customer_id=sim.customer_id, model_id=mid[similar], model=similar, serial_no=f"S{sfx}SIM", status="ACTIVE", attributes={}))
+        db.commit()
+        return {"base": str(base.customer_id), "twin": str(twin.customer_id), "new": new, "old": old, "similar_customer": str(sim.customer_id),
+                "others": {str(x) for x in others}, "name": name}
+
+
+def test_s014_selected_customer_carried_and_latest_model_same_device_hospitals(monkeypatch, s014):
+    """S-014: 거래처 선택(동명 2곳 중 시약 거래처) → 교체 승인된 최신 모델 기준 동일 장비 병원 최대 5곳 — 다시 묻지 않음.
+    모델 판단은 모의(MockTransport)로 고정하고, 서버가 보장해야 하는 것을 확인한다: ① 확정 거래처가 다음 대화의 모델 입력에 ID 로 이어짐
+    ② 장비 목록이 교체 전 모델을 현재 장비로 주지 않음 ③ 동일 모델 검색이 유사 모델·기준 병원을 빼고 전체 후보를 돌려줌."""
+    c = client_for("admin@demo.local")
+    state = {}
+
+    def step1(n, last):  # 1차 대화: 사용자가 '시약' 거래처를 골랐다 → 그 거래처 장비 조회
+        return dm.call("list_devices", {"customer_id": s014["base"]}) if n == 1 else dm.text("생화학 장비는 교체된 최신 장비입니다.")
+    dm.install(monkeypatch, "admin@demo.local", step1)
+    sid, run1, b1 = dm.run(c, f"{s014['name']} 시약 거래처 장비 뭐야?")
+    devs = [t for t in b1["evidence"]["direct_tools"] if t["tool"] == "list_devices"][0]["result"]["records"]
+    cur = [d for d in devs if d["status"] == "ACTIVE" and d["model"] in (s014["new"], s014["old"])]
+    assert [d["model"] for d in cur] == [s014["new"]]                             # 교체 전 3100 은 현재 장비 아님
+
+    def step2(n, last):
+        if n == 1:
+            state["system"] = None
+            return dm.call("search_devices_org", {"models": [s014["new"]], "exclude_customer_id": s014["base"], "limit": 50})
+        state["last"] = last
+        names = [r["customer"] for r in (last or {}).get("records", [])][:5]
+        return dm.text("같은 장비 병원: " + ", ".join(names))
+    seen = dm.install(monkeypatch, "admin@demo.local", step2)
+    r = c.post("/api/v1/agent/runs", json={"session_id": sid, "text": "그럼 이 병원하고 같은 생화학장비 쓰는 병원 5군데 알려줘", "request_id": uuid.uuid4().hex})
+    run2 = c.get(f"/api/v1/agent/runs/{r.json()['run_id']}").json()
+    assert run2["status"] == "COMPLETED", run2
+    sys_msg = seen[0]["messages"][0]["content"]
+    assert f"customer_id={s014['base']}" in sys_msg and s014["twin"] not in sys_msg     # ① 확정 거래처가 ID 로 이어짐(동명 다른 거래처 아님)
+    got = {x["customer_id"] for x in state["last"]["records"]}
+    assert got == s014["others"]                                                   # ③ 전체 후보 7곳, 유사 모델·기준 병원 제외
+    assert s014["similar_customer"] not in got and s014["base"] not in got
+    answer = c.get(f"/api/sessions/{sid}/messages").json()["items"][-1]["content"]
+    assert answer.count(",") == 4                                                  # 최대 5곳(모의 응답 기준)

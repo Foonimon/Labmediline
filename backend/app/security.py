@@ -58,6 +58,9 @@ def require_admin(user: User = Depends(current_user)) -> User:
 
 
 def allowed_customer_ids(db: Session, user: User) -> set[uuid.UUID]:
+    from .config import get_settings
+    if get_settings().all_staff_all_customers:  # Owner 2026-12-07: 거래처 DB 권한 전 직원 허용(개별 범위 행은 보존, 설정으로 되돌림)
+        return set(db.scalars(select(Customer.customer_id).where(Customer.org_id == user.org_id)))
     scoped = set(db.scalars(select(UserCustomerScope.customer_id).where(UserCustomerScope.user_id == user.user_id)))
     if scoped and user.role != "ADMIN":
         return scoped

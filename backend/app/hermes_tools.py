@@ -178,15 +178,17 @@ def daily_report(db, org, _user, a: NoArgs) -> dict:
         critical.append("HERMES_KILLED")
     from .hermes_changes import recent_changes
     changes = [c for c in recent_changes(db, org, 50) if c["at"] >= since.isoformat()]
-    return {"window_hours": 24, "hermes_changes": changes, "failed_jobs": [{"kind": k, "status": s, "count": n} for k, s, n in jobs], "failed_documents": docs_failed,
+    staff_changes = recent_db_changes(db, org, _user, ChangesIn(hours=24, limit=500))
+    return {"window_hours": 24, "hermes_changes": changes, "staff_db_changes": {"total": staff_changes["total"], "by_action": staff_changes["by_action"]}, "failed_jobs": [{"kind": k, "status": s, "count": n} for k, s, n in jobs], "failed_documents": docs_failed,
             "new_candidates": {s: n for s, n in new_cands}, "new_registrations": regs, "backup": bk, "critical": critical,
             "severity": "CRITICAL" if critical else "OK"}
 
 
 # ------------------------------------------------------------------ OD-03 업무 채팅 원문 검수(기본 꺼짐)
 class ChatListIn(BaseModel):
-    days: int = Field(default=7, ge=1, le=30)
-    limit: int = Field(default=20, ge=1, le=50)
+    days: int = Field(default=7, ge=1, le=365)
+    limit: int = Field(default=20, ge=1, le=100)
+    staff_user_id: uuid.UUID | None = None  # 위임 요청한 직원 대화만
 
 
 class ChatReadIn(BaseModel):
@@ -219,7 +221,8 @@ def list_work_chats(db, org, user, a: ChatListIn) -> dict:
     since = _now() - timedelta(days=a.days)
     rows = db.execute(select(ChatSession.session_id, ChatSession.title, ChatSession.updated_at, User.name, func.count(Message.message_id))
                       .join(User, User.user_id == ChatSession.user_id).join(Message, Message.session_id == ChatSession.session_id)
-                      .where(ChatSession.session_id.in_(_work_session_ids(db, org, since)))
+                      .where(ChatSession.session_id.in_(_work_session_ids(db, org, since)),
+                             *([ChatSession.user_id == a.staff_user_id] if a.staff_user_id else []))
                       .group_by(ChatSession.session_id, ChatSession.title, ChatSession.updated_at, User.name)
                       .order_by(ChatSession.updated_at.desc()).limit(a.limit)).all()
     return {"items": [{"session_id": str(i), "title": t, "updated_at": u.isoformat(), "staff": n, "messages": c} for i, t, u, n, c in rows],
@@ -250,6 +253,48 @@ def read_work_chat(db, org, user, a: ChatReadIn) -> dict:
     return {"session_id": str(a.session_id), "messages": out, "masked": masked}
 
 
+# ------------------------------------------------------------------ 직원 DB 변경 보고(Owner 2026-12-07: 거래처 DB 권한 전 직원 허용 → 변경 내용은 Hermes 가 Owner 에게 전달)
+DB_CHANGE_ACTIONS = ("master_change.submit", "master_change.direct_create", "master_change.apply", "customer_note.create", "customer_note.deactivate",
+                     "candidate.approve", "candidate.revise", "candidate.reject", "candidate.force_approve", "candidate.discard", "record.direct_register",
+                     "report.revise", "work_activity.confirm", "record_material.link", "team_event.create", "team_event.update", "team_event.delete",
+                     "team_event.chat_create", "team_event.batch_update", "practical.create", "practical.update", "asset_reconcile.apply",
+                     "asset_holding.resolve", "web_finding.save", "user.update", "practice_role.grant", "practice_role.revoke")
+
+
+class ChangesIn(BaseModel):
+    hours: int = Field(default=24, ge=1, le=24 * 31)
+    limit: int = Field(default=100, ge=1, le=500)
+
+
+def recent_db_changes(db, org, _user, a: ChangesIn) -> dict:
+    """최근 직원 DB 변경(누가·언제·무엇을·대상). 감사 기록 기준, 변경 상세는 기록된 요약만."""
+    from .models import AuditLog
+    since = _now() - timedelta(hours=a.hours)
+    rows = db.execute(select(AuditLog, User.name).outerjoin(User, User.user_id == AuditLog.actor_id)
+                      .where(AuditLog.org_id == org, AuditLog.created_at >= since, AuditLog.action.in_(DB_CHANGE_ACTIONS))
+                      .order_by(AuditLog.created_at.desc()).limit(a.limit)).all()
+    by: dict = {}
+    for r, _n in rows:
+        by[r.action] = by.get(r.action, 0) + 1
+    return {"hours": a.hours, "total": len(rows), "by_action": by,
+            "items": [{"at": r.created_at.isoformat(), "staff": n or "시스템", "action": r.action, "target_type": r.target_type,
+                       "target_id": r.target_id, "detail": {k: v for k, v in (r.detail or {}).items() if not isinstance(v, (dict, list))}}
+                      for r, n in rows]}
+
+
+# ------------------------------------------------------------------ 외부 웹 재확인(웹 근거 답변 사후 검증용)
+class WebCheckIn(BaseModel):
+    query: str = Field(min_length=2, max_length=300)
+
+
+def web_check(db, org, user, a: WebCheckIn) -> dict:
+    """독립 웹 재검색(Gemini Google 검색 grounding, 같은 정제·일일 상한). 검증 목적 — 결과는 판정에만 쓰고 기억·스킬에 저장하지 않는다."""
+    from .harness.gemini_web import standalone_search
+    r = standalone_search(db, user, a.query)
+    return {"status": r.get("status"), "summary": r.get("summary"), "sources": r.get("sources") or [], "message": r.get("message"),
+            "rule": "검증 판정에만 사용. Hermes 기억·스킬에 저장 금지(Google 약관: 분석·학습 금지)."}
+
+
 # ------------------------------------------------------------------ 묶음 정의
 GROUPS: dict[str, dict] = {
     "review": {"title": "검수 대기·차단 코드", "tools": {
@@ -271,8 +316,11 @@ GROUPS: dict[str, dict] = {
     "chat_review": {"title": "업무 채팅 원문 검수(OD-03, 직원 고지 확인 후 활성)", "tools": {
         "list_work_chats": (ChatListIn, "최근 업무 세션 목록(제목·직원·메시지 수)", list_work_chats),
         "read_work_chat": (ChatReadIn, "업무 세션 원문 열람(인증정보·연락처 가림, 웹검색 근거 답변 제외, 접근 감사 기록)", read_work_chat)}},
+    "web": {"title": "외부 웹 재확인(웹 근거 답변 사후 검증 전용)", "tools": {
+        "web_check": (WebCheckIn, "공개 웹을 독립 재검색해 주장 확인(회사 내부 정보 넣지 말 것)", web_check)}},
     "ops": {"title": "운영 보고", "tools": {
-        "daily_report": (NoArgs, "최근 24시간 실패 작업·문서·신규 후보·등록·백업 상태와 중대 항목(CRITICAL) 판정", daily_report)}},
+        "daily_report": (NoArgs, "최근 24시간 실패 작업·문서·신규 후보·등록·백업 상태와 중대 항목(CRITICAL) 판정", daily_report),
+        "recent_db_changes": (ChangesIn, "직원이 바꾼 DB 변경 목록(거래처·장비·특이사항·정본·일정·업무·권한) — Owner 에게 변경 내용 보고용", recent_db_changes)}},
 }
 _INDEX = {name: (g, spec) for g, d in GROUPS.items() for name, spec in d["tools"].items()}
 

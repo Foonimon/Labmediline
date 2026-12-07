@@ -154,6 +154,44 @@ def instruct(db: Session, user: User, text: str, history: list[dict] | None = No
     return {"answer": answer, "masked": masked, "usage": usage}
 
 
+def _call(db: Session, org_id, actor_id, prompt: str, session_key: str, action: str, target_id=None, detail: dict | None = None):
+    """Hermes 1회 호출(OpenAI 호환). 실패는 HermesUnavailable(CALL_FAILED) — 회로 차단기·감사 기록 포함."""
+    _, base, key, t = _cfg()
+    started = time.monotonic()
+    try:
+        r = httpx.post(base + "/v1/chat/completions", json={"model": "hermes-agent", "messages": [{"role": "user", "content": prompt}]},
+                       headers={"Authorization": f"Bearer {key}", "X-Hermes-Session-Key": session_key}, timeout=t)
+        r.raise_for_status()
+        data = r.json()
+        BREAKER.ok()
+    except Exception as e:
+        BREAKER.fail()
+        audit(db, org_id=org_id, actor_id=actor_id, action=action, status="ERROR", detail={"error": type(e).__name__})
+        raise HermesUnavailable("CALL_FAILED", f"Hermes 호출 실패: {type(e).__name__}")
+    answer = ((data.get("choices") or [{}])[0].get("message") or {}).get("content") or ""
+    audit(db, org_id=org_id, actor_id=actor_id, action=action, target_type="chat_session" if target_id else None, target_id=target_id,
+          detail={**(detail or {}), "ms": int((time.monotonic() - started) * 1000), "usage": data.get("usage") or {}})
+    return answer, data.get("usage") or {}
+
+
+def delegate(db: Session, staff: User, question: str, session_id) -> dict:
+    """직원 → Hermes 위임(Owner 2026-12-07, OD-01 변경): 직원 AI 채팅이 기억·맥락을 못 찾을 때 Hermes 가 그 직원의 업무 대화를 찾아 답한다.
+    세션 키는 직원별(Hermes 장기 기억 범위 분리). 개인 기억·인증정보는 다루지 않는다(OD-03). 동시 1(Hermes 설정)이라 대기할 수 있다."""
+    if not get_settings().hermes_staff_delegation_enabled:
+        raise HermesUnavailable("DELEGATION_DISABLED", "직원 → Hermes 위임이 꺼져 있습니다")
+    gate(db, staff.org_id)
+    _, base, key, t = _cfg()
+    clean, masked = redact(question)
+    prompt = (f"[직원 위임 요청] 직원 '{staff.name}'(user_id {staff.user_id})이 AI 업무 채팅에서 필요한 기억·맥락을 찾지 못했습니다. "
+              f"요청 세션 {session_id}. labmediline 도구(load_tool_group 'chat_review' → list_work_chats(staff_user_id) · read_work_chat, "
+              f"필요하면 'review'·'cbr' 묶음)로 이 직원의 업무 대화와 회사 DB 를 찾아 아래 질문에 답하세요. 답은 직원 채팅에 그대로 표시됩니다. "
+              f"찾지 못하면 못 찾았다고 말하고 추측하지 마세요. 개인 메모·인증정보는 다루지 않습니다. "
+              f"웹검색 결과는 직원이 승인해 사내 DB 로 저장한 것만 회사 자료로 취급합니다.\n\n질문: {clean}")
+    answer, usage = _call(db, staff.org_id, staff.user_id, prompt, f"labmediline-staff:{staff.user_id}", "hermes.delegate", session_id,
+                          {"chars": len(clean), "masked": masked})
+    return {"answer": answer, "masked": masked}
+
+
 # ------------------------------------------------------------------ 제안(승인 대기 작업)
 def propose(db: Session, agent: User, *, title: str, description: str, action_type: str, risk: str) -> tuple[WorkJob, bool]:
     if action_type not in GATED_ACTIONS:
@@ -235,7 +273,7 @@ MCP_TOOLS = {
                          "최근 7일 실패·격리된 작업(종류·시도·오류 요약). 읽기 전용"),
     "list_failed_documents": ({"type": "object", "properties": {"limit": {"type": "integer", "minimum": 1, "maximum": 50}}, "additionalProperties": False},
                               "처리 실패한 업로드 문서(유형·오류 요약). 읽기 전용"),
-    "load_tool_group": ({"type": "object", "properties": {"group": {"type": "string", "enum": ["review", "registration", "independent_review", "cbr", "chat_review", "ops"]}},
+    "load_tool_group": ({"type": "object", "properties": {"group": {"type": "string", "enum": ["review", "registration", "independent_review", "cbr", "chat_review", "web", "ops"]}},
                          "additionalProperties": False},
                         "작업별 읽기 도구 묶음 정의 불러오기(group 생략 = 묶음 목록). 필요한 묶음만 불러와 call_read_tool 로 실행"),
     "call_read_tool": ({"type": "object", "required": ["name"], "additionalProperties": False,

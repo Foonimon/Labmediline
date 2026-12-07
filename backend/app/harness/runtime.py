@@ -138,6 +138,10 @@ def _assistant(db: Session, run: AgentRun, sess: ChatSession, text: str, blocks:
     m = Message(session_id=sess.session_id, seq=_next_seq(db, sess.session_id), role="assistant", content=text, content_blocks=blocks, run_id=run.run_id, status=status)
     db.add(m)
     db.flush()
+    from .. import hermes_verify
+    from ..models import User
+    if hermes_verify.should_verify(blocks):  # 웹 근거 답변 → Hermes 사후 웹 검증(비동기)
+        hermes_verify.enqueue(db, m, db.get(User, run.user_id))
     run.assistant_message_id = m.message_id
     return m
 
@@ -173,8 +177,10 @@ def _direct_agent(db, run, sess, user, umsg, text, task, allowed, findings, t0):
     # 사실 검증은 향후 총괄 AI 오케스트레이터 하네스에서 다룬다. 권한·범위는 도구 실행 시 서버가 강제한다.
     run.model_id = out["model_id"]
     run.verification = {"status": "NOT_RUN", "mode": "DIRECT_AGENT", "reason": "VERIFIER_REMOVED_OWNER_20261130"}
-    run.retrieval = {"direct_agent": {"usage": out["usage"], "transport": out["transport"], "tools": [t["tool"] for t in tools_used]}}
+    run.retrieval = {"direct_agent": {"usage": out["usage"], "transport": out["transport"], "tools": [t["tool"] for t in tools_used]},
+                     "inbox": [{"inbox_id": i} for i in out.get("inbox") or []]}  # 공용 메모리 전달 완료 처리(_finish)
     cbr_tools.remember_cases(sess, run.run_id, [{"tool": t["tool"], "result": t["result"]} for t in tools_used])
+    direct_agent.remember_customers(db, sess, out["trace"])  # S-014: 확인한 거래처 ID 를 다음 대화로 이어 줌
     h01.put_task(sess, {**task, "intent": "DIRECT", "status": "COMPLETED"})
     blocks = {"provider": run.provider, "is_demo": out["is_demo"], "model_id": out["model_id"], "evidence": evidence,
               "verification": run.verification, "trace_id": run.trace_id, "execution_route": "DIRECT_AGENT",

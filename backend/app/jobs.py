@@ -196,6 +196,12 @@ def _dispatch(db: Session, j: WorkJob) -> None:
     elif j.kind == "AI_REVIEW":
         from .reviewer import execute
         execute(db, j)
+    elif j.kind == "HERMES_VERIFY":
+        from .hermes_verify import execute as verify
+        verify(db, j)
+    elif j.kind == "HERMES_DELEGATE":
+        from .harness.memory_tools import execute_delegate
+        execute_delegate(db, j)
     elif j.kind == "OUTBOX_SWEEP":
         from .memory_delivery import sweep
         sweep(db)
