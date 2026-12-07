@@ -25,7 +25,7 @@ from sqlalchemy import select
 
 from ..config import get_settings
 from ..models import Message
-from . import tools
+from . import grounding_guard, tools
 
 log = logging.getLogger("labmediline.direct_agent")
 if not log.handlers:  # uvicorn 은 앱 로거를 설정하지 않는다 — 배포 로그에서 호출별 지연을 보려면 INFO 를 직접 출력
@@ -140,9 +140,37 @@ def tool_specs(names: list[str]) -> list[dict]:
     return out
 
 
-def history(db, sess, umsg, turns: int) -> list[dict]:
+WEB_OTHER_PROVIDER_NOTE = "[이전 웹검색(Google) 근거 답변 — 다른 AI 제공자에게는 보내지 않음(약관). 필요하면 다시 검색]"
+REVOKED_NOTE = "[이전 답변 생략 — 지금 권한 밖 거래처의 회사 DB 조회 결과가 들어 있음. 필요하면 다시 조회]"
+
+
+def _customer_ids(v, out: set) -> set:
+    """도구 인수·결과 안의 customer_id 값 모으기(재귀)."""
+    if isinstance(v, dict):
+        for k, x in v.items():
+            if k == "customer_id" and isinstance(x, str):
+                out.add(x)
+            else:
+                _customer_ids(x, out)
+    elif isinstance(v, list):
+        for x in v:
+            _customer_ids(x, out)
+    return out
+
+
+def revoked(blocks, allowed) -> bool:
+    """REC-01: 이 답변이 근거로 쓴 회사 DB 조회에 지금 권한 밖 거래처가 있으면 True(외부 모델 재전송·재노출 차단)."""
+    if allowed is None:
+        return False
+    ids = _customer_ids(((blocks or {}).get("evidence") or {}).get("direct_tools") or [], set())
+    ok = {str(x) for x in allowed}
+    return any(i not in ok for i in ids)
+
+
+def history(db, sess, umsg, turns: int, allowed=None, web_ok: bool = True) -> list[dict]:
     """세션 대화 이력(Owner 2026-12-07: 개수 제한 없이 최대). turns<=0 이면 전체. 메시지별 글자 절단 없음.
-    모델 입력 한도 보호를 위해 전체 글자 수가 chat_agent_history_max_chars 를 넘으면 가장 오래된 대화부터 빼고 그 사실을 표시한다."""
+    모델 입력 한도 보호를 위해 전체 글자 수가 chat_agent_history_max_chars 를 넘으면 가장 오래된 대화부터 빼고 그 사실을 표시한다.
+    REC-01: allowed 가 주어지면 지금 권한 밖 거래처 조회 결과에 근거한 이전 답변은 본문 대신 생략 표지로 보낸다."""
     q = select(Message).where(Message.session_id == sess.session_id, Message.seq < umsg.seq, Message.role.in_(("user", "assistant")))
     rows = list(db.scalars(q.order_by(Message.seq.desc()).limit(turns * 2) if turns and turns > 0 else q.order_by(Message.seq.desc())))[::-1]
     out = []
@@ -156,6 +184,10 @@ def history(db, sess, umsg, turns: int) -> list[dict]:
                 continue
             out.append({"role": "user", "content": text})
             continue
+        if text and m.role == "assistant" and revoked(b, allowed):
+            text = REVOKED_NOTE
+        elif text and m.role == "assistant" and not web_ok and grounding_guard.is_grounded(b):
+            text = WEB_OTHER_PROVIDER_NOTE   # REC-01: Gemini 그라운딩 답변은 다른 제공자 채팅 모델로 보내지 않음(Hermes 이중 검수만 Owner 허용)
         if text:
             out.append({"role": m.role, "content": text})
     limit, dropped = get_settings().chat_agent_history_max_chars, 0
@@ -193,8 +225,11 @@ def remember_customers(db, sess, trace: list) -> None:
     sess.context = {**(sess.context or {}), "confirmed_customers": (new + prev)[:20]}
 
 
-def confirmed_context(sess) -> str:
+def confirmed_context(sess, allowed=None) -> str:
     rows = (sess.context or {}).get("confirmed_customers") or []
+    if allowed is not None:   # REC-01: 권한이 회수된 거래처는 맥락에서 뺀다
+        ok = {str(x) for x in allowed}
+        rows = [r for r in rows if r.get("customer_id") in ok]
     if not rows:
         return ""
     return ("\n\n## 이 대화에서 이미 확인·조회한 거래처(최근순) — 사용자가 다시 지칭하면 되묻지 말고 이 ID 로 이어서 처리\n"
@@ -483,7 +518,7 @@ def _claude(ctx, system, msgs, specs, max_rounds, trace, web_on, budget, on_text
 
 
 def run(db, user, sess, run_obj, umsg, text, allowed, *, provider: str, allow_schedule_write: bool) -> dict:
-    from . import gemini_web
+    from . import gemini_web, grounding_guard
     s = get_settings()
     ctx = tools.ToolContext(db=db, user=user, allowed=allowed, trace_id=run_obj.trace_id,
                             calendar_run_id=run_obj.run_id if allow_schedule_write else None)
@@ -500,8 +535,8 @@ def run(db, user, sess, run_obj, umsg, text, allowed, *, provider: str, allow_sc
     if (sess.settings or {}).get("purpose") == INTERNAL_PURPOSE:
         system += INTERNAL_GUIDE
     mem_text, inbox_ids = memory_context(db, user, sess)
-    system += mem_text + confirmed_context(sess)
-    msgs = history(db, sess, umsg, s.chat_agent_history_turns) + [{"role": "user", "content": text}]
+    system += mem_text + confirmed_context(sess, allowed)
+    msgs = history(db, sess, umsg, s.chat_agent_history_turns, allowed, web_ok=provider != "claude") + [{"role": "user", "content": text}]
     trace: list = []
     t0 = time.time()
     if provider == "claude":

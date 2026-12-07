@@ -142,6 +142,11 @@ def test_web_finding_saved_only_after_prompt_and_approval_then_hermes_review(mon
         assert r["status"] == "DENIED" and r["error"] == "NOT_APPROVED"
         prev = db.scalar(select(Message).where(Message.session_id == s.session_id, Message.role == "assistant"))
         prev.content = "합성 웹 답변. " + mt.SAVE_PROMPT
+        um.content = "아니, 저장하지 마"
+        db.flush()
+        r = mt.save_web_finding(ctx, mt.SaveWebFindingIn(target="SHARED_KNOWLEDGE", content=f"{tok} 점검 주기 6개월", source_urls=[]))
+        assert r["status"] == "DENIED" and r["error"] == "NOT_APPROVED"          # REC-01: 거절 답이면 서버가 저장 거부
+        um.content = "응, 저장해줘"
         db.flush()
         r = mt.save_web_finding(ctx, mt.SaveWebFindingIn(target="SHARED_KNOWLEDGE", content=f"{tok} 점검 주기 6개월", source_urls=["https://maker.example/manual"]))
         assert r["status"] == "OK"

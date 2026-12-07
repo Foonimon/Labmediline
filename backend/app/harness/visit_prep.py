@@ -50,8 +50,9 @@ def prepare(ctx, customer_id: uuid.UUID, day: date) -> dict:
         qc_cal.append({"device_id": str(d.device_id), "model": d.model, "serial_no": d.serial_no,
                        "last_qc": qc.isoformat() if qc else None, "last_cal": cal.isoformat() if cal else None})
     sections["qc_cal"] = "OK" if devices else "EMPTY"
+    from .. import practice as _pr   # REC-01: 공유(승인·기존) + 본인 제안만 — 남의 승인 대기·Hermes 검수 대기 메모 비노출
     notes = list(db.scalars(select(CustomerNote).where(CustomerNote.org_id == user.org_id, CustomerNote.customer_id == customer_id,
-                                                       CustomerNote.active.is_(True)).order_by(CustomerNote.created_at.desc()).limit(3)))
+                                                       _pr.visible_notes_clause(user)).order_by(CustomerNote.created_at.desc()).limit(3)))
     sections["notes"] = "OK" if notes else "EMPTY"
     tasks = list(db.scalars(select(PracticalTask).where(PracticalTask.org_id == user.org_id, PracticalTask.assignee_id == user.user_id,
         PracticalTask.customer_id == customer_id, PracticalTask.status.not_in(tuple(_terminal())))

@@ -9,6 +9,7 @@
   그래서 자동 저장은 하지 않고 직원 승인 1건씩만 저장한다(ADR-OWNER-20261207).
 - search_shared_knowledge: 공용 지식·승인된 업무 기억(memory_versions) 검색.
 """
+import re
 import uuid
 from typing import Literal
 
@@ -16,6 +17,14 @@ from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy import or_, select
 
 SAVE_PROMPT = "사내 DB로 저장할까요?"
+_NO = re.compile(r"(아니|아뇨|싫|하지\s*마|하지\s*말|저장\s*(하지|안\s*해|말|금지)|안\s*해|취소|됐어|괜찮아|필요\s*없|\bno\b|\bnope\b|\bcancel\b)", re.I)
+_YES = re.compile(r"(응|네|넹|예|그래|좋아|좋습니다|오케이|\bok\b|okay|yes|ㅇㅇ|ㅇㅋ|저장|부탁|해\s*줘|해\s*주세요)", re.I)
+
+
+def approved(text: str) -> bool:
+    """REC-01: 바로 앞 '사내 DB로 저장할까요?'에 대한 사용자 답이 명시적 승인인지(서버 확인). 거절·취소 표현이 있으면 승인 아님."""
+    t = (text or "").strip()
+    return bool(t) and not _NO.search(t) and bool(_YES.search(t))
 NOTE_PENDING = "Hermes 웹 검수 대기"
 PENDING_TYPE = "WEB_FINDING_PENDING"   # Hermes 웹 검수 전(검색 대상 아님) → 통과 시 WEB_FINDING, 불일치 시 WEB_FINDING_REJECTED
 
@@ -85,6 +94,9 @@ def save_web_finding(ctx, a: SaveWebFindingIn):
     if not um or not prev or not _web_grounded(prev.content_blocks) or SAVE_PROMPT not in (prev.content or ""):
         return _out("DENIED", ctx, error="NOT_APPROVED",
                     message=f"웹검색 답변 끝에 '{SAVE_PROMPT}'를 묻고, 사용자가 승인한 다음 차례에만 저장할 수 있습니다.")
+    if not approved(um.content):
+        return _out("DENIED", ctx, error="NOT_APPROVED",
+                    message="사용자 답이 명시적 승인(예: '응, 저장해')이 아니어서 저장하지 않았습니다. 저장 여부를 다시 확인하세요.")
     urls = [u for u in a.source_urls if isinstance(u, str) and u.startswith("http")][:10]
     body = a.content.strip() + ("\n[웹 출처] " + " · ".join(urls) if urls else "\n[웹 출처] (URL 없음)")
     key = uuid.uuid5(uuid.NAMESPACE_URL, f"webfinding:{um.message_id}:{a.target}:{a.customer_id}")
@@ -160,6 +172,10 @@ def execute_delegate(db, j) -> None:
     sess = db.get(ChatSession, j.session_id)
     staff = db.get(User, j.user_id)
     q = (j.checkpoint or {}).get("question") or ""
+    if not staff or not staff.active or not sess or sess.user_id != staff.user_id or sess.org_id != staff.org_id:
+        jobs.complete_in_tx(db)   # REC-01: 비활성 계정·남의 세션 위임은 Hermes 에 보내지 않는다
+        db.commit()
+        return
     try:
         res = hermes_bridge.delegate(db, staff, q, sess.session_id)
         text, status = res["answer"] or "(Hermes 가 빈 답을 보냈습니다)", "OK"
