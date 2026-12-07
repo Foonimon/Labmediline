@@ -54,8 +54,9 @@ def classify(trace: list, answer: str, user_text: str) -> dict | None:
         return base | {"state": "NEEDS_CONFIRMATION", "note": "후보가 여러 개라 선택 필요"}
     ok = [t for t, s in zip(tools, st) if s in _OK]
     if not ok:
-        if all(s in _EMPTY for s in st):
-            return base | {"state": "NO_RESULTS", "note": "조회 실행, 결과 0건"}
+        if all(s in _EMPTY or s == "PENDING_ONLY" for s in st):
+            note = "확정 결과 0건 — 검수 대기 참고 자료만 있음" if "PENDING_ONLY" in st else "조회 실행, 결과 0건"
+            return base | {"state": "NO_RESULTS", "note": note}
         if any(s in _FAIL for s in st):
             return base | {"state": "FAILED", "note": "조회 실패·권한 거부"}
         return base | {"state": "NEEDS_CONFIRMATION", "note": "조회 결과 확인 필요"}

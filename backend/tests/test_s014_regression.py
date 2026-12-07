@@ -197,4 +197,7 @@ def test_t15_task_status_never_completed_without_search():
     assert task_status.classify(ok, "5곳입니다.", q)["state"] == "COMPLETED"
     assert task_status.classify(ok + fail, "일부만 찾았습니다.", q)["state"] == "PARTIAL"
     assert task_status.classify(ok, "7곳이 있는데 어느 5곳을 원하세요?", q)["state"] == "NEEDS_CONFIRMATION"   # 결과 있는데 재질문
-    assert task_status.classify([], "안녕하세요!", "안녕")is None                                         # 일반 대화는 표시 없음
+    assert task_status.classify([], "안녕하세요!", "안녕")is None
+    pend = [{"tool": "search_service_history", "status": "PENDING_ONLY", "result": {"status": "PENDING_ONLY", "records": [], "total_count": 0}}]
+    ts = task_status.classify(pend, "확정 기록은 없고 검수 대기 자료 1건이 있습니다.", "이 장비 서비스 이력 알려줘")
+    assert ts["state"] == "NO_RESULTS" and "검수 대기" in ts["note"]                                # REC-04: 참고 자료만 → 확정 결과 0건                                         # 일반 대화는 표시 없음

@@ -14,7 +14,7 @@ import uuid
 from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field
-from sqlalchemy import or_, select
+from sqlalchemy import and_, func, or_, select
 
 SAVE_PROMPT = "사내 DB로 저장할까요?"
 _NO = re.compile(r"(아니|아뇨|싫|하지\s*마|하지\s*말|저장\s*(하지|안\s*해|말|금지)|안\s*해|취소|됐어|괜찮아|필요\s*없|\bno\b|\bnope\b|\bcancel\b)", re.I)
@@ -131,7 +131,11 @@ def search_shared_knowledge(ctx, a: SearchSharedKnowledgeIn):
     from ..models import MemoryVersion
     from .tools import _out
     terms = [t for t in a.query.split() if len(t) >= 2][:6]
-    q = select(MemoryVersion).where(MemoryVersion.org_id == ctx.user.org_id, MemoryVersion.subject_type.not_in((PENDING_TYPE, "WEB_FINDING_REJECTED")))
+    latest = select(MemoryVersion.subject_type, MemoryVersion.subject_id, func.max(MemoryVersion.version).label("v")).where(
+        MemoryVersion.org_id == ctx.user.org_id).group_by(MemoryVersion.subject_type, MemoryVersion.subject_id).subquery()
+    q = select(MemoryVersion).join(latest, and_(latest.c.subject_type == MemoryVersion.subject_type, latest.c.subject_id == MemoryVersion.subject_id,
+                                                latest.c.v == MemoryVersion.version)).where(   # REC-04: 같은 대상은 최신 버전만(개정 전 요약 제외)
+        MemoryVersion.org_id == ctx.user.org_id, MemoryVersion.subject_type.not_in((PENDING_TYPE, "WEB_FINDING_REJECTED")))
     if terms:
         q = q.where(or_(*[MemoryVersion.summary.ilike(f"%{t}%") for t in terms]))
     rows = ctx.db.scalars(q.order_by(MemoryVersion.created_at.desc()).limit(a.limit)).all()

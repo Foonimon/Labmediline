@@ -7,7 +7,7 @@ import uuid
 from datetime import date
 from decimal import Decimal
 
-from sqlalchemy import select, text
+from sqlalchemy import func, select, text
 from sqlalchemy.orm import Session
 from sqlalchemy.orm.attributes import flag_modified
 
@@ -593,6 +593,17 @@ def _revise_report(db: Session, rep: ServiceReport, cand: RecordCandidate, user,
         from .integration import refresh_document_status
 
         refresh_document_status(db, cand.document_id)
+    # REC-04(AF-14): 정본 개정 → 파생 CBR 사례 재생성(장비가 바뀌었으면 이전·새 장비 모두), 공용 기억은 새 버전 추가(이전 버전 보존).
+    from . import cbr
+    for dev_id in {before.get("device_id"), str(rep.device_id) if rep.device_id else None} - {None, "None"}:
+        cbr.rebuild_device(db, uuid.UUID(dev_id))
+    cust = db.get(Customer, rep.customer_id)
+    summary = (f"{cust.canonical_name} {occurred.isoformat()} 증상:{flds.get('symptom') or '-'} 조치:{flds.get('action') or '-'} "
+               f"결과:{flds.get('outcome') or '-'} (개정 {cand.version})")
+    last = db.scalar(select(func.max(MemoryVersion.version)).where(MemoryVersion.subject_type == "SERVICE_REPORT", MemoryVersion.subject_id == rep.report_id)) or 0
+    db.add(MemoryVersion(org_id=cand.org_id, subject_type="SERVICE_REPORT", subject_id=rep.report_id, version=last + 1, summary=summary,
+                         approved_by=user.user_id))
+    db.flush()
     return rep
 
 

@@ -66,3 +66,17 @@
 
 판정: IMPLEMENTED · LOCAL_PASS(백엔드 전체 325 passed, 재seed 후) · tsc·next build 통과. LIVE(실제 Gemini·Hermes) 미검증.
 RQ-01 구조화 기억(데이터 모델 변경)은 이번 복구 범위 밖 — 기존 로드맵에서 추적.
+
+## REC-04 — 업무 데이터·CBR (AF-06, AF-14, AF-21) · 2026-12-07
+
+| 항목 | 결과 | 조치 | 시험(`tests/test_rec04_records.py`) |
+|---|---|---|---|
+| AF-06 직원 직접 등록·검수 대기 자료 참고 검색 | **누락: 독립 검수 전 직접 등록 자료는 어떤 검색에도 안 나옴** | `search_service_history` 가 확정 정본(records·total_count)과 별도로 `pending_reference`(‘검수 대기 — 확정 근거 아님’ 표시, 독립 검수 REVIEW_REQUIRED 제외)를 돌려줌. 확정 건수·통계·CBR 해결률·리포트 화면 건수에는 넣지 않음. 참고 자료만 있으면 업무 상태 '검색 결과 없음 · 검수 대기 참고 자료만' | `test_af06_pending_direct_report_is_reference_not_confirmed`, `test_s014_regression::test_t15_…` |
+| AF-14 정본 개정 시 CBR·공용 기억 최신성 | **결함: 개정 승인 시 CBR 파생 사례·공용 기억이 개정 전 내용 그대로** | `_revise_report` 에서 이전·새 장비 CBR 재생성(파생 사례, 사람 정정 이력은 기존 anchor 로 보존), 공용 기억 새 버전 추가(이전 버전 보존), `search_shared_knowledge` 는 대상별 최신 버전만 | `test_af14_revision_rebuilds_cbr_and_versions_shared_memory` |
+| AF-14 QC/Cal 정본 | 자동 수정하지 않음(Owner 결정 유지) | QC/Cal 조회 결과에 연결 리포트 개정 표시(`report_revised`·안내)만 추가 | `test_af14_qc_cal_values_not_auto_changed_only_marked` |
+| AF-21 첨부 분석 복귀(A33-ATT-02) | 정상(첨부 표지·원래 요청·후보 질문이 선택 차례 모델 입력에) | — | `test_af21_attachment_analysis_resumes_original_request` |
+| AF-21 조회 오류 ≠ 결과 없음 | 정상(권한 거부 → '실행 실패', 결과 0건 → '검색 결과 없음') | — | `test_af21_lookup_error_distinct_from_no_result` |
+| AF-21 Master 정정 최신성·권한 | 정상(요청 후 정본 변경 → 승인 409 STALE·정본 불변, 직원 승인 403, 권한 밖 초안 거부) | — | `test_af21_master_change_stale_and_permission` |
+
+참고(시험 중 확인): 장비에 승인 대기 Master 정정 요청이 있으면 그 장비의 새 서비스리포트 후보는 기본 검증에서 보류된다(기존 동작, 정상). 시험이 공용 seed 장비에 대기 요청을 남기면 다른 시험이 실패하므로 REC-04 시험은 전용 합성 장비를 쓰고 끝에 반려한다.
+판정: IMPLEMENTED · LOCAL_PASS(백엔드 전체 331 passed, 재seed 후) · tsc·next build 통과.

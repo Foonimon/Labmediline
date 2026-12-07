@@ -140,7 +140,7 @@ def get_qc_history(ctx: ToolContext, a: QcHistoryIn):
     today = datetime.now(timezone.utc).date()
     dfrom = a.date_from or (today - timedelta(days=s.retrieval_days))
     dto = a.date_to or today
-    base = select(QcResult, ServiceReport.report_no, ServiceReport.customer_id, RecordCandidate.customer_id, RecordCandidate.status).outerjoin(ServiceReport, ServiceReport.report_id == QcResult.report_id).outerjoin(RecordCandidate, RecordCandidate.candidate_id == QcResult.candidate_id).where(
+    base = select(QcResult, ServiceReport.report_no, ServiceReport.customer_id, RecordCandidate.customer_id, RecordCandidate.status, ServiceReport.revision).outerjoin(ServiceReport, ServiceReport.report_id == QcResult.report_id).outerjoin(RecordCandidate, RecordCandidate.candidate_id == QcResult.candidate_id).where(
         trusted(QcResult), QcResult.org_id == ctx.user.org_id, QcResult.device_id == d.device_id, QcResult.measured_at >= dfrom, QcResult.measured_at <= dto,
         or_(ServiceReport.customer_id.is_(None), ServiceReport.customer_id.in_(ctx.allowed)),
         or_(RecordCandidate.customer_id.is_(None), RecordCandidate.customer_id.in_(ctx.allowed)))
@@ -154,12 +154,19 @@ def get_qc_history(ctx: ToolContext, a: QcHistoryIn):
                       "report_code": f"SR-{rn:04d}" if rn else None, "report_id": q.report_id, "source_document_id": q.source_document_id, "page_no": q.page_no,
                       "source_sheet": q.source_sheet, "source_row": q.source_row,
                       "customer_id": report_cid or candidate_cid, "device_id": d.device_id, "model": d.model, "serial_no": d.serial_no,
-                      "approval_status": "APPROVED" if (candidate_status == "APPROVED" or (q.candidate_id is None and report_cid)) and (not report_cid or not candidate_cid or report_cid == candidate_cid) else "UNVERIFIED"})
-            for q, rn, report_cid, candidate_cid, candidate_status in rows]
+                      "approval_status": "APPROVED" if (candidate_status == "APPROVED" or (q.candidate_id is None and report_cid)) and (not report_cid or not candidate_cid or report_cid == candidate_cid) else "UNVERIFIED",
+                      **_revised_note(rev)})
+            for q, rn, report_cid, candidate_cid, candidate_status, rev in rows]
     nxt = off + len(recs) if off + len(recs) < total else None
     label = f"{d.model} {d.serial_no} · {dfrom.isoformat()}~{dto.isoformat()} · 최대 {a.limit}건"
     return _out("OK" if recs else "EMPTY", ctx, records=recs, total=total, next_cursor=nxt, source_ids=sorted({r["report_id"] for r in recs if r["report_id"]}),
                 scope={"device_id": str(d.device_id), "from": dfrom.isoformat(), "to": dto.isoformat(), "limit": a.limit, "label": label, "approved_only": True})
+
+
+def _revised_note(rev) -> dict:
+    """REC-04(AF-14): 연결 서비스리포트가 개정됐으면 표시만 — QC/Cal 값은 자동으로 바꾸지 않는다(사람 재확인, Owner 결정 유지)."""
+    return {"report_revised": True, "report_revision": rev,
+            "revision_note": "연결 서비스리포트가 개정됨 — 이 QC/Cal 값은 자동 변경되지 않았으니 필요하면 사람이 재확인"} if rev and rev > 1 else {}
 
 
 def get_cal_history(ctx: ToolContext, a: CalHistoryIn):
@@ -173,7 +180,7 @@ def get_cal_history(ctx: ToolContext, a: CalHistoryIn):
     dfrom = a.date_from or (today - timedelta(days=s.retrieval_days))
     dto = a.date_to or today
     rows = ctx.db.execute(select(CalEvent, ServiceReport.report_no, ServiceReport.customer_id,
-                                 RecordCandidate.customer_id, RecordCandidate.status)
+                                 RecordCandidate.customer_id, RecordCandidate.status, ServiceReport.revision)
         .outerjoin(ServiceReport, ServiceReport.report_id == CalEvent.report_id)
         .outerjoin(RecordCandidate, RecordCandidate.candidate_id == CalEvent.candidate_id).where(
         trusted(CalEvent), CalEvent.org_id == ctx.user.org_id, CalEvent.device_id == d.device_id,
@@ -186,43 +193,59 @@ def get_cal_history(ctx: ToolContext, a: CalHistoryIn):
                       "source_sheet": c.source_sheet, "source_row": c.source_row,
                       "customer_id": report_cid or candidate_cid, "device_id": d.device_id, "model": d.model, "serial_no": d.serial_no,
                       "approval_status": "APPROVED" if (candidate_status == "APPROVED" or (c.candidate_id is None and report_cid))
-                          and (not report_cid or not candidate_cid or report_cid == candidate_cid) else "UNVERIFIED"})
-            for c, rn, report_cid, candidate_cid, candidate_status in rows]
+                          and (not report_cid or not candidate_cid or report_cid == candidate_cid) else "UNVERIFIED",
+                      **_revised_note(rev)})
+            for c, rn, report_cid, candidate_cid, candidate_status, rev in rows]
     return _out("OK" if recs else "EMPTY", ctx, records=recs, total=len(recs),
                 source_ids=sorted({r["report_id"] for r in recs if r["report_id"]}),
                 scope={"device_id": str(d.device_id), "from": dfrom.isoformat(), "to": dto.isoformat(),
                        "label": f"{d.model} {d.serial_no} · {dfrom.isoformat()}~{dto.isoformat()}", "approved_only": True})
 
 
-def search_service_history(ctx: ToolContext, a: ServiceHistoryIn):
-    base = select(ServiceReport).where(trusted(ServiceReport), ServiceReport.org_id == ctx.user.org_id, ServiceReport.customer_id.in_(ctx.allowed))
+def _sr_filters(ctx, a, q):
+    q = q.where(ServiceReport.org_id == ctx.user.org_id, ServiceReport.customer_id.in_(ctx.allowed))
     if a.customer_id:
-        if a.customer_id not in ctx.allowed:
-            return _out("DENIED", ctx, scope={"customer_id": str(a.customer_id)})
-        base = base.where(ServiceReport.customer_id == a.customer_id)
+        q = q.where(ServiceReport.customer_id == a.customer_id)
     if a.device_id:
-        base = base.where(ServiceReport.device_id == a.device_id)
+        q = q.where(ServiceReport.device_id == a.device_id)
     if a.exclude_customer_id:
-        base = base.where(ServiceReport.customer_id != a.exclude_customer_id)
+        q = q.where(ServiceReport.customer_id != a.exclude_customer_id)
     if a.query:
         terms = [t for t in a.query.split() if len(t) >= 2][:6]
         if terms:
-            base = base.where(or_(*[or_(ServiceReport.symptom.ilike(f"%{t}%"), ServiceReport.action.ilike(f"%{t}%"),
-                                        ServiceReport.suspected_cause.ilike(f"%{t}%")) for t in terms]))
+            q = q.where(or_(*[or_(ServiceReport.symptom.ilike(f"%{t}%"), ServiceReport.action.ilike(f"%{t}%"),
+                                  ServiceReport.suspected_cause.ilike(f"%{t}%")) for t in terms]))
+    return q
+
+
+def _sr_rec(ctx, r, **extra):
+    c = ctx.db.get(Customer, r.customer_id)
+    d = ctx.db.get(Device, r.device_id) if r.device_id else None
+    return jsonable({"report_id": r.report_id, "code": f"SR-{r.report_no:04d}", "occurred_at": r.occurred_at, "customer_name": c.canonical_name,
+                     "customer_region": c.region, "device_label": f"{d.model} {d.serial_no}" if d else None, "symptom": r.symptom,
+                     "suspected_cause": r.suspected_cause, "confirmed_cause": r.confirmed_cause, "action": r.action, "outcome": r.outcome,
+                     "outcome_verification": r.outcome_verification, "follow_up": r.follow_up, "source_type": r.source_type,
+                     "source_document_id": r.source_document_id, **extra})
+
+
+def search_service_history(ctx: ToolContext, a: ServiceHistoryIn):
+    """확정 서비스리포트(승인 정본) 검색. REC-04(AF-06, A33-CBR-07): 직원 직접 등록 후 독립 검수 대기 자료는
+    'pending_reference'(참고·확정 근거 아님)로 따로 돌려준다 — total_count·통계·해결률에는 넣지 않는다. 독립 검수에서 이상(REVIEW_REQUIRED) 자료는 제외."""
+    from ..models import RecordRegistration
+    if a.customer_id and a.customer_id not in ctx.allowed:
+        return _out("DENIED", ctx, scope={"customer_id": str(a.customer_id)})
+    base = _sr_filters(ctx, a, select(ServiceReport).where(trusted(ServiceReport)))
     total = ctx.db.scalar(select(func.count()).select_from(base.subquery()))
     reps = ctx.db.scalars(base.order_by(ServiceReport.occurred_at.desc(), ServiceReport.report_no.desc()).limit(a.limit)).all()
-    recs = []
-    for r in reps:
-        c = ctx.db.get(Customer, r.customer_id)
-        d = ctx.db.get(Device, r.device_id) if r.device_id else None
-        recs.append(jsonable({"report_id": r.report_id, "code": f"SR-{r.report_no:04d}", "occurred_at": r.occurred_at, "customer_name": c.canonical_name,
-                              "customer_region": c.region, "device_label": f"{d.model} {d.serial_no}" if d else None, "symptom": r.symptom,
-                              "suspected_cause": r.suspected_cause, "confirmed_cause": r.confirmed_cause, "action": r.action, "outcome": r.outcome,
-                              "outcome_verification": r.outcome_verification, "follow_up": r.follow_up, "source_type": r.source_type,
-                              "source_document_id": r.source_document_id}))
-    return _out("OK" if recs else "EMPTY", ctx, records=recs, total=total, source_ids=[r["report_id"] for r in recs],
+    recs = [_sr_rec(ctx, r) for r in reps]
+    pq = _sr_filters(ctx, a, select(ServiceReport, RecordRegistration.review_status).join(
+        RecordRegistration, RecordRegistration.report_id == ServiceReport.report_id).where(RecordRegistration.review_status != "REVIEW_REQUIRED"))
+    pend = [_sr_rec(ctx, r, evidence_status="검수 대기 — 직원 직접 등록, 확정 근거 아님", review_status=st)
+            for r, st in ctx.db.execute(pq.order_by(ServiceReport.occurred_at.desc(), ServiceReport.report_no.desc()).limit(a.limit)).all()]
+    extra = {"pending_reference": pend, "pending_note": "검수 대기 자료는 참고용 — 확정 사실·통계·해결률로 말하지 말 것"} if pend else {}
+    return _out("OK" if recs else ("PENDING_ONLY" if pend else "EMPTY"), ctx, records=recs, total=total, source_ids=[r["report_id"] for r in recs],
                 scope={"customer_id": str(a.customer_id) if a.customer_id else None, "device_id": str(a.device_id) if a.device_id else None,
-                       "query": a.query, "limit": a.limit, "approved_only": True})
+                       "query": a.query, "limit": a.limit, "approved_only": True}, **extra)
 
 
 class ConsultationsIn(BaseModel):
@@ -536,7 +559,7 @@ REGISTRY = {
     "list_devices": (ListDevicesIn, list_devices, "권한 내 장비 ID, 모델, 일련번호"),
     "get_qc_history": (QcHistoryIn, get_qc_history, "QC 원본 행·단위·날짜·건수·다음 페이지 (승인 정본)"),
     "get_cal_history": (CalHistoryIn, get_cal_history, "Cal 원본 기록 및 출처 (승인 정본)"),
-    "search_service_history": (ServiceHistoryIn, search_service_history, "승인 서비스리포트 사례·조치·확정 여부·기록 ID"),
+    "search_service_history": (ServiceHistoryIn, search_service_history, "승인 서비스리포트 사례·조치·확정 여부·기록 ID. 검수 대기 직접 등록 자료는 pending_reference(참고, 확정 근거 아님)"),
     "draft_master_change": (_wt.DraftMasterChangeIn, _wt.draft_master_change, "거래처·장비 정정/교체/신규 등록 초안 생성(정본 무변경). CREATE_CUSTOMER=장비 없이 거래처만 신규(changes.canonical_name 필수, region 선택), CREATE_DEVICE=기존 거래처에 장비 신규. 실제 반영은 submit_master_change"),
     "propose_record_registration": (_wt.ProposeRegistrationIn, _wt.propose_record_registration, "첨부 추출 QC·Cal·서비스리포트 후보의 등록 가능 여부(저장은 직원 버튼)"),
     "search_failure_cases": (_cbr_tools.FailureCaseSearchIn, _cbr_tools.search_failure_cases,
