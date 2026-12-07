@@ -3,7 +3,7 @@
 - Hermes 기본 도구 목록에는 메타 도구 2개(load_tool_group·call_read_tool)만 추가한다. 묶음별 도구 정의는 필요할 때만 불러온다
   (요청당 입력 토큰 절감 — P1-T6 기준 유지).
 - 전부 읽기 전용. 임의 SQL 없음. 호출은 tool_calls(caller=HERMES)에 기록. 출력은 hermes_bridge.mcp_call 출구에서
-  grounding_guard.scrub 을 한 번 더 지난다(웹검색 그라운딩 결과 유입 차단).
+  grounding_guard.scrub_for_hermes 를 지난다(Owner 2026-12-07 B: 웹 결과는 Hermes 이중 검수용으로 전달, 검색 제안 칩만 제거).
 - 검수·등록 묶음은 건수·코드·ID 만 돌려준다(업무 원문 없음). CBR 묶음은 기존 총괄 도구 10종 중 읽기 8종을 같은 계산 코드로 노출
   (request_orchestrator_analysis·publish_session_context 는 세션 쓰기라 제외).
 """
@@ -13,7 +13,8 @@ import uuid
 from datetime import datetime, timedelta, timezone
 
 from pydantic import BaseModel, Field, ValidationError
-from sqlalchemy import func, select
+from sqlalchemy import cast, or_, func, select
+from sqlalchemy.dialects.postgresql import JSONPATH
 from sqlalchemy.orm import Session
 
 from . import cbr
@@ -199,14 +200,31 @@ class ChatReadIn(BaseModel):
 _CRED = re.compile(r"(?i)(비밀\s*번호|패스워드|password|passwd|pw|암호|인증\s*번호|otp|api\s*key|토큰|token)\s*[:=은는이]?\s*\S+")
 
 
-def _work_session_ids(db, org, since):
-    """업무 신호가 있는 세션만: 업무 기록·검수 후보·첨부가 있는 세션(업무 외 대화 세션은 제외, OD-03)."""
+def _web_msg():
+    """웹검색 근거 AI 답변(Gemini 그라운딩 결과 또는 웹 출처가 붙은 답변)."""
+    from .models import Message
+    jp = lambda path: func.jsonb_path_exists(Message.content_blocks, cast(path, JSONPATH))
+    return or_(jp("$.evidence.web.results[0]"), jp("$.evidence.web_sources[0]"))
+
+
+def _work_session_ids(db, org, since, staff_user_id=None):
+    """검수 대상 세션. Owner 2026-12-07 C: 업무 채팅 검수는 웹검색 답변이 있는 세션만(직원 답변 대기 없음 — 검수는 비동기).
+    예외: 그 직원이 Hermes 에 위임(ask_hermes)한 작업이 진행 중이면 그 직원의 업무 신호 세션도 찾을 수 있다(위임 해결용)."""
     from .models import ChatSession, Message, SessionWorkRecord
-    wr = select(SessionWorkRecord.session_id).where(SessionWorkRecord.org_id == org)
-    rc = select(RecordCandidate.session_id).where(RecordCandidate.org_id == org, RecordCandidate.session_id.is_not(None))
-    at = select(Message.session_id).where(Message.content_blocks["kind"].astext == "attachment")
-    return select(ChatSession.session_id).where(ChatSession.org_id == org, ChatSession.updated_at >= since,
-                                                ChatSession.session_id.in_(wr.union(rc, at)))
+    web = select(Message.session_id).where(Message.role == "assistant", _web_msg())
+    q = select(ChatSession.session_id).where(ChatSession.org_id == org, ChatSession.updated_at >= since)
+    if staff_user_id and _delegation_open(db, org, staff_user_id):
+        wr = select(SessionWorkRecord.session_id).where(SessionWorkRecord.org_id == org)
+        rc = select(RecordCandidate.session_id).where(RecordCandidate.org_id == org, RecordCandidate.session_id.is_not(None))
+        at = select(Message.session_id).where(Message.content_blocks["kind"].astext == "attachment")
+        return q.where(ChatSession.user_id == staff_user_id, ChatSession.session_id.in_(web.union(wr, rc, at)))
+    return q.where(ChatSession.session_id.in_(web))
+
+
+def _delegation_open(db, org, staff_user_id) -> bool:
+    from .models import WorkJob
+    return bool(db.scalar(select(func.count()).select_from(WorkJob).where(
+        WorkJob.org_id == org, WorkJob.kind == "HERMES_DELEGATE", WorkJob.user_id == staff_user_id, WorkJob.status == "RUNNING", WorkJob.lease_until > func.now())))   # Hermes 가 지금 처리 중인 위임만
 
 
 def _enabled():
@@ -221,36 +239,53 @@ def list_work_chats(db, org, user, a: ChatListIn) -> dict:
     since = _now() - timedelta(days=a.days)
     rows = db.execute(select(ChatSession.session_id, ChatSession.title, ChatSession.updated_at, User.name, func.count(Message.message_id))
                       .join(User, User.user_id == ChatSession.user_id).join(Message, Message.session_id == ChatSession.session_id)
-                      .where(ChatSession.session_id.in_(_work_session_ids(db, org, since)),
+                      .where(ChatSession.session_id.in_(_work_session_ids(db, org, since, a.staff_user_id)),
                              *([ChatSession.user_id == a.staff_user_id] if a.staff_user_id else []))
                       .group_by(ChatSession.session_id, ChatSession.title, ChatSession.updated_at, User.name)
                       .order_by(ChatSession.updated_at.desc()).limit(a.limit)).all()
+    deleg = bool(a.staff_user_id and _delegation_open(db, org, a.staff_user_id))
     return {"items": [{"session_id": str(i), "title": t, "updated_at": u.isoformat(), "staff": n, "messages": c} for i, t, u, n, c in rows],
-            "scope": "업무 신호(업무 기록·검수 후보·첨부)가 있는 세션만. 개인 메모·업무 외 세션 제외"}
+            "scope": ("위임 진행 중인 직원의 업무 신호·웹검색 세션" if deleg else "웹검색 답변이 있는 세션만(Owner 2026-12-07 C)") + ". 개인 메모·업무 외 세션 제외"}
 
 
 def read_work_chat(db, org, user, a: ChatReadIn) -> dict:
-    """업무 세션 원문(접근 감사). 인증정보·연락처 가림, 웹검색 근거 답변은 표지(약관), 개인 메모(agent_memories)는 대상 아님."""
+    """검수 대상 세션 원문(접근 감사). 기본은 웹검색 답변과 그 질문만(C), 위임 진행 중이면 그 직원 세션 전체.
+    인증정보·연락처 가림. 웹 근거 답변 본문은 Hermes 에 보낸다(B: Gemini·Hermes 이중 검수, 기억·스킬 저장 금지). 개인 메모는 대상 아님."""
     _enabled()
     from .audit import audit
     from .harness import grounding_guard
     from .hermes_bridge import redact
     from .models import Message
     from .models import ChatSession
-    work = _work_session_ids(db, org, _now() - timedelta(days=3650)).where(ChatSession.session_id == a.session_id)
+    sess = db.get(ChatSession, a.session_id)
+    if not sess or sess.org_id != org:
+        raise ValueError("검수 범위 밖 세션입니다")
+    deleg = _delegation_open(db, org, sess.user_id)
+    work = _work_session_ids(db, org, _now() - timedelta(days=3650), sess.user_id if deleg else None).where(ChatSession.session_id == a.session_id)
     if not db.scalar(select(func.count()).select_from(work.subquery())):
-        raise ValueError("업무 신호가 없는 세션은 열람할 수 없습니다(OD-03 범위 밖)")
+        raise ValueError("웹검색 답변이 없는 세션은 열람할 수 없습니다(검수 범위 밖, Owner 2026-12-07 C)")
     msgs = db.scalars(select(Message).where(Message.session_id == a.session_id).order_by(Message.seq.desc()).limit(a.limit)).all()[::-1]
+    if not deleg:   # 웹검색 답변과 바로 앞 질문만
+        keep, prev = [], None
+        for m in msgs:
+            if m.role == "assistant" and grounding_guard.is_grounded(m.content_blocks):
+                keep += ([prev] if prev is not None and prev.role == "user" else []) + [m]
+            prev = m
+        msgs = keep
     out, masked = [], 0
     for m in msgs:
-        txt = grounding_guard.for_viewer(m.role, m.content, m.content_blocks, owner_id=None, viewer_id=None) or ""
-        txt, n = redact(txt)
+        txt, n = redact(m.content or "")
         txt, k = _CRED.subn(lambda mm: mm.group(1) + " [인증정보]", txt)
         masked += n + k
-        out.append({"seq": m.seq, "role": m.role, "content": txt[:4000], "created_at": m.created_at.isoformat()})
+        item = {"seq": m.seq, "role": m.role, "content": txt, "created_at": m.created_at.isoformat()}
+        if m.role == "assistant" and grounding_guard.is_grounded(m.content_blocks):
+            item["web"] = True
+            item["hermes_verification"] = (m.content_blocks or {}).get("hermes_verification")
+        out.append(item)
     audit(db, org_id=org, actor_id=user.user_id, action="hermes.chat_review.read", target_type="chat_session", target_id=a.session_id,
-          detail={"messages": len(out), "masked": masked})
-    return {"session_id": str(a.session_id), "messages": out, "masked": masked}
+          detail={"messages": len(out), "masked": masked, "scope": "DELEGATION" if deleg else "WEB_ONLY"})
+    return {"session_id": str(a.session_id), "messages": out, "masked": masked,
+            "rule": "웹 내용은 검수 판정에만 사용. Hermes 기억·스킬 저장 금지(Google 약관)."}
 
 
 # ------------------------------------------------------------------ 직원 DB 변경 보고(Owner 2026-12-07: 거래처 DB 권한 전 직원 허용 → 변경 내용은 Hermes 가 Owner 에게 전달)
@@ -323,7 +358,7 @@ GROUPS: dict[str, dict] = {
         "analyze_recurrence": (orch.AggregateIn, "관찰 기간 충족 사례 재발 분석", cbr_recurrence),
         "rank_supported_actions": (orch.RankIn, "제조사 지침+사례 결과 규칙 정렬(금지 조치 제외)", cbr_rank_actions),
         "validate_case_sources": (orch.ValidateIn, "ID·날짜·권한·집계 재계산 독립 검증", cbr_validate_sources)}},
-    "chat_review": {"title": "업무 채팅 원문 검수(OD-03, 직원 고지 확인 후 활성)", "tools": {
+    "chat_review": {"title": "업무 채팅 검수(OD-03, 웹검색 답변 세션만 — Owner 2026-12-07 C)", "tools": {
         "list_work_chats": (ChatListIn, "최근 업무 세션 목록(제목·직원·메시지 수)", list_work_chats),
         "read_work_chat": (ChatReadIn, "업무 세션 원문 열람(인증정보·연락처 가림, 웹검색 근거 답변 제외, 접근 감사 기록)", read_work_chat)}},
     "verify": {"title": "내부 DB 근거 답변 검증", "tools": {

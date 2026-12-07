@@ -205,29 +205,48 @@ def test_delegate_requires_flag(monkeypatch):
 
 
 # ---------------------------------------------------------------- N5
-def test_db_answer_verified_by_hermes_against_actual_tool_results(monkeypatch):
-    """내부 DB 근거 답변만 Hermes 사후 검증(Owner 2026-12-07) — Hermes 는 그 답변이 실제로 받은 조회 결과와 대조. 웹만 쓴 답변은 대상 아님."""
+def test_only_web_answers_auto_verified_async_and_db_answers_opt_in(monkeypatch):
+    """Owner 2026-12-07 C: 자동 검수는 웹검색 답변만(답변 저장 뒤 작업 큐 — 직원 대기 없음). 내부 DB 답변은 HERMES_VERIFY_DB_ANSWERS 로만.
+    B: Hermes 는 Gemini 웹 출처를 받아 web_check·자체 검색으로 이중 검수."""
     from app import hermes_bridge, hermes_verify
     from app.hermes_tools import AnswerEvidenceIn, get_answer_evidence
     db_blocks = {"evidence": {"direct_tools": [{"tool": "list_devices", "status": "OK", "result": {"records": [{"model": "SX-100", "serial_no": "SYN-1"}]}}]}}
-    web_only = {"evidence": {"web": {"status": "OK", "results": [{"url": "https://x.example"}], "is_mock": False}}}
-    assert not hermes_verify.should_verify(db_blocks)                              # 기본 꺼짐
+    web_blocks = {"evidence": {"web": {"status": "OK", "summary": "합성 웹 요약", "results": [{"url": "https://x.example", "title": "합성 제조사"}], "is_mock": False}}}
+    assert not hermes_verify.should_verify(web_blocks)                             # 기본 꺼짐
     monkeypatch.setattr(get_settings(), "hermes_verify_enabled", True)
-    assert hermes_verify.should_verify(db_blocks) and not hermes_verify.should_verify(web_only)
+    assert hermes_verify.should_verify(web_blocks) and not hermes_verify.should_verify(db_blocks) and not hermes_verify.should_verify({})
+    monkeypatch.setattr(get_settings(), "hermes_verify_db_answers", True)
+    assert hermes_verify.should_verify(db_blocks)
+    monkeypatch.setattr(get_settings(), "hermes_verify_db_answers", False)
     assert hermes_verify.parse_verdict('검토\n{"verdict": "MISMATCH", "notes": "S/N 다름"}')["verdict"] == "MISMATCH"
     assert hermes_verify.parse_verdict("형식 없음")["verdict"] == "UNSURE"
+    prompts = []
+    monkeypatch.setattr(hermes_bridge, "_call", lambda db, org, uid, prompt, *a, **k: (prompts.append(prompt), ('{"verdict": "MISMATCH", "notes": "점검 주기 다름"}', {}))[1])
     with SessionLocal() as db:
-        u, s, um = _session_with(db, "staff.a@demo.local", [("user", "장비 S/N?")])
-        m = Message(session_id=s.session_id, seq=um.seq + 1, role="assistant", content="SX-100, S/N SYN-9", content_blocks=db_blocks)
+        u, s, um = _session_with(db, "staff.a@demo.local", [("user", "점검 주기?")])
+        m = Message(session_id=s.session_id, seq=um.seq + 1, role="assistant", content="점검 주기는 6개월(웹)", content_blocks=web_blocks)
         db.add(m); db.flush()
         ev = get_answer_evidence(db, u.org_id, u, AnswerEvidenceIn(message_id=m.message_id))
-        assert ev["db_tool_results"][0]["result"]["records"][0]["serial_no"] == "SYN-1" and ev["answer"] == "SX-100, S/N SYN-9"
+        assert ev["web_sources"][0]["url"] == "https://x.example" and ev["web_summary"] == "합성 웹 요약" and ev["answer"] == m.content
         hermes_verify.enqueue(db, m, u)
         j = db.scalar(select(WorkJob).where(WorkJob.kind == "HERMES_VERIFY", WorkJob.ref_id == m.message_id))
-        monkeypatch.setattr(hermes_bridge, "_call", lambda *a, **k: ('{"verdict": "MISMATCH", "notes": "S/N SYN-9 는 조회 결과에 없음"}', {}))
+        assert j.status == "QUEUED"                                                # 답변은 이미 저장됨 — 검수는 비동기
         hermes_verify.execute(db, j)
         got = db.get(Message, m.message_id)
-        assert got.content_blocks["hermes_verification"]["verdict"] == "MISMATCH" and got.content == "SX-100, S/N SYN-9"
+        assert got.content_blocks["hermes_verification"] == {"verdict": "MISMATCH", "notes": "점검 주기 다름", "scope": "WEB"}
+        assert got.content == "점검 주기는 6개월(웹)"
+        assert "이중 검수" in prompts[0] and "web_check" in prompts[0] and "자체 웹검색" in prompts[0] and "저장하지" in prompts[0]
+
+
+def test_hermes_mcp_exit_passes_web_results_but_drops_chips():
+    """B: Hermes 출구는 웹 결과를 전달(이중 검수용), 검색 제안 칩만 제거. 다른 직원·관리자 경로(scrub/for_viewer)는 그대로 차단."""
+    from app.harness import grounding_guard
+    nested = {"items": [{"role": "assistant", "content": "그라운딩 본문", "content_blocks": {"evidence": {"web": {"results": [{"domain": "a.example"}]}}}}],
+              "web": {"results": [1]}, "search_suggestions": ["<div>chip</div>"], "ok": 1}
+    h = json.dumps(grounding_guard.scrub_for_hermes(nested), ensure_ascii=False)
+    assert "그라운딩 본문" in h and "a.example" in h and "chip" not in h
+    o = json.dumps(grounding_guard.scrub(nested), ensure_ascii=False)
+    assert "그라운딩 본문" not in o and "chip" not in o
 
 
 def test_hermes_web_check_tool_uses_sanitized_grounding(monkeypatch):

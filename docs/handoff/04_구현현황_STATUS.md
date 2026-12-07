@@ -18,6 +18,7 @@
 | Owner 실사이트 검수 | 12-07 변경분 미검수(OWNER_ACCEPTED 없음) |
 | 보류 | P2 추가분·P3 (Owner 12-07 지시) |
 
+12-07 추가 결정 A·B·C(ADR-OWNER-20261207-C): 복구도 단위별 Push·배포 유지 / 웹 검수 Gemini·Hermes 이중 검수(웹 결과 Hermes 전달 허용) / 자동 검수·채팅 검수는 웹검색 답변만(비동기, 내부 DB 답변 자동 검증은 `HERMES_VERIFY_DB_ANSWERS` 기본 false).
 12-07 운영 설정(Railway api 변수, 값 비공개 항목 없음): `ALL_STAFF_ALL_CUSTOMERS=true`, `HERMES_STAFF_DELEGATION_ENABLED=true`, `HERMES_CHAT_REVIEW_ENABLED=true`, `HERMES_VERIFY_ENABLED=true`. Hermes 자율 쓰기(`HERMES_AUTONOMOUS_WRITES_ENABLED`)는 OD-09 게이트 전까지 꺼짐.
 진행표: `RECOVERY_WORK_LIST.md` · 결정: `05_DECISIONS.md` ADR-OWNER-20261207(및 같은 날 추가 확인 절) · 인터뷰: `OWNER_DECISION_INTERVIEWS.md` 11~16.
 
@@ -421,7 +422,7 @@ Owner 원문 요지: "일정 조회 등록들도 gemini 가 자체적으로 규�
 | 기억·맥락 최대(개수 제한 없음) | 대화 이력 전체(모델 입력 한도 초과 시 오래된 것부터 생략하고 안내 문구), 개인 기억 전체·Hermes 전달 요약, 확인한 거래처 이어짐, `save_personal_memory` | LOCAL_PASS · DEPLOYED |
 | 도구 결과 글자 수 제한 없음 | `direct_agent._compact` 무절단 | LOCAL_PASS · DEPLOYED |
 | 웹검색 결과 유입 허용(직원 승인) | 답변 끝 "사내 DB로 저장할까요?" → 승인 다음 차례에만 `save_web_finding` → 'Hermes 검수 대기'(거래처 특이사항 비활성 / 공용 지식 비검색) → Hermes `web_check` 재검색 OK 시 반영(특이사항은 팀장 승인 대기), 불일치 시 미반영, 결과를 직원 대화에 알림. `search_shared_knowledge` | LOCAL_PASS · DEPLOYED |
-| 사실 검증 | 회사 DB 근거 답변 → Hermes 사후 검증(`get_answer_evidence`, 답변 옆 배지). 웹 근거 답변 일괄 검증은 하지 않음 | LOCAL_PASS · DEPLOYED |
+| 사실 검증 | (A·B·C 로 변경) 웹검색 답변만 Hermes 비동기 이중 검수(Gemini 출처 + web_check + Hermes 자체 검색, 배지 'Hermes 웹 이중 검수'). 내부 DB 답변 자동 검증은 설정으로만 | LOCAL_PASS |
 | 직원 AI가 맥락을 못 찾으면 Hermes 가 대신 찾음 | `ask_hermes` → 작업 큐 `HERMES_DELEGATE` → 'Hermes 답변' 메시지 | LOCAL_PASS · DEPLOYED |
 | S-014 복구 이유 설명·회귀 | 직접 에이전트 기준 회귀 시험(`test_owner_20261207.py`) — 서버 보장 범위만, 10개 조건 전체 추적은 미완 | PARTIAL |
 - 시험: `tests/test_owner_20261207.py`(N1~N4·DB 답변 검증·web_check·S-014). Hermes·Gemini 응답은 fixture/MockTransport — 실제 Hermes 검증·위임 응답은 Owner 실사이트 확인 필요(NOT_TESTED).

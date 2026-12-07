@@ -1,4 +1,4 @@
-"""P1-T9 R3·R4: Google 검색 그라운딩 결과는 질문 직원 본인만 — 관리자 화면·검수 AI·Hermes 도구로 유입 차단.
+"""P1-T9 R3·R4: Google 검색 그라운딩 결과는 질문 직원 본인만 — 관리자 화면·검수 AI 로 유입 차단. Hermes 는 Owner 2026-12-07 B 로 이중 검수용 전달 허용(칩 제외).
 일반 직원 발화·회사 DB·일반 업무 답변의 검수 권한(OD-03)은 그대로. 외부 호출 없음(MockTransport)."""
 import json
 
@@ -60,15 +60,16 @@ def test_hermes_tool_output_never_carries_web_results():
     assert out["items"][1]["content"] == "직원 발화"
 
 
-def test_hermes_mcp_exit_scrubs_any_tool_result(cfg, monkeypatch):
-    """Hermes MCP 출구(mcp_call)는 어떤 도구 결과든 웹 결과를 걷어낸다 — 향후 채팅 검수 도구 포함."""
+def test_hermes_mcp_exit_passes_web_but_strips_chips_for_any_tool(cfg, monkeypatch):
+    """Owner 2026-12-07 B 로 R4 갱신: Hermes MCP 출구는 웹 결과를 이중 검수용으로 전달하고 검색 제안 칩만 걷어낸다(모든 도구 결과)."""
     from app import hermes_bridge as hb
     real = hb._mcp_call
-    leak = {"messages": [{"role": "assistant", "content": "그라운딩 본문", "content_blocks": {"evidence": {"web_sources": [{"url": "https://a.example"}]}}}]}
+    leak = {"messages": [{"role": "assistant", "content": "그라운딩 본문", "content_blocks": {"evidence": {"web_sources": [{"url": "https://a.example"}]}}}],
+            "search_suggestions": ["<div>chip</div>"]}
     monkeypatch.setattr(hb, "_mcp_call", lambda db, a, n, args: leak if n == "get_system_status" else real(db, a, n, args))
     txt = rpc(cfg, "tools/call", {"name": "get_system_status", "arguments": {}}).json()["result"]["content"][0]["text"]
-    assert "그라운딩 본문" not in txt and "a.example" not in txt and "질문한 직원 본인만" in txt
+    assert "그라운딩 본문" in txt and "a.example" in txt and "chip" not in txt and "search_suggestions" not in txt
     monkeypatch.setattr(hb, "_mcp_call", real)
     for n in ("get_system_status", "list_failed_jobs", "list_failed_documents"):
         t = rpc(cfg, "tools/call", {"name": n, "arguments": {}}).json()["result"]["content"][0]["text"]
-        assert '"web' not in t and "search_suggestions" not in t
+        assert "search_suggestions" not in t

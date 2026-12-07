@@ -291,10 +291,10 @@ MCP_TOOLS = {
 
 
 def mcp_call(db: Session, agent: User, name: str, args: dict) -> dict:
-    """Hermes 도구 응답은 모두 grounding_guard.scrub 을 거친다 — Google 검색 그라운딩 결과·검색 제안이
-    Hermes 의 기억·스킬로 들어가지 않게 한다(P1-T9 R4). 업무 채팅 검수 도구(OD-03)를 추가해도 이 출구를 지난다."""
+    """Hermes 도구 응답은 모두 grounding_guard.scrub_for_hermes 를 거친다. Owner 2026-12-07 B(웹 검수 Gemini·Hermes 이중 검수)로
+    R4 가 갱신되어 웹 결과는 Hermes 에 전달하되, 검색 제안 칩은 걷어내고 기억·스킬 저장 금지는 지침으로 유지한다."""
     from .harness import grounding_guard
-    return grounding_guard.scrub(_mcp_call(db, agent, name, args))
+    return grounding_guard.scrub_for_hermes(_mcp_call(db, agent, name, args))
 
 
 def _mcp_call(db: Session, agent: User, name: str, args: dict) -> dict:

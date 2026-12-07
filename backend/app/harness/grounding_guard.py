@@ -52,3 +52,14 @@ def scrub(obj):
     if obj.get("role") == "assistant" and isinstance(obj.get("content"), str) and isinstance(obj.get("content_blocks"), dict):
         out["content"] = for_viewer("assistant", obj["content"], obj["content_blocks"], owner_id=None, viewer_id=None)
     return out
+
+
+def scrub_for_hermes(obj):
+    """Hermes 출구(Owner 2026-12-07 B: 웹 검수는 Gemini·Hermes 이중 검수 허용) — 웹 결과·웹 근거 답변 본문은 Hermes 에 그대로 보낸다.
+    검색 제안 칩(search_suggestions, 표시 전용 HTML)만 걷어낸다. 다른 직원·관리자·검수 AI 로 가는 경로(R3)는 scrub/for_viewer 그대로.
+    Hermes 기억·스킬 저장 금지는 MCP 지침과 도구 결과 rule 로 전달한다."""
+    if isinstance(obj, list):
+        return [scrub_for_hermes(x) for x in obj]
+    if not isinstance(obj, dict):
+        return obj
+    return {k: scrub_for_hermes(v) for k, v in obj.items() if k != "search_suggestions"}

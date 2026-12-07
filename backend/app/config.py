@@ -43,7 +43,8 @@ class Settings(BaseSettings):
     db_pool_timeout: int = 30
     all_staff_all_customers: bool = False  # Owner 2026-12-07 결정 — 운영은 Railway 변수로 켬(시험은 기존 범위 규칙 유지)
     hermes_autonomous_writes_enabled: bool = False  # OD-02/04 자율 정정 — OD-09 게이트(백업·복원·권한·감사·롤백 검증) 통과 + Owner 지시 전 금지
-    hermes_verify_enabled: bool = False  # Hermes 검증(내부 DB 근거 답변 사후 검증 + 웹 자료 사내 DB 반영 전 검수, Owner 2026-12-07) — 운영 Railway 변수로 켬
+    hermes_verify_enabled: bool = False
+    hermes_verify_db_answers: bool = False  # Owner 2026-12-07 C: 자동 검수는 웹검색 답변만. 내부 DB 답변 자동 검증은 이 값으로만 다시 켬  # Hermes 검증(내부 DB 근거 답변 사후 검증 + 웹 자료 사내 DB 반영 전 검수, Owner 2026-12-07) — 운영 Railway 변수로 켬
     hermes_staff_delegation_enabled: bool = False  # 직원 → Hermes 위임(Owner 2026-12-07 OD-01 변경) — 운영은 Railway 변수로 켬
     hermes_chat_review_enabled: bool = False  # OD-03 업무 채팅 원문 검수 — 직원 고지 확인(Owner) 후에만 켬
     backup_enabled: bool = False       # 매일 논리 덤프·주기 복원 시험(P1-T7). 운영 api 서비스에서만 켬

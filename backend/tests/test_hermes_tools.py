@@ -70,34 +70,56 @@ def test_chat_review_disabled_by_default(cfg):
     assert r["isError"] and "꺼져 있습니다" in r["content"][0]["text"]
 
 
-def test_chat_review_scope_masking_and_audit(cfg, monkeypatch):
+def test_chat_review_web_only_scope_masking_audit_and_delegation(cfg, monkeypatch):
+    """Owner 2026-12-07 C: 업무 채팅 검수는 웹검색 답변 세션만(웹 답변과 그 질문만). B: 웹 답변 본문은 Hermes 에 전달.
+    위임(ask_hermes) 진행 중이면 그 직원의 업무 신호 세션도 열람 가능."""
     import uuid as _u
+    from datetime import datetime, timedelta, timezone
     from app.config import get_settings
-    from app.models import Agent, ChatSession, Message, SessionWorkRecord, User
+    from app.models import Agent, ChatSession, Message, SessionWorkRecord, User, WorkJob
     monkeypatch.setattr(get_settings(), "hermes_chat_review_enabled", True)
     with SessionLocal() as db:
         u = db.scalar(select(User).where(User.email == "staff.a@demo.local"))
         ag = db.scalar(select(Agent).where(Agent.user_id == u.user_id))
-        work = ChatSession(agent_id=ag.agent_id, user_id=u.user_id, org_id=u.org_id, title="합성 업무 세션 " + _u.uuid4().hex[:6])
+        web = ChatSession(agent_id=ag.agent_id, user_id=u.user_id, org_id=u.org_id, title="합성 웹 세션 " + _u.uuid4().hex[:6])
+        work = ChatSession(agent_id=ag.agent_id, user_id=u.user_id, org_id=u.org_id, title="합성 업무 세션")
         other = ChatSession(agent_id=ag.agent_id, user_id=u.user_id, org_id=u.org_id, title="합성 잡담 세션")
-        db.add_all([work, other]); db.flush()
-        db.add_all([Message(session_id=work.session_id, seq=1, role="user", content="합성병원 점검 완료, 장비 비밀번호: abc123 연락처 010-1234-5678"),
-                     Message(session_id=work.session_id, seq=2, role="assistant", content="웹 근거 본문",
+        db.add_all([web, work, other]); db.flush()
+        db.add_all([Message(session_id=web.session_id, seq=1, role="user", content="합성 DB 질문, 장비 비밀번호: abc123 연락처 010-1234-5678"),
+                     Message(session_id=web.session_id, seq=2, role="assistant", content="합성 회사 DB 근거 답변"),
+                     Message(session_id=web.session_id, seq=3, role="user", content="합성 제조사 점검 주기 웹에서 찾아줘"),
+                     Message(session_id=web.session_id, seq=4, role="assistant", content="웹 근거 본문",
                              content_blocks={"evidence": {"web": {"results": [{"domain": "a.example", "url": "https://a.example"}]}}}),
-                     Message(session_id=work.session_id, seq=3, role="assistant", content="합성 회사 DB 근거 답변"),
+                     Message(session_id=work.session_id, seq=1, role="user", content="합성 업무 발화"),
                      Message(session_id=other.session_id, seq=1, role="user", content="합성 잡담")])
         db.add(SessionWorkRecord(org_id=u.org_id, session_id=work.session_id, user_id=u.user_id, schema_version="t", data={}, extractor="t"))
         db.commit()
-        wid, oid = str(work.session_id), str(other.session_id)
-    items = call(cfg, "list_work_chats", {"days": 1, "limit": 50})["items"]
-    ids = {i["session_id"] for i in items}
-    assert wid in ids and oid not in ids                                           # 업무 외 세션 제외
+        wid, kid, oid, uid = str(web.session_id), str(work.session_id), str(other.session_id), str(u.user_id)
+    ids = {i["session_id"] for i in call(cfg, "list_work_chats", {"days": 1, "limit": 100})["items"]}
+    assert wid in ids and kid not in ids and oid not in ids                        # 웹검색 세션만
     r = call(cfg, "read_work_chat", {"session_id": wid})
     txt = json.dumps(r, ensure_ascii=False)
-    assert "abc123" not in txt and "010-1234-5678" not in txt and "[인증정보]" in txt
-    assert "웹 근거 본문" not in txt and "질문한 직원 본인만" in txt                 # 그라운딩 답변 제외
-    assert "합성 회사 DB 근거 답변" in txt and "합성병원 점검 완료" in txt          # 일반 발화·DB 답변은 검수 가능(OD-03 유지)
-    bad = rpc(cfg, "tools/call", {"name": "call_read_tool", "arguments": {"name": "read_work_chat", "arguments": {"session_id": oid}}}).json()["result"]
-    assert bad["isError"] and "범위 밖" in bad["content"][0]["text"]
+    assert "웹 근거 본문" in txt and "합성 제조사 점검 주기" in txt                  # 웹 답변과 그 질문(B: Hermes 전달)
+    assert "합성 회사 DB 근거 답변" not in txt and "abc123" not in txt             # 웹 외 대화는 검수 안 함
+    for sid in (kid, oid):
+        bad = rpc(cfg, "tools/call", {"name": "call_read_tool", "arguments": {"name": "read_work_chat", "arguments": {"session_id": sid}}}).json()["result"]
+        assert bad["isError"] and "범위 밖" in bad["content"][0]["text"]
     with SessionLocal() as db:
         assert db.scalar(select(func.count()).select_from(AuditLog).where(AuditLog.action == "hermes.chat_review.read", AuditLog.target_id == wid)) == 1
+        db.add(WorkJob(org_id=u.org_id, kind="HERMES_DELEGATE", ref_id=_u.uuid4(), idempotency_key="t-deleg-" + _u.uuid4().hex, user_id=u.user_id,
+                       status="RUNNING", attempts=1, max_attempts=1, checkpoint={},
+                       lease_until=datetime.now(timezone.utc) + timedelta(hours=1)))   # 다른 worker 가 가져가지 않게 lease 유지
+        db.commit()
+    try:
+        ids = {i["session_id"] for i in call(cfg, "list_work_chats", {"days": 1, "limit": 100, "staff_user_id": uid})["items"]}
+        assert kid in ids and oid not in ids                                       # 위임 중: 그 직원 업무 신호 세션 포함
+        r = call(cfg, "read_work_chat", {"session_id": kid})
+        assert "합성 업무 발화" in json.dumps(r, ensure_ascii=False)
+        r = call(cfg, "read_work_chat", {"session_id": wid})
+        t = json.dumps(r, ensure_ascii=False)
+        assert "abc123" not in t and "010-1234-5678" not in t and "[인증정보]" in t
+    finally:
+        with SessionLocal() as db:
+            for j in db.scalars(select(WorkJob).where(WorkJob.kind == "HERMES_DELEGATE", WorkJob.idempotency_key.like("t-deleg-%"))):
+                db.delete(j)
+            db.commit()
