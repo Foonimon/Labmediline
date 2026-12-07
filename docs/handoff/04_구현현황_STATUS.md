@@ -1,9 +1,25 @@
-# 구현 현황 (2026-11-27 기준, 브랜치 `wip/mvp-stage1-4`)
+# 구현 현황 (최신 갱신 2026-12-07, 브랜치 `wip/mvp-stage1-4`)
 
 > 요구사항 단위 추적·PENDING 목록은 `08_REQUIREMENTS_TRACEABILITY.md` 가 기준이다.
 
 > 판정: **PASS** = 실제 실행으로 확인 · **부분** = 일부 경로만 확인 · **BLOCKED** = 환경 제약으로 실행 불가 · **미구현** = 코드 없음.
 > 모든 결과는 합성 데이터·로컬 환경 기준이며 운영 품질을 보장하지 않는다. 상세 근거: `docs/qa/QA_REPORT.md`.
+
+> **최신 상태 먼저:** 아래 §0~§11 은 2026-11-27~12-02 이력이다. 현재 상태는 바로 다음 '현재 상태(2026-12-07)'와 문서 끝 '2026-12-03~12-07' 절을 본다.
+
+## 현재 상태 (2026-12-07)
+| 항목 | 값 |
+|---|---|
+| 운영 배포 SHA (`wip/mvp-stage1-4` = Railway api·hermes·web) | `cfc5ab0` — 3개 서비스 배포 상태 success(GitHub 커밋 상태 기준), 웹 HTTP 200 |
+| 직전 운영 SHA | `8703a89` (P2 Hermes 읽기 도구) |
+| 운영 DB migration revision | `0019` (운영 읽기 전용 조회로 확인, 12-07 배포에는 migration 없음) |
+| 로컬 회귀 (격리 PG18 합성 DB) | 백엔드 304 passed, 프런트엔드 tsc·next build 통과 (배포 직전 실행) |
+| AI 실행 구분 | 직원 채팅 = 직접 대화형 에이전트(Gemini, 회사 DB 도구·웹검색), 총괄 = Hermes(Claude Pro 구독, MCP 도구). 시험의 모델 응답은 fixture/MockTransport 이며 LIVE 판정 아님 |
+| Owner 실사이트 검수 | 12-07 변경분 미검수(OWNER_ACCEPTED 없음) |
+| 보류 | P2 추가분·P3 (Owner 12-07 지시) |
+
+12-07 운영 설정(Railway api 변수, 값 비공개 항목 없음): `ALL_STAFF_ALL_CUSTOMERS=true`, `HERMES_STAFF_DELEGATION_ENABLED=true`, `HERMES_CHAT_REVIEW_ENABLED=true`, `HERMES_VERIFY_ENABLED=true`. Hermes 자율 쓰기(`HERMES_AUTONOMOUS_WRITES_ENABLED`)는 OD-09 게이트 전까지 꺼짐.
+진행표: `RECOVERY_WORK_LIST.md` · 결정: `05_DECISIONS.md` ADR-OWNER-20261207(및 같은 날 추가 확인 절) · 인터뷰: `OWNER_DECISION_INTERVIEWS.md` 11~16.
 
 ## 0. 1~4단계 완료 판정 (2026-11-28, 기획서 v2.2 §15·§16 기준)
 **1~4단계: 완료(합성 데이터·로컬 환경 기준).** 릴리스 차단 테스트 6개 항목 실측 PASS(`docs/qa/release_gate.json`), E2E 24/24, pytest 45/45(연속 2회), 실제 kill -9 복구 PASS.
@@ -389,3 +405,30 @@ Owner 원문 요지: "일정 조회 등록들도 gemini 가 자체적으로 규�
 - 수정: `app/harness/gemini_web.py` — Gemini 경로에 `web_search` 도구(외부 공개 웹, 회사 DB 아님). 대화·DB 결과 없이 서버가 정제한 질의만 Gemini Native `generateContent` + `google_search` 로 별도 호출(OpenAI 호환 엔드포인트는 google_search 미지원 — 실제 400 확인). 결과는 "웹검색 결과"로 출처(제목·URL·근거 문장)와 함께 모델에 전달, `web_search_requests/web_sources` 기록, 외부 자료 탭·말풍선 상태 표시. 실패·결과 없음·민감정보 차단·상한은 "검색 실패/결과 없음"으로 명시. 체크박스 끔/내부 DB 전용/서버 미활성은 각각 다른 지침·표시.
 - 활성 조건(기본 꺼짐, PROPOSED): `GEMINI_WEB_SEARCH_ENABLED=true` + 기존 Gemini 키. 검색 모델 `GEMINI_WEB_SEARCH_MODEL`(기본 gemini-2.5-flash-lite — 공식 요금표 2026-12-02: 3.x 무료 등급 grounding Not available, 2.5 Flash-Lite 무료 등급 500 RPD). 상한 `WEB_SEARCH_MAX_PER_RUN`(2), `GEMINI_WEB_SEARCH_DAILY_LIMIT`(100/조직/일).
 - 검증: `tests/test_gemini_web_search.py` 8 PASS(MockTransport). 실제 grounding 호출은 이 클라우드 환경 프록시가 Native API 키 헤더를 주입하지 않아 NOT_TESTED. 운영 무료 등급 여부는 Owner 확인 필요.
+
+## 2026-12-03~12-07 요약 (Claude Code, 운영 배포 `cfc5ab0`)
+
+### 12-03~12-04 (배포 `146eb10`→`8703a89`)
+- P1 안정화: SR 정본 중복 수정(R2), 칩 HTML 비영속·웹 결과 Raw 3개월 미리보기, 그라운딩 결과의 타인·검수·Hermes·기억 유입 차단(R3·R4), PG18 매일 논리 백업·해시 검사·주 1회 분리 복원 시험, S4 운영 읽기 전용 조사(충돌 0). Owner 결정 8건(ADR-OWNER-20261203-B).
+- P2 Hermes: 작업별 선택 로딩 읽기 도구(검수·차단·직접등록·독립검수·CBR·일일 보고), 업무 채팅 검수, 제한된 자율 정정·되돌리기(기본 꺼짐, OD-09 게이트).
+- 전수 감사(코드 수정 없음, `7010bc1`): 중단 이력·요구사항 완전성·회귀 범위·복구 목록 → `RECOVERY_WORK_LIST.md`.
+- Owner 인터뷰 11~16 기록(Owner 커밋 `21586b4`..`e2c94a4`).
+
+### 12-07 Owner 결정 반영 (`5a5d402`, `cfc5ab0`) — ADR-OWNER-20261207
+| 결정 | 구현 | 상태 |
+|---|---|---|
+| 거래처 DB 권한 전 직원 허용, 변경 내역은 Hermes 가 Owner 에게 보고 | `security.allowed_customer_ids`(설정 `ALL_STAFF_ALL_CUSTOMERS`, 기존 범위 행 보존), Hermes `recent_db_changes`·일일 보고 `staff_db_changes` | LOCAL_PASS · DEPLOYED |
+| 기억·맥락 최대(개수 제한 없음) | 대화 이력 전체(모델 입력 한도 초과 시 오래된 것부터 생략하고 안내 문구), 개인 기억 전체·Hermes 전달 요약, 확인한 거래처 이어짐, `save_personal_memory` | LOCAL_PASS · DEPLOYED |
+| 도구 결과 글자 수 제한 없음 | `direct_agent._compact` 무절단 | LOCAL_PASS · DEPLOYED |
+| 웹검색 결과 유입 허용(직원 승인) | 답변 끝 "사내 DB로 저장할까요?" → 승인 다음 차례에만 `save_web_finding` → 'Hermes 검수 대기'(거래처 특이사항 비활성 / 공용 지식 비검색) → Hermes `web_check` 재검색 OK 시 반영(특이사항은 팀장 승인 대기), 불일치 시 미반영, 결과를 직원 대화에 알림. `search_shared_knowledge` | LOCAL_PASS · DEPLOYED |
+| 사실 검증 | 회사 DB 근거 답변 → Hermes 사후 검증(`get_answer_evidence`, 답변 옆 배지). 웹 근거 답변 일괄 검증은 하지 않음 | LOCAL_PASS · DEPLOYED |
+| 직원 AI가 맥락을 못 찾으면 Hermes 가 대신 찾음 | `ask_hermes` → 작업 큐 `HERMES_DELEGATE` → 'Hermes 답변' 메시지 | LOCAL_PASS · DEPLOYED |
+| S-014 복구 이유 설명·회귀 | 직접 에이전트 기준 회귀 시험(`test_owner_20261207.py`) — 서버 보장 범위만, 10개 조건 전체 추적은 미완 | PARTIAL |
+- 시험: `tests/test_owner_20261207.py`(N1~N4·DB 답변 검증·web_check·S-014). Hermes·Gemini 응답은 fixture/MockTransport — 실제 Hermes 검증·위임 응답은 Owner 실사이트 확인 필요(NOT_TESTED).
+
+### 알려진 위험·제약 (12-07)
+1. Gemini 그라운딩 약관: 유료 등급도 검색 결과로 데이터베이스 구축 금지. 직원이 1건씩 승인한 결과만 저장하도록 제한했으나 허용 범위에 '가까운' 수준 — 저장량이 커지면 법무 확인 권장.
+2. Hermes 검증·위임으로 Claude Pro 사용량 증가, Hermes 동시 처리 1건이라 결과가 늦게 붙을 수 있음. `HERMES_VERIFY_ENABLED=false` 로 끌 수 있음.
+3. 대화 이력 전체 전달로 긴 대화에서 Gemini 지연·429 가능.
+4. Hermes 답변·검수 결과는 화면 새로 고침 후 표시(실시간 아님).
+5. 결정됐지만 미구현: 인터뷰 16(일정 추천·제안 도구 채팅 연결), 인터뷰 15(공동 수행자 KPI), S-014 10개 조건 전체 추적, AF-08(Owner 결정 필요). AF-01 은 전 직원 권한으로 생략.
