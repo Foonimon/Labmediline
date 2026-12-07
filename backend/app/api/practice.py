@@ -9,7 +9,7 @@ from sqlalchemy.orm import Session
 from .. import practice as pr
 from ..audit import audit
 from ..db import get_db
-from ..models import Customer, CustomerNote, User, UserPracticeRole, WorkActivity, WorkActivityRevision
+from ..models import Customer, CustomerNote, User, UserPracticeRole, WorkActivity, WorkActivityLink, WorkActivityRevision
 from ..security import current_user, require_admin
 from .common import err, parse_uuid
 
@@ -120,16 +120,26 @@ def activity_dict(db, a: WorkActivity) -> dict:
             "duration_min": a.duration_min, "travel_min": a.travel_min, "face_to_face": a.face_to_face, "purpose": a.purpose,
             "detail": a.detail, "action": a.action, "result": a.result, "follow_up": a.follow_up,
             "progress_status": a.progress_status, "resolution_status": a.resolution_status,
-            "confirmation_status": a.confirmation_status, "review_status": a.review_status, "version": a.version}
+            "confirmation_status": a.confirmation_status, "review_status": a.review_status, "version": a.version,
+            "co_performers": _co(a), "incident_ref": {"type": a.incident_ref_type, "id": str(a.incident_ref_id)} if a.incident_ref_id else None,
+            "links": [{"target_type": l.target_type, "target_id": str(l.target_id)} for l in db.scalars(
+                select(WorkActivityLink).where(WorkActivityLink.activity_id == a.activity_id).order_by(WorkActivityLink.target_type))]}
+
+
+def _co(a):
+    from .. import activity_participants as ap
+    return [{"user_id": x["user_id"], "name": x.get("name"), "department": x.get("department")} for x in ap.co_list(a)]
 
 
 def _activity_visible(db, user, a) -> bool:
     if a.org_id != user.org_id:
         return False
-    if a.performer_user_id == user.user_id or user.role == "ADMIN":
+    from .. import activity_participants as ap
+    if a.performer_user_id == user.user_id or user.role == "ADMIN" or str(user.user_id) in ap.co_ids(a):   # 공동 수행자도 열람
         return True
     role = pr.team_lead_role(db, user)
-    return bool(role and (not role.department_scope or role.department_scope == a.performer_department))
+    return bool(role and (not role.department_scope or role.department_scope == a.performer_department
+                          or role.department_scope in {x.get("department") for x in ap.co_list(a)}))
 
 
 @router.get("/api/activities")
@@ -137,7 +147,8 @@ def list_activities(start: date | None = None, end: date | None = None, mine: bo
                     user: User = Depends(current_user), db: Session = Depends(get_db)):
     q = select(WorkActivity).where(WorkActivity.org_id == user.org_id, WorkActivity.confirmation_status != "CANCELLED")
     if mine:
-        q = q.where(WorkActivity.performer_user_id == user.user_id)
+        from .. import activity_participants as ap
+        q = q.where(ap.participant_clause(user.user_id))   # REC-05: 공동 수행 활동 포함
     if start:
         q = q.where(WorkActivity.occurred_on >= start)
     if end:
@@ -175,6 +186,44 @@ def get_activity(activity_id: str, user: User = Depends(current_user), db: Sessi
     a = db.get(WorkActivity, parse_uuid(activity_id))
     if not a or not _activity_visible(db, user, a):
         raise err(404, "NOT_FOUND", "활동 없음")
+    return activity_dict(db, a)
+
+
+class ParticipantsIn(BaseModel):
+    co_performer_user_ids: list[str] = []
+    note: str | None = None
+
+
+@router.put("/api/activities/{activity_id}/participants")
+def set_participants(activity_id: str, body: ParticipantsIn, user: User = Depends(current_user), db: Session = Depends(get_db)):
+    """REC-05: 공동 수행자 정정(주담당자 본인·관리자). 새 버전 + 이전 참여자 이력 보존. 취소된 활동은 정정 불가."""
+    from .. import activity_participants as ap
+    a = db.get(WorkActivity, parse_uuid(activity_id), populate_existing=True, with_for_update=True)
+    if not a or a.org_id != user.org_id or (a.performer_user_id != user.user_id and user.role != "ADMIN"):
+        raise err(404, "NOT_FOUND", "정정할 수 있는 활동 없음(주담당자·관리자)")
+    if a.confirmation_status == "CANCELLED":
+        raise err(409, "CANCELLED", "취소된 활동")
+    performer = db.get(User, a.performer_user_id)
+    try:
+        ids = [parse_uuid(x) for x in body.co_performer_user_ids]
+    except Exception:
+        raise err(422, "INVALID_ID", "user_id 형식 오류")
+    co, code = ap.resolve(db, performer, ids)
+    if code:
+        raise err(422, code, "같은 회사의 활성 직원만 공동 수행자로 지정할 수 있습니다")
+    keep = {x["user_id"]: x for x in ap.co_list(a)}   # 기존 참여자는 기록 당시 부서 스냅샷 유지
+    co = [keep.get(x["user_id"], x) for x in co]
+    if [x["user_id"] for x in co] == ap.co_ids(a):
+        return activity_dict(db, a)   # 변경 없음(재시도 멱등)
+    before = activity_dict(db, a)
+    a.co_performer_ids = co
+    a.version += 1
+    a.updated_at = datetime.now(timezone.utc)
+    db.add(WorkActivityRevision(activity_id=a.activity_id, version=a.version, actor_id=user.user_id, before=before,
+                                after=activity_dict(db, a), note=(body.note or "공동 수행자 정정")[:500]))
+    audit(db, org_id=user.org_id, actor_id=user.user_id, action="work_activity.participants", target_type="work_activity",
+          target_id=a.activity_id, detail={"before": [x["user_id"] for x in before["co_performers"]], "after": [x["user_id"] for x in co]})
+    db.commit()
     return activity_dict(db, a)
 
 

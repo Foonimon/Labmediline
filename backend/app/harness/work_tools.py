@@ -409,6 +409,21 @@ class RecordActivityIn(BaseModel):
     follow_up: str | None = Field(default=None, max_length=1000)
     resolution_status: Literal["RESOLVED", "UNRESOLVED", "UNKNOWN"] | None = None
     allow_duplicate: bool = False  # 같은 날·거래처·유형·시작시각 활동이 이미 있을 때 사용자가 '별개 활동'이라고 확인한 경우만 true
+    co_performer_user_ids: list[uuid.UUID] = Field(default_factory=list, max_length=10,
+                                                   description="함께 수행한 직원 user_id(get_team_members). 각자 개인 실적 1건, 팀 집계는 활동 1건")
+    links: list["ActivityLinkIn"] = Field(default_factory=list, max_length=10)            # 관련 콜(CONSULT)·일정(EVENT)·실무(TASK)·SR(REPORT)·판매(SALE)
+    incident_ref_type: Literal["SERVICE_REPORT", "FAILURE_CASE", "CONSULT", "TASK"] | None = Field(
+        default=None, description="같은 장애 사건으로 묶을 기록 종류(여러 방문 = 사건 1건). incident_ref_id 와 함께")
+    incident_ref_id: uuid.UUID | None = None
+
+
+class ActivityLinkIn(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    target_type: Literal["REPORT", "EVENT", "CONSULT", "TASK", "SALE"]
+    target_id: uuid.UUID
+
+
+RecordActivityIn.model_rebuild()
 
 
 def record_activity(ctx, a: RecordActivityIn):
@@ -428,6 +443,16 @@ def record_activity(ctx, a: RecordActivityIn):
         d = db.get(Device, a.device_id)
         if not d or d.org_id != user.org_id or d.customer_id not in ctx.allowed or (a.customer_id and d.customer_id != a.customer_id):
             return _out("DENIED", ctx, error="DEVICE_SCOPE_DENIED")
+    from .. import activity_participants as ap
+    co, err_code = ap.resolve(db, user, a.co_performer_user_ids)
+    if err_code:
+        return _out("ERROR", ctx, error=err_code, detail="공동 수행자는 같은 회사의 활성 직원 user_id(get_team_members)여야 합니다")
+    for l in a.links:
+        if not ap.check_target(db, user.org_id, l.target_type, l.target_id, ap.LINK_TYPES):
+            return _out("ERROR", ctx, error="LINK_TARGET_NOT_FOUND", detail=f"{l.target_type} {l.target_id}")
+    if bool(a.incident_ref_type) != bool(a.incident_ref_id) or (
+            a.incident_ref_type and not ap.check_target(db, user.org_id, a.incident_ref_type, a.incident_ref_id, ap.INCIDENT_TYPES)):
+        return _out("ERROR", ctx, error="INCIDENT_REF_INVALID")
     run, sess = _run_and_session(ctx)
     if not run:
         return _out("DENIED", ctx, error="SESSION_NOT_BOUND")
@@ -441,8 +466,8 @@ def record_activity(ctx, a: RecordActivityIn):
     from sqlalchemy import text as _sql
     db.execute(_sql("select pg_advisory_xact_lock(hashtext(:k))"), {"k": f"activity:{user.user_id}"})
     if not a.allow_duplicate:
-        same = db.scalar(select(WorkActivity).where(
-            WorkActivity.performer_user_id == user.user_id, WorkActivity.occurred_on == day,
+        same = db.scalar(select(WorkActivity).where(   # REC-05: 공동 수행자로 이미 들어간 활동을 다시 등록하는 것도 중복
+            WorkActivity.org_id == user.org_id, ap.participant_clause(user.user_id), WorkActivity.occurred_on == day,
             WorkActivity.activity_type == a.activity_type, WorkActivity.confirmation_status != "CANCELLED",
             (WorkActivity.customer_id == a.customer_id) if a.customer_id else WorkActivity.customer_id.is_(None),
             (WorkActivity.start_at == start) if start else WorkActivity.start_at.is_(None)).order_by(WorkActivity.created_at).limit(1))
@@ -459,11 +484,14 @@ def record_activity(ctx, a: RecordActivityIn):
                        travel_min=a.travel_min, customer_id=a.customer_id, activity_type=a.activity_type, purpose=a.purpose,
                        face_to_face=a.face_to_face, detail=a.detail, action=a.action, result=a.result, follow_up=a.follow_up,
                        resolution_status=a.resolution_status, source_session_id=sess.session_id,
-                       source_message_ids=[str(run.user_message_id)])
+                       source_message_ids=[str(run.user_message_id)], co_performer_ids=co,
+                       incident_ref_type=a.incident_ref_type, incident_ref_id=a.incident_ref_id)
     db.add(act)
     db.flush()
     if a.device_id:
         db.add(WorkActivityLink(activity_id=act.activity_id, target_type="DEVICE", target_id=a.device_id))
+    for l in {(x.target_type, x.target_id) for x in a.links}:
+        db.add(WorkActivityLink(activity_id=act.activity_id, target_type=l[0], target_id=l[1]))
     from ..api.practice import activity_dict
     db.add(WorkActivityRevision(activity_id=act.activity_id, version=1, actor_id=user.user_id, before=None,
                                 after=activity_dict(db, act), note="AI 대화 초안"))
@@ -602,16 +630,17 @@ def get_my_activities(ctx, a: MyActivitiesIn):
     from .tools import _out
     from ..models import WorkActivity
     from ..api.practice import activity_dict
+    from .. import activity_participants as ap
     s, e = _date.fromisoformat(a.start), _date.fromisoformat(a.end)
     if e < s or (e - s).days > 62:
         return _out("ERROR", ctx, error="INVALID_RANGE", detail="시작≤종료, 최대 62일")
     rows = list(ctx.db.scalars(select(WorkActivity).where(
-        WorkActivity.org_id == ctx.user.org_id, WorkActivity.performer_user_id == ctx.user.user_id,
+        WorkActivity.org_id == ctx.user.org_id, ap.participant_clause(ctx.user.user_id),   # REC-05: 공동 수행 활동 포함
         WorkActivity.confirmation_status != "CANCELLED", WorkActivity.occurred_on >= s, WorkActivity.occurred_on <= e)
         .order_by(WorkActivity.occurred_on, WorkActivity.created_at).limit(a.limit)))
     out = []
     for r in rows:
-        d = activity_dict(ctx.db, r)
+        d = activity_dict(ctx.db, r) | {"my_role": "주담당" if r.performer_user_id == ctx.user.user_id else "공동 수행"}
         if r.customer_id and r.customer_id not in ctx.allowed:
             d["customer_id"], d["customer"] = None, "(권한 밖 거래처)"
         out.append(d)

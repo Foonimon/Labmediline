@@ -80,3 +80,23 @@ RQ-01 구조화 기억(데이터 모델 변경)은 이번 복구 범위 밖 — 
 
 참고(시험 중 확인): 장비에 승인 대기 Master 정정 요청이 있으면 그 장비의 새 서비스리포트 후보는 기본 검증에서 보류된다(기존 동작, 정상). 시험이 공용 seed 장비에 대기 요청을 남기면 다른 시험이 실패하므로 REC-04 시험은 전용 합성 장비를 쓰고 끝에 반려한다.
 판정: IMPLEMENTED · LOCAL_PASS(백엔드 전체 331 passed, 재seed 후) · tsc·next build 통과.
+
+## REC-05 — 공동 수행·업무 연결·KPI (AF-07, 인터뷰 15 옵션 1) · 2026-12-07
+
+migration 없음 — 0018 의 기존 칸(`work_activities.co_performer_ids`·`incident_ref_*`, `work_activity_links`)을 처음으로 사용.
+
+| 요구(인터뷰 15·REC-05) | 구현 | 시험(`tests/test_rec05_activities.py`) |
+|---|---|---|
+| 참여자 전원 개인 실적 1건 | `record_activity.co_performer_user_ids` → `{user_id,name,department}` 스냅샷 저장. KPI mine·by_performer 는 주담당·공동 수행 각 1건(`as_co_performer` 구분) | `test_two_and_three_person_…` (2인·3인) |
+| 팀·전사는 고유 activity_id 1건 | 비개인 집계는 활동 단위 그대로, `totals.participant_credits`(개인 합계)와 `totals.confirmed`(고유) 함께 공개 + 정의 문구 | 같은 시험(고유 2건 / 개인 합계 5) |
+| 주담당·공동 수행·참여 이력 보존 | `PUT /api/activities/{id}/participants`(주담당·관리자) — 새 버전·revision 에 이전 참여자 보존·감사(`work_activity.participants`, Hermes DB 변경 보고 포함). 같은 내용 재요청은 버전 증가 없음 | `test_participant_correction_…` |
+| 공동 수행자 중복 등록 방지 | 중복 검사 대상을 '참여 중인 활동'으로 확대(공동 수행자가 같은 활동 재등록 → DUPLICATE_SUSPECT), 같은 사람 중복·주담당 자기 지정 제거, 타 조직·비활성 계정 거부 | `test_retry_and_co_performer_duplicate_…` |
+| 활동 ↔ 콜·일정·실무·SR 연결 | `links`(CONSULT·EVENT·TASK·REPORT·SALE, 존재·조직 확인) → `work_activity_links` | `test_links_and_incident_…` |
+| 방문 활동과 장애 사건 집계 단위 분리 | `incident_ref_type/id`(SR·장애 사례·상담·실무). KPI `totals.incidents`(고유 사건)·`activities_with_incident` | 같은 시험(방문 2건 = 사건 1건) |
+| NULL 처리시간 0 환산 금지 | 기록된 건만 합산, `with_duration` 분모, 없으면 `null` | 2인 원격(시간 미기록) |
+| 부서 변경 | 팀 범위 = 기록 당시 부서(주담당 또는 공동 수행자 스냅샷) | `test_department_snapshot_…` |
+| 공동 수행자 열람 | 활동 목록(mine)·상세·`get_my_activities`(my_role 주담당/공동 수행)에 포함, 팀장 범위도 공동 수행자 부서 포함 | 2인·3인 시험 |
+
+미승인(만들지 않음): KPI 가중치·목표·평가 점수·순위, 기존 활동 소급 변경·전량 재집계. AF-20 콜 처리 흐름·경영진 보고는 P3 데이터 모델 승인 전이라 이번 범위 밖.
+화면: 활동 상세의 공동 수행자 표시·정정 화면은 REC-08(화면 연결)에서 — 현재는 AI 채팅 기록과 API 로 사용.
+판정: IMPLEMENTED · LOCAL_PASS(백엔드 전체 336 passed, 재seed 후) · tsc·next build 통과.
