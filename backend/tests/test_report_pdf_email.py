@@ -1,0 +1,154 @@
+"""서비스 리포트 PDF 보기·메일 전송(Owner 2026-12-08). SMTP 는 전부 모의(smtplib monkeypatch) — 실제 메일 발송 없음."""
+import shutil
+import subprocess
+
+import pytest
+from sqlalchemy import select
+
+from app import mailer
+from app.config import get_settings
+from app.db import SessionLocal
+from app.models import AuditLog
+
+
+def _reports(c):
+    return c.get("/api/reports?page_size=100").json()["items"]
+
+
+@pytest.fixture(scope="module")
+def report_ids(admin, staff_b):
+    mine = {r["report_id"] for r in _reports(staff_b)}  # staff_b = 거래처 범위 2곳
+    allr = [r for r in _reports(admin) if admin.get(f"/api/reports/{r['report_id']}").status_code == 200]
+    own = next(r for r in allr if r["report_id"] in mine)
+    other = next(r for r in allr if r["report_id"] not in mine)
+    return own, other
+
+
+@pytest.fixture
+def smtp_on(monkeypatch):
+    s = get_settings()
+    for k, v in {"report_email_enabled": True, "smtp_host": "smtp.example.invalid", "smtp_port": 587, "smtp_from": "noreply@example.invalid",
+                 "smtp_user": "u", "smtp_password": "p", "smtp_starttls": True, "smtp_ssl": False, "report_email_per_minute": 100}.items():
+        monkeypatch.setattr(s, k, v)
+    sent = []
+
+    class FakeSMTP:
+        def __init__(self, host, port, timeout=None, **kw):
+            self.host, self.port, self.tls, self.auth = host, port, False, None
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *a):
+            return False
+
+        def starttls(self, context=None):
+            self.tls = True
+
+        def login(self, u, p):
+            self.auth = (u, p)
+
+        def send_message(self, msg, from_addr=None, to_addrs=None):
+            sent.append({"msg": msg, "to": list(to_addrs), "tls": self.tls, "auth": self.auth})
+            return {}
+
+    def _boom(*a, **k):
+        raise AssertionError("실제 SMTP 연결 시도")
+
+    monkeypatch.setattr(mailer.smtplib, "SMTP", FakeSMTP)
+    monkeypatch.setattr(mailer.smtplib, "SMTP_SSL", _boom)
+    return sent
+
+
+def _audits(report_id):
+    with SessionLocal() as db:
+        return db.scalars(select(AuditLog).where(AuditLog.action == "records.report_email", AuditLog.target_id == report_id)
+                          .order_by(AuditLog.audit_id)).all()
+
+
+def test_pdf_view(staff_b, report_ids, tmp_path):
+    own, _ = report_ids
+    r = staff_b.get(f"/api/reports/{own['report_id']}/pdf")
+    assert r.status_code == 200 and r.headers["content-type"] == "application/pdf"
+    assert r.headers["content-disposition"].startswith("inline")
+    assert r.content.startswith(b"%PDF") and own["code"].encode() in r.content  # 문서 정보(Title)
+    if shutil.which("pdftotext"):
+        p = tmp_path / "sr.pdf"
+        p.write_bytes(r.content)
+        txt = subprocess.run(["pdftotext", "-layout", str(p), "-"], capture_output=True, text=True).stdout
+        assert "SERVICE REPORT" in txt and "서비스 리포트" in txt and own["code"] in txt and "방문일" in txt
+        assert own["customer_name"] in txt
+
+
+def test_pdf_and_email_scope_denied(staff_b, report_ids, smtp_on):
+    _, other = report_ids
+    assert staff_b.get(f"/api/reports/{other['report_id']}/pdf").status_code == 403
+    assert staff_b.post(f"/api/reports/{other['report_id']}/email", json={"to": ["a@example.com"]}).status_code == 403
+    assert smtp_on == []
+    assert staff_b.get("/api/reports/00000000-0000-0000-0000-000000000000/pdf").status_code == 404
+
+
+@pytest.mark.parametrize("to", [[], ["a@example.com", "b@example.com", "c@example.com", "d@example.com", "e@example.com"],
+                                ["not-an-email"], ["a@example.com", "x y@example.com"], ["a@example.com\r\nBcc: z@example.com"], [""]])
+def test_email_validation(staff_b, report_ids, smtp_on, to):
+    own, _ = report_ids
+    r = staff_b.post(f"/api/reports/{own['report_id']}/email", json={"to": to})
+    assert r.status_code == 422, r.text
+    assert smtp_on == []
+
+
+def test_email_disabled_clear_error(staff_b, report_ids, monkeypatch):
+    own, _ = report_ids
+    monkeypatch.setattr(get_settings(), "report_email_enabled", False)
+    before = len(_audits(own["report_id"]))
+    r = staff_b.post(f"/api/reports/{own['report_id']}/email", json={"to": ["a@example.com"]})
+    assert r.status_code == 503
+    assert r.json()["detail"] == {"code": "MAIL_NOT_CONFIGURED", "message": "메일 발송 설정이 없습니다 — 관리자 설정 필요"}
+    a = _audits(own["report_id"])
+    assert len(a) == before + 1 and a[-1].status == "BLOCKED"
+
+
+def test_email_sent_with_pdf(staff_b, report_ids, smtp_on):
+    own, _ = report_ids
+    before = len(_audits(own["report_id"]))
+    to = ["first@example.com", "Second@example.com", "second@example.com", "third@example.com"]
+    r = staff_b.post(f"/api/reports/{own['report_id']}/email", json={"to": to})
+    assert r.status_code == 200, r.text
+    assert r.json() == {"sent": True, "recipient_count": 3, "report_code": own["code"]}
+    assert len(smtp_on) == 1
+    m = smtp_on[0]
+    assert m["to"] == ["first@example.com", "Second@example.com", "third@example.com"] and m["tls"] and m["auth"] == ("u", "p")
+    att = list(m["msg"].iter_attachments())
+    assert len(att) == 1 and att[0].get_content_type() == "application/pdf" and att[0].get_filename() == f"{own['code']}.pdf"
+    assert att[0].get_content().startswith(b"%PDF")
+    assert own["code"] in m["msg"]["Subject"]
+    a = _audits(own["report_id"])
+    assert len(a) == before + 1 and a[-1].status == "OK" and a[-1].detail["recipient_count"] == 3
+    assert "first@example.com" not in str(a[-1].detail)  # 주소·본문 미저장
+
+
+def test_email_single_recipient(staff_b, report_ids, smtp_on):
+    own, _ = report_ids
+    r = staff_b.post(f"/api/reports/{own['report_id']}/email", json={"to": ["only@example.com"]})
+    assert r.status_code == 200 and len(smtp_on) == 1 and smtp_on[0]["to"] == ["only@example.com"]
+
+
+def test_email_smtp_failure_not_pretended(staff_b, report_ids, smtp_on, monkeypatch):
+    own, _ = report_ids
+
+    class Bad:
+        def __init__(self, *a, **k):
+            raise OSError("connection refused")
+
+    monkeypatch.setattr(mailer.smtplib, "SMTP", Bad)
+    r = staff_b.post(f"/api/reports/{own['report_id']}/email", json={"to": ["a@example.com"]})
+    assert r.status_code == 502 and r.json()["detail"]["code"] == "MAIL_SEND_FAILED"
+    assert _audits(own["report_id"])[-1].status == "FAILED"
+
+
+def test_email_rate_limited(staff_a, monkeypatch, smtp_on):
+    own = next(r for r in _reports(staff_a) if staff_a.get(f"/api/reports/{r['report_id']}").status_code == 200)
+    monkeypatch.setattr(get_settings(), "report_email_per_minute", 2)
+    codes = [staff_a.post(f"/api/reports/{own['report_id']}/email", json={"to": ["a@example.com"]}).status_code for _ in range(4)]
+    assert codes[-1] == 429 and codes.count(200) <= 2
+    assert len(smtp_on) == codes.count(200)

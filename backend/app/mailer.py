@@ -1,0 +1,71 @@
+"""SMTP 메일 발송(서비스 리포트 PDF 첨부 등). 신규 유료 서비스 없음 — 회사가 이미 쓰는 SMTP 계정을 환경변수로만 연결한다.
+
+REPORT_EMAIL_ENABLED=false(기본) 이거나 SMTP_HOST/SMTP_FROM 이 비어 있으면 MailNotConfigured — 발송한 척하지 않는다.
+비밀번호는 환경변수(Railway 변수)에만 둔다. 본문·첨부는 저장하지 않는다.
+"""
+from __future__ import annotations
+
+import re
+import smtplib
+import ssl
+from email.message import EmailMessage
+from email.utils import formatdate, make_msgid
+
+from .config import get_settings
+
+# 실무용 단순 검사: 공백·제어문자·쉼표 없음, 로컬@도메인.TLD (헤더 주입 차단)
+EMAIL_RE = re.compile(r"^[A-Za-z0-9.!#$%&'*+/=?^_`{|}~-]{1,64}@[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?(?:\.[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?)+$")
+NOT_CONFIGURED_MSG = "메일 발송 설정이 없습니다 — 관리자 설정 필요"
+
+
+class MailNotConfigured(RuntimeError):
+    pass
+
+
+class MailSendError(RuntimeError):
+    pass
+
+
+def valid_email(addr: str) -> bool:
+    return bool(addr) and len(addr) <= 254 and EMAIL_RE.match(addr) is not None
+
+
+def mail_configured() -> bool:
+    s = get_settings()
+    return bool(s.report_email_enabled and s.smtp_host and s.smtp_from)
+
+
+def send_mail(to: list[str], subject: str, body: str, attachments: list[tuple[str, bytes, str]] = ()) -> None:
+    """attachments: (파일명, bytes, MIME 'type/subtype'). 실패 시 MailSendError(서버 응답 상세는 숨김)."""
+    s = get_settings()
+    if not mail_configured():
+        raise MailNotConfigured(NOT_CONFIGURED_MSG)
+    if not to or any(not valid_email(a) for a in to):
+        raise ValueError("수신 주소 형식 오류")
+    msg = EmailMessage()
+    msg["From"] = s.smtp_from
+    msg["To"] = ", ".join(to)
+    msg["Subject"] = subject
+    msg["Date"] = formatdate(localtime=True)
+    msg["Message-ID"] = make_msgid(domain=s.smtp_from.rsplit("@", 1)[-1].strip(">") or None)
+    msg.set_content(body)
+    for name, data, mime in attachments:
+        maintype, subtype = mime.split("/", 1)
+        msg.add_attachment(data, maintype=maintype, subtype=subtype, filename=name)
+    try:
+        if s.smtp_ssl:
+            server = smtplib.SMTP_SSL(s.smtp_host, s.smtp_port, timeout=s.smtp_timeout_seconds, context=ssl.create_default_context())
+        else:
+            server = smtplib.SMTP(s.smtp_host, s.smtp_port, timeout=s.smtp_timeout_seconds)
+        with server:
+            if not s.smtp_ssl and s.smtp_starttls:
+                server.starttls(context=ssl.create_default_context())
+            if s.smtp_user:
+                server.login(s.smtp_user, s.smtp_password)
+            refused = server.send_message(msg, from_addr=s.smtp_from, to_addrs=to)
+            if refused:
+                raise MailSendError(f"수신 거부 {len(refused)}건")
+    except MailSendError:
+        raise
+    except (smtplib.SMTPException, OSError) as e:
+        raise MailSendError(type(e).__name__) from e

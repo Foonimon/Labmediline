@@ -1,0 +1,122 @@
+"""서비스 리포트 PDF 보기·메일 전송(Owner 2026-12-08).
+
+- GET  /api/reports/{id}/pdf   : 승인 정본 1건을 서비스 리포트지 양식 PDF 로(inline). 권한은 리포트 상세와 동일(조직 + 거래처 범위).
+- POST /api/reports/{id}/email : 수신 주소 1개 필수 + 최대 3개 추가(총 4개, 중복 제거)로 PDF 첨부 발송.
+  SMTP 미설정/꺼짐이면 503 MAIL_NOT_CONFIGURED — 발송한 척하지 않는다. 발송마다 감사 기록(본문·주소 미저장, 수신자 수·결과만).
+"""
+from datetime import datetime, timedelta, timezone
+
+from fastapi import APIRouter, Depends, Response
+from pydantic import BaseModel, Field, field_validator
+from sqlalchemy import func, select
+from sqlalchemy.orm import Session
+
+from .. import mailer
+from ..audit import audit
+from ..config import get_settings
+from ..db import get_db
+from ..models import AuditLog, CalEvent, QcResult, ServiceReport, User
+from ..security import current_user
+from ..sr_pdf import PdfFontMissing, render_service_report_pdf
+from .common import err, parse_uuid, row
+from .records import _check_customer, _report_dict
+
+router = APIRouter(tags=["records"])
+EMAIL_ACTION = "records.report_email"
+MAX_RECIPIENTS = 4
+
+
+def _load(db: Session, user: User, report_id: str) -> tuple[ServiceReport, dict]:
+    """리포트 상세(GET /api/reports/{id})와 같은 접근 규칙."""
+    r = db.get(ServiceReport, parse_uuid(report_id))
+    if not r or r.org_id != user.org_id:
+        raise err(404, "NOT_FOUND", "리포트 없음")
+    _check_customer(db, user, r.customer_id)
+    # Owner 2026-12-08: 직원 직접 등록 SR 도 즉시 사내 DB — PDF·메일 가능
+    out = _report_dict(db, r)
+    out["qc"] = [row(x, "measured_at", "analyte", "level", "lot", "value_raw", "unit")
+                 for x in db.scalars(select(QcResult).where(QcResult.report_id == r.report_id).order_by(QcResult.source_row))]
+    out["cal"] = [row(x, "performed_at", "analyte", "lot", "result")
+                  for x in db.scalars(select(CalEvent).where(CalEvent.report_id == r.report_id).order_by(CalEvent.source_row))]
+    return r, out
+
+
+def _pdf(data: dict) -> bytes:
+    try:
+        return render_service_report_pdf(data)
+    except PdfFontMissing as e:
+        raise err(500, "PDF_FONT_MISSING", str(e))
+
+
+@router.get("/api/reports/{report_id}/pdf")
+def report_pdf(report_id: str, user: User = Depends(current_user), db: Session = Depends(get_db)):
+    r, data = _load(db, user, report_id)
+    pdf = _pdf(data)
+    audit(db, org_id=user.org_id, actor_id=user.user_id, action="records.report_pdf", target_type="service_report", target_id=r.report_id)
+    db.commit()
+    return Response(pdf, media_type="application/pdf",
+                    headers={"Content-Disposition": f'inline; filename="{data["code"]}.pdf"', "Cache-Control": "no-store"})
+
+
+class EmailReq(BaseModel):
+    to: list[str] = Field(min_length=1, max_length=MAX_RECIPIENTS, description="첫 주소 필수, 추가 최대 3개")
+
+    @field_validator("to")
+    @classmethod
+    def _clean(cls, v: list[str]) -> list[str]:
+        seen, out = set(), []
+        for a in v:
+            a = (a or "").strip()
+            if not a:
+                continue
+            if not mailer.valid_email(a):
+                raise ValueError(f"이메일 형식이 올바르지 않습니다: {a[:80]}")
+            if a.lower() not in seen:
+                seen.add(a.lower())
+                out.append(a)
+        if not out:
+            raise ValueError("받는 사람 이메일 주소 1개는 필수입니다")
+        return out
+
+
+def _recent_sends(db: Session, user: User, since: datetime) -> int:
+    return db.scalar(select(func.count()).select_from(AuditLog).where(
+        AuditLog.actor_id == user.user_id, AuditLog.action == EMAIL_ACTION, AuditLog.status.in_(("OK", "FAILED")), AuditLog.created_at >= since)) or 0
+
+
+@router.post("/api/reports/{report_id}/email")
+def report_email(report_id: str, body: EmailReq, user: User = Depends(current_user), db: Session = Depends(get_db)):
+    r, data = _load(db, user, report_id)
+    s = get_settings()
+    n = len(body.to)
+
+    def _log(status: str, **detail):
+        audit(db, org_id=user.org_id, actor_id=user.user_id, action=EMAIL_ACTION, target_type="service_report", target_id=r.report_id,
+              status=status, detail={"recipient_count": n, "report_code": data["code"], **detail})
+        db.commit()
+
+    if not mailer.mail_configured():
+        _log("BLOCKED", reason="NOT_CONFIGURED")
+        raise err(503, "MAIL_NOT_CONFIGURED", mailer.NOT_CONFIGURED_MSG)
+    now = datetime.now(timezone.utc)
+    if _recent_sends(db, user, now - timedelta(minutes=1)) >= s.report_email_per_minute or \
+            _recent_sends(db, user, now - timedelta(days=1)) >= s.report_email_per_day:
+        _log("RATE_LIMITED")
+        raise err(429, "RATE_LIMITED", "메일 전송이 너무 잦습니다 — 잠시 후 다시 시도하세요")
+    pdf = _pdf(data)
+    device = " ".join(x for x in (data.get("device_model"), data.get("serial_no")) if x) or "미기재"
+    text = (f"{data['code']} 서비스 리포트 PDF 를 첨부합니다.\n\n"
+            f"방문일: {data.get('occurred_at')}\n병원: {data.get('customer_name')}\n장비: {device}\n"
+            f"담당 엔지니어: {data.get('technician') or '미기재'}\n\n"
+            f"보낸 사람: {user.name}\n본 메일은 발신 전용입니다.")
+    try:
+        mailer.send_mail(body.to, f"[서비스 리포트] {data['code']} ({data.get('occurred_at')})", text,
+                         [(f"{data['code']}.pdf", pdf, "application/pdf")])
+    except mailer.MailNotConfigured:
+        _log("BLOCKED", reason="NOT_CONFIGURED")
+        raise err(503, "MAIL_NOT_CONFIGURED", mailer.NOT_CONFIGURED_MSG)
+    except mailer.MailSendError as e:
+        _log("FAILED", error=str(e)[:120])
+        raise err(502, "MAIL_SEND_FAILED", "메일 서버가 발송을 거부했거나 연결에 실패했습니다 — 주소·SMTP 설정 확인 필요 (발송되지 않음)")
+    _log("OK")
+    return {"sent": True, "recipient_count": n, "report_code": data["code"]}

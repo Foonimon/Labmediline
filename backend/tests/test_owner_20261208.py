@@ -121,3 +121,11 @@ def test_save_chat_knowledge_tool_from_conversation():
         assert r["status"] == "OK" and r["records"][0]["content"].startswith(tok)
         assert mt.search_shared_knowledge(ctx, mt.SearchSharedKnowledgeIn(query=tok))["total_count"] == 1
         db.rollback()
+
+
+def test_direct_sr_pdf_available(scenario):
+    """Owner 2026-12-08: 직원 직접 등록 SR 도 사내 DB 이므로 PDF 를 열 수 있다(이전 409 제거)."""
+    d, staff, admin = scenario
+    a = _direct_report(d, staff, "합성 PDF 대상")
+    r = staff.get(f"/api/reports/{a['report_id']}/pdf")
+    assert r.status_code == 200 and r.content.startswith(b"%PDF")

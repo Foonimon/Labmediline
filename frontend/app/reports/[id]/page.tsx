@@ -1,6 +1,7 @@
 "use client";
 import Link from "next/link";
 import { use, useState } from "react";
+import { ReportPdfButtons } from "@/components/ReportPdfMail";
 import { SourceViewer } from "@/components/SourceViewer";
 import { useMe } from "@/components/Shell";
 import { Guard, Pill, SqlBadge, useApi } from "@/components/ui";
@@ -16,7 +17,7 @@ export default function ReportDetail({ params }: { params: Promise<{ id: string 
     <Guard q={q} what="리포트 불러오는 중">{(r) => (
       <>
         <div className="head"><div><h1>{r.code} · {r.customer_name}</h1><p>{r.occurred_at} · {r.device_model ? `${r.device_model} ${r.serial_no}` : "장비 미확정"} · {r.approved_at ? `승인 ${kst(r.approved_at)}` : "직원 직접 등록"} · 정본 rev {r.revision}</p></div>
-          <div className="row"><SqlBadge /><Link className="btn" href="/reports">목록</Link></div></div>
+          <div className="row"><SqlBadge /><ReportPdfButtons reportId={r.report_id} code={r.code} /><Link className="btn" href="/reports">목록</Link></div></div>
         {r.direct_registration && <div className="note">직원 직접 등록 리포트 — 사내 DB 에 바로 반영됨(관리자·팀장 수정 가능)</div>}
         <ReportEditor report={r} onSaved={() => q.reload()} />
         <div className="split">
