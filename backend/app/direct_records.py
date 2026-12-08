@@ -2,6 +2,7 @@
 from decimal import Decimal
 from hashlib import sha256
 import json
+import re
 import uuid
 
 from sqlalchemy import select, text, null, or_, exists, true
@@ -13,8 +14,42 @@ from .models import (RecordRegistration, RecordCandidate, Document, ImportBatch,
 from .security import allowed_customer_ids
 
 TYPES={"QC","CAL","SERVICE_REPORT"}
-def fail(code,msg="등록 조건을 확인해 주세요",status=409):
+DATE_FIELDS={"visit_date","measured_at","performed_at"}
+FIELD_LABELS={"visit_date":"방문일(발생 일시)","hospital":"거래처","model":"장비 모델","serial":"장비 S/N","serial_no":"장비 S/N",
+    "technician":"담당자","symptom":"증상","suspected_cause":"추정 원인","confirmed_cause":"확정 원인","action":"조치 내용",
+    "outcome":"결과","follow_up":"추가 조치","measured_at":"측정일","performed_at":"수행일","analyte":"항목","level":"Level",
+    "lot":"Lot","value":"측정값","unit":"단위","result":"결과","reference_low":"참고치 하한","reference_high":"참고치 상한"}
+# 직원 화면에 그대로 보이는 사유(코드별). 필드를 알면 '사유: 필드' 로 붙인다 — 이전에는 모든 경우가 '등록 조건을 확인해 주세요' 하나였다.
+REASONS={"CUSTOMER_CONFIRMATION_REQUIRED":"거래처 확인 필요(미식별·권한 밖·비활성 거래처)",
+    "DEVICE_CONFIRMATION_REQUIRED":"장비 확인 필요(미식별·다른 거래처 장비·폐기 장비)",
+    "SOURCE_MISSING":"원본(대화·파일) 근거 없음","SOURCE_FILE_UNAVAILABLE":"원본 파일을 읽을 수 없음",
+    "SOURCE_FILE_CHANGED":"원본 파일이 바뀜(해시 불일치)","SOURCE_MESSAGE_SCOPE_MISMATCH":"근거 대화 메시지가 이 세션 직원 메시지와 다름",
+    "SOURCE_VALUE_NOT_CONFIRMED":"수정 값 원본 확인 필요","SOURCE_VALUE_MISMATCH":"원문 값과 정리 값 불일치",
+    "DEVICE_SOURCE_MISMATCH":"장비 S/N 불일치(기록 S/N ≠ 식별 장비 S/N)","DATE_UNKNOWN":"날짜 해석 불가",
+    "VALUE_NOT_LOSSLESS":"수치 저장 시 손실 발생(자릿수·범위)","UNKNOWN_ROW_TYPE":"알 수 없는 표 행 유형",
+    "APPROVAL_POLICY_UNCHANGED":"직접 등록 대상 유형이 아님(QC·Cal·서비스리포트만)",
+    "VERSION_CONFLICT":"후보가 갱신됨 — 새로고침 후 다시 시도","ACCOUNT_DISABLED":"비활성 계정"}
+
+def fail(code,msg=None,status=409,field=None):
+    if msg is None:
+        msg=REASONS.get(code,"등록 조건을 확인해 주세요")
+        if field:msg+=": "+FIELD_LABELS.get(field,field)
     raise svc.CandidateError(code,msg,status)
+
+def _serial_key(s):
+    """S/N 동일성 비교 키 — 대소문자·공백·하이픈·점 등 구분 기호 차이는 같은 S/N(YV-4C002796 = YV4C002796)."""
+    return re.sub(r"[^0-9A-Z가-힣]","",str(s or "").upper())
+
+def _own_chat_edit(db,user,c,name):
+    """본인 대화 후보에서 그 필드를 마지막으로 고친 사람이 등록하는 직원 본인이면, 그 수정이 곧 직원 확인이다.
+    (대화 원본 자체가 직원 진술 — 관리자·다른 직원의 미확인 수정은 그대로 차단)"""
+    from .models import Correction
+    if c.source_type!="CHAT" or not c.session_id or c.document_id:return False
+    s=db.get(ChatSession,c.session_id)
+    if not s or s.user_id!=user.user_id or s.org_id!=user.org_id:return False
+    last=db.scalar(select(Correction.corrected_by).where(Correction.target=="field:"+name,Correction.to_candidate_id.in_(
+        select(RecordCandidate.candidate_id).where(RecordCandidate.lineage_id==c.lineage_id))).order_by(Correction.created_at.desc()).limit(1))
+    return last==user.user_id
 
 def trusted(model):
     # Owner 2026-12-08: 직원 직접 등록 서비스리포트는 독립 검수를 기다리지 않고 바로 사내 DB(확정)로 쓴다 — 관리자·팀장이 수정.
@@ -131,20 +166,26 @@ def register(db,user,candidate_id,expected_version,session_id=None,*,org_admin=F
     from .integration import normalize
     for name,f in fields.items():
         if f.normalized_value is not None:
-            if not f.raw_value or f.origin=="MANUAL" and not f.manual_verified:
-                fail("SOURCE_VALUE_NOT_CONFIRMED")
+            if not f.raw_value:
+                fail("SOURCE_VALUE_NOT_CONFIRMED",field=name)
+            if f.origin=="MANUAL" and not f.manual_verified and not _own_chat_edit(db,user,c,name):
+                fail("SOURCE_VALUE_NOT_CONFIRMED",field=name)
             expected=normalize(db,c.org_id,c.record_type,name,f.raw_value)
             if name in ("value","reference_low","reference_high"):
-                if parse_decimal(f.normalized_value)!=parse_decimal(f.raw_value):fail("SOURCE_VALUE_MISMATCH")
+                if parse_decimal(f.normalized_value)!=parse_decimal(f.raw_value):fail("SOURCE_VALUE_MISMATCH",field=name)
+            elif name in DATE_FIELDS:
+                # 대화 기록은 '2026.12.08'·'2026-12-08 14:30' 처럼 쓴 그대로 정리 값에 남을 수 있다 — 같은 날짜면 일치.
+                # 해석 불가 날짜는 아래 dt() 가 DATE_UNKNOWN 으로 막는다.
+                if expected!=normalize(db,c.org_id,c.record_type,name,f.normalized_value):fail("SOURCE_VALUE_MISMATCH",field=name)
             elif name in ("serial","serial_no","model","analyte","level"):
-                if expected!=normalize(db,c.org_id,c.record_type,name,f.normalized_value):fail("SOURCE_VALUE_MISMATCH")
+                if expected!=normalize(db,c.org_id,c.record_type,name,f.normalized_value):fail("SOURCE_VALUE_MISMATCH",field=name)
             elif expected!=f.normalized_value and " ".join(str(expected or "").split())!=" ".join(f.normalized_value.split()):
-                fail("SOURCE_VALUE_MISMATCH")
+                fail("SOURCE_VALUE_MISMATCH",field=name)
     if c.device_id:
         dev=db.get(Device,c.device_id)
         sn=v.get("serial_no") or v.get("serial")
-        if sn and normalize(db,c.org_id,c.record_type,"serial_no",sn)!=normalize(db,c.org_id,c.record_type,"serial_no",dev.serial_no):
-            fail("DEVICE_SOURCE_MISMATCH")
+        if sn and _serial_key(sn)!=_serial_key(dev.serial_no):
+            fail("DEVICE_SOURCE_MISMATCH",f"장비 S/N 불일치: 기록 {sn} ≠ 식별 장비 {dev.serial_no}")
     if c.record_type in ("QC","CAL") and not c.device_id:fail("DEVICE_CONFIRMATION_REQUIRED")
     if c.record_type=="SERVICE_REPORT" and rows and not c.device_id:fail("DEVICE_CONFIRMATION_REQUIRED")
     # Refuse lossy NUMERIC rounding and nonfinite values before persisting.
@@ -153,26 +194,26 @@ def register(db,user,candidate_id,expected_version,session_id=None,*,org_admin=F
         d=Decimal(x)
         if not d.is_finite() or abs(d)>=Decimal("10000000000") or d!=d.quantize(Decimal("0.0001")):fail("VALUE_NOT_LOSSLESS")
         return d
-    def dt(x):
+    def dt(x,field=None):
         d=parse_date(x)
-        if not d:fail("DATE_UNKNOWN")
+        if not d:fail("DATE_UNKNOWN",field=field)
         return d
     kw=dict(org_id=c.org_id,device_id=c.device_id,candidate_id=c.candidate_id,source_document_id=c.document_id)
     reg=RecordRegistration(candidate_id=c.candidate_id,org_id=c.org_id,customer_id=c.customer_id,device_id=c.device_id,
         registered_by=user.user_id,session_id=session_id or c.session_id,version=c.version,review_status="PENDING_AI",
         source_digest=source_digest(db,c),basic_case_id=svc.latest_case(db,c).case_id)
     if c.record_type=="QC":
-        item=QcResult(**kw,measured_at=dt(v.get("measured_at")),analyte=v["analyte"],level=v.get("level"),lot=v.get("lot"),
+        item=QcResult(**kw,measured_at=dt(v.get("measured_at"),"measured_at"),analyte=v["analyte"],level=v.get("level"),lot=v.get("lot"),
             value=number(v["value"]),value_raw=fields["value"].raw_value or v["value"],unit=v["unit"],
             reference_low=number(v.get("reference_low")),reference_high=number(v.get("reference_high")),
             source_sheet=c.sheet_name,source_row=c.row_no or 0,page_no=fields["value"].page_no)
         db.add(item);db.flush();reg.qc_id=item.qc_id
     elif c.record_type=="CAL":
-        item=CalEvent(**kw,performed_at=dt(v.get("performed_at")),analyte=v["analyte"],lot=v.get("lot"),result=v["result"],
+        item=CalEvent(**kw,performed_at=dt(v.get("performed_at"),"performed_at"),analyte=v["analyte"],lot=v.get("lot"),result=v["result"],
             source_sheet=c.sheet_name,source_row=c.row_no or 0,page_no=fields["result"].page_no)
         db.add(item);db.flush();reg.cal_id=item.cal_id
     else:
-        item=ServiceReport(**kw,customer_id=c.customer_id,occurred_at=dt(v.get("visit_date")),symptom=v.get("symptom"),
+        item=ServiceReport(**kw,customer_id=c.customer_id,occurred_at=dt(v.get("visit_date"),"visit_date"),symptom=v.get("symptom"),
             suspected_cause=v.get("suspected_cause"),confirmed_cause=v.get("confirmed_cause"),action=v.get("action"),
             outcome=v.get("outcome"),outcome_verification="STAFF_REPORTED",technician=v.get("technician"),
             follow_up=v.get("follow_up"),revision=c.version,source_type=c.source_type,source_session_id=c.session_id,

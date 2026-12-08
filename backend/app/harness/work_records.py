@@ -304,11 +304,17 @@ def submit(db: Session, rec: SessionWorkRecord, user) -> "uuid.UUID":
     mapping = {"visit_date": "occurred_at", "hospital": "customer", "model": "device_model", "serial": "serial_no", "technician": "staff",
                "symptom": "symptom", "suspected_cause": "suspected_cause", "confirmed_cause": "confirmed_cause", "action": "action",
                "outcome": "outcome", "follow_up": "follow_up"}
+    from ..integration import normalize
+
     fields = {}
     for cand_field, wr_field in mapping.items():
         fv = getattr(data, wr_field)
         if fv.value:
-            fields[cand_field] = {"raw": fv.value, "normalized": fv.value, "source_text": cid_line.get(FIELD_LABELS[wr_field]), "source_ref": str(confirm.message_id)}
+            # raw = 직원·AI 가 쓴 그대로(원본 보존). 정리 값: 날짜는 YYYY-MM-DD(해석 불가면 비움 → 검증 EXT-02 '방문일 해석 불가'),
+            # 서술은 줄 나눔 유지·줄 안 공백 정리. 모델·S/N 은 식별·등록 단계가 같은 규칙으로 비교하므로 그대로 둔다.
+            # (이전에는 정리 값=원문이라 '2026.12.08' 이 검증은 통과하고 직접 등록에서 SOURCE_VALUE_MISMATCH 로 막혔다 — 2026-12-08 운영)
+            norm = fv.value if cand_field in ("model", "serial") else normalize(db, sess.org_id, "SERVICE_REPORT", cand_field, fv.value)
+            fields[cand_field] = {"raw": fv.value, "normalized": norm, "source_text": cid_line.get(FIELD_LABELS[wr_field]), "source_ref": str(confirm.message_id)}
     # 식별: 서버 식별값이 있으면 사용, 직원 수정 텍스트면 재식별 (추론 매칭은 검증에서 차단)
     ident, customer_id, device_id = {}, None, None
     if data.customer_id:
