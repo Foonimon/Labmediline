@@ -135,7 +135,7 @@ def split_actions(text: str | None) -> list[tuple[str, str]]:
     """조치 원문 → [(표준 유형, 원문 조각)]. 매칭 없으면 OTHER. 같은 유형 중복 제거."""
     if not text:
         return []
-    segs = [s.strip(" .") for s in re.split(r"\s*(?:및|,|/|\+|→|->|그리고|하고|후에|한 후|후)\s*", text) if s.strip(" .")]
+    segs = [s.strip(" .-·") for s in re.split(r"\s*(?:\n|및|,|/|\+|→|->|그리고|하고|후에|한 후|후)\s*", text) if s.strip(" .-·")]   # 줄 나눔도 조치 구분
     out, seen = [], set()
     for seg in segs or [text]:
         low = seg.lower()

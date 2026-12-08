@@ -32,7 +32,7 @@ export function ReportEditor({ report, onSaved }: { report: any; onSaved: (r: an
     <h3>서비스리포트 수정</h3>
     <label>방문일 <input className="input" type="date" value={v.occurred_at} onChange={e => setV({ ...v, occurred_at: e.target.value })} /></label>
     {FIELDS.map(([k, label]) => <label key={k} style={{ display: "block" }}>{label}
-      <textarea rows={2} style={{ width: "100%" }} value={v[k]} onChange={e => setV({ ...v, [k]: e.target.value })} /></label>)}
+      <textarea rows={4} style={{ width: "100%" }} placeholder="내용이 바뀌면 줄을 나눠 한 줄에 한 가지씩" value={v[k]} onChange={e => setV({ ...v, [k]: e.target.value })} /></label>)}
     <label style={{ display: "block" }}>수정 사유(필수) <input className="input" value={reason} onChange={e => setReason(e.target.value)} placeholder="예: 조치 내용 오기 정정" /></label>
     <div className="row"><button className="btn sm pri" disabled={busy || reason.trim().length < 2} onClick={save}>{busy ? "저장 중…" : "저장"}</button>
       <button className="btn sm" onClick={() => setOpen(false)}>취소</button>

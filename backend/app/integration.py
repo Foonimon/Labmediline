@@ -134,7 +134,8 @@ def normalize(db: Session, org_id, record_type: str, field: str, raw: str | None
     if field == "customer_code":
         m = re.search(r"(\d+)", v)
         return f"CUS-{int(m.group(1)):06d}" if m else None
-    return re.sub(r"\s+", " ", v)
+    from .ingest.extract import norm_text
+    return norm_text(v)   # Owner 2026-12-08: 서술 항목 줄 나눔 유지(줄 안 공백만 정리)
 
 
 # ------------------------------------------------------------------ identification (strict)
