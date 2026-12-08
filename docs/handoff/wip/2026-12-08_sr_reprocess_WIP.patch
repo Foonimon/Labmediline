@@ -1,0 +1,220 @@
+diff --git a/backend/app/config.py b/backend/app/config.py
+index 60f0e0e..be98696 100644
+--- a/backend/app/config.py
++++ b/backend/app/config.py
+@@ -77,6 +77,9 @@ class Settings(BaseSettings):
+     ocr_langs: str = "kor+eng"
+     ocr_dpi: int = 300
+     ocr_upscale: float = 1.0
++    ocr_reprocess_dpi: int = 400           # 관리자 SR OCR 재분석(강화 모드) 렌더링 DPI — 업로드 기본 경로는 ocr_dpi 유지
++    ocr_osd_min_confidence: float = 2.0    # 방향(OSD) 판정 신뢰도 하한 — 미만이면 회전하지 않음
++    sr_reprocess_job_timeout_seconds: int = 3600
+     text_layer_min_chars: int = 40
+     worker_max_attempts: int = 3
+     worker_lease_seconds: int = 120
+diff --git a/backend/app/ingest/ocr.py b/backend/app/ingest/ocr.py
+index b43cdd7..368df0a 100644
+--- a/backend/app/ingest/ocr.py
++++ b/backend/app/ingest/ocr.py
+@@ -96,10 +96,10 @@ def preprocess(img: Image.Image) -> tuple[Image.Image, float]:
+     return gray, angle
+ 
+ 
+-def _tesseract_tsv(img_path: Path) -> tuple[str, list, float | None]:
++def _tesseract_tsv(img_path: Path, psm: int = 6, base: Path | None = None) -> tuple[str, list, float | None]:
+     s = get_settings()
+-    base = img_path.with_suffix("")
+-    _run(["tesseract", str(img_path), str(base), "-l", s.ocr_langs, "--psm", "6", "txt", "tsv"])  # 1회 인식으로 텍스트(띄어쓰기 보존)+좌표
++    base = base or img_path.with_suffix("")
++    _run(["tesseract", str(img_path), str(base), "-l", s.ocr_langs, "--psm", str(psm), "txt", "tsv"])  # 1회 인식으로 텍스트(띄어쓰기 보존)+좌표
+     out = base.with_suffix(".tsv").read_text(encoding="utf-8", errors="ignore")
+     plain = base.with_suffix(".txt").read_text(encoding="utf-8", errors="ignore")
+     reader = csv.DictReader(io.StringIO(out), delimiter="\t", quoting=csv.QUOTE_NONE)
+@@ -167,3 +167,131 @@ def process_page(path: Path, mime: str, page_no: int, workdir: Path) -> PageResu
+     text, words, conf = _tesseract_tsv(proc_path)
+     return PageResult(text=text, words=words, text_source="OCR", engine=f"tesseract({s.ocr_langs},psm6)", engine_version=tesseract_version(),
+                       confidence=conf, width=proc.width, height=proc.height, rotation=angle, view_image=proc_path)
++
++
++# ------------------------------------------------------------------ 강화 OCR (SR 재분석 전용, Owner 2026-12-08)
++# 업로드 기본 경로(process_page)는 바꾸지 않는다. 관리자 'OCR 재분석'에서만 사용:
++#   고해상도 렌더링(ocr_reprocess_dpi) → 방향 판정(tesseract OSD) → 넓은 범위(±10°) 기울기 보정 →
++#   전처리 2종(대비 보정 / 배경 평탄화+이진화) × psm(6, 4) 중 'SR 필드 라벨 인식 수 + 평균 신뢰도'가 가장 높은 결과 선택.
++# 로컬 도구(poppler·tesseract·Pillow)만 사용 — 원본·텍스트를 외부로 보내지 않는다. 결정적(같은 입력 → 같은 결과).
++ENHANCED_ENGINE = "tesseract-enhanced-1.0"
++
++
++def _osd_rotation(img_path: Path) -> tuple[int, float]:
++    """tesseract OSD: (시계 방향 회전 필요 각도 0/90/180/270, 방향 신뢰도). 판정 불가면 (0, 0)."""
++    try:
++        out = _run(["tesseract", str(img_path), "-", "--psm", "0", "-l", "osd"]).stdout.decode(errors="ignore")
++    except OcrError:
++        return 0, 0.0
++    rot = re.search(r"Rotate:\s*(\d+)", out)
++    conf = re.search(r"Orientation confidence:\s*([\d.]+)", out)
++    return (int(rot.group(1)) if rot else 0), (float(conf.group(1)) if conf else 0.0)
++
++
++def _deskew_wide(gray: Image.Image) -> float:
++    """±10° 거친 탐색(1°) 후 ±1° 정밀 탐색(0.2°) — 기본 경로(±4°)보다 넓다."""
++    small = gray.resize((max(1, gray.width // 4), max(1, gray.height // 4)))
++    bw = small.point(lambda v: 255 if v < 140 else 0)
++
++    def sharp(a: float) -> float:
++        r = bw.rotate(a, resample=Image.BILINEAR, fillcolor=0)
++        rows = list(r.resize((1, r.height), resample=Image.BOX).tobytes())
++        return sum((rows[i] - rows[i - 1]) ** 2 for i in range(1, len(rows)))
++
++    best = max(range(-10, 11), key=lambda a: (sharp(a), -abs(a)))
++    fine = max((best + d / 10 for d in range(-10, 11, 2)), key=lambda a: (sharp(a), -abs(a)))
++    return round(fine, 1)
++
++
++def _otsu(gray: Image.Image) -> int:
++    hist = gray.histogram()[:256]
++    total = sum(hist)
++    sum_all = sum(i * h for i, h in enumerate(hist))
++    wb = sb = 0
++    best_t, best_v = 128, -1.0
++    for t in range(256):
++        wb += hist[t]
++        if wb == 0:
++            continue
++        wf = total - wb
++        if wf == 0:
++            break
++        sb += t * hist[t]
++        mb, mf = sb / wb, (sum_all - sb) / wf
++        v = wb * wf * (mb - mf) ** 2
++        if v > best_v:
++            best_t, best_v = t, v
++    return best_t
++
++
++def flatten_binarize(gray: Image.Image) -> Image.Image:
++    """배경 평탄화(조명 얼룩·저대비 제거) 후 Otsu 이진화. numpy 없이 Pillow 만 사용."""
++    from PIL import ImageChops, ImageFilter
++
++    k = max(1, min(gray.width, gray.height) // 60)
++    small = gray.resize((max(1, gray.width // k), max(1, gray.height // k)), Image.BOX)
++    bg = small.filter(ImageFilter.MaxFilter(5)).filter(ImageFilter.GaussianBlur(2)).resize(gray.size, Image.BILINEAR)
++    flat = ImageOps.autocontrast(ImageOps.invert(ImageChops.subtract(bg, gray)), cutoff=1)
++    t = _otsu(flat)
++    return flat.point(lambda v: 255 if v > t else 0)
++
++
++def score_text(text: str, words: list, conf: float | None) -> tuple:
++    """SR 양식 기준 판독 품질: (필수 필드 수, 전체 필드 수, 평균 신뢰도). 값을 만들지 않고 라벨 인식 결과만 센다."""
++    from ..validation.rules import DOC_REQUIRED
++    from .extract import extract
++
++    ex = extract([(1, text or "", words)])
++    found = {k for k, v in ex.fields.items() if v.get("raw")}
++    return (len(found & set(DOC_REQUIRED)), len(found), round(conf or 0.0, 2))
++
++
++def process_page_enhanced(path: Path, mime: str, page_no: int, workdir: Path, *, heartbeat=None) -> PageResult:
++    """강화 OCR 1쪽. 텍스트 레이어 PDF 는 기본 경로와 같다(OCR 불필요). heartbeat: 각 tesseract 실행 전 호출(업무 lease 연장)."""
++    s = get_settings()
++    beat = heartbeat or (lambda: None)
++    if mime == "application/pdf":
++        text, _, _, _ = _pdf_text_layer(path, page_no)
++        if len(re.sub(r"\s", "", text)) >= s.text_layer_min_chars:
++            return process_page(path, mime, page_no, workdir)
++        img = Image.open(_render_pdf_page(path, page_no, s.ocr_reprocess_dpi, workdir / f"rx-raster-{page_no}"))
++    else:
++        img = Image.open(path)
++        img.load()
++    gray = ImageOps.autocontrast(ImageOps.grayscale(img), cutoff=1)
++    if gray.width < 2000:  # 저해상도 이미지 원본 확대(이미지는 렌더링 DPI 를 올릴 수 없음)
++        f = 2400 / gray.width
++        gray = gray.resize((int(gray.width * f), int(gray.height * f)), Image.LANCZOS)
++    flat = flatten_binarize(gray)  # 방향·기울기 판정은 평탄화 이진 영상으로(저대비·조명 얼룩에서도 판정되도록)
++    probe = workdir / f"rx-osd-{page_no}.png"
++    flat.save(probe, "PNG")
++    beat()
++    rot, rconf = _osd_rotation(probe)
++    if rot and rconf >= s.ocr_osd_min_confidence:
++        gray, flat = (im.rotate(-rot, expand=True, fillcolor=255) for im in (gray, flat))  # OSD 'Rotate' = 시계 방향 회전 필요 각도
++    else:
++        rot = 0
++    angle = _deskew_wide(flat)
++    if angle:
++        gray = gray.rotate(angle, resample=Image.BICUBIC, fillcolor=255)
++        flat = flatten_binarize(gray)
++    variants = {"contrast": gray, "flat": flat}
++    best = None
++    for vname, vimg in variants.items():
++        vpath = workdir / f"rx-{vname}-{page_no}.png"
++        vimg.save(vpath, "PNG")
++        for psm in (6, 4):
++            beat()
++            text, words, conf = _tesseract_tsv(vpath, psm=psm, base=workdir / f"rx-{vname}-{page_no}-psm{psm}")
++            sc = score_text(text, words, conf)
++            if best is None or sc > best[0]:
++                best = (sc, vname, psm, text, words, conf)
++    sc, vname, psm, text, words, conf = best
++    view = workdir / f"view-{page_no}.png"
++    variants[vname].save(view, "PNG")
++    for f in workdir.glob(f"rx-*-{page_no}*"):  # 중간 산출물 정리(최종 view 만 보존)
++        f.unlink(missing_ok=True)
++    return PageResult(text=text, words=words, text_source="OCR",
++                      engine=f"{ENHANCED_ENGINE}({s.ocr_langs},{vname},psm{psm},{s.ocr_reprocess_dpi}dpi,rot{rot})",
++                      engine_version=tesseract_version(), confidence=conf, width=gray.width, height=gray.height,
++                      rotation=angle, view_image=view)
+diff --git a/backend/tests/sr_ocr_synth.py b/backend/tests/sr_ocr_synth.py
+new file mode 100644
+index 0000000..2debfae
+--- /dev/null
++++ b/backend/tests/sr_ocr_synth.py
+@@ -0,0 +1,50 @@
++"""합성 한국어 서비스리포트 스캔 이미지/PDF 생성(시험 전용). 실제 회사 자료 없음."""
++from pathlib import Path
++
++from PIL import Image, ImageDraw, ImageFilter, ImageFont
++
++FONT = "/usr/share/fonts/truetype/nanum/NanumGothic.ttf"
++FONT_B = "/usr/share/fonts/truetype/nanum/NanumGothicBold.ttf"
++W, H = 1654, 2339  # A4 @ 200dpi
++LABELS = [("visit_date", "방문일"), ("hospital", "병원명"), ("model", "장비 모델"), ("serial", "일련번호"), ("technician", "담당자"),
++          ("symptom", "증상"), ("action", "조치"), ("outcome", "결과")]
++
++
++def _f(size, bold=False):
++    return ImageFont.truetype(FONT_B if bold else FONT, size)
++
++
++def render(values: dict) -> Image.Image:
++    img = Image.new("L", (W, H), 255)
++    d = ImageDraw.Draw(img)
++    d.text((120, 110), "서비스 리포트  SERVICE REPORT", font=_f(56, True), fill=0)
++    d.text((120, 220), "합성 시험 문서 (실제 고객 아님)", font=_f(26), fill=90)
++    d.line((120, 290, W - 120, 290), fill=0, width=3)
++    y = 360
++    for key, label in LABELS:
++        d.text((120, y), f"{label}:", font=_f(34, True), fill=0)
++        if values.get(key):
++            d.text((420, y), str(values[key]), font=_f(34), fill=0)
++        y += 80
++    return img
++
++
++def degrade(img: Image.Image, *, angle: float = 0.0, upside_down: bool = False, low_contrast: bool = False) -> Image.Image:
++    """스캔 열화 모의: 큰 기울기(기본 경로 탐색 범위 ±4° 밖), 거꾸로 스캔, 저대비+조명 얼룩+흐림."""
++    if angle:
++        img = img.rotate(angle, resample=Image.BICUBIC, expand=False, fillcolor=255)
++    if upside_down:
++        img = img.rotate(180)
++    if low_contrast:
++        # 저대비(글자 145~ / 배경 ~205) + 왼→오 조명 그라데이션 + 약한 흐림
++        grad = Image.linear_gradient("L").rotate(90).resize(img.size)
++        img = img.point(lambda v: 145 + v * 0.24)
++        img = Image.blend(img, grad.point(lambda v: 150 + v * 0.3), 0.35)
++        img = img.filter(ImageFilter.GaussianBlur(1.2))
++    return img
++
++
++def to_pdf(img: Image.Image, path: Path, dpi: int = 200) -> Path:
++    """텍스트 레이어 없는 스캔 PDF."""
++    img.convert("L").save(path, "PDF", resolution=dpi)
++    return path
