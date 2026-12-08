@@ -116,7 +116,12 @@ SELECT d.doc_no, s.reader, s.status, count(DISTINCT s.study_id), count(r.result_
        count(r.result_id) FILTER (WHERE r.external_value IS NOT NULL AND r.internal_value IS NOT NULL),
        count(r.result_id) FILTER (WHERE r.external_in_range = false OR r.internal_in_range = false),
        count(r.result_id) FILTER (WHERE r.reference_raw IS NOT NULL), count(DISTINCT r.analyte),
-       count(DISTINCT s.study_id) FILTER (WHERE s.reader_note IS NOT NULL)
+       count(DISTINCT s.study_id) FILTER (WHERE s.reader_note IS NOT NULL),
+       count(r.result_id) FILTER (WHERE r.external_raw IS NULL), count(r.result_id) FILTER (WHERE r.internal_raw IS NULL),
+       count(r.result_id) FILTER (WHERE r.internal_raw IS NOT NULL AND r.internal_value IS NULL),
+       count(r.result_id) FILTER (WHERE r.external_raw IS NOT NULL AND r.external_value IS NULL),
+       count(DISTINCT s.study_id) FILTER (WHERE s.reader_note LIKE '%[서버 검증]%'),
+       count(DISTINCT s.customer_id)
 FROM comparison_studies s JOIN documents d ON d.document_id = s.document_id
 LEFT JOIN comparison_results r ON r.study_id = s.study_id GROUP BY 1, 2, 3 ORDER BY 1, 2, 3"""
 _CMP_AUDIT = """
@@ -128,7 +133,8 @@ WHERE action IN ('hermes.comparison_read', 'comparison.hermes_read', 'comparison
 def _cmp_status(c):
     return {"jobs": [dict(zip(("doc_no", "status", "outcome", "jobs", "attempts", "parts", "results", "errors"), r)) for r in _rows(c, _CMP_JOBS)],
             "studies": [dict(zip(("doc_no", "reader", "status", "studies", "results", "both_numeric", "out_of_range", "with_reference",
-                                  "distinct_analytes", "with_note"), r)) for r in _rows(c, _CMP_STUDIES)],
+                                  "distinct_analytes", "with_note", "external_empty", "internal_empty", "internal_text", "external_text",
+                                  "server_flagged_studies", "customers"), r)) for r in _rows(c, _CMP_STUDIES)],
             "audit": [dict(zip(("action", "status", "count", "last_at"), r)) for r in _rows(c, _CMP_AUDIT)]}
 
 
