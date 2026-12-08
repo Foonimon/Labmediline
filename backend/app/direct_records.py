@@ -102,13 +102,17 @@ def source_digest(db,c):
           "candidate":str(c.candidate_id),"version":c.version,"customer":str(c.customer_id),"device":str(c.device_id)}
     return sha256(json.dumps(data,ensure_ascii=False,sort_keys=True,default=str).encode()).hexdigest()
 
-def register(db,user,candidate_id,expected_version,session_id=None):
+def register(db,user,candidate_id,expected_version,session_id=None,*,org_admin=False):
+    # org_admin: 관리자 SR OCR 재분석(sr_reprocess)만 사용 — 다른 직원이 올린 같은 조직 원본 문서 후보를 관리자 명의로 등록.
+    # API 경로(POST /api/direct-records)는 이 값을 넘기지 않으므로 기존 '본인 원본만' 규칙은 그대로다.
     # Serializes direct writes for this organization, including distinct candidate lineages.
     db.execute(text("select pg_advisory_xact_lock(hashtextextended(:key,0))"),{"key":"direct-registration:"+str(user.org_id)})
     db.refresh(user)
     if not user.active:fail("ACCOUNT_DISABLED",status=403)
     c=db.scalar(select(RecordCandidate).where(RecordCandidate.candidate_id==candidate_id).with_for_update().execution_options(populate_existing=True))
-    if not c or not source_allowed(db,user,c,session_id):fail("NOT_FOUND","등록 대상 없음",404)
+    admin_doc=bool(org_admin and c and user.role=="ADMIN" and c.org_id==user.org_id and c.document_id and c.source_type=="DOCUMENT"
+                   and c.record_type=="SERVICE_REPORT")
+    if not c or not (admin_doc or source_allowed(db,user,c,session_id)):fail("NOT_FOUND","등록 대상 없음",404)
     if c.record_type not in TYPES:fail("APPROVAL_POLICY_UNCHANGED")
     if c.version!=expected_version:fail("VERSION_CONFLICT")
     existing=db.get(RecordRegistration,c.candidate_id)
