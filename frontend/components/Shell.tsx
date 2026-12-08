@@ -38,6 +38,7 @@ const NAV: { href: string; label: string; icon: string; admin?: boolean; group?:
   { href: "/asset-reconcile", label: "자산 대장 대조", icon: "M4 6h16M4 12h16M4 18h10M18 16l2 2 3-4", admin: true },
   { href: "/hermes", label: "중앙 AI (Hermes)", icon: "M12 3l8 4.5v9L12 21l-8-4.5v-9zM12 12l8-4.5M12 12v9M12 12L4 7.5", admin: true },
   { href: "/sr-transcript", label: "SR 전산화본 가져오기", icon: "M7 3h7l5 5v13H7zM14 3v5h5M10 14l2 2 4-4", admin: true },
+  { href: "/sr-diagnostics", label: "SR 진단(후보 건수·보완 사유)", icon: "M4 20h16M6 16V9m5 7V5m5 11v-4", admin: true },
   { href: "/review", label: "원본 비교 검수", icon: "M3 12s3-7 9-7 9 7 9 7-3 7-9 7-9-7-9-7zm9 3a3 3 0 1 0 0-6 3 3 0 0 0 0 6z", admin: true },
   { href: "/quality", label: "품질 평가", icon: "M5 12l4 4 10-10", admin: true },
   { href: "/monitor", label: "운영 모니터링", icon: "M3 12h4l3-8 4 16 3-8h4", admin: true },
