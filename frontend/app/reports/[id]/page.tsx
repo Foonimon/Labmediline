@@ -1,6 +1,7 @@
 "use client";
 import Link from "next/link";
 import { use, useState } from "react";
+import { ReportPdfButtons } from "@/components/ReportPdfMail";
 import { SourceViewer } from "@/components/SourceViewer";
 import { useMe } from "@/components/Shell";
 import { Guard, Pill, SqlBadge, useApi } from "@/components/ui";
@@ -15,7 +16,7 @@ export default function ReportDetail({ params }: { params: Promise<{ id: string 
     <Guard q={q} what="리포트 불러오는 중">{(r) => (
       <>
         <div className="head"><div><h1>{r.code} · {r.customer_name}</h1><p>{r.occurred_at} · {r.device_model ? `${r.device_model} ${r.serial_no}` : "장비 미확정"} · 승인 {kst(r.approved_at)} · 정본 rev {r.revision}</p></div>
-          <div className="row"><SqlBadge /><Link className="btn" href="/reports">목록</Link></div></div>
+          <div className="row"><SqlBadge /><ReportPdfButtons reportId={r.report_id} code={r.code} /><Link className="btn" href="/reports">목록</Link></div></div>
         <div className="split">
           <section className="panel"><header><h2>승인 기록</h2>{r.outcome_verification === "STAFF_REPORTED" ? <Pill kind="p-warn">결과: 직원 보고</Pill> : <Pill kind="p-ink">결과: 원본 문서 기재</Pill>}</header>
             <div className="tbl"><table><tbody>

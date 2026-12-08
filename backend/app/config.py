@@ -60,6 +60,19 @@ class Settings(BaseSettings):
     login_max_failures: int = 5      # 같은 이메일 또는 같은 접속지에서 연속 실패 허용 횟수
     login_lock_minutes: int = 10
 
+    # 서비스 리포트 PDF 메일 발송(Owner 2026-12-08). 기본 꺼짐 — 회사 SMTP 계정을 Railway 변수로만 연결(비밀번호 커밋 금지)
+    report_email_enabled: bool = False
+    smtp_host: str = ""
+    smtp_port: int = 587
+    smtp_user: str = ""
+    smtp_password: str = ""
+    smtp_from: str = ""                # 보내는 주소(예: service@회사도메인)
+    smtp_starttls: bool = True         # 587 STARTTLS. 465 직접 TLS 는 SMTP_SSL=true
+    smtp_ssl: bool = False
+    smtp_timeout_seconds: int = 20
+    report_email_per_minute: int = 3   # 직원 1명당 분당 발송 상한(남용 방지)
+    report_email_per_day: int = 50     # 직원 1명당 일일 발송 상한
+
     # OCR
     ocr_langs: str = "kor+eng"
     ocr_dpi: int = 300
