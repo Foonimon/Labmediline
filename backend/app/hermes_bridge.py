@@ -154,9 +154,11 @@ def instruct(db: Session, user: User, text: str, history: list[dict] | None = No
     return {"answer": answer, "masked": masked, "usage": usage}
 
 
-def _call(db: Session, org_id, actor_id, prompt: str, session_key: str, action: str, target_id=None, detail: dict | None = None):
+def _call(db: Session, org_id, actor_id, prompt: str, session_key: str, action: str, target_id=None, detail: dict | None = None,
+          min_timeout: int = 0):
     """Hermes 1회 호출(OpenAI 호환). 실패는 HermesUnavailable(CALL_FAILED) — 회로 차단기·감사 기록 포함."""
     _, base, key, t = _cfg()
+    t = max(t, min_timeout)   # 긴 변환 작업(비교검사 판독 등)은 기본 대기 시간보다 길게
     started = time.monotonic()
     try:
         r = httpx.post(base + "/v1/chat/completions", json={"model": "hermes-agent", "messages": [{"role": "user", "content": prompt}]},

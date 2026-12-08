@@ -69,6 +69,7 @@ def void_pending(db, document_id, sheet_name) -> int:
     for old in db.scalars(select(ComparisonStudy).where(ComparisonStudy.document_id == document_id, ComparisonStudy.sheet_name == sheet_name,
                                                        ComparisonStudy.status == "PROPOSED")):
         old.status, n = "VOID", n + 1
+    db.flush()   # 세션 autoflush 꺼짐 — 이어지는 번호 계산(store)이 VOID 를 보도록
     return n
 
 

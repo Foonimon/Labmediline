@@ -15,44 +15,75 @@ from .audit import audit
 from .models import ComparisonStudy, Document, SourceRow
 
 PERSON_LINE = re.compile(r"(님\s*$|님\s*[\(\)]|성\s*명|환자\s*명|이\s*름)")
-MAX_ROWS = 1500
+MAX_ROWS = 5000
+CHUNK = 80     # 한 번에 Hermes 에 보내는 행 수(긴 시트는 검체 경계에서 나눠 여러 작업으로 판독 — 응답 잘림 방지)
+HEAD = 6        # 나눈 조각마다 붙이는 시트 머리글(제목·열 이름) 참고 행 수
 SCHEMA = ('{"title": "시트 제목 또는 null", "external_lab": "비교(외부) 기관 이름 또는 null", '
           '"samples": [{"instrument": "검사장비 또는 null", "results": [{"source_row": 7, "analyte": "검사명", "hl": null, "dp": null, '
           '"external": "외부 기관 결과 원문", "internal": "원내 결과 원문", "unit": "단위", "reference": "참고치 원문"}]}], '
           '"note": "판독 메모(불확실한 부분)"}')
 
 
-def sheet_text(db, document_id, sheet) -> tuple[str, set[int]]:
+def _lines(db, document_id, sheet) -> list[tuple[int, str, bool]]:
+    """(행 번호, 가린 행 문자열, 검체 구분 줄 여부). 빈 행은 뺀다."""
     rows = db.scalars(select(SourceRow).where(SourceRow.document_id == document_id, SourceRow.sheet_name == sheet)
                       .order_by(SourceRow.row_no).limit(MAX_ROWS)).all()
     from .hermes_bridge import redact
-    lines, nos = [], set()
+    out = []
     for r in rows:
         cells = ["" if c in (None, "") else str(c).replace("\n", " ").strip() for c in (r.cells or [])]
         if not any(cells):
             continue
         txt = " | ".join(cells).rstrip(" |")
-        if PERSON_LINE.search(txt) and sum(1 for c in cells if c) <= 2:
+        person = bool(PERSON_LINE.search(txt) and sum(1 for c in cells if c) <= 2)
+        if person:
             txt = "[검체 구분]"   # 환자 이름·나이 줄은 보내지 않는다(새 검체 시작 표시만)
         txt, _ = redact(txt)
-        lines.append(f"R{r.row_no}: {txt}")
-        nos.add(r.row_no)
-    return "\n".join(lines), nos
+        out.append((r.row_no, txt, person))
+    return out
 
 
-def enqueue(db, doc: Document, sheet: str, user_id=None) -> None:
-    """시트별 판독 작업 1건. 같은 시트 작업이 대기·진행 중이면 새로 만들지 않는다(다시 판독 = 다음 순번 키)."""
+def sheet_text(db, document_id, sheet, lo=None, hi=None) -> tuple[str, set[int]]:
+    """lo~hi 행(포함)만 판독 대상. 시트 중간 조각이면 머리글 몇 줄을 '참고'로 앞에 붙인다(그 행은 결과로 받지 않음)."""
+    allr = _lines(db, document_id, sheet)
+    body = [x for x in allr if (lo is None or x[0] >= lo) and (hi is None or x[0] <= hi)]
+    head = [x for x in allr[:HEAD] if lo is not None and x[0] < lo and not x[2]]
+    lines = [f"(참고 머리글) R{n}: {t}" for n, t, _ in head] + [f"R{n}: {t}" for n, t, _ in body]
+    return "\n".join(lines), {n for n, _, _ in body}
+
+
+def chunks(db, document_id, sheet) -> list[tuple[int, int]]:
+    """CHUNK 행 단위로 나누되, 가능하면 검체 구분 줄 바로 앞에서 끊는다."""
+    allr = _lines(db, document_id, sheet)
+    out, i = [], 0
+    while i < len(allr):
+        j = min(i + CHUNK, len(allr))
+        if j < len(allr):
+            cut = next((k for k in range(j, i + CHUNK // 2, -1) if allr[k][2]), None)   # 뒤에서부터 검체 시작 줄 찾기
+            j = cut or j
+        out.append((allr[i][0], allr[j - 1][0]))
+        i = j
+    return out
+
+
+def enqueue(db, doc: Document, sheet: str, user_id=None) -> int:
+    """시트별 판독 작업(긴 시트는 조각별 여러 건). 같은 시트 작업이 대기·진행 중이면 새로 만들지 않는다.
+    다시 판독하면 아직 승인 안 된 이전 판독은 여기서 VOID(보존) — 조각들이 서로 지우지 않게 저장 단계가 아니라 대기열 단계에서 정리한다."""
     from sqlalchemy import func
     from . import jobs
     from .models import WorkJob
     base = f"hermes-comparison:{doc.document_id}:{sheet}:"
     if db.scalar(select(WorkJob.job_id).where(WorkJob.idempotency_key.like(base + "%"), WorkJob.status.in_(("QUEUED", "RUNNING")))):
-        return
+        return 0
+    cmp.void_pending(db, doc.document_id, sheet)
     n = db.scalar(select(func.count()).select_from(WorkJob).where(WorkJob.idempotency_key.like(base + "%"))) or 0
-    j = jobs.enqueue(db, org_id=doc.org_id, kind="HERMES_COMPARISON", ref_id=doc.document_id, key=f"{base}{n + 1}", user_id=user_id,
-                     max_attempts=2, timeout_seconds=600)
-    if "sheet" not in (j.checkpoint or {}):
-        j.checkpoint = {**(j.checkpoint or {}), "sheet": sheet}
+    parts = chunks(db, doc.document_id, sheet) or [(None, None)]
+    for k, (lo, hi) in enumerate(parts, 1):
+        j = jobs.enqueue(db, org_id=doc.org_id, kind="HERMES_COMPARISON", ref_id=doc.document_id, key=f"{base}{n + k}", user_id=user_id,
+                         max_attempts=2, timeout_seconds=600)
+        if "sheet" not in (j.checkpoint or {}):
+            j.checkpoint = {**(j.checkpoint or {}), "sheet": sheet, "lo": lo, "hi": hi, "part": k, "parts": len(parts)}
+    return len(parts)
 
 
 def parse(answer: str) -> dict | None:
@@ -73,8 +104,10 @@ def parse(answer: str) -> dict | None:
 
 
 def store(db, doc: Document, sheet: str, data: dict, valid_rows: set[int], actor_id=None) -> int:
-    cmp.void_pending(db, doc.document_id, sheet)
-    n, sample_no = 0, 0
+    from sqlalchemy import func
+    n = 0
+    sample_no = db.scalar(select(func.max(ComparisonStudy.sample_no)).where(   # 조각별 저장: 같은 시트의 기존 판독 뒤로 번호 이어 붙임
+        ComparisonStudy.document_id == doc.document_id, ComparisonStudy.sheet_name == sheet, ComparisonStudy.status != "VOID")) or 0
     for smp in data.get("samples") or []:
         results = [r for r in (smp.get("results") or []) if isinstance(r, dict) and str(r.get("analyte") or "").strip()
                    and (r.get("external") not in (None, "") or r.get("internal") not in (None, ""))]
@@ -103,14 +136,16 @@ def execute(db, j) -> None:
     sheet = (j.checkpoint or {}).get("sheet")
     if not doc or not sheet:
         jobs.complete_in_tx(db); db.commit(); return
-    text, nos = sheet_text(db, doc.document_id, sheet)
+    ck = j.checkpoint or {}
+    text, nos = sheet_text(db, doc.document_id, sheet, ck.get("lo"), ck.get("hi"))
+    part = f" (조각 {ck['part']}/{ck['parts']}, R{ck['lo']}~R{ck['hi']} — '(참고 머리글)' 줄은 열 이름 참고용이며 결과로 넣지 마세요)" if (ck.get("parts") or 1) > 1 else ""
     prompt = ("[장비 비교검사 판독 — 사내 DB 변환] 아래는 업로드된 비교검사 시트입니다(행 번호 R…, 셀은 ' | ' 로 구분, 환자 정보는 가렸습니다). "
               "양식은 매번 다릅니다. 각 검체(‘[검체 구분]’ 또는 머리글 반복으로 나뉨)의 항목별로 외부(타 기관) 결과와 원내 결과를 찾아 "
               "아래 JSON 구조로만 변환하세요. 값은 시트에 적힌 원문 그대로(계산·추정 금지), 없으면 null. 병합 셀(위 칸과 같은 장비)은 이어 쓰세요. "
-              "환자 이름·나이 등 개인정보는 넣지 마세요. 마지막에 JSON 하나만 출력:\n" + SCHEMA + "\n\n시트 '" + sheet + "':\n" + text[:60000])
+              "환자 이름·나이 등 개인정보는 넣지 마세요. 마지막에 JSON 하나만 출력:\n" + SCHEMA + "\n\n시트 '" + sheet + "'" + part + ":\n" + text[:60000])
     try:
         answer, _ = hermes_bridge._call(db, doc.org_id, j.user_id, prompt, f"labmediline-comparison:{doc.org_id}", "hermes.comparison_read",
-                                        doc.document_id, {"sheet": sheet, "rows": len(nos)})
+                                        doc.document_id, {"sheet": sheet, "rows": len(nos), "part": ck.get("part")}, min_timeout=420)
     except hermes_bridge.HermesUnavailable as e:
         if e.code in ("CALL_FAILED", "CIRCUIT_OPEN"):
             raise   # 일시 장애 → 작업 큐 재시도

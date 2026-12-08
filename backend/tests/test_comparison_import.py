@@ -181,3 +181,77 @@ def test_hermes_unparseable_answer_stores_nothing(monkeypatch):
         comparison_hermes.execute(db, j)
         assert db.get(WorkJob, j.job_id).checkpoint["outcome"] == "UNPARSEABLE"
         assert not db.scalar(select(func.count()).select_from(ComparisonStudy).where(ComparisonStudy.document_id == doc, ComparisonStudy.reader == "HERMES"))
+
+
+def test_convert_misfiled_excel_to_comparison_hermes_chunks(monkeypatch):
+    """다른 유형(QC 및 Calibration)으로 올라간 긴 비교검사 엑셀 → 관리자 전환 → 원본·추출 행 보존, 미승인 후보 대체,
+    Hermes 조각별(검체 경계) 판독 → 검체 번호 이어 붙임 → 승인 대기."""
+    import json as _json
+    import re as _re
+    from app import comparison_hermes, hermes_bridge
+    from app.config import get_settings
+    from app.models import RecordCandidate, SourceRow, WorkJob
+    w = Workbook(); q = w.active; q.title = "비교"
+    q.append(["합성 원내-수탁 비교 정리본"])
+    for i in range(40):                                                   # 40 검체 × 6행 = 240행 → 여러 조각
+        q.append([f"{FAKE_PATIENT}{i}(3{i % 10})님"])
+        q.append(["검사장비", "검사명", "HL", "DP", "수탁결과", "원내결과", "UNIT", "참고치"])
+        for a in ("Albumin", "AST", "ALT", "TSH"):
+            q.append(["합성장비", a, None, None, 3.5 + i / 100, 3.6, "g/dL", "3.50 ~ 5.20"])
+    buf = io.BytesIO(); w.save(buf)
+    admin = client_for("admin@demo.local")
+    r = admin.post("/api/imports", data={"data_type": "QC_CAL", "attested": "true"},
+                   files={"files": (f"합성 비교 정리본-{uuid.uuid4().hex[:6]}.xlsx", buf.getvalue(),
+                                    "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")})
+    assert r.status_code == 200, r.text
+    doc = uuid.UUID(r.json()["results"][0]["document_id"])
+    for _ in range(240):
+        with SessionLocal() as db:
+            if db.get(Document, doc).status not in ("QUEUED", "PROCESSING"):
+                break
+        time.sleep(0.25)
+    staff = client_for("staff.a@demo.local")
+    assert staff.post(f"/api/comparisons/documents/{doc}/convert").status_code == 403
+    conv = admin.get("/api/comparisons/convertible").json()["items"]
+    assert any(x["document_id"] == str(doc) and x["suggested"] for x in conv)
+    with SessionLocal() as db:
+        nrows = db.scalar(select(func.count()).select_from(SourceRow).where(SourceRow.document_id == doc))
+    monkeypatch.setattr(get_settings(), "hermes_enabled", True)
+    sent = []
+
+    def fake(db, org, uid, prompt, *a, **k):                              # 조각의 행만 결과로 돌려주는 가짜 Hermes
+        sent.append(prompt)
+        samples, cur = [], None
+        for ln in prompt.splitlines():
+            m = _re.match(r"R(\d+): (.*)", ln)
+            if not m:
+                continue
+            cells = m.group(2).split(" | ")
+            if cells[0] == "[검체 구분]":
+                cur = {"instrument": "합성장비", "results": []}; samples.append(cur)
+            elif cur is not None and len(cells) >= 6 and cells[1] != "검사명":
+                cur["results"].append({"source_row": int(m.group(1)), "analyte": cells[1], "external": cells[4], "internal": cells[5]})
+        return "결과\n" + _json.dumps({"title": "합성", "external_lab": "수탁", "samples": samples, "note": None}), {}
+    monkeypatch.setattr(hermes_bridge, "_call", fake)
+    res = admin.post(f"/api/comparisons/documents/{doc}/convert")
+    assert res.status_code == 200, res.text
+    body = res.json()
+    assert body["from"] == "QC_CAL" and body["reader"] == "HERMES" and body["hermes_jobs"] >= 2
+    assert admin.post(f"/api/comparisons/documents/{doc}/convert").status_code == 409      # 중복 전환 없음
+    with SessionLocal() as db:
+        assert db.get(Document, doc).data_type == "COMPARISON"
+        assert db.scalar(select(func.count()).select_from(SourceRow).where(SourceRow.document_id == doc)) == nrows   # 추출 행 보존
+        assert not db.scalar(select(func.count()).select_from(RecordCandidate).where(
+            RecordCandidate.document_id == doc, RecordCandidate.status.not_in(("SUPERSEDED", "REJECTED"))))
+        js = db.scalars(select(WorkJob).where(WorkJob.kind == "HERMES_COMPARISON", WorkJob.ref_id == doc).order_by(WorkJob.created_at)).all()
+        js = sorted(js, key=lambda j: j.checkpoint["part"])
+        for j in js:
+            comparison_hermes.execute(db, j)
+    assert all(FAKE_PATIENT not in p for p in sent)
+    assert all(len(_re.findall(r"^R\d+:", p, _re.M)) <= comparison_hermes.CHUNK for p in sent)
+    assert all("(참고 머리글)" in p for p in sent[1:])                                   # 중간 조각에도 머리글 참고 제공
+    with SessionLocal() as db:
+        st = db.scalars(select(ComparisonStudy).where(ComparisonStudy.document_id == doc, ComparisonStudy.reader == "HERMES",
+                                                      ComparisonStudy.status == "PROPOSED").order_by(ComparisonStudy.sample_no)).all()
+        assert [s.sample_no for s in st] == list(range(1, 41))                           # 검체가 조각 경계에서 잘리지 않음
+        assert all(db.scalar(select(func.count()).select_from(ComparisonResult).where(ComparisonResult.study_id == s.study_id)) == 4 for s in st)

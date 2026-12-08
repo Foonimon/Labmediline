@@ -47,6 +47,20 @@ def list_studies(q: str | None = None, customer_id: str | None = None, status: s
                                                                                        ComparisonStudy.status == "PROPOSED")) if user.role == "ADMIN" else None}
 
 
+@router.get("/api/comparisons/convertible")
+def convertible(admin: User = Depends(require_admin), db: Session = Depends(get_db)):
+    """다른 유형(예: QC 및 Calibration)으로 잘못 올라간 엑셀 목록 — 관리자가 비교검사로 전환할 수 있다. 이미 승인 반영된 후보가 있는 원본은 제외."""
+    from ..models import Document, RecordCandidate
+    approved = select(RecordCandidate.document_id).where(RecordCandidate.document_id.is_not(None),
+                                                         RecordCandidate.status.in_(("APPROVED", "REGISTERED")))
+    docs = db.scalars(select(Document).where(Document.org_id == admin.org_id, Document.data_type != "COMPARISON",
+                                             or_(Document.filename.ilike("%.xlsx"), Document.filename.ilike("%.xls")),
+                                             Document.document_id.not_in(approved))
+                      .order_by(Document.created_at.desc()).limit(50)).all()
+    return {"items": [{"document_id": str(d.document_id), "doc_no": d.doc_no, "filename": d.filename, "data_type": d.data_type,
+                       "status": d.status, "suggested": "비교" in d.filename} for d in docs]}
+
+
 @router.get("/api/comparisons/{study_id}")
 def get_study(study_id: str, user: User = Depends(current_user), db: Session = Depends(get_db)):
     s = db.get(ComparisonStudy, parse_uuid(study_id))
@@ -105,6 +119,55 @@ def reread(document_id: str, admin: User = Depends(require_admin), db: Session =
           detail={"sheets": len(sheets)})
     db.commit()
     return {"queued_sheets": len(sheets)}
+
+
+@router.post("/api/comparisons/documents/{document_id}/convert")
+def convert(document_id: str, admin: User = Depends(require_admin), db: Session = Depends(get_db)):
+    """다른 유형으로 올라간 엑셀을 비교검사로 전환(관리자). 원본 파일·추출 행(source_rows)은 그대로 두고,
+    그 원본에서 나온 미승인 후보·매핑만 SUPERSEDED(보존) 처리한 뒤 Hermes 판독(시트·조각별)을 대기열에 넣는다.
+    Hermes 가 꺼져 있으면 열 매핑으로 판독. 결과는 승인 대기(PROPOSED) — 관리자 승인 전에는 사내 DB 에 반영되지 않는다."""
+    from .. import comparison_hermes, integration
+    from ..config import get_settings
+    from ..models import Document, ImportMapping, RecordCandidate, SourceRow
+    d = db.get(Document, parse_uuid(document_id), with_for_update=True)
+    if not d or d.org_id != admin.org_id:
+        raise err(404, "NOT_FOUND", "원본 없음")
+    if d.data_type == "COMPARISON":
+        raise err(409, "ALREADY_COMPARISON", "이미 비교검사 원본입니다 — '다시 판독'을 사용하세요")
+    if not d.filename.lower().endswith((".xlsx", ".xls")):
+        raise err(422, "NOT_EXCEL", "엑셀 원본만 전환할 수 있습니다")
+    if db.scalar(select(RecordCandidate.candidate_id).where(RecordCandidate.document_id == d.document_id,
+                                                            RecordCandidate.status.in_(("APPROVED", "REGISTERED")))):
+        raise err(409, "HAS_APPROVED", "이미 승인 반영된 기록이 있는 원본은 전환할 수 없습니다")
+    sheets = sorted(set(db.scalars(select(SourceRow.sheet_name).where(SourceRow.document_id == d.document_id))))
+    if not sheets:
+        raise err(409, "NO_ROWS", "추출된 행이 없습니다 — 원본을 다시 처리한 뒤 전환하세요")
+    closed = 0
+    for c in db.scalars(select(RecordCandidate).where(RecordCandidate.document_id == d.document_id,
+                                                      RecordCandidate.status.not_in(("APPROVED", "REGISTERED", "REJECTED", "SUPERSEDED")))):
+        c.status, closed = "SUPERSEDED", closed + 1
+    for m in db.scalars(select(ImportMapping).where(ImportMapping.document_id == d.document_id, ImportMapping.status != "SUPERSEDED")):
+        m.status = "SUPERSEDED"
+    before = d.data_type
+    d.data_type = "COMPARISON"
+    db.flush()
+    jobs_n, mapped = 0, 0
+    if get_settings().hermes_enabled:
+        for sh in sheets:
+            jobs_n += comparison_hermes.enqueue(db, d, sh, admin.user_id)
+    else:
+        from ..datatypes import DATA_TYPES
+        for sh in sheets:
+            rows = [r.cells or [] for r in db.scalars(select(SourceRow).where(SourceRow.document_id == d.document_id, SourceRow.sheet_name == sh)
+                                                      .order_by(SourceRow.row_no))]
+            m = integration._make_mapping(db, d, sh, rows, DATA_TYPES["COMPARISON"]["record_types"])
+            if m.status == "SUGGESTED":
+                mapped += integration.apply_mapping(db, m, user=admin)
+    audit(db, org_id=admin.org_id, actor_id=admin.user_id, action="comparison.convert", target_type="document", target_id=d.document_id,
+          detail={"from": before, "sheets": len(sheets), "superseded_candidates": closed, "hermes_jobs": jobs_n, "mapped": mapped})
+    db.commit()
+    return {"data_type": "COMPARISON", "from": before, "sheets": len(sheets), "superseded_candidates": closed,
+            "hermes_jobs": jobs_n, "mapped_results": mapped, "reader": "HERMES" if jobs_n else "MAPPING"}
 
 
 class LinkIn(BaseModel):

@@ -17,6 +17,7 @@ export default function Comparisons() {
     <>
       <div className="head"><div><h1>장비 비교검사</h1>
         <p>타 기관(외부) 결과와 원내 결과를 항목별로 비교합니다. 데이터 통합 관리에서 유형 &lsquo;장비 비교검사&rsquo;로 올리면 Hermes 가 양식을 읽어 변환하고, 관리자가 승인하면 사내 DB 에 반영됩니다. 환자 정보는 저장하지 않고 검체 순번만 남깁니다.</p></div></div>
+      {list.data?.can_approve && <Convert onDone={() => { setStatus("PROPOSED"); setTick((t) => t + 1); }} />}
       <div className="split" style={{ gridTemplateColumns: "minmax(0,1fr) minmax(0,1.6fr)" }}>
         <section className="panel">
           <form className="row" onSubmit={(e) => { e.preventDefault(); setTerm(q); }}>
@@ -78,4 +79,34 @@ function Detail({ id, onChange }: { id: string; onChange: () => void }) {
         <input className="input" type="date" value={day || s.study_date || ""} onChange={(e) => setDay(e.target.value)} aria-label="검사일" />
         <button className="btn sm" onClick={() => save(s)}>정보 저장</button></div>}
     </>)}</Guard>;
+}
+
+
+// 다른 유형(예: QC 및 Calibration)으로 올라간 비교검사 엑셀 → 비교검사로 전환(관리자). 원본·추출 행은 보존, Hermes 판독 → 승인 대기.
+function Convert({ onDone }: { onDone: () => void }) {
+  const toast = useToast();
+  const [tick, setTick] = useState(0);
+  const [busy, setBusy] = useState<string | null>(null);
+  const d = useApi<any>("/api/comparisons/convertible" + qs({ t: tick }), [tick]);
+  const items = (d.data?.items || []).filter((x: any) => x.suggested);
+  if (!items.length) return null;
+  const go = async (x: any) => {
+    if (!confirm(`'${x.filename}'을(를) 비교검사로 전환할까요?\n기존 유형(${x.data_type})의 미승인 후보는 대체 처리(보존)되고 Hermes 가 다시 판독합니다.`)) return;
+    setBusy(x.document_id);
+    try {
+      const r = await api.post(`/api/comparisons/documents/${x.document_id}/convert`, {});
+      toast(r.reader === "HERMES" ? `전환했습니다 — Hermes 판독 ${r.hermes_jobs}건 대기(시트 ${r.sheets}개). 잠시 뒤 '승인 대기'에 나타납니다.` : `전환했습니다 — 열 매핑 판독 ${r.mapped_results}행`);
+      setTick((t) => t + 1); onDone();
+    } catch (e) { toast(errMsg(e)); } finally { setBusy(null); }
+  };
+  return (
+    <section className="panel" style={{ marginBottom: 12 }}>
+      <header><h2>비교검사로 전환할 엑셀</h2><span className="note">파일명에 &lsquo;비교&rsquo;가 있는데 다른 유형으로 올라간 원본입니다.</span></header>
+      <div className="tbl"><table><thead><tr><th>파일</th><th>현재 유형</th><th></th></tr></thead><tbody>
+        {items.map((x: any) => (
+          <tr key={x.document_id}><td>{x.filename}<div className="note">DOC-{String(x.doc_no).padStart(4, "0")}</div></td><td className="note">{x.data_type}</td>
+            <td><button className="btn sm pri" disabled={busy === x.document_id} onClick={() => go(x)}>{busy === x.document_id ? "전환 중…" : "비교검사로 전환·판독"}</button></td></tr>))}
+      </tbody></table></div>
+    </section>
+  );
 }
