@@ -88,11 +88,15 @@ def test_pdf_and_email_scope_denied(staff_b, report_ids, smtp_on):
     assert staff_b.get("/api/reports/00000000-0000-0000-0000-000000000000/pdf").status_code == 404
 
 
-@pytest.mark.parametrize("to", [[], ["a@example.com", "b@example.com", "c@example.com", "d@example.com", "e@example.com"],
-                                ["not-an-email"], ["a@example.com", "x y@example.com"], ["a@example.com\r\nBcc: z@example.com"], [""]])
-def test_email_validation(staff_b, report_ids, smtp_on, to):
+@pytest.mark.parametrize("body", [{"to": []}, {"to": ""}, {"to": ["a@example.com", "b@example.com"]}, {"to": "not-an-email"},
+                                  {"to": "x y@example.com"}, {"to": "a@example.com\r\nBcc: z@example.com"},
+                                  {"to": "a@example.com", "cc": [f"c{i}@example.com" for i in range(6)]},
+                                  {"to": "a@example.com", "cc": ["bad"]}, {"to": "a@example.com", "reply_to": "nope"},
+                                  {"to": "a@example.com", "subject": "제목\r\nBcc: z@example.com"}])
+def test_email_validation(staff_b, report_ids, smtp_on, body):
+    """받는 메일 1개 필수, 참조 최대 5개, 보내는 메일·제목 형식(헤더 끼워 넣기 차단) — Owner 2026-12-08."""
     own, _ = report_ids
-    r = staff_b.post(f"/api/reports/{own['report_id']}/email", json={"to": to})
+    r = staff_b.post(f"/api/reports/{own['report_id']}/email", json=body)
     assert r.status_code == 422, r.text
     assert smtp_on == []
 
@@ -109,19 +113,24 @@ def test_email_disabled_clear_error(staff_b, report_ids, monkeypatch):
 
 
 def test_email_sent_with_pdf(staff_b, report_ids, smtp_on):
+    """보내는 메일(Reply-To)·받는 메일·참조 5개(중복 제거)·제목·본문 — 실제 발송 계정은 회사 SMTP 1개, 표시 이름은 보낸 직원."""
     own, _ = report_ids
     before = len(_audits(own["report_id"]))
-    to = ["first@example.com", "Second@example.com", "second@example.com", "third@example.com"]
-    r = staff_b.post(f"/api/reports/{own['report_id']}/email", json={"to": to})
+    body = {"to": "first@example.com", "cc": ["c1@example.com", "C1@example.com", "first@example.com", "c2@example.com"],
+            "reply_to": "me@example.com", "subject": "점검 결과 보내드립니다", "message": "안녕하세요, 첨부 확인 부탁드립니다."}
+    r = staff_b.post(f"/api/reports/{own['report_id']}/email", json=body)
     assert r.status_code == 200, r.text
     assert r.json() == {"sent": True, "recipient_count": 3, "report_code": own["code"]}
     assert len(smtp_on) == 1
     m = smtp_on[0]
-    assert m["to"] == ["first@example.com", "Second@example.com", "third@example.com"] and m["tls"] and m["auth"] == ("u", "p")
-    att = list(m["msg"].iter_attachments())
+    assert m["to"] == ["first@example.com", "c1@example.com", "c2@example.com"] and m["tls"] and m["auth"] == ("u", "p")
+    msg = m["msg"]
+    assert msg["To"] == "first@example.com" and msg["Cc"] == "c1@example.com, c2@example.com" and msg["Reply-To"] == "me@example.com"
+    assert msg["Subject"] == "점검 결과 보내드립니다" and "<" in msg["From"]                     # 표시 이름 + 회사 발신 주소
+    assert "첨부 확인 부탁드립니다" in msg.get_body(preferencelist=("plain",)).get_content()
+    att = list(msg.iter_attachments())
     assert len(att) == 1 and att[0].get_content_type() == "application/pdf" and att[0].get_filename() == f"{own['code']}.pdf"
     assert att[0].get_content().startswith(b"%PDF")
-    assert own["code"] in m["msg"]["Subject"]
     a = _audits(own["report_id"])
     assert len(a) == before + 1 and a[-1].status == "OK" and a[-1].detail["recipient_count"] == 3
     assert "first@example.com" not in str(a[-1].detail)  # 주소·본문 미저장
@@ -129,8 +138,11 @@ def test_email_sent_with_pdf(staff_b, report_ids, smtp_on):
 
 def test_email_single_recipient(staff_b, report_ids, smtp_on):
     own, _ = report_ids
-    r = staff_b.post(f"/api/reports/{own['report_id']}/email", json={"to": ["only@example.com"]})
+    r = staff_b.post(f"/api/reports/{own['report_id']}/email", json={"to": "only@example.com"})
     assert r.status_code == 200 and len(smtp_on) == 1 and smtp_on[0]["to"] == ["only@example.com"]
+    m = smtp_on[0]["msg"]
+    assert m["Cc"] is None and m["Reply-To"]                                                     # 기본 답장 주소 = 본인 계정 메일
+    assert own["code"] in m["Subject"]                                                            # 제목 미입력 시 기본 제목
 
 
 def test_email_smtp_failure_not_pretended(staff_b, report_ids, smtp_on, monkeypatch):

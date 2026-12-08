@@ -35,16 +35,23 @@ def mail_configured() -> bool:
     return bool(s.report_email_enabled and s.smtp_host and s.smtp_from)
 
 
-def send_mail(to: list[str], subject: str, body: str, attachments: list[tuple[str, bytes, str]] = ()) -> None:
+def send_mail(to: list[str], subject: str, body: str, attachments: list[tuple[str, bytes, str]] = (), *, cc: list[str] = (),
+              reply_to: str | None = None, from_name: str | None = None) -> None:
     """attachments: (파일명, bytes, MIME 'type/subtype'). 실패 시 MailSendError(서버 응답 상세는 숨김)."""
     s = get_settings()
     if not mail_configured():
         raise MailNotConfigured(NOT_CONFIGURED_MSG)
-    if not to or any(not valid_email(a) for a in to):
-        raise ValueError("수신 주소 형식 오류")
+    if not to or any(not valid_email(a) for a in [*to, *cc]) or (reply_to and not valid_email(reply_to)):
+        raise ValueError("주소 형식 오류")
+    from email.utils import formataddr, parseaddr
     msg = EmailMessage()
-    msg["From"] = s.smtp_from
+    # 회사 메일 계정 1개로 발송(SPF·DKIM 인증 통과), 표시 이름은 보낸 직원, 답장은 직원 메일로(Owner 2026-12-08)
+    msg["From"] = formataddr((from_name, parseaddr(s.smtp_from)[1] or s.smtp_from)) if from_name else s.smtp_from
     msg["To"] = ", ".join(to)
+    if cc:
+        msg["Cc"] = ", ".join(cc)
+    if reply_to:
+        msg["Reply-To"] = reply_to
     msg["Subject"] = subject
     msg["Date"] = formatdate(localtime=True)
     msg["Message-ID"] = make_msgid(domain=s.smtp_from.rsplit("@", 1)[-1].strip(">") or None)
@@ -62,7 +69,7 @@ def send_mail(to: list[str], subject: str, body: str, attachments: list[tuple[st
                 server.starttls(context=ssl.create_default_context())
             if s.smtp_user:
                 server.login(s.smtp_user, s.smtp_password)
-            refused = server.send_message(msg, from_addr=s.smtp_from, to_addrs=to)
+            refused = server.send_message(msg, from_addr=parseaddr(s.smtp_from)[1] or s.smtp_from, to_addrs=[*to, *cc])
             if refused:
                 raise MailSendError(f"수신 거부 {len(refused)}건")
     except MailSendError:

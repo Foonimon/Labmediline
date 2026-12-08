@@ -1,7 +1,7 @@
 """서비스 리포트 PDF 보기·메일 전송(Owner 2026-12-08).
 
 - GET  /api/reports/{id}/pdf   : 승인 정본 1건을 서비스 리포트지 양식 PDF 로(inline). 권한은 리포트 상세와 동일(조직 + 거래처 범위).
-- POST /api/reports/{id}/email : 수신 주소 1개 필수 + 최대 3개 추가(총 4개, 중복 제거)로 PDF 첨부 발송.
+- POST /api/reports/{id}/email : 받는 메일 1개 필수 + 참조 최대 5개, 보내는 메일(Reply-To), 제목·본문 선택, PDF 첨부.
   SMTP 미설정/꺼짐이면 503 MAIL_NOT_CONFIGURED — 발송한 척하지 않는다. 발송마다 감사 기록(본문·주소 미저장, 수신자 수·결과만).
 """
 from datetime import datetime, timedelta, timezone
@@ -23,7 +23,6 @@ from .records import _check_customer, _report_dict
 
 router = APIRouter(tags=["records"])
 EMAIL_ACTION = "records.report_email"
-MAX_RECIPIENTS = 4
 
 
 def _load(db: Session, user: User, report_id: str) -> tuple[ServiceReport, dict]:
@@ -58,25 +57,55 @@ def report_pdf(report_id: str, user: User = Depends(current_user), db: Session =
                     headers={"Content-Disposition": f'inline; filename="{data["code"]}.pdf"', "Cache-Control": "no-store"})
 
 
+MAX_CC = 5
+
+
+def _addr(a: str) -> str:
+    a = (a or "").strip()
+    if not mailer.valid_email(a):
+        raise ValueError(f"이메일 형식이 올바르지 않습니다: {a[:80]}")
+    return a
+
+
 class EmailReq(BaseModel):
-    to: list[str] = Field(min_length=1, max_length=MAX_RECIPIENTS, description="첫 주소 필수, 추가 최대 3개")
+    """일반 메일처럼(Owner 2026-12-08): 보내는 메일(답장 받을 주소, 기본=본인 계정) · 받는 메일 1개 필수 · 참조 최대 5개 · 제목·본문 선택.
+    실제 발송 계정은 회사 SMTP 계정 1개(표시 이름=보낸 직원, Reply-To=보내는 메일)."""
+    to: str | list[str]
+    cc: list[str] = Field(default_factory=list, max_length=MAX_CC)
+    reply_to: str | None = None
+    subject: str | None = Field(default=None, max_length=200)
+    message: str | None = Field(default=None, max_length=4000)
 
     @field_validator("to")
     @classmethod
-    def _clean(cls, v: list[str]) -> list[str]:
-        seen, out = set(), []
-        for a in v:
-            a = (a or "").strip()
-            if not a:
-                continue
-            if not mailer.valid_email(a):
-                raise ValueError(f"이메일 형식이 올바르지 않습니다: {a[:80]}")
-            if a.lower() not in seen:
-                seen.add(a.lower())
-                out.append(a)
-        if not out:
-            raise ValueError("받는 사람 이메일 주소 1개는 필수입니다")
+    def _to(cls, v):
+        vals = [x for x in ([v] if isinstance(v, str) else v) if (x or "").strip()]
+        if len(vals) != 1:
+            raise ValueError("받는 메일 주소 1개는 필수입니다(여러 명은 참조에 넣으세요)")
+        return _addr(vals[0])
+
+    @field_validator("cc")
+    @classmethod
+    def _cc(cls, v):
+        out, seen = [], set()
+        for x in v:
+            if (x or "").strip():
+                x = _addr(x)
+                if x.lower() not in seen:
+                    seen.add(x.lower()); out.append(x)
         return out
+
+    @field_validator("reply_to")
+    @classmethod
+    def _reply(cls, v):
+        return _addr(v) if (v or "").strip() else None
+
+    @field_validator("subject")
+    @classmethod
+    def _subject(cls, v):
+        if v and any(c in v for c in "\r\n"):
+            raise ValueError("제목에 줄바꿈을 넣을 수 없습니다")
+        return (v or "").strip() or None
 
 
 def _recent_sends(db: Session, user: User, since: datetime) -> int:
@@ -88,7 +117,9 @@ def _recent_sends(db: Session, user: User, since: datetime) -> int:
 def report_email(report_id: str, body: EmailReq, user: User = Depends(current_user), db: Session = Depends(get_db)):
     r, data = _load(db, user, report_id)
     s = get_settings()
-    n = len(body.to)
+    cc = [x for x in body.cc if x.lower() != body.to.lower()]
+    n = 1 + len(cc)
+    reply_to = body.reply_to or (user.email if mailer.valid_email(user.email or "") else None)
 
     def _log(status: str, **detail):
         audit(db, org_id=user.org_id, actor_id=user.user_id, action=EMAIL_ACTION, target_type="service_report", target_id=r.report_id,
@@ -108,10 +139,12 @@ def report_email(report_id: str, body: EmailReq, user: User = Depends(current_us
     text = (f"{data['code']} 서비스 리포트 PDF 를 첨부합니다.\n\n"
             f"방문일: {data.get('occurred_at')}\n병원: {data.get('customer_name')}\n장비: {device}\n"
             f"담당 엔지니어: {data.get('technician') or '미기재'}\n\n"
-            f"보낸 사람: {user.name}\n본 메일은 발신 전용입니다.")
+            f"보낸 사람: {user.name}" + (f" ({reply_to})" if reply_to else "") + "\n답장은 보낸 사람에게 전달됩니다.")
+    if body.message:
+        text = body.message.strip() + "\n\n---\n" + text
     try:
-        mailer.send_mail(body.to, f"[서비스 리포트] {data['code']} ({data.get('occurred_at')})", text,
-                         [(f"{data['code']}.pdf", pdf, "application/pdf")])
+        mailer.send_mail([body.to], body.subject or f"[서비스 리포트] {data['code']} ({data.get('occurred_at')})", text,
+                         [(f"{data['code']}.pdf", pdf, "application/pdf")], cc=cc, reply_to=reply_to, from_name=user.name)
     except mailer.MailNotConfigured:
         _log("BLOCKED", reason="NOT_CONFIGURED")
         raise err(503, "MAIL_NOT_CONFIGURED", mailer.NOT_CONFIGURED_MSG)
