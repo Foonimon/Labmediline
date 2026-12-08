@@ -311,19 +311,29 @@ def extract_guidelines(db: Session, k: KnowledgeDocument) -> int:
 
 
 def recompute_validity(db: Session, org_id) -> None:
-    """모델별 최신 개정 문서 = CURRENT, 이전 = SUPERSEDED. 구버전과 현행의 같은 조치 지침이 충돌하면 CONFLICT_REVIEW 노트."""
+    """모델별 최신 개정 문서 = CURRENT, 이전 = SUPERSEDED. 구버전과 현행의 같은 조치 지침이 충돌하면 CONFLICT_REVIEW 노트.
+    대체 근거가 없으면 대체하지 않는다: ① 모델이 없는(공통) 문서끼리는 비교하지 않고, ② 개정일·버전이 모두 없는 문서는 시점을 알 수 없으므로 항상 CURRENT,
+    ③ 개정일·버전이 같으면 어느 쪽이 최신인지 알 수 없으므로 둘 다 CURRENT 로 둔다(검색에서 정상 문서가 구버전으로 오표시되는 것을 막는다)."""
     docs = list(db.scalars(select(KnowledgeDocument).where(KnowledgeDocument.org_id == org_id)))
     by_model: dict[str, list[KnowledgeDocument]] = defaultdict(list)
     for d in docs:
-        for m in d.models or ["(공통)"]:
+        if not (d.revised_on or d.doc_version):
+            continue
+        for m in d.models or []:
             by_model[m].append(d)
+
+    def key(d):
+        return (d.revised_on or date.min, d.doc_version or "")
+
     for d in docs:
         d.validity_status, d.validity_note = "CURRENT", None
     for m, ds in by_model.items():
-        ds.sort(key=lambda d: (d.revised_on or date.min, d.doc_version or ""), reverse=True)
+        ds.sort(key=key, reverse=True)
         cur = ds[0]
         cur_g = {(g.action_type): g.stance for g in db.scalars(select(ActionGuideline).where(ActionGuideline.knowledge_id == cur.knowledge_id))}
         for old in ds[1:]:
+            if key(old) >= key(cur) or old.validity_status == "SUPERSEDED":  # 같은 시점이면 대체 근거 없음 · 이미 다른 모델 그룹에서 대체됨으로 표시
+                continue
             old.validity_status = "SUPERSEDED"
             conflicts = []
             for g in db.scalars(select(ActionGuideline).where(ActionGuideline.knowledge_id == old.knowledge_id)):

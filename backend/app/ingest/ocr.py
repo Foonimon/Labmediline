@@ -87,6 +87,30 @@ def _deskew_angle(gray: Image.Image) -> float:
     return best_a
 
 
+BLANK_INK_RATIO = 0.0004  # 배경보다 뚜렷이 어두운 픽셀 비율이 이 값 미만이면 빈 페이지(글자 한 줄도 이보다 훨씬 큼)
+
+
+def is_blank_image(img: Image.Image) -> bool:
+    """스캔/렌더 이미지가 실제로 빈 페이지인지 판정한다. OCR 실패(글자는 있는데 못 읽음)와 구별하기 위한 것으로,
+    배경(중앙값 밝기)보다 60 이상 어두운 픽셀이 거의 없을 때만 True. 작은 이미지는 축소하지 않고 그대로 센다."""
+    g = ImageOps.grayscale(img)
+    if g.width * g.height > 2_000_000:
+        f = max(1, int((g.width * g.height / 2_000_000) ** 0.5))
+        g = g.resize((max(1, g.width // f), max(1, g.height // f)), Image.BOX)
+    hist = g.histogram()
+    total = sum(hist)
+    if not total:
+        return True
+    acc, bg = 0, 255
+    for v, c in enumerate(hist):
+        acc += c
+        if acc * 2 >= total:
+            bg = v
+            break
+    ink = sum(hist[: max(0, bg - 60)])
+    return ink / total < BLANK_INK_RATIO
+
+
 def preprocess(img: Image.Image) -> tuple[Image.Image, float]:
     gray = ImageOps.grayscale(img)
     gray = ImageOps.autocontrast(gray, cutoff=1)
@@ -158,6 +182,7 @@ def process_page(path: Path, mime: str, page_no: int, workdir: Path) -> PageResu
     else:
         img = Image.open(path)
         img.load()
+    blank = is_blank_image(img)  # 전처리(자동 대비)가 잡음을 키우기 전의 원본 이미지로 판정
     proc, angle = preprocess(img)
     scale = s.ocr_upscale if proc.width < 2000 else 1.0  # 저해상도 스캔 확대 (정답셋 평가로 결정, DECISIONS 참조)
     if scale != 1.0:
@@ -165,6 +190,9 @@ def process_page(path: Path, mime: str, page_no: int, workdir: Path) -> PageResu
     proc_path = workdir / f"view-{page_no}.png"
     proc.save(proc_path, "PNG")
     text, words, conf = _tesseract_tsv(proc_path)
+    if blank and not text.strip():  # 인식된 글자가 없고 이미지도 실제로 비어 있음 → 오류가 아니라 '빈 페이지'
+        return PageResult(text="", words=[], text_source="BLANK", engine=f"tesseract({s.ocr_langs},psm6)", engine_version=tesseract_version(),
+                          confidence=None, width=proc.width, height=proc.height, rotation=angle, view_image=proc_path)
     return PageResult(text=text, words=words, text_source="OCR", engine=f"tesseract({s.ocr_langs},psm6)", engine_version=tesseract_version(),
                       confidence=conf, width=proc.width, height=proc.height, rotation=angle, view_image=proc_path)
 

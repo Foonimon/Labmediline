@@ -26,7 +26,7 @@ export function SourceViewer({ documentId, pageCount, pages, boxes = [], page, o
         <button className="btn sm" disabled={page >= (pageCount || 1)} onClick={() => onPage(page + 1)}>▶</button>
         {admin && <a className="btn sm" href={`/api/sources/documents/${documentId}/original`} target="_blank" rel="noreferrer">원본 파일</a>}
         <button className="btn sm" onClick={() => setShowText(!showText)}>{showText ? "이미지 보기" : "OCR 텍스트"}</button>
-        {p && <span className="note">{p.text_source === "TEXT_LAYER" ? "PDF 텍스트 레이어" : `OCR 신뢰도 ${p.confidence ?? "—"}`}</span>}
+        {p && <span className="note">{p.text_source === "TEXT_LAYER" ? "PDF 텍스트 레이어" : p.text_source === "BLANK" ? "빈 페이지(글자 없음)" : `OCR 신뢰도 ${p.confidence ?? "—"}`}</span>}
       </div>
       {p?.status === "FAILED" && <div className="state err">이 페이지는 처리 실패: {p.error}</div>}
       {showText ? <pre className="code" style={{ maxHeight: 520 }}>{p?.ocr_text || "(텍스트 없음)"}</pre> : imgErr ? <div className="state">페이지 이미지가 없습니다 (OCR 미완료 또는 Excel 원본).</div> : (

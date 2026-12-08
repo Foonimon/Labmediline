@@ -9,6 +9,7 @@
 - 식별 불가·충돌 데이터는 추론 저장하지 않고 미연결/검증 실패로 보존한다 (삭제 없음).
 """
 import re
+import unicodedata
 import uuid
 from datetime import date, datetime, timezone
 from decimal import Decimal
@@ -20,7 +21,7 @@ from .audit import audit
 from .config import get_settings
 from .datatypes import DATA_TYPES, EVENT_TYPES, FIELD_SPECS, HISTORY_TYPES, MASTER_TYPES, field_names, required_fields
 from .ingest import tabular
-from .ingest.extract import DATE_RE, KNOWN_ANALYTES, KNOWN_MODELS, norm_key, parse_date, parse_decimal
+from .ingest.extract import DATE_RE, KNOWN_ANALYTES, norm_key, parse_date, parse_decimal
 from .models import (
     CalEvent,
     Consultation,
@@ -67,6 +68,60 @@ def standardize_model(db: Session, org_id, raw: str | None) -> tuple[str | None,
         if k == norm_key(m.standard_name) or k in [norm_key(x) for x in m.synonyms or []]:
             return m.standard_name, m.manufacturer, m.model_id
     return None, None, None
+
+
+MANUAL_SCAN_PAGES = 5  # 모델·버전은 표지·목차·개정 이력이 있는 앞쪽 몇 쪽에서만 찾는다(본문 전체에서 찾으면 우연히 언급된 모델이 섞인다)
+_ALNUM = r"A-Za-z0-9"
+
+
+_DASHES = dict.fromkeys(map(ord, "\u2010\u2011\u2012\u2013\u2014\u2015\u2212\uff0d\ufe63"), "-")
+
+
+def _fold(s: str) -> str:
+    """모델명 비교용 정규화: 전각→반각(NFKC), 비분리 하이픈·엔대시 등 각종 하이픈을 '-' 로(PDF 가 'XL‑1000' 처럼 U+2011 을 쓰는 경우가 실제로 있다)."""
+    return unicodedata.normalize("NFKC", s).translate(_DASHES)
+
+
+def _model_pattern(name: str) -> re.Pattern:
+    """승인된 Master 의 표준명·동의어를 그대로(구분자 -, 공백, _ 는 서로 호환) 찾는 경계 일치 정규식. 앞뒤가 영숫자이면 일치하지 않는다(퍼지 병합 없음)."""
+    parts = [re.escape(x) for x in re.split(r"[\s\-_]+", _fold(name).strip()) if x]
+    return re.compile(rf"(?<![{_ALNUM}])" + r"[\s\-_]?".join(parts) + rf"(?![{_ALNUM}])", re.I)
+
+
+def detect_manual_models(db: Session, org_id, texts: dict) -> list[dict]:
+    """매뉴얼 앞쪽 몇 쪽에서 승인된 장비 모델(Master)을 찾는다. 반환: [{model, page_no, line}] — 표준명 기준, 같은 모델은 한 번.
+    1쪽에서 발견되거나 앞쪽 전체에서 2회 이상 나오면 채택(숫자만 있는 짧은 모델명이 본문 숫자와 우연히 겹치는 오탐을 줄인다)."""
+    pages = sorted(n for n in texts if n <= MANUAL_SCAN_PAGES)
+    found: list[dict] = []
+    for m in db.scalars(select(EquipmentModel).where(EquipmentModel.org_id == org_id).order_by(EquipmentModel.standard_name)):
+        pats = [_model_pattern(x) for x in [m.standard_name, *(m.synonyms or [])] if x and len(x.strip()) >= 2]
+        hits: list[tuple[int, str]] = []
+        for pn in pages:
+            for ln in (texts.get(pn) or "").splitlines():
+                if any(pt.search(_fold(ln)) for pt in pats):
+                    hits.append((pn, ln.strip()))   # 근거 줄은 원문 그대로 저장(HAL-01 이 쪽 원문에서 대조)
+        if hits and (any(pn == 1 for pn, _ in hits) or len(hits) >= 2):
+            found.append({"model": m.standard_name, "page_no": hits[0][0], "line": hits[0][1]})
+    return found
+
+
+_VER_TOKEN = r"([A-Za-z]?\d[\w.\-]*)"
+_VERSION_RES = [re.compile(r"(?<![A-Za-z가-힣])(?:Version|Ver\.?|Rev(?:ision)?\.?|버전|개정)\s*[:：]?\s*(?:v\.?\s*)?" + _VER_TOKEN, re.I),
+                re.compile(r"(?<![A-Za-z0-9])[vV]\s?(\d+(?:\.\d+)+)(?![\w])")]
+_DATE_LIKE = re.compile(r"^\d{4}[.\-/]\d{1,2}([.\-/]\d{1,2})?$|^\d{6,8}$")
+
+
+def detect_manual_version(texts: dict) -> dict | None:
+    """문서 버전. 앞쪽 몇 쪽에서 '버전/Ver./Rev./개정/v1.2' 뒤의 숫자 포함 토큰만 채택한다(숫자 없는 단어·날짜는 제외).
+    반환 {version, page_no, line} — 실제로 발견된 쪽·줄을 근거로 돌려준다(HAL-01 이 그 쪽에서 원문 대조)."""
+    for pn in sorted(n for n in texts if n <= MANUAL_SCAN_PAGES):
+        for ln in (texts.get(pn) or "").splitlines():
+            for rx in _VERSION_RES:
+                for mt in rx.finditer(ln):
+                    tok = mt.group(1).rstrip(".-_")
+                    if tok and any(c.isdigit() for c in tok) and not _DATE_LIKE.match(tok) and len(tok) <= 20:
+                        return {"version": tok, "page_no": pn, "line": ln.strip()}
+    return None
 
 
 YM_FIELDS = ("installed_ym", "manufactured_ym")
@@ -447,18 +502,17 @@ def process_pdf_document(db: Session, doc: Document, pages: list[Page]) -> dict:
     first = next((ln.strip() for ln in (texts.get(1) or "").splitlines() if ln.strip()), None)
     meta = _label_fields(pages, [("manufacturer", "제조사"), ("revised_on", "개정일"), ("hw_version", "하드웨어"), ("sw_version", "소프트웨어"), ("scope", "적용 범위"),
                                  ("models", "적용 모델")])
-    if meta.get("models", {}).get("raw"):
-        models = [m.strip() for m in re.split(r"[,/]", meta["models"]["raw"]) if m.strip()]
     alltext = "\n".join(texts.values())
-    models = [m for m in KNOWN_MODELS if norm_key(m) in norm_key(alltext)]
-    ver = re.search(r"(?:버전|Rev\.?|Ver\.?|개정)\s*[:：]?\s*([\w.\-]+)", alltext, re.I)
+    found = detect_manual_models(db, doc.org_id, texts)  # 승인된 Master 모델만(퍼지 병합 없음). 표시는 표준명
+    models = [f["model"] for f in found]
+    ver = detect_manual_version(texts)
     flds = {"title": {"raw": first, "normalized": first, "page_no": 1 if first else None, "source_text": first},
             "doc_kind": {"raw": "SOP" if re.search(r"SOP|표준\s*작업", alltext) else "MANUAL", "normalized": "SOP" if re.search(r"SOP|표준\s*작업", alltext) else "MANUAL",
                          "page_no": None, "source_text": None},
-            "models": {"raw": ", ".join(models) or None, "normalized": ", ".join(models) or None, "page_no": meta.get("models", {}).get("page_no"),
-                       "source_text": meta.get("models", {}).get("source_text")},
-            "doc_version": {"raw": ver.group(1) if ver else None, "normalized": ver.group(1) if ver else None, "page_no": 1 if ver else None,
-                            "source_text": ver.group(0) if ver else None}}
+            "models": {"raw": ", ".join(models) or None, "normalized": ", ".join(models) or None,
+                       "page_no": found[0]["page_no"] if found else None, "source_text": found[0]["line"] if found else None},
+            "doc_version": {"raw": ver["version"] if ver else None, "normalized": ver["version"] if ver else None, "page_no": ver["page_no"] if ver else None,
+                            "source_text": ver["line"] if ver else None}}
     for k2, fd in meta.items():
         if k2 == "models":
             continue
@@ -862,7 +916,8 @@ def approve_record(db: Session, cand: RecordCandidate, user) -> dict:
         db.add(k)
         db.flush()
         for p in db.scalars(select(Page).where(Page.document_id == cand.document_id).order_by(Page.page_no)):
-            db.add(KnowledgeChunk(knowledge_id=k.knowledge_id, page_no=p.page_no, text=p.ocr_text or ""))
+            if (p.ocr_text or "").strip():  # 빈 페이지(BLANK)는 검색 조각을 만들지 않는다
+                db.add(KnowledgeChunk(knowledge_id=k.knowledge_id, page_no=p.page_no, text=p.ocr_text))
         db.flush()
         from . import cbr
 
