@@ -121,7 +121,7 @@ def process(document_id: uuid.UUID) -> None:
                 raise KeyboardInterrupt
             try:
                 r = ocr.process_page(path, doc.mime, i, workdir)
-                if not r.text.strip():
+                if not r.text.strip() and r.text_source != "BLANK":  # 실제 빈 페이지(BLANK)만 허용 — 글자가 있는데 못 읽은 쪽은 계속 실패 처리
                     raise ocr.OcrError("NO_TEXT: 인식된 텍스트 없음")
                 p.status, p.text_source, p.ocr_text, p.words = "DONE", r.text_source, r.text, r.words
                 p.width, p.height, p.rotation = r.width, r.height, int(round(r.rotation * 10))
@@ -142,6 +142,9 @@ def process(document_id: uuid.UUID) -> None:
             _fail(db, doc, f"OCR 실패 페이지: {failed}", retryable=True)
             return
         pages = list(db.scalars(select(Page).where(Page.document_id == doc.document_id).order_by(Page.page_no)))
+        if pages and all(p.text_source == "BLANK" for p in pages):  # 모든 쪽이 빈 페이지면 처리할 내용이 없다 — 재시도 무의미
+            _fail(db, doc, "NO_TEXT: 모든 페이지가 빈 페이지", retryable=False)
+            return
         if doc.data_type == "CHAT_FILE":  # AI 대화 첨부: OCR 원문만 보존, 후보·검수 대기 없음
             doc.status, doc.locked_by, doc.lease_until, doc.last_error = "OCR_DONE", None, None, None
             _log(db, doc, "OCR_DONE", f"pages={n}")

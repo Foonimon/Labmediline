@@ -443,3 +443,4 @@ T01 검증 ID T01-01~12는 A33-AI-01/03/04/05, R-AI31-02/03 및 F06/F07/F08/F10 
 | OD-08 | 팀장 지정·공용 메모 메뉴 복원, 실제 역할 기준 지시 판별, 개인 메모 분리 | PENDING(P4) |
 | OD-09 | Claude Pro·Extra Usage OFF·동시 1·토큰 절감·백업/복구/롤백·보고 | PARTIAL — Pro 연결·동시 1·Extra OFF(Owner) DEPLOYED/LIVE(Owner 화면). 토큰 절감 DEPLOYED(Owner 점검 30,995). 백업·복구·롤백 격리 훈련 LOCAL_PASS(`docs/design/BACKUP_RESTORE_PLAN.md`, `deploy/backup/restore_drill.py`). 운영 볼륨 백업 0건·일정 없음 — 플랜 확인·비용 승인 대기. 일일 보고 PENDING |
 | OD-10 | P1~P5 순서, 2026-12-31 목표 | CONFIRMED |
+| PILOT-MAN-01 | 한글 지침서·사용자 매뉴얼 파일럿 수입·검색 1단계(빈 페이지 허용·버전·Master 기준 모델·검색 순위·구버전 오표시 방지) | LOCAL_PASS(`tests/test_pilot_manual_stage1.py` 24건, 전체 398). 미커밋·미배포. SUPERSEDED 검색 제외·계보 필드·HWP/docx 경로·제목 추출·2단계 색인은 PENDING(Owner 결정 필요). 상세 `04_구현현황_STATUS.md` 12-08 절 |

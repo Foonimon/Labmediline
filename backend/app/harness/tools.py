@@ -11,7 +11,7 @@ from dataclasses import dataclass
 from datetime import date, datetime, timedelta, timezone
 
 from pydantic import BaseModel, Field, ValidationError
-from sqlalchemy import func, or_, select
+from sqlalchemy import case, func, literal, or_, select
 from sqlalchemy.orm import Session
 
 from ..api.common import jsonable
@@ -268,17 +268,81 @@ def search_consultations(ctx: ToolContext, a: ConsultationsIn):
     return _out("OK" if recs else "EMPTY", ctx, records=recs, total=total, source_ids=[r["consult_id"] for r in recs], scope={"customer_id": str(a.customer_id), "approved_only": True})
 
 
+_JOSA = re.compile(r"(?:으로|에서|에게|까지|부터|이나|이란|은|는|이|가|을|를|의|에|로|와|과|도|만)$")
+SEARCH_MAX_TERMS = 6
+SEARCH_PER_DOC = 2  # 한 문서가 결과를 독점하지 않도록 상위 결과 안에서 문서당 최대 쪽 수(부족하면 나머지로 채움)
+
+
+def _like_escape(t: str) -> str:
+    return t.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
+
+
+def _search_terms(query: str) -> list[list[str]]:
+    """질의를 중복 없는 검색어(최대 6)로 쪼개고, 각 검색어에 한국어 조사를 뗀 변형을 붙인다(예: '누액이' → ['누액이','누액']). % _ 는 문자 그대로 검색."""
+    out: list[list[str]] = []
+    seen: set[str] = set()
+    for t in query.split():
+        t = t.strip(".,;:!?()[]{}\"'")
+        if len(t) < 2 or t.lower() in seen:
+            continue
+        seen.add(t.lower())
+        variants = [t]
+        base = _JOSA.sub("", t)
+        if base != t and len(base) >= 2:
+            variants.append(base)
+        out.append(variants)
+        if len(out) >= SEARCH_MAX_TERMS:
+            break
+    return out
+
+
+def _excerpt(text: str, variants: list[list[str]], width: int = 400) -> str:
+    """첫 번째로 맞는 검색어 위치 주변을 발췌한다(문서 앞부분이 아니라 근거가 있는 부분)."""
+    low = text.lower()
+    pos = min((i for vs in variants for v in vs if (i := low.find(v.lower())) >= 0), default=-1)
+    if pos < 0:
+        return text[:width]
+    st = max(0, pos - width // 4)
+    return ("…" if st else "") + text[st:st + width] + ("…" if st + width < len(text) else "")
+
+
 def search_manuals(ctx: ToolContext, a: ManualsIn):
-    terms = [t for t in a.query.split() if len(t) >= 2][:6]
-    base = select(KnowledgeChunk, KnowledgeDocument).join(KnowledgeDocument, KnowledgeDocument.knowledge_id == KnowledgeChunk.knowledge_id).where(
-        KnowledgeDocument.org_id == ctx.user.org_id)
-    if terms:
-        base = base.where(or_(*[KnowledgeChunk.text.ilike(f"%{t}%") for t in terms]))
-    rows = ctx.db.execute(base.limit(a.limit)).all()
+    """승인된 매뉴얼·SOP 쪽(page) 검색. 검색어를 더 많이 포함한 쪽을 먼저(동점은 현행 문서 우선, 구버전 감점), 모델 필터는 limit 이전에 SQL 에서 적용한다.
+    모델이 비어 있는(공통) 문서는 모델 필터에서 제외하지 않는다."""
+    terms = _search_terms(a.query)
+    if not terms:
+        return _out("EMPTY", ctx, scope={"query": a.query, "model": a.model, "approved_only": True, "note": "검색어는 2자 이상이어야 합니다"})
+    hit_exprs = [or_(*[KnowledgeChunk.text.ilike(f"%{_like_escape(v)}%", escape="\\") for v in vs]) for vs in terms]
+    score = sum((case((h, 1), else_=0) for h in hit_exprs), start=literal(0))
+    penalty = case((KnowledgeDocument.validity_status == "SUPERSEDED", 0.5), else_=0.0)
+    model = None
+    bonus = literal(0.0)
+    if a.model:
+        from ..integration import standardize_model
+
+        model = standardize_model(ctx.db, ctx.user.org_id, a.model)[0] or a.model.strip()
+        bonus = case((KnowledgeDocument.models.contains([model]), 0.25), else_=0.0)   # 동점이면 모델이 명시적으로 일치하는 문서를 모델 미상(공통) 문서보다 먼저
+    rank = (score - penalty + bonus).label("rank")
+    base = select(KnowledgeChunk, KnowledgeDocument, score.label("hits"), rank).join(
+        KnowledgeDocument, KnowledgeDocument.knowledge_id == KnowledgeChunk.knowledge_id).where(KnowledgeDocument.org_id == ctx.user.org_id, or_(*hit_exprs))
+    if model:
+        base = base.where(or_(KnowledgeDocument.models.is_(None), KnowledgeDocument.models == [], KnowledgeDocument.models.contains([model])))
+    rows = ctx.db.execute(base.order_by(rank.desc(), KnowledgeDocument.revised_on.desc().nulls_last(), KnowledgeDocument.knowledge_id, KnowledgeChunk.page_no)
+                          .limit(a.limit * 8)).all()
+    picked, rest, per_doc = [], [], {}
+    for r in rows:
+        k = r[1]
+        if per_doc.get(k.knowledge_id, 0) < SEARCH_PER_DOC:
+            per_doc[k.knowledge_id] = per_doc.get(k.knowledge_id, 0) + 1
+            picked.append(r)
+        else:
+            rest.append(r)
+    picked = (picked + rest)[: a.limit]
     recs = [jsonable({"knowledge_id": k.knowledge_id, "title": k.title, "doc_kind": k.doc_kind, "doc_version": k.doc_version, "page_no": c.page_no,
-                      "excerpt": c.text[:400], "source_document_id": k.source_document_id}) for c, k in rows
-            if not a.model or not k.models or a.model in k.models]
-    return _out("OK" if recs else "EMPTY", ctx, records=recs, total=len(recs), scope={"query": a.query, "model": a.model, "approved_only": True})
+                      "excerpt": _excerpt(c.text, terms), "source_document_id": k.source_document_id,
+                      "models": k.models or [], "validity_status": k.validity_status, "revised_on": k.revised_on,
+                      "matched_terms": int(hits), "query_terms": len(terms)}) for c, k, hits, _ in picked]
+    return _out("OK" if recs else "EMPTY", ctx, records=recs, total=len(recs), scope={"query": a.query, "model": model, "approved_only": True})
 
 
 class CustomerProfileIn(BaseModel):
