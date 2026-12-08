@@ -31,7 +31,9 @@ def _m(m: TeamMember) -> dict:
 
 
 def _e(e: TeamEvent, cname: str | None = None) -> dict:
-    return {"event_id": str(e.event_id), "title": e.title, "note": re.sub(r"\s*\[msg:[^\]]+\]", "", e.note or ""), "kind": e.kind, "start_date": e.start_date.isoformat() if e.start_date else None,
+    from ..harness.schedule_runtime import fingerprint  # 끌어 놓기 동시 변경 확인용(조회 시점 상태)
+
+    return {"fingerprint": fingerprint(e), "event_id": str(e.event_id), "title": e.title, "note": re.sub(r"\s*\[msg:[^\]]+\]", "", e.note or ""), "kind": e.kind, "start_date": e.start_date.isoformat() if e.start_date else None,
             "end_date": e.end_date.isoformat() if e.end_date else None, "start_time": e.start_time, "assignee_ids": e.assignee_ids or [],
             "customer_id": str(e.customer_id) if e.customer_id else None, "customer_name": cname, "status": e.status,
             "created_by": str(e.created_by), "created_at": e.created_at.isoformat() if e.created_at else None}
@@ -211,6 +213,50 @@ def update_event(event_id: str, body: EventIn, user: User = Depends(current_user
     audit(db, org_id=user.org_id, actor_id=user.user_id, action="team_event.update", target_type="team_event", target_id=e.event_id)
     db.commit()
     return _e(e)
+
+
+class ScheduleDropIn(BaseModel):
+    start_date: date
+    start_time: str | None = Field(default=None, pattern=r"^(?:[01]\d|2[0-3]):[0-5]\d$")
+    expected_fingerprint: str = Field(pattern=r"^[0-9a-f]{64}$")
+
+
+# 날짜 미정 일정 끌어 놓기 실패 사유 — 화면에 그대로 보이는 한국어 안내
+DROP_ERRORS = {
+    "EVENT_DENIED": (404, "일정을 찾을 수 없거나 볼 수 있는 권한이 없습니다."),
+    "SCHEDULE_CUSTOMER_DENIED": (403, "이 거래처 일정의 날짜를 지정할 권한이 없습니다."),
+    "EVENT_CHANGED_REQUERY_REQUIRED": (409, "다른 사람이 먼저 이 일정을 바꿨습니다. 목록을 새로 불러왔으니 다시 놓아 주세요."),
+    "ALREADY_SCHEDULED": (409, "이미 다른 사람이 날짜를 정한 일정입니다. 목록을 새로 불러왔습니다."),
+    "EVENT_PROTECTED": (409, "완료되었거나 휴가·부재 일정은 끌어 놓기로 날짜를 정할 수 없습니다. 일정 수정 창에서 확인해 주세요."),
+    "DESTINATION_PAST": (400, "지난 날짜에는 일정을 놓을 수 없습니다."),
+    "DESTINATION_CONFLICT": (409, "같은 담당자의 다른 일정이 그 날짜에 있어 놓지 않았습니다. 다른 날짜를 고르거나 일정 수정 창에서 조정해 주세요."),
+    "TASK_DEADLINE": (409, "연결된 업무의 처리 기한보다 늦은 날짜입니다. 기한 안의 날짜를 골라 주세요."),
+    "VISIT_TIME_UNKNOWN": (409, "이 병원은 방문 가능 시간 조건이 있어 시간이 필요합니다. ‘날짜 지정’에서 시간을 함께 입력해 주세요."),
+    "VISIT_DURATION_UNKNOWN": (409, "오후 방문 제한이 있어 예상 소요시간이 필요합니다. 일정 수정 창에서 소요시간을 먼저 입력해 주세요."),
+    "VISIT_DURATION_CROSSES_DAY": (409, "예상 소요시간이 자정을 넘깁니다. 시간을 다시 골라 주세요."),
+    "VISIT_RULE_CONFLICT": (409, "그 날짜·시간은 이 병원의 방문 제한 조건에 걸립니다. 다른 날짜나 시간을 골라 주세요."),
+    "VISIT_RULE_UNVERIFIED": (409, "이 병원의 방문 조건이 아직 확인되지 않아 자동으로 날짜를 정할 수 없습니다."),
+    "VISIT_DATE_AND_CUSTOMER_REQUIRED": (409, "방문 일정은 거래처와 하루 날짜가 필요합니다."),
+}
+
+
+@router.post("/api/team/events/{event_id}/schedule")
+def schedule_undated(event_id: str, body: ScheduleDropIn, user: User = Depends(current_user), db: Session = Depends(get_db)):
+    """날짜 미정 일정을 캘린더 날짜(선택: 시간)에 놓는다. 기존 서버 검증(권한·fingerprint·방문 조건·기한·충돌)·
+    변경 이력·담당자 알림·되돌리기를 그대로 쓴다. 실패 시 아무것도 바꾸지 않는다."""
+    from ..harness.undated_schedule import assign_date
+
+    try:
+        row = assign_date(db, user, parse_uuid(event_id), body.start_date, body.start_time, body.expected_fingerprint)
+    except ValueError as exc:
+        db.rollback()
+        code = str(exc)
+        status, msg = DROP_ERRORS.get(code, (409, "일정 날짜를 지정하지 못했습니다. 목록을 새로 불러와 다시 시도해 주세요."))
+        raise err(status, code, msg) from exc
+    db.commit()
+    e = db.get(TeamEvent, parse_uuid(event_id))
+    c = db.get(Customer, e.customer_id) if e.customer_id else None
+    return {"event": _e(e, c.canonical_name if c else None), "change_id": row["change_id"]}
 
 
 @router.delete("/api/team/events/{event_id}")

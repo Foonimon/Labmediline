@@ -474,8 +474,8 @@ def undo(db, actor, change_id):
     before = entry.detail["before"]
     current = cal.event_snapshot(event)
     restored = before or {**current, "active": False}
-    if restored["active"]:
-        target = _state_for_changes(event, assignee_ids=restored["assignee_ids"])
+    if restored["active"] and restored["start_date"]:  # 날짜 미정으로 되돌리기는 도착 날짜가 없어 충돌·방문 조건 대상 아님
+        target =_state_for_changes(event, assignee_ids=restored["assignee_ids"])
         meta = db.get(EventPlanning, event.event_id, populate_existing=True)
         start, end = (date.fromisoformat(restored[k]) if restored[k] else None for k in ("start_date", "end_date"))
         _guard_destination(db, actor, target, start, end, restored["start_time"], meta)
