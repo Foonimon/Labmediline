@@ -23,7 +23,9 @@ export default function HermesConsole() {
     const history = msgs.map(({ role, content }) => ({ role, content }));
     setMsgs(m => [...m, { role: "user", content: q }]); setText(""); setBusy(true);
     try {
-      const r = await api.post("/api/admin/hermes/instruct", { text: q, history });
+      // 배포·재시작으로 연결이 끊기면 요청이 끝나지 않을 수 있다 — Hermes 제한 시간(240초)+여유 뒤 끊김으로 안내(2026-12-08)
+      const r: any = await Promise.race([api.post("/api/admin/hermes/instruct", { text: q, history }),
+        new Promise((_, rej) => setTimeout(() => rej(new Error("응답 연결이 끊겼습니다(서버 재시작 등). 잠시 뒤 다시 보내 주세요 — Hermes 가 처리하던 제안은 아래 '제안 작업'에 생길 수 있습니다.")), 300_000))]);
       setMsgs(m => [...m, { role: "assistant", content: r.answer || "(빈 응답)", meta: `${r.masked ? `가린 항목 ${r.masked}개 · ` : ""}토큰 ${r.usage?.total_tokens ?? "?"}` }]);
       tasks.reload();
     } catch (e) { setMsgs(m => [...m, { role: "assistant", content: "⚠ " + errMsg(e) }]); }
