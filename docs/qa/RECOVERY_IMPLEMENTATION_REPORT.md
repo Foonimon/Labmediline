@@ -115,3 +115,19 @@ migration 없음 — 0018 의 기존 칸(`work_activities.co_performer_ids`·`in
 
 Owner 2026-12-08 "채팅세션 제한없이"(캡처: AGENT_MAX_ROUNDS 실패): 도구 왕복 상한(6)·전체 응답 시간 상한(50초) 제거(0=무제한). 안전장치: 같은 도구·같은 인수는 다시 실행하지 않고 이전 결과 + 안내를 돌려주고, 반복만 2번 연속이면 도구 없이 답변을 받는다(실패로 끝내지 않음). 설정으로 상한을 다시 두면 상한 도달 시에도 실패 대신 확인한 범위로 답한다. 모델 1회 호출 시간 상한·작업 lease 갱신은 유지, 작업 큐 비정상 정지 감지는 1시간. 시험 `tests/test_agent_unlimited_rounds.py`.
 판정: IMPLEMENTED · LOCAL_PASS(백엔드 전체 343 passed, 재seed 후) · tsc·next build 통과.
+
+## REC-07 — 08:00 자동 브리핑 (AF-08, 인터뷰 17 옵션 1) · 2026-12-08
+
+| 인터뷰 17 선행 조건 | 근거(코드) | 시험 |
+|---|---|---|
+| 한국 시간 08:00 기준 | `personal.slot`·`enqueue_due` KST 변환, 예약 시각 전에는 작업 없음 | `test_rec07_briefing::test_kst_boundary_…`(KST 07:59 없음 / 08:00=전날 UTC 23:00 → 해당 KST 날짜 1건) |
+| 직원별·날짜별 중복 방지 | 고유 작업 키 `personal-briefing:{agent}:{date}` + ON CONFLICT, 결과 테이블 하루 1건 제약 | 같은 시험(반복 예약 1건), `test_parallel_schedulers_…`(동시 4개 1건), 기존 생성 시험 |
+| 재시작·일시 장애 후 복구 | 작업 큐 lease·재시도, 최종 커밋 전후 장애 주입 | 기존 `test_worker_process_restart_…`(별도 프로세스 2회 장애 후 1건) |
+| 권한 회수·비활성 계정 제외 | 실행 시 계정·설정·권한 범위 재확인, 생성 중 범위 바뀌면 건너뜀 | 기존 `test_queued_account_disable`, 열람 시 현재 권한으로 다시 거름(기존 생성 시험) |
+| 직원별 설정 준수(기본 OFF) | `ensure_setting` 기본 briefing_enabled=False, 켠 직원만 | `test_kst_boundary_…`(켜기 전 0건) |
+| Hermes 예약과 중복 방지 | 브리핑은 서버 작업 큐만 생성, Hermes 도구에 브리핑 생성 경로 없음 | `test_hermes_has_no_briefing_scheduler_path` |
+| 지난 날짜 허위 소급 생성 금지 | 어제 작업은 SKIPPED_STALE_DAY, 예약 시각 변경은 SKIPPED_SCHEDULE_CHANGED | `test_past_day_not_backfilled_…` |
+| 운영 스위치 | 끄면 예약·실행 모두 중지 | `test_global_switch_off_…` |
+
+결과: 격리 검증 12/12 PASS → 인터뷰 17 승인 범위대로 운영 `PERSONAL_AGENT_SCHEDULER_ENABLED=true` 설정(작업 큐는 API 안에서 동작, `JOB_LOOP_IN_API` 기본 true). 직원별 설정은 일괄 변경하지 않음(기본 OFF, 직원이 에이전트 화면 '예약·설정'에서 켬). 모델 호출 없는 DB 결정론 브리핑.
+운영 확인: 브리핑을 켠 직원이 있어야 실제 생성된다 — 직원이 켠 다음 날 08:00 이후 생성·표시·중복 여부를 Owner 실사이트에서 확인.
