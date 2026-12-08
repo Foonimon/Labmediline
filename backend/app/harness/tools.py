@@ -576,6 +576,8 @@ LIVE_REGISTRY = {
         "'기억해: …'처럼 직원 본인의 개인 기억(거래처와 무관한 메모·선호·업무 습관)을 저장. 본인만 보이고 다음 대화부터 AI 가 참고."),
     "save_web_finding": (_mt.SaveWebFindingIn, _mt.save_web_finding,
         "웹검색으로 찾은 내용을 사내 DB 에 저장(직원 승인 후에만). 거래처 관련=CUSTOMER_NOTE(거래처 특이사항), 장비·일반 지식=SHARED_KNOWLEDGE(공용 지식). 출처 URL 포함."),
+    "search_comparisons": (_wt.ComparisonSearchIn, _wt.search_comparisons,
+        "장비 비교검사(타 기관·원내 결과 비교) 조회 — 검사명·장비·거래처로. 결과별 외부값·원내값·단위·참고치·차이·차이율"),
     "save_chat_knowledge": (_mt.SaveChatKnowledgeIn, _mt.save_chat_knowledge,
         "사용자가 대화 중 특정 내용을 '사내 DB에 저장/DB화해'라고 할 때 그 내용을 공용 지식으로 저장(모든 직원 AI 검색, 관리자·팀장 수정). 웹검색 내용은 불가."),
     "ask_hermes": (_mt.AskHermesIn, _mt.ask_hermes,

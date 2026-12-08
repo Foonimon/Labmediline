@@ -30,6 +30,7 @@ const NAV: { href: string; label: string; icon: string; admin?: boolean; group?:
   { href: "/records", label: "거래처·장비 이력", icon: "M5 4h14v16H5zM8 8h8M8 12h8M8 16h5", group: "업무 이력" },
   { href: "/reports", label: "서비스리포트·QC", icon: "M7 3h7l5 5v13H7zM14 3v5h5" },
   { href: "/direct-records", label: "직원 등록 업무 자료", icon: "M7 3h7l5 5v13H7zM14 3v5h5M10 13h6M10 17h4" },
+  { href: "/comparisons", label: "장비 비교검사", icon: "M4 19h16M7 16V8m5 8V5m5 11v-6" },
   { href: "/knowledge", label: "사내 지식(대화 저장)", icon: "M4 4h12l4 4v12H4zM8 10h8M8 14h8M8 18h5" },
   { href: "/changes", label: "정보 정정 요청", icon: "M4 20h4L19 9l-4-4L4 16zM14 6l4 4" },
   { href: "/analytics", label: "장애 분석", icon: "M4 20V10m6 10V4m6 16v-7m4 7H3" },

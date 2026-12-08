@@ -40,7 +40,7 @@ READ_TOOLS = [
     "search_failure_cases", "get_service_report", "search_service_history", "get_qc_history", "get_cal_history",
     "search_consultations", "search_manuals", "get_team_members", "get_schedule", "get_schedule_event",
     "get_practical_tasks", "get_my_activities", "get_activity_kpi", "search_asset_holdings", "register_asset_holding", "prepare_visit", "get_session_attachments", "classify_attachment", "save_customer_note", "update_work_record", "record_activity", "link_record_material", "draft_master_change", "submit_master_change", "propose_record_registration",
-    "save_personal_memory", "save_web_finding", "search_shared_knowledge", "ask_hermes", "save_chat_knowledge",
+    "save_personal_memory", "save_web_finding", "search_shared_knowledge", "ask_hermes", "save_chat_knowledge", "search_comparisons",
     "get_schedule_recommendation", "propose_schedule",   # REC-06(인터뷰 16): 일정 추천 조회·변경 제안(제안은 쓰기 없음)
 ]
 

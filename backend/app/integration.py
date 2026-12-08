@@ -480,6 +480,18 @@ def apply_mapping(db: Session, mapping: ImportMapping, user) -> int:
         m.status = "SUPERSEDED"
     rows = db.scalars(select(SourceRow).where(SourceRow.document_id == doc.document_id, SourceRow.sheet_name == mapping.sheet_name,
                                               SourceRow.row_no > (mapping.header_row or 0), SourceRow.is_header.is_(False)).order_by(SourceRow.row_no)).all()
+    if rt == "COMPARISON":   # Owner 2026-12-08: 비교검사는 후보·승인 대신 별도 구조로 바로 저장(재적용 시 이전 묶음 보존)
+        from . import comparison
+        missing = [f for f in required_fields(rt) if f not in mapping.mapping]
+        if missing:
+            mapping.status, mapping.missing_required = "INCOMPLETE", missing
+            return 0
+        n = comparison.import_sheet(db, doc, mapping, rows, user)
+        mapping.status, mapping.missing_required = "APPLIED", []
+        doc.status = "APPROVED"   # 비교검사는 후보 승인 단계가 없음(구조화 저장 = 반영)
+        audit(db, org_id=doc.org_id, actor_id=user.user_id if user else None, action="integration.apply_mapping", target_type="document",
+              target_id=doc.document_id, detail={"sheet": mapping.sheet_name, "version": mapping.version, "record_type": rt, "comparison_results": n})
+        return n
     from . import candidates as svc
 
     n = 0
