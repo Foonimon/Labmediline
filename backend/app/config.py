@@ -108,11 +108,12 @@ class Settings(BaseSettings):
     ai_review_enabled: bool = False          # C18 총괄 AI 독립 검수(읽기 전용). Owner 활성화 전 꺼짐(A32)
     chat_ai_all_staff: bool = True           # Owner 2026-12-01: 전 직원 AI 대화(개별 허용 목록 불필요). 연결(키·활성화)은 별도
     chat_agent_mode: str = "direct"          # direct | planner(기존 JSON 계획 경로)
-    chat_agent_max_rounds: int = 6           # 도구 왕복 상한
+    chat_agent_max_rounds: int = 0           # 도구 왕복 상한(0=무제한, Owner 2026-12-08). 같은 조회 반복은 반복 감지로 답변 유도
     chat_agent_history_turns: int = 0        # 세션 대화 이력 전송 범위(0=전체, Owner 2026-12-07 최대화)
     chat_agent_tool_result_max_chars: int = 300_000  # REC-03: 도구 결과 1건의 모델 입력 안전 한도(넘으면 앞 기록만 보내고 잘림·전체 건수·다음 페이지를 명시)
     chat_agent_history_max_chars: int = 400_000  # 모델 입력 한도 보호(넘으면 가장 오래된 대화부터 생략·표시)
-    chat_agent_deadline_seconds: int = 50    # 전체 응답 시간 상한(작업 lease 60초 안). 넘으면 실패로 안내
+    chat_agent_deadline_seconds: int = 0     # 전체 응답 시간 상한(0=무제한, Owner 2026-12-08). 모델 1회 호출 상한·작업 lease 갱신은 유지
+    chat_agent_job_timeout_seconds: int = 3600  # 무제한일 때 작업 큐 비정상 정지 감지용(죽은 작업 회수), 정상 진행 중에는 lease 갱신
     # 직접 에이전트 Gemini 모델 체인(Owner 2026-11-30: Sonnet 전환 전까지 flash-lite 고정). 앞에서부터 시도,
     # 429/5xx/호출 시간 초과 시 다음 모델. 비우면 TEST_AI_GEMINI_MODEL + 기존 대체 체인을 쓴다.
     chat_agent_gemini_models: str = "gemini-3.5-flash-lite,gemini-flash-lite-latest"

@@ -13,7 +13,7 @@ import re
 
 LABEL = {"COMPLETED": "완료", "PARTIAL": "부분 완료", "NEEDS_CONFIRMATION": "확인 필요", "PENDING_APPROVAL": "승인 대기",
          "NO_RESULTS": "검색 결과 없음", "FAILED": "실행 실패", "NOT_EXECUTED": "조회 미실행"}
-APPROVAL_TOOLS = {"draft_master_change", "save_customer_note", "save_web_finding", "propose_record_registration"}
+APPROVAL_TOOLS = {"draft_master_change", "save_customer_note", "save_web_finding", "propose_record_registration", "propose_schedule"}
 NON_TASK_TOOLS = {"save_personal_memory", "ask_hermes", "web_search"}
 _OK, _EMPTY, _FAIL = {"OK"}, {"EMPTY", "NO_MATCH", "NOT_FOUND"}, {"ERROR", "DENIED", "FAILED", "TIMEOUT"}
 _REQUEST = re.compile(r"(알려|찾아|검색|조회|목록|보여|뽑아|확인해|몇\s*(곳|군데|대|개|건|명)|어디|누구|있어\?|있나)")
@@ -47,7 +47,7 @@ def classify(trace: list, answer: str, user_text: str) -> dict | None:
             return base | {"state": "NOT_EXECUTED", "note": "요청에 대한 회사 DB 조회를 실행하지 않음"}
         return None
     st = [str(t.get("status") or (t.get("result") or {}).get("status") or "").upper() for t in tools]
-    if any(t.get("tool") in APPROVAL_TOOLS and s in _OK for t, s in zip(tools, st)) or any(
+    if any(t.get("tool") in APPROVAL_TOOLS and s in _OK for t, s in zip(tools, st)) or "AWAITING_CONFIRMATION" in st or any(
             t.get("tool") == "submit_master_change" and s in _OK and "승인 대기" in str(t.get("result")) for t, s in zip(tools, st)):
         return base | {"state": "PENDING_APPROVAL", "note": "제안·요청 생성 — 승인 후 반영"}
     if any(s == "AMBIGUOUS" for s in st) and asked:

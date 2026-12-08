@@ -41,6 +41,7 @@ READ_TOOLS = [
     "search_consultations", "search_manuals", "get_team_members", "get_schedule", "get_schedule_event",
     "get_practical_tasks", "get_my_activities", "get_activity_kpi", "search_asset_holdings", "register_asset_holding", "prepare_visit", "get_session_attachments", "classify_attachment", "save_customer_note", "update_work_record", "record_activity", "link_record_material", "draft_master_change", "submit_master_change", "propose_record_registration",
     "save_personal_memory", "save_web_finding", "search_shared_knowledge", "ask_hermes",
+    "get_schedule_recommendation", "propose_schedule",   # REC-06(인터뷰 16): 일정 추천 조회·변경 제안(제안은 쓰기 없음)
 ]
 
 # Tests inject MockTransport here (httpx for Gemini, httpx2 for Claude). Production uses the real network.
@@ -52,7 +53,7 @@ class Budget:
     """전체 시간 상한. 외부 호출 직전마다 남은 시간·권한을 확인하고, 트랜잭션을 닫고, 작업 lease 를 갱신한다."""
 
     def __init__(self, ctx, seconds: float):
-        self.ctx, self.deadline = ctx, time.monotonic() + seconds
+        self.ctx, self.deadline = ctx, (time.monotonic() + seconds) if seconds and seconds > 0 else float("inf")   # 0=무제한
 
     def remaining(self) -> float:
         return self.deadline - time.monotonic()
@@ -105,6 +106,7 @@ def system_prompt(user, web_available, today: str) -> str:
 - 거래처 이름이 줄임말이거나 조금 달라도 resolve_customer 로 찾아보고, 후보가 여럿이면 짧게 되묻는다.
 - 장비 질문은 list_devices·get_customer_profile 결과의 분류/모델명을 일반 지식과 연결해 답한다(예: 'a1c 장비' → 당화혈색소분석기 항목).
 - 장애 상황을 말하면 search_failure_cases 로 과거 사례를 찾아 조치·결과를 근거와 함께 알려 준다. 과거 조치를 현재 원인으로 단정하지 않는다.
+- 방문 일정 추천을 물으면 get_schedule_recommendation 으로 후보를 조회한다. 사용자가 요청하지 않았는데 AI 가 일정 등록·변경·취소를 권하고 싶으면 propose_schedule 로 제안(기존안과 변경안 비교)만 만들고, 사용자가 다음 메시지에서 확정해야 그 내용대로 apply_schedule 을 호출한다. 제안한 같은 답변 안에서는 apply_schedule 을 부르지 않는다.
 - 일정 등록·변경 요청은 apply_schedule 로 실제 처리하고(여러 건은 한 번에), 도구 결과가 OK 인 것만 '등록했다'고 말한다. 도구를 부르지 않았거나 결과가 OK 가 아니면 완료라고 말하지 않는다. 기능이 없다고 하거나 다른 프로그램을 권하지 않는다.
 - 거래처·장비 신규 등록/정정은 draft_master_change 로 초안을 만든다. 장비 없이 거래처만 등록할 수도 있다(CREATE_CUSTOMER). 사용자가 등록·반영하라고 했고 필요한 값(모델·S/N 등)이 확인됐으면 이어서 submit_master_change 로 실제 처리한다(신규는 바로 등록, 정정은 관리자 승인 요청). 결과 OK 일 때만 등록됐다고 말하고, 아니면 사유를 알려 준다.
 - {web}
@@ -316,13 +318,56 @@ def _exec(ctx, trace, name, args):
         res = {"status": "DENIED", "error": "unknown_tool"}
     elif name == "web_search":  # 외부 공개 웹(회사 DB 아님) — 정제 질의만 별도 호출
         res = ctx.web_tool(args if isinstance(args, dict) else {})
+    elif name == "apply_schedule" and (block := schedule_proposal_block(ctx, trace, args)):
+        res = {"status": "DENIED", "error": block[0], "message": block[1]}
     else:
         res = tools.execute(ctx, name, args if isinstance(args, dict) else {})
+        if name == "apply_schedule" and res.get("status") == "OK":
+            _remember_applied(ctx, args)
     trace.append({"tool": name, "args": args, "status": res.get("status"), "total": res.get("total_count"),
                   "ms": int((time.time() - t) * 1000), "result": res})
     log.info("direct_agent tool trace=%s tool=%s status=%s total=%s ms=%d", ctx.trace_id, name, res.get("status"),
              res.get("total_count"), trace[-1]["ms"])
     return res
+
+
+def _ops_key(args) -> str:
+    import hashlib
+    ops = (args or {}).get("operations") if isinstance(args, dict) else None
+    return hashlib.sha256(json.dumps(ops, sort_keys=True, ensure_ascii=False, default=str).encode()).hexdigest()[:32]
+
+
+def _remember_applied(ctx, args) -> None:
+    from .work_tools import _run_and_session
+    _, sess = _run_and_session(ctx)
+    if sess is not None:
+        done = list((sess.context or {}).get("applied_schedule_ops") or [])[-50:]
+        sess.context = {**(sess.context or {}), "applied_schedule_ops": done + [_ops_key(args)]}
+
+
+def schedule_proposal_block(ctx, trace, args=None) -> tuple[str, str] | None:
+    """REC-06(인터뷰 16): AI 의 자발적 일정 제안은 사용자 확정 전 실제 변경 금지.
+    ① 이번 답변에서 propose_schedule 을 만들었으면 같은 답변에서 apply_schedule 거부(사용자 다음 메시지 확정 필요).
+    ② 바로 앞 AI 답변이 일정 제안이었고 그 제안이 모두 만료됐으면 거부(다시 제안). 실제 적용 시 권한·충돌·지문은 apply_schedule 이 재검증."""
+    if any(t.get("tool") == "propose_schedule" and t.get("status") == "OK" for t in trace):
+        return "PROPOSAL_AWAITS_USER", "제안은 사용자가 다음 메시지에서 확정해야 적용합니다. 제안 내용을 보여 주고 확정 여부를 물으세요."
+    from datetime import datetime, timezone
+    from ..models import Message
+    from .work_tools import _run_and_session
+    run, sess = _run_and_session(ctx)
+    if not run or not run.user_message_id:
+        return None
+    if _ops_key(args) in ((sess.context or {}).get("applied_schedule_ops") or []):   # 같은 확정 반복·재시도 → 중복 등록 방지
+        return "SCHEDULE_ALREADY_APPLIED", "이 대화에서 같은 일정 변경을 이미 적용했습니다. 다시 적용하지 않았습니다(필요하면 일정을 조회해 확인)."
+    um = ctx.db.get(Message, run.user_message_id)
+    prev = ctx.db.scalar(select(Message).where(Message.session_id == sess.session_id, Message.seq < um.seq, Message.role == "assistant")
+                         .order_by(Message.seq.desc()).limit(1)) if um else None
+    props = [r for t in (((prev.content_blocks or {}).get("evidence") or {}).get("direct_tools") or []) if prev
+             if t.get("tool") == "propose_schedule" and t.get("status") == "OK" for r in (t.get("result") or {}).get("records") or []]
+    now = datetime.now(timezone.utc)
+    if props and all(datetime.fromisoformat(p["expires_at"]) <= now for p in props if p.get("expires_at")):
+        return "PROPOSAL_EXPIRED", "일정 제안이 만료되었습니다. 최신 일정으로 다시 제안하세요."
+    return None
 
 
 def ctx_allowed_tools(ctx) -> set:
@@ -416,6 +461,36 @@ def _gemini_post(client, url, body, key, wait, on_text):
         return r, msg, usage
 
 
+REPEAT_NOTE = "같은 조회를 이미 실행했습니다 — 결과는 앞의 도구 결과와 같습니다. 다시 조회하지 말고 지금까지의 결과로 답하세요."
+FINAL_NOTE = "지금까지 실행한 조회 결과만으로 사용자에게 답하세요. 도구를 더 호출하지 마세요. 확인하지 못한 부분은 확인하지 못했다고 밝히세요."
+
+
+def _rounds(max_rounds: int):
+    """도구 왕복 횟수(0 이하=무제한, Owner 2026-12-08)."""
+    import itertools
+    return itertools.count() if not max_rounds or max_rounds <= 0 else range(max_rounds + 1)
+
+
+class RepeatGuard:
+    """무제한 왕복의 안전장치: 같은 도구·같은 인수는 다시 실행하지 않고 이전 결과 + 안내를 돌려준다.
+    한 왕복의 호출이 모두 반복이면 stale 이 늘고, 2번 연속이면 다음 호출은 도구 없이 답변만 받는다(실패로 끝내지 않음)."""
+
+    def __init__(self):
+        self.seen, self.stale, self.force_answer = {}, 0, False
+
+    def run(self, ctx, trace, name, args):
+        key = (name, json.dumps(args, sort_keys=True, ensure_ascii=False, default=str))
+        if key in self.seen:
+            return {**self.seen[key], "repeated_call": True, "note": REPEAT_NOTE}, True
+        res = _exec(ctx, trace, name, args)
+        self.seen[key] = res
+        return res, False
+
+    def round_done(self, all_repeated: bool):
+        self.stale = self.stale + 1 if all_repeated else 0
+        self.force_answer = self.stale >= 2
+
+
 def _gemini(ctx, system, msgs, specs, max_rounds, trace, budget, on_text=None):
     from ..providers import test_ai
 
@@ -430,9 +505,15 @@ def _gemini(ctx, system, msgs, specs, max_rounds, trace, budget, on_text=None):
     usage = {"rounds": 0, "models": [], "calls": []}
     client = httpx.Client(transport=GEMINI_TRANSPORT, timeout=httpx.Timeout(45.0, connect=10.0)) if GEMINI_TRANSPORT else httpx.Client(timeout=httpx.Timeout(45.0, connect=10.0))
     model_idx = 0
+    guard = RepeatGuard()
+    limited = bool(max_rounds and max_rounds > 0)
     with client:
-        for _ in range(max_rounds + 1):
-            body = {"model": models[model_idx], "messages": conv, "tools": fns, "tool_choice": "auto", "stream": True,
+        for i in _rounds(max_rounds):
+            final = guard.force_answer or (limited and i >= max_rounds)   # 상한이 있으면 마지막 왕복은 답변만(실패로 끝내지 않음)
+            if final and not usage.get("final_forced"):
+                usage["final_forced"] = True
+                conv.append({"role": "user", "content": FINAL_NOTE})
+            body = {"model": models[model_idx], "messages": conv, "tools": fns, "tool_choice": "none" if final else "auto", "stream": True,
                     "stream_options": {"include_usage": True}}
             wait = min(budget.before_http(), float(s.chat_agent_call_timeout_seconds))
             t0 = time.monotonic()
@@ -478,14 +559,18 @@ def _gemini(ctx, system, msgs, specs, max_rounds, trace, budget, on_text=None):
                     continue
                 return answer, models[model_idx], usage, []
             conv.append({k: v for k, v in msg.items() if k in ("role", "content", "tool_calls", "extra_content")} | {"role": "assistant"})
+            reps = []
             for c in calls:
                 fn = c.get("function") or {}
                 try:
                     args = json.loads(fn.get("arguments") or "{}")
                 except ValueError:
                     args = {}
-                res = _exec(ctx, trace, fn.get("name"), args)
+                res, rep = guard.run(ctx, trace, fn.get("name"), args)
+                reps.append(rep)
                 conv.append({"role": "tool", "tool_call_id": c.get("id"), "content": _compact(res)})
+            guard.round_done(all(reps))
+            usage["repeated_calls"] = usage.get("repeated_calls", 0) + sum(reps)
     raise AgentError("AGENT_MAX_ROUNDS")
 
 
@@ -504,13 +589,20 @@ def _claude(ctx, system, msgs, specs, max_rounds, trace, web_on, budget, on_text
     conv = list(msgs)
     usage = {"rounds": 0, "input_tokens": 0, "output_tokens": 0, "calls": []}
     web_sources = []
-    for _ in range(max_rounds + 1):
+    guard = RepeatGuard()
+    limited = bool(max_rounds and max_rounds > 0)
+    for i in _rounds(max_rounds):
+        final = guard.force_answer or (limited and i >= max_rounds)
+        if final and not usage.get("final_forced"):
+            usage["final_forced"] = True
+            conv.append({"role": "user", "content": FINAL_NOTE})
         wait = budget.before_http()
         try:
             t0 = time.monotonic()
             # 스트리밍: 답변 글자를 실시간 표시(on_text), 최종 메시지는 SDK 가 누적(get_final_message)
             with client.with_options(timeout=wait).beta.messages.stream(
                 model=s.anthropic_chat_model, max_tokens=8000, system=system, messages=conv, tools=tool_defs,
+                **({"tool_choice": {"type": "none"}} if final else {}),
                 output_config={"effort": s.anthropic_chat_effort},
                 betas=["server-side-fallback-2026-07-01"], fallbacks="default") as stream:
                 acc = ""
@@ -549,12 +641,14 @@ def _claude(ctx, system, msgs, specs, max_rounds, trace, web_on, budget, on_text
                 continue
             return text, resp.model, usage, web_sources
         conv.append({"role": "assistant", "content": content})
-        results = []
+        results, reps = [], []
         for b in uses:
-            res = _exec(ctx, trace, b.name, b.input)
+            res, rep = guard.run(ctx, trace, b.name, b.input)
+            reps.append(rep)
             results.append({"type": "tool_result", "tool_use_id": b.id, "content": _compact(res),
                             **({"is_error": True} if res.get("status") in ("ERROR", "DENIED") else {})})
         conv.append({"role": "user", "content": results})  # 모든 tool_result 를 한 메시지로
+        guard.round_done(all(reps))
     raise AgentError("AGENT_MAX_ROUNDS")
 
 

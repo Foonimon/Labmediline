@@ -115,8 +115,10 @@ def start_run(db: Session, user: User, sess: ChatSession, text: str, request_id:
     if sess.title == "새 대화":
         sess.title = text.strip().replace("\n", " ")[:40] or "새 대화"
     _event(db, run, "status", {"status": "QUEUED"})
+    _s = get_settings()
     jobs.enqueue(db, org_id=user.org_id, kind="AGENT_RUN", ref_id=run.run_id, key=f"run:{run.run_id}", user_id=user.user_id,
-                 session_id=sess.session_id, harness_version=agent.policy_version)
+                 session_id=sess.session_id, harness_version=agent.policy_version,
+                 timeout_seconds=None if _s.chat_agent_deadline_seconds else _s.chat_agent_job_timeout_seconds)
     audit(db, org_id=user.org_id, actor_id=user.user_id, action="agent.run_start", target_type="run", target_id=run.run_id, trace_id=run.trace_id)
     db.commit()
     return run, True

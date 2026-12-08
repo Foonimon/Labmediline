@@ -117,4 +117,5 @@
 | REC-03 | AF-02·AF-04·AF-09 기억·맥락·도구 결과 | IMPLEMENTED · LOCAL_PASS — 결함 2건 수정(페이지·근거 ID 삭제, 저장 근거 잘림으로 권한 검사 누락) + 누락 1건(새 세션 업무 복원) + 위임 범위 보강 | 완료 — 다음 REC-04 |
 | REC-04 | AF-06·AF-14·AF-21 업무 데이터·CBR | IMPLEMENTED · LOCAL_PASS — 누락 1(검수 대기 참고 검색), 결함 1(개정 시 CBR·공용 기억 갱신 없음), 소실 시험 3종 복구 | 완료 — 다음 REC-05 |
 | REC-05 | AF-07 공동 수행·업무 연결·KPI(인터뷰 15) | IMPLEMENTED · LOCAL_PASS — migration 없이 기존 칸 사용, 개인 각 1건·팀 고유 1건·정정 이력·장애 사건 단위 | 완료 — 화면은 REC-08, 다음 REC-06 |
-| REC-06~09 | | 대기 | |
+| REC-06 | AF-18 일정 추천·제안 채팅 연결(인터뷰 16), AF-05 지도 | AF-18 IMPLEMENTED · LOCAL_PASS / AF-05 BLOCKED(거래처 좌표 없음) · 채팅 왕복·시간 상한 제거(Owner 12-08) | 다음 REC-07 |
+| REC-07~09 | | 대기 | |

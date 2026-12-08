@@ -100,3 +100,18 @@ migration 없음 — 0018 의 기존 칸(`work_activities.co_performer_ids`·`in
 미승인(만들지 않음): KPI 가중치·목표·평가 점수·순위, 기존 활동 소급 변경·전량 재집계. AF-20 콜 처리 흐름·경영진 보고는 P3 데이터 모델 승인 전이라 이번 범위 밖.
 화면: 활동 상세의 공동 수행자 표시·정정 화면은 REC-08(화면 연결)에서 — 현재는 AI 채팅 기록과 API 로 사용.
 판정: IMPLEMENTED · LOCAL_PASS(백엔드 전체 336 passed, 재seed 후) · tsc·next build 통과.
+
+## REC-06 — 일정 추천·제안 채팅 연결 (AF-18, 인터뷰 16) + 채팅 왕복 제한 해제 · 2026-12-08
+
+| 항목 | 구현 | 시험 |
+|---|---|---|
+| 일정 추천 조회 | `get_schedule_recommendation` 직접 채팅 노출 | `test_rec06_schedule_chat::test_recommendation_and_proposal_tools_exposed` |
+| 등록·변경·취소 제안 + 기존안/변경안 비교 | `propose_schedule` 노출(쓰기 없음, before/after, 10분 만료) · 업무 상태 '승인 대기' | `…proposal_not_applied_until_user_confirms…` |
+| AI 자발적 제안은 확정 전 변경 금지 | 같은 답변에서 제안 후 `apply_schedule` → 서버가 거부(PROPOSAL_AWAITS_USER), 다음 사용자 메시지에서만 적용 | 같은 시험(확정 전 일정 0건, 확정 후 1건) |
+| 명시적 요청 정책 유지 | 사용자가 직접 요청한 등록은 기존 Owner 정책(바로 등록, 완료·휴가만 확인)대로 apply_schedule | 기존 시험 |
+| 확정 직전 재검증 | apply_schedule 의 권한·충돌·지문·방문 조건 검증 재사용 + 만료된 제안 적용 거부(PROPOSAL_EXPIRED) | `…expired_proposal_cannot_be_applied` |
+| 중복 확정·재시도 방지 | 같은 대화에서 이미 적용한 같은 일정 변경은 다시 적용 안 함(SCHEDULE_ALREADY_APPLIED), 같은 실행 내 재시도는 기존 1회 제한 | 같은 시험(두 번 확정해도 1건) |
+| AF-05 지도·거리 | **BLOCKED** — DB 에 거래처 좌표가 없음(위도·경도 칸·출처 없음). 직선 거리 모듈은 있으나 좌표 확보(주소→좌표 변환은 유료·약관 검토 필요)와 저장 칸(migration) 결정 필요. Web Fetch·URL Context 는 Gemini 그라운딩과 같은 약관 범위라 Owner 결정 후 | — |
+
+Owner 2026-12-08 "채팅세션 제한없이"(캡처: AGENT_MAX_ROUNDS 실패): 도구 왕복 상한(6)·전체 응답 시간 상한(50초) 제거(0=무제한). 안전장치: 같은 도구·같은 인수는 다시 실행하지 않고 이전 결과 + 안내를 돌려주고, 반복만 2번 연속이면 도구 없이 답변을 받는다(실패로 끝내지 않음). 설정으로 상한을 다시 두면 상한 도달 시에도 실패 대신 확인한 범위로 답한다. 모델 1회 호출 시간 상한·작업 lease 갱신은 유지, 작업 큐 비정상 정지 감지는 1시간. 시험 `tests/test_agent_unlimited_rounds.py`.
+판정: IMPLEMENTED · LOCAL_PASS(백엔드 전체 343 passed, 재seed 후) · tsc·next build 통과.
