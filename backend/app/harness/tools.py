@@ -229,23 +229,16 @@ def _sr_rec(ctx, r, **extra):
 
 
 def search_service_history(ctx: ToolContext, a: ServiceHistoryIn):
-    """확정 서비스리포트(승인 정본) 검색. REC-04(AF-06, A33-CBR-07): 직원 직접 등록 후 독립 검수 대기 자료는
-    'pending_reference'(참고·확정 근거 아님)로 따로 돌려준다 — total_count·통계·해결률에는 넣지 않는다. 독립 검수에서 이상(REVIEW_REQUIRED) 자료는 제외."""
-    from ..models import RecordRegistration
+    """사내 DB 서비스리포트 검색(승인 정본 + Owner 2026-12-08 직원 직접 등록분 — 등록 즉시 확정, 관리자·팀장이 수정)."""
     if a.customer_id and a.customer_id not in ctx.allowed:
         return _out("DENIED", ctx, scope={"customer_id": str(a.customer_id)})
     base = _sr_filters(ctx, a, select(ServiceReport).where(trusted(ServiceReport)))
     total = ctx.db.scalar(select(func.count()).select_from(base.subquery()))
     reps = ctx.db.scalars(base.order_by(ServiceReport.occurred_at.desc(), ServiceReport.report_no.desc()).limit(a.limit)).all()
     recs = [_sr_rec(ctx, r) for r in reps]
-    pq = _sr_filters(ctx, a, select(ServiceReport, RecordRegistration.review_status).join(
-        RecordRegistration, RecordRegistration.report_id == ServiceReport.report_id).where(RecordRegistration.review_status != "REVIEW_REQUIRED"))
-    pend = [_sr_rec(ctx, r, evidence_status="검수 대기 — 직원 직접 등록, 확정 근거 아님", review_status=st)
-            for r, st in ctx.db.execute(pq.order_by(ServiceReport.occurred_at.desc(), ServiceReport.report_no.desc()).limit(a.limit)).all()]
-    extra = {"pending_reference": pend, "pending_note": "검수 대기 자료는 참고용 — 확정 사실·통계·해결률로 말하지 말 것"} if pend else {}
-    return _out("OK" if recs else ("PENDING_ONLY" if pend else "EMPTY"), ctx, records=recs, total=total, source_ids=[r["report_id"] for r in recs],
+    return _out("OK" if recs else "EMPTY", ctx, records=recs, total=total, source_ids=[r["report_id"] for r in recs],
                 scope={"customer_id": str(a.customer_id) if a.customer_id else None, "device_id": str(a.device_id) if a.device_id else None,
-                       "query": a.query, "limit": a.limit, "approved_only": True}, **extra)
+                       "query": a.query, "limit": a.limit, "approved_only": True})
 
 
 class ConsultationsIn(BaseModel):
@@ -559,7 +552,7 @@ REGISTRY = {
     "list_devices": (ListDevicesIn, list_devices, "권한 내 장비 ID, 모델, 일련번호"),
     "get_qc_history": (QcHistoryIn, get_qc_history, "QC 원본 행·단위·날짜·건수·다음 페이지 (승인 정본)"),
     "get_cal_history": (CalHistoryIn, get_cal_history, "Cal 원본 기록 및 출처 (승인 정본)"),
-    "search_service_history": (ServiceHistoryIn, search_service_history, "승인 서비스리포트 사례·조치·확정 여부·기록 ID. 검수 대기 직접 등록 자료는 pending_reference(참고, 확정 근거 아님)"),
+    "search_service_history": (ServiceHistoryIn, search_service_history, "사내 DB 서비스리포트 사례·조치·확정 여부·기록 ID(직원 직접 등록분 포함)"),
     "draft_master_change": (_wt.DraftMasterChangeIn, _wt.draft_master_change, "거래처·장비 정정/교체/신규 등록 초안 생성(정본 무변경). CREATE_CUSTOMER=장비 없이 거래처만 신규(changes.canonical_name 필수, region 선택), CREATE_DEVICE=기존 거래처에 장비 신규. 실제 반영은 submit_master_change"),
     "propose_record_registration": (_wt.ProposeRegistrationIn, _wt.propose_record_registration, "첨부 추출 QC·Cal·서비스리포트 후보의 등록 가능 여부(저장은 직원 버튼)"),
     "search_failure_cases": (_cbr_tools.FailureCaseSearchIn, _cbr_tools.search_failure_cases,
@@ -583,6 +576,8 @@ LIVE_REGISTRY = {
         "'기억해: …'처럼 직원 본인의 개인 기억(거래처와 무관한 메모·선호·업무 습관)을 저장. 본인만 보이고 다음 대화부터 AI 가 참고."),
     "save_web_finding": (_mt.SaveWebFindingIn, _mt.save_web_finding,
         "웹검색으로 찾은 내용을 사내 DB 에 저장(직원 승인 후에만). 거래처 관련=CUSTOMER_NOTE(거래처 특이사항), 장비·일반 지식=SHARED_KNOWLEDGE(공용 지식). 출처 URL 포함."),
+    "save_chat_knowledge": (_mt.SaveChatKnowledgeIn, _mt.save_chat_knowledge,
+        "사용자가 대화 중 특정 내용을 '사내 DB에 저장/DB화해'라고 할 때 그 내용을 공용 지식으로 저장(모든 직원 AI 검색, 관리자·팀장 수정). 웹검색 내용은 불가."),
     "ask_hermes": (_mt.AskHermesIn, _mt.ask_hermes,
         "대화·저장된 기억·회사 DB 에서 필요한 맥락을 찾지 못했을 때만 Hermes(총괄 AI)에 대신 찾아 달라고 요청. 답은 나중에 이 대화에 붙는다."),
     "search_shared_knowledge": (_mt.SearchSharedKnowledgeIn, _mt.search_shared_knowledge,

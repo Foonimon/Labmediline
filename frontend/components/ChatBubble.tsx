@@ -18,6 +18,7 @@ export function Bubble({ m, selected, onSelect, onOpen, onChoice, sessionId }: {
   if (m.role === "user" && b.kind === "work_record_confirmation") return <div className="msg c"><div className="meta"><Pill kind="p-info">업무 기록 확인 제출</Pill> 원본 보존용 직원 확인 메시지</div>{m.content}</div>;
   if (b.kind === "attachment") return <AttachmentCard m={m} sessionId={sessionId} />;
   if (m.role === "user") return <div className="msg u">{m.content}
+    {m.status !== "SENDING" && m.status !== "SEND_FAILED" && m.message_id && !m.message_id.startsWith("tmp") && <div><SaveKnowledgeChip m={m} /></div>}
     {m.status === "SENDING" && <div className="send-state" aria-live="polite">전송 중…</div>}
     {m.status === "SEND_FAILED" && <div className="send-state err" role="alert">전송 실패 — 입력창의 문장을 다시 보내세요</div>}</div>;
   const v = b.verification;
@@ -43,6 +44,7 @@ export function Bubble({ m, selected, onSelect, onOpen, onChoice, sessionId }: {
       {b.kind === "master_change" && (b.request_ids || (b.request_id ? [b.request_id] : [])).map((id: string) => <MasterChangeCard key={id} id={id} />)}
       {Array.isArray(b.registration_proposals) && [...new Set(b.registration_proposals.map((x: any) => x.document_id || ""))].map((doc: any) =>
         <DirectSourcePanel key={doc || "session"} sessionId={urlSid(sessionId)} documentId={doc || undefined} />)}
+      {b.execution_route === "DIRECT_AGENT" && !(b.evidence?.web?.results?.length || b.evidence?.web_sources?.length) && <div className="row" style={{ marginTop: 6 }}><SaveKnowledgeChip m={m} /></div>}
       {(b.evidence?.direct_tools?.length > 0 || b.evidence?.web) && <div className="row" style={{ marginTop: 6 }}>
         {b.evidence?.direct_tools?.length > 0 && <button className="chip" onClick={(e) => { e.stopPropagation(); onOpen("ev"); }}>근거·출처 보기</button>}
         {b.evidence?.web && <button className="chip" onClick={(e) => { e.stopPropagation(); onOpen("web"); }}>웹검색 출처 보기</button>}</div>}
@@ -199,4 +201,26 @@ function WebStatePill({ b }: { b: any }) {
   const ws = b.web_search;
   if (ws?.requested && !ws.available) return <Pill kind="p-warn" title={`서버 설정: ${ws.reason}`}>웹 검색 켜짐 · 서버 미연결(실제 검색 안 함)</Pill>;
   return null;
+}
+
+
+// Owner 2026-12-08: 대화 중 특정 내용을 사내 DB(공용 지식)로 저장 — 저장 전 내용을 다듬을 수 있다. 웹검색 근거 답변은 서버가 거부(별도 승인·검수 흐름).
+function SaveKnowledgeChip({ m }: { m: Msg }) {
+  const toast = useToast();
+  const [open, setOpen] = useState(false);
+  const [text, setText] = useState(m.content || "");
+  const [busy, setBusy] = useState(false);
+  const [done, setDone] = useState(false);
+  if (done) return <span className="note">사내 DB 저장됨</span>;
+  if (!open) return <button className="chip" onClick={e => { e.stopPropagation(); setOpen(true); }} title="이 내용을 모든 직원이 찾을 수 있는 사내 DB(공용 지식)로 저장">DB 저장</button>;
+  const save = async () => {
+    setBusy(true);
+    try { await api.post("/api/knowledge/from-message", { message_id: m.message_id, content: text }); setDone(true); toast?.("사내 DB에 저장했습니다"); }
+    catch (e) { toast?.(errMsg(e)); } finally { setBusy(false); }
+  };
+  return <div className="note" onClick={e => e.stopPropagation()} style={{ width: "100%" }}>
+    <textarea value={text} onChange={e => setText(e.target.value)} rows={4} style={{ width: "100%" }} maxLength={4000} aria-label="저장할 내용" />
+    <div className="row"><button className="btn sm pri" disabled={busy || text.trim().length < 2} onClick={save}>{busy ? "저장 중…" : "사내 DB에 저장"}</button>
+      <button className="btn sm" onClick={() => setOpen(false)}>취소</button><span>모든 직원 AI 검색에 쓰이며 관리자·팀장이 수정할 수 있습니다.</span></div>
+  </div>;
 }

@@ -40,7 +40,7 @@ READ_TOOLS = [
     "search_failure_cases", "get_service_report", "search_service_history", "get_qc_history", "get_cal_history",
     "search_consultations", "search_manuals", "get_team_members", "get_schedule", "get_schedule_event",
     "get_practical_tasks", "get_my_activities", "get_activity_kpi", "search_asset_holdings", "register_asset_holding", "prepare_visit", "get_session_attachments", "classify_attachment", "save_customer_note", "update_work_record", "record_activity", "link_record_material", "draft_master_change", "submit_master_change", "propose_record_registration",
-    "save_personal_memory", "save_web_finding", "search_shared_knowledge", "ask_hermes",
+    "save_personal_memory", "save_web_finding", "search_shared_knowledge", "ask_hermes", "save_chat_knowledge",
     "get_schedule_recommendation", "propose_schedule",   # REC-06(인터뷰 16): 일정 추천 조회·변경 제안(제안은 쓰기 없음)
 ]
 
@@ -111,7 +111,7 @@ def system_prompt(user, web_available, today: str) -> str:
 - 거래처·장비 신규 등록/정정은 draft_master_change 로 초안을 만든다. 장비 없이 거래처만 등록할 수도 있다(CREATE_CUSTOMER). 사용자가 등록·반영하라고 했고 필요한 값(모델·S/N 등)이 확인됐으면 이어서 submit_master_change 로 실제 처리한다(신규는 바로 등록, 정정은 관리자 승인 요청). 결과 OK 일 때만 등록됐다고 말하고, 아니면 사유를 알려 준다.
 - {web}
 - 사용자가 사진·캡처·파일을 첨부하면 get_session_attachments 로 OCR 원문을 읽고 대화 맥락에 맞게 처리한다(예: 'S/N 캡처 보낼게' 뒤의 사진 → S/N 을 읽어 진행 중인 장비 등록 초안을 S/N 포함으로 다시 만든다). 첨부는 자동으로 등록 후보가 되지 않는다. 사용자가 서비스리포트·QC/Cal 등으로 등록하려 하면 classify_attachment → get_session_attachments → propose_record_registration 순으로 처리한다.
-- '기억해: …'처럼 거래처 특이사항을 남기라고 하면 save_customer_note 로 저장한다(거래처 먼저 확인). 팀장 승인 후 공유된다고 알려 준다. 거래처와 무관한 본인 메모·선호는 save_personal_memory 로 저장한다.
+- '기억해: …'처럼 거래처 특이사항을 남기라고 하면 save_customer_note 로 저장한다(거래처 먼저 확인). 팀장 승인 후 공유된다고 알려 준다. 거래처와 무관한 본인 메모·선호는 save_personal_memory 로 저장한다. 사용자가 대화 중 특정 내용(업무 지식·절차·결정 사항 등)을 '사내 DB에 저장해·DB화해'라고 하면 그 내용을 정리해 save_chat_knowledge 로 저장한다(모든 직원 공유, 관리자·팀장이 수정).
 - 아래에 주어지는 '개인 기억'·'승인된 공용 업무 기억'과 앞선 대화를 최대한 이어서 활용한다. 회사 공용 지식(직원이 저장한 웹 자료 등)이 필요하면 search_shared_knowledge 로 찾는다. 그래도 필요한 이전 맥락·기억을 찾지 못하면 ask_hermes 로 Hermes 에 대신 찾아 달라고 요청하고, 답은 잠시 후 이 대화에 붙는다고 알려 준다.
 - 웹검색 결과로 답했으면 답변 맨 끝에 반드시 "사내 DB로 저장할까요?" 라고 묻는다. 사용자가 다음 메시지에서 승인하면 save_web_finding 으로 저장한다(거래처 관련=CUSTOMER_NOTE, 장비·일반 지식=SHARED_KNOWLEDGE, 출처 URL 포함). 승인 없이 웹 내용을 save_customer_note·update_work_record·record_activity 등 다른 저장 도구에 넣지 않는다.
 - 직원이 한 일(방문·원격 지원·통화·교육·영업 접촉 등)을 말하면 record_activity 로 업무 활동 초안을 남기고 카드에서 확인하라고 안내한다. 시간·결과는 말한 것만 넣는다. 결과가 DUPLICATE_SUSPECT 면 이미 있는 기록을 알려 주고, 사용자가 별개 활동이라고 할 때만 allow_duplicate=true 로 다시 기록한다.
@@ -376,7 +376,7 @@ def ctx_allowed_tools(ctx) -> set:
 
 WRITE_TOOLS = {"apply_schedule", "draft_master_change", "submit_master_change", "propose_record_registration", "classify_attachment",
                "save_customer_note", "update_work_record", "record_activity", "link_record_material", "register_asset_holding",
-               "save_personal_memory", "save_web_finding"}
+               "save_personal_memory", "save_web_finding", "save_chat_knowledge"}
 _CLAIM = re.compile(r"(등록|변경|취소|추가|반영|생성|잡아?)\s*(을|를)?\s*(완료|했|하였|됐|되었|드렸|두었|놓았)")
 
 

@@ -182,6 +182,12 @@ def _last_checked(db: Session, device_id) -> date | None:
     return max(ds) if ds else None
 
 
+def _registrant(db: Session, r):
+    """직원 직접 등록 SR(Owner 2026-12-08 즉시 사내 DB)은 승인자 대신 등록 직원을 근거 책임자로 기록."""
+    from .models import RecordRegistration
+    return db.scalar(select(RecordRegistration.registered_by).where(RecordRegistration.report_id == r.report_id))
+
+
 def rebuild_device(db: Session, device_id) -> int:
     dev = db.get(Device, device_id)
     if dev is None:
@@ -220,7 +226,7 @@ def rebuild_device(db: Session, device_id) -> int:
                                error_code=error_code_of(f"{r.symptom} {r.action}"), suspected_cause=r.suspected_cause,
                                confirmed_cause=r.confirmed_cause if norm_key(r.confirmed_cause or "") not in UNCONFIRMED_CAUSE else None,
                                extraction_method=f"{ENGINE} from {r.source_type}", verification_status="APPROVED",
-                               evidence_level="DOCUMENTED" if r.source_type != "CHAT" else "STAFF_REPORTED", approved_by=r.approved_by)
+                               evidence_level="DOCUMENTED" if r.source_type != "CHAT" else "STAFF_REPORTED", approved_by=r.approved_by or _registrant(db, r))
             if prev is not None and prev.resolution_status == "RESOLVED" and prev.resolution_confirmed_at and \
                     (r.occurred_at - prev.resolution_confirmed_at).days <= p["recurrence_window_days"]:
                 prev.recurrence_status, prev.recurred_at = "RECURRED", r.occurred_at

@@ -117,11 +117,12 @@ def test_report_direct_from_chat_candidate(scenario):
     with SessionLocal() as db:
         rep=db.get(ServiceReport,uuid.UUID(x["report_id"]));assert rep.approved_by is None and rep.approved_at is None
         assert rep.action=="합성 점검 완료"
-        assert not list(db.scalars(select(FailureCase).where(FailureCase.org_id==org)))
+        # Owner 2026-12-08: 직원 직접 등록 서비스리포트는 바로 사내 DB(확정) — 검색·리포트 목록·공용 기억에 반영
+        assert db.scalar(select(func.count()).select_from(MemoryVersion).where(MemoryVersion.subject_type=="SERVICE_REPORT",MemoryVersion.subject_id==rep.report_id))==1
         u=db.get(User,uuid.UUID(x["registered_by"]))
         ctx=tools.ToolContext(db,u,{uuid.UUID(d["ref"])},"synthetic")
-        assert tools.search_service_history(ctx,tools.ServiceHistoryIn(customer_id=uuid.UUID(d["ref"])))["total_count"]==0
-    assert staff.get("/api/reports",params={"customer_id":d["ref"]}).json()["total_count"]==0
+        assert tools.search_service_history(ctx,tools.ServiceHistoryIn(customer_id=uuid.UUID(d["ref"])))["total_count"]==1
+    assert staff.get("/api/reports",params={"customer_id":d["ref"]}).json()["total_count"]==1
     assert staff.get("/api/direct-records").json()["total_count"]==1
 
 def test_explicit_upload_auto_register_valid_only(scenario):

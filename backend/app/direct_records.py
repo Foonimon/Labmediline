@@ -4,7 +4,7 @@ from hashlib import sha256
 import json
 import uuid
 
-from sqlalchemy import select, text, null, or_, exists
+from sqlalchemy import select, text, null, or_, exists, true
 from . import candidates as svc, jobs
 from .audit import audit
 from .ingest.extract import parse_date, parse_decimal
@@ -17,8 +17,24 @@ def fail(code,msg="등록 조건을 확인해 주세요",status=409):
     raise svc.CandidateError(code,msg,status)
 
 def trusted(model):
-    # Legacy trusted records only. Pending direct records must never enter technical evidence.
+    # Owner 2026-12-08: 직원 직접 등록 서비스리포트는 독립 검수를 기다리지 않고 바로 사내 DB(확정)로 쓴다 — 관리자·팀장이 수정.
+    # QC/Cal 직접 등록은 기존 규칙(독립 검수 전 확정 근거 제외) 유지.
+    if model is ServiceReport:
+        return true()
     return ~exists(select(RecordRegistration.candidate_id).where(RecordRegistration.candidate_id==model.candidate_id))
+
+
+def promote_report(db,report,user):
+    """직접 등록 서비스리포트를 확정 기록처럼 연결: CBR 파생 사례 재생성 + 공용 기억 요약(없을 때만). 재실행해도 중복 없음."""
+    from . import cbr
+    from .models import MemoryVersion
+    if report.device_id:
+        cbr.rebuild_device(db,report.device_id)
+    if not db.scalar(select(MemoryVersion.memory_version_id).where(MemoryVersion.subject_type=="SERVICE_REPORT",MemoryVersion.subject_id==report.report_id).limit(1)):
+        cust=db.get(Customer,report.customer_id)
+        summary=f"{cust.canonical_name} {report.occurred_at.isoformat()} 증상:{report.symptom or '-'} 조치:{report.action or '-'} 결과:{report.outcome or '-'}"
+        db.add(MemoryVersion(org_id=report.org_id,subject_type="SERVICE_REPORT",subject_id=report.report_id,version=1,summary=summary,approved_by=user.user_id))
+    db.flush()
 
 def owned_document(db,user,doc,session_id=None,read_only=False):
     batch=db.get(ImportBatch,doc.batch_id) if doc else None
@@ -170,6 +186,8 @@ def register(db,user,candidate_id,expected_version,session_id=None):
         wr=db.scalar(select(SessionWorkRecord).where(SessionWorkRecord.candidate_id==c.candidate_id,SessionWorkRecord.user_id==user.user_id))
         if wr:reg.work_record_id=wr.work_record_id;wr.status="REGISTERED"
     db.add(reg);c.status="REGISTERED";db.flush()
+    if reg.report_id:
+        promote_report(db,db.get(ServiceReport,reg.report_id),user)   # Owner 2026-12-08: 서비스리포트는 바로 사내 DB
     if c.document_id:
         from .integration import refresh_document_status
         refresh_document_status(db,c.document_id)
@@ -189,7 +207,7 @@ def serialize(db,r):
                "basic_case_id","session_id","work_record_id","report_id","qc_id","cal_id")
     result.update(record_type=c.record_type,document_id=str(c.document_id) if c.document_id else None,
                   registration_status="REGISTERED",basic_validation="PASS",independent_review="NOT_RUN",
-                  eligible_for_confirmed_statistics=False)
+                  eligible_for_confirmed_statistics=c.record_type=="SERVICE_REPORT")
     if r.qc_id:
         result["record"]=row(db.get(QcResult,r.qc_id),"qc_id","measured_at","analyte","value","unit","lot","level","source_row","page_no")
     elif r.cal_id:

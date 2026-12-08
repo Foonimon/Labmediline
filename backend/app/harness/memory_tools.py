@@ -42,6 +42,25 @@ class SaveWebFindingIn(BaseModel):
     source_urls: list[str] = Field(default_factory=list, max_length=10)
 
 
+class SaveChatKnowledgeIn(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    content: str = Field(min_length=2, max_length=4000)
+
+
+def save_chat_knowledge(ctx, a: SaveChatKnowledgeIn):
+    """Owner 2026-12-08: 사용자가 '이 내용 DB에 저장해'처럼 대화 내용을 사내 DB(공용 지식)로 남기라고 할 때. 모든 직원 AI 가 검색.
+    웹검색 근거 내용은 이 도구로 저장하지 않는다(save_web_finding 흐름)."""
+    from .. import chat_knowledge as ck
+    from .tools import _out
+    run, um, prev = _run_msgs(ctx)
+    if not um:
+        return _out("DENIED", ctx, error="SESSION_NOT_BOUND")
+    if _web_grounded(prev.content_blocks if prev else None) or any(t.get("tool") == "web_search" for t in getattr(ctx, "trace", None) or []):
+        return _out("DENIED", ctx, error="WEB_CONTENT", message="웹검색 내용은 '사내 DB로 저장할까요?' 승인 흐름(save_web_finding)으로만 저장합니다.")
+    mv = ck.save(ctx.db, ctx.user, a.content, um.message_id, ctx.trace_id)
+    return _out("OK", ctx, records=[ck.item(ctx.db, mv) | {"visibility": "모든 직원 AI 검색 대상, 관리자·팀장이 수정 가능"}], total=1)
+
+
 class SearchSharedKnowledgeIn(BaseModel):
     model_config = ConfigDict(extra="forbid")
     query: str = Field(min_length=1, max_length=200)
@@ -139,8 +158,10 @@ def search_shared_knowledge(ctx, a: SearchSharedKnowledgeIn):
     if terms:
         q = q.where(or_(*[MemoryVersion.summary.ilike(f"%{t}%") for t in terms]))
     rows = ctx.db.scalars(q.order_by(MemoryVersion.created_at.desc()).limit(a.limit)).all()
-    recs = [{"kind": {"WEB_FINDING": "웹 출처 공용 지식(직원 승인 저장)", "SERVICE_REPORT": "승인 서비스리포트 요약"}.get(m.subject_type, m.subject_type),
-             "summary": m.summary, "saved_at": m.created_at.isoformat()} for m in rows]
+    from ..chat_knowledge import DELETED
+    recs = [{"kind": {"WEB_FINDING": "웹 출처 공용 지식(직원 승인 저장)", "SERVICE_REPORT": "서비스리포트 요약",
+                      "CHAT_KNOWLEDGE": "직원 대화 저장 지식"}.get(m.subject_type, m.subject_type),
+             "summary": m.summary, "saved_at": m.created_at.isoformat()} for m in rows if not m.summary.startswith(DELETED)]
     return _out("OK" if recs else "EMPTY", ctx, records=recs, total=len(recs))
 
 

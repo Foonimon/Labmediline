@@ -289,7 +289,7 @@ def read_work_chat(db, org, user, a: ChatReadIn) -> dict:
 # ------------------------------------------------------------------ 직원 DB 변경 보고(Owner 2026-12-07: 거래처 DB 권한 전 직원 허용 → 변경 내용은 Hermes 가 Owner 에게 전달)
 DB_CHANGE_ACTIONS = ("master_change.submit", "master_change.direct_create", "master_change.apply", "customer_note.create", "customer_note.deactivate",
                      "candidate.approve", "candidate.revise", "candidate.reject", "candidate.force_approve", "candidate.discard", "record.direct_register",
-                     "report.revise", "work_activity.confirm", "work_activity.participants", "record_material.link", "team_event.create", "team_event.update", "team_event.delete",
+                     "report.revise", "report.edit", "report.direct_sync", "chat_knowledge.save", "chat_knowledge.edit", "chat_knowledge.delete", "work_activity.confirm", "work_activity.participants", "record_material.link", "team_event.create", "team_event.update", "team_event.delete",
                      "team_event.chat_create", "team_event.batch_update", "practical.create", "practical.update", "asset_reconcile.apply",
                      "asset_holding.resolve", "web_finding.save", "user.update", "practice_role.grant", "practice_role.revoke")
 

@@ -37,21 +37,17 @@ def _direct_report(d, staff, symptom, days_ago=1):
     return r.json()
 
 
-def test_af06_pending_direct_report_is_reference_not_confirmed(scenario):
+def test_af06_direct_report_is_confirmed_company_db_owner_20261208(scenario):
+    """AF-06 은 Owner 2026-12-08 결정으로 대체: 직원 직접 등록 서비스리포트는 검수 대기 없이 바로 사내 DB(확정)."""
     d, staff, admin = scenario
-    a = _direct_report(d, staff, "합성 참고용 오류")
-    b = _direct_report(d, staff, "합성 이상 판정 오류", days_ago=3)
+    a = _direct_report(d, staff, "합성 즉시 등록 오류")
     with SessionLocal() as db:
-        db.get(RecordRegistration, uuid.UUID(b["candidate_id"])).review_status = "REVIEW_REQUIRED"   # 독립 검수 이상 판정
-        db.commit()
         u = db.get(User, uuid.UUID(a["registered_by"]))
         ctx = tools.ToolContext(db, u, {uuid.UUID(d["ref"])}, "synthetic")
         r = tools.search_service_history(ctx, tools.ServiceHistoryIn(customer_id=uuid.UUID(d["ref"])))
-        assert r["total_count"] == 0 and r["records"] == [] and r["status"] == "PENDING_ONLY"      # 확정 건수·통계에는 없음
-        pend = r["pending_reference"]
-        assert [p["symptom"] for p in pend] == ["합성 참고용 오류"] and "확정 근거 아님" in pend[0]["evidence_status"]   # 이상 판정 제외
-        assert not list(db.scalars(select(FailureCase).where(FailureCase.device_id == uuid.UUID(d["old"]))))   # CBR 사례·해결률 미반영
-    assert staff.get("/api/reports", params={"customer_id": d["ref"]}).json()["total_count"] == 0
+        assert r["status"] == "OK" and r["total_count"] == 1 and r["records"][0]["symptom"] == "합성 즉시 등록 오류" and "pending_reference" not in r
+    assert staff.get("/api/reports", params={"customer_id": d["ref"]}).json()["total_count"] == 1
+    assert staff.get(f"/api/reports/{a['report_id']}").status_code == 200
 
 
 # ---------------------------------------------------------------- AF-14 정본 개정 → CBR 재생성·공용 기억 새 버전(이전 보존)

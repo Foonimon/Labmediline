@@ -255,6 +255,11 @@ def reports(customer_id: str | None = None, device_id: str | None = None, date_f
     return paging.wrap([_report_dict(db, r) for r in rows_], total)
 
 
+def _can_edit_report(db, user) -> bool:
+    from .. import practice as pr
+    return user.role == "ADMIN" or bool(pr.team_lead_role(db, user))
+
+
 @router.get("/api/reports/{report_id}")
 def report_detail(report_id: str, user: User = Depends(current_user), db: Session = Depends(get_db)):
     r = db.get(ServiceReport, parse_uuid(report_id))
@@ -262,11 +267,13 @@ def report_detail(report_id: str, user: User = Depends(current_user), db: Sessio
         raise err(404, "NOT_FOUND", "리포트 없음")
     _check_customer(db, user, r.customer_id)
     from ..models import RecordRegistration
-    if db.get(RecordRegistration,r.candidate_id):
-        raise err(409,"DIRECT_RECORD","직원 등록·검수 대기 자료는 직원 등록 기록 목록에서 확인하세요")
+    reg = db.get(RecordRegistration, r.candidate_id)   # Owner 2026-12-08: 직원 직접 등록 SR 도 확정 기록으로 열람
     qc = db.scalars(select(QcResult).where(QcResult.report_id == r.report_id).order_by(QcResult.source_row)).all()
     cal = db.scalars(select(CalEvent).where(CalEvent.report_id == r.report_id).order_by(CalEvent.source_row)).all()
     out = _report_dict(db, r)
+    out["direct_registration"] = {"registered_by": str(reg.registered_by), "review_status": reg.review_status} if reg else None
+    out["revision"] = r.revision
+    out["editable"] = _can_edit_report(db, user)
     out["qc"] = [row(x, "qc_id", "measured_at", "analyte", "level", "lot", "value", "value_raw", "unit", "reference_low", "reference_high", "page_no", "source_row") for x in qc]
     out["cal"] = [row(x, "cal_id", "performed_at", "analyte", "lot", "result", "page_no", "source_row") for x in cal]
     if r.source_document_id:

@@ -139,4 +139,5 @@ def test_write_tools_inventory_reviewed_for_rec01():
     """새 쓰기 도구가 생기면 이 목록과 함께 REC-01 보호(권한 범위·승인·감사) 검토를 거치게 한다."""
     assert direct_agent.WRITE_TOOLS == {"apply_schedule", "draft_master_change", "submit_master_change", "propose_record_registration",
                                         "classify_attachment", "save_customer_note", "update_work_record", "record_activity",
-                                        "link_record_material", "register_asset_holding", "save_personal_memory", "save_web_finding"}
+                                        "link_record_material", "register_asset_holding", "save_personal_memory", "save_web_finding",
+                                        "save_chat_knowledge"}
