@@ -75,6 +75,7 @@ nav.side a.on{background:var(--ink-soft);color:var(--fg);font-weight:600}
 nav.side a.on svg{color:var(--ink)}
 nav.side .nav-links a.on:before{content:"";position:absolute;left:0;top:8px;bottom:8px;width:3px;border-radius:0 3px 3px 0;background:var(--ink)}
 nav.side .grp{font-size:.7rem;font-weight:600;color:var(--faint);padding:14px 10px 6px;margin-top:8px;border-top:1px solid var(--line)}
+nav.side .nav-links{flex:none}  /* 휴대폰 메뉴: 목록이 눌려 아래 사용자 칸과 겹치지 않게(메뉴 전체가 스크롤) */
 .side-slot:empty{display:none}
 .side-slot{display:flex;flex-direction:column;gap:1px;margin-top:10px;padding-top:8px;border-top:1px solid var(--line);flex:1 1 auto;min-height:140px;overflow-y:auto}
 .who{margin-top:auto;flex:none;background:var(--side);border-top:1px solid var(--line);padding:12px 6px 2px;font-size:.8rem;display:grid;grid-template-columns:auto minmax(0,1fr) auto;gap:8px;align-items:center}
