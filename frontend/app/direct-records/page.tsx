@@ -4,6 +4,7 @@ import Link from "next/link";
 import { api,qs } from "@/lib/api";
 import { Guard, Pager, Pill, useApi, useToast, errMsg } from "@/components/ui";
 import { DirectSourcePanel } from "@/components/DirectSourcePanel";
+import { useMe } from "@/components/Shell";
 
 export default function DirectRecords(){
   const [type,setType]=useState(""),[page,setPage]=useState(1);
@@ -25,7 +26,7 @@ export default function DirectRecords(){
     }catch(e){toast(errMsg(e),true)}finally{setBusy(false)}
   };
   return <>
-    <div className="head"><div><h1>직원 등록 업무 자료</h1><p>실제 PostgreSQL 등록 결과 · 기본 검증과 독립 AI 검수 상태 분리</p></div><Link href="/reports" className="btn">기존 승인 자료</Link></div>
+    <div className="head"><div><h1>직원 등록 업무 자료</h1><p>실제 PostgreSQL 등록 결과 · 서비스리포트는 등록 즉시 사내 DB 반영(관리자·팀장 수정 가능), QC/Cal 은 독립 검수 상태 분리</p></div><div className="row"><SyncReportsButton /><Link href="/reports" className="btn">기존 승인 자료</Link></div></div>
     <section className="panel">
       <h2>원본 파일 등록</h2>
       <div className="row"><select aria-label="자료 유형" value={uploadType} onChange={e=>setUploadType(e.target.value)}>
@@ -53,4 +54,18 @@ export default function DirectRecords(){
       </>}</Guard>
     </section>
   </>
+}
+
+
+// Owner 2026-12-08: 이전에 등록된(검수 대기였던) 직원 직접 등록 서비스리포트를 CBR 장애 사례·공용 기억에 연결(여러 번 눌러도 중복 없음)
+function SyncReportsButton() {
+  const me = useMe();
+  const toast = useToast();
+  const [busy, setBusy] = useState(false);
+  if (me?.role !== "ADMIN") return null;
+  return <button className="btn" disabled={busy} onClick={async () => {
+    setBusy(true);
+    try { const r = await api.post("/api/reports/direct/sync"); toast(`직원 등록 서비스리포트 ${r.reports}건을 사내 DB(CBR·공용 기억)에 연결했습니다`); }
+    catch (e) { toast(errMsg(e)); } finally { setBusy(false); }
+  }}>{busy ? "연결 중…" : "기존 직원 등록 SR 사내 DB 연결"}</button>;
 }
