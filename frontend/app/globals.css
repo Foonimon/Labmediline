@@ -327,6 +327,27 @@ pre.code{background:var(--sunk);border-radius:10px;padding:12px;font-family:var(
 .undated .cal-ev{flex-wrap:wrap;white-space:normal;font-size:.82rem;padding:6px 8px 6px 12px;row-gap:2px}
 .undated .cal-ev .ttl{white-space:normal;overflow-wrap:anywhere}
 .undated .cal-ev .sub{flex-basis:100%;font-size:.74rem;color:var(--muted)}
+/* 날짜 미정 트레이(Owner 2026-12-08): 넓은 화면은 우측 고정 패널, 좁은 화면은 캘린더 위 가로 목록 */
+.undated-tray{display:flex;flex-direction:column;gap:6px}
+.undated-tray h3{display:flex;align-items:baseline;gap:6px;flex-wrap:wrap}
+.undated-tray .live{margin-left:auto;display:inline-flex;align-items:center;gap:5px;font-size:.72rem;font-weight:400;color:var(--muted);font-variant-numeric:tabular-nums}
+.undated-tray .live i{width:7px;height:7px;border-radius:50%;background:var(--ok);animation:livePulse 2s ease-in-out infinite}
+@keyframes livePulse{50%{opacity:.35}}
+@media (prefers-reduced-motion:reduce){.undated-tray .live i{animation:none}}
+.undated-item{display:flex;align-items:center;gap:6px;min-width:0}
+.undated-item .cal-ev{flex:1 1 auto;min-width:0}
+.undated-item>.btn{flex:none}
+.undated-item.busy{opacity:.5;pointer-events:none}
+.undo-bar{display:flex;align-items:center;gap:8px;font-size:.8rem;padding:4px 8px;border-radius:6px;background:var(--ok-soft)}
+.undo-bar .btn{margin-left:auto}
+.undated-tray.top{display:none}
+@media (min-width:1500px){.dash-side{position:sticky;top:var(--s-4);max-height:calc(100vh - 2 * var(--s-4));overflow:auto}}
+@media (max-width:1499.98px){
+  .undated-tray.side{display:none}
+  .undated-tray.top{display:flex;padding:8px;border:1px dashed var(--line-2);border-radius:var(--r);margin-bottom:var(--s-2)}
+  .undated-tray.top .undated{flex-direction:row;overflow-x:auto;max-height:none;-webkit-overflow-scrolling:touch}
+  .undated-tray.top .undated-item{flex:0 0 min(260px,80vw)}
+}
 .btn.mem.on{background:var(--ink-soft)}
 @media (max-width:640px){.cal-day{height:132px;padding:4px}.cal-ev{font-size:.7rem}}
 /* 팀원 칩(필터·담당자 선택 공통): 색 점 + 이름, 선택 시 강조 */
