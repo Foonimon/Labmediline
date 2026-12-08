@@ -1,6 +1,10 @@
 # Claude Code 실행 체크포인트 (2026-11-30~)
 
 > 세션 압축·종료 후 재개 시 이 파일 → `A33_EXECUTION_CHECKPOINT.md` → `08_REQUIREMENTS_TRACEABILITY.md` 순으로 읽는다.
+> **재개 위치 (2026-12-08 Owner 요청으로 중단·저장):** 세션 브랜치에 커밋·Push 완료, **운영(wip/mvp-stage1-4) 미배포** — 운영은 14ae56b(REC-06).
+> 미배포 묶음: ① SR 직접 등록 즉시 사내 DB + 관리자·팀장 수정 + 대화 DB 저장(118fbc3, 단독 전체 회귀 347 passed) ② SR PDF·메일 병합(서브에이전트 059dc3e, 집중 18 passed) ③ Hermes 지시 끊김 안내 ④ 캘린더 날짜 미정 끌어 놓기 병합(서브에이전트 a8e7f00, 격리 DB 339/340 — 1건은 OCR O/0 불안정 시험).
+> 다음: 병합본 전체 회귀(재seed 후)·tsc·next build → 민감정보 검사 → wip/mvp-stage1-4 fast-forward → Railway 배포 확인(자동 배포 안 걸리면 API 배포) → 관리자 `POST /api/reports/direct/sync` 1회 안내. 그 뒤 REC-07(08:00 브리핑).
+> Owner 결정 대기: 캘린더 끌어 놓기 권한 범위(현재 팀 공유 규칙), 메일 SMTP 변수 설정(REPORT_EMAIL_ENABLED·SMTP_*).
 > **감사 복구(인터뷰 18) 진행: `RECOVERY_WORK_LIST.md` 하단 '감사 복구 진행' 표가 재개 위치 기준(REC-01~06 완료 → REC-07 다음: 08:00 자동 브리핑 AF-08(인터뷰 17). Owner 12-08 추가 요청 4건 진행 중: 캘린더 미정 드래그·SR PDF/메일·대화 DB 저장·검수 대기 SR 즉시 등록+관리자/팀장 수정).**
 > **2026-12-07 현재 상태는 `04_구현현황_STATUS.md` 상단 '현재 상태(2026-12-07)'와 `RECOVERY_WORK_LIST.md` 가 기준이다.** 아래 §1~§6 은 2026-11-30~12-02 기록이다.
 > 이 파일은 비식별 요약이다. Owner 원문(A33 원문, 2026-11-30 최종 개발지시 원문)을 대체하지 않는다.
