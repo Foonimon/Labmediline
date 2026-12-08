@@ -65,8 +65,9 @@ def test_comparison_sheet_mapped_and_stored_without_patient_names():
     r = admin.put(f"/api/integration/mappings/{mid}", json=body)
     assert r.status_code == 200, r.text
     with SessionLocal() as db:
-        studies = db.scalars(select(ComparisonStudy).where(ComparisonStudy.document_id == doc, ComparisonStudy.status == "ACTIVE")
+        studies = db.scalars(select(ComparisonStudy).where(ComparisonStudy.document_id == doc, ComparisonStudy.status == "PROPOSED")
                              .order_by(ComparisonStudy.sample_no)).all()
+        assert all(s.reader == "MAPPING" for s in studies)                             # 판독 결과는 승인 대기
         assert [s.sample_label for s in studies] == ["검체 1", "검체 2"]              # 검체 2명 분리
         assert studies[0].external_lab == "이원" and studies[0].instrument.startswith("생화학장비") and "비교" in studies[0].title
         res = db.scalars(select(ComparisonResult).where(ComparisonResult.study_id == studies[0].study_id).order_by(ComparisonResult.seq)).all()
@@ -86,11 +87,15 @@ def test_comparison_sheet_mapped_and_stored_without_patient_names():
     r2 = admin.put(f"/api/integration/mappings/{mid}", json=body)                    # 재적용 → 이전 묶음 보존(VOID)
     assert r2.status_code == 200
     with SessionLocal() as db:
-        assert db.scalar(select(func.count()).select_from(ComparisonStudy).where(ComparisonStudy.document_id == doc, ComparisonStudy.status == "ACTIVE")) == 2
-        assert db.scalar(select(func.count()).select_from(ComparisonStudy).where(ComparisonStudy.document_id == doc, ComparisonStudy.status == "VOID")) >= 2   # 업로드 시 자동 적용분 포함 이전 묶음 모두 보존
-        sid = str(db.scalar(select(ComparisonStudy.study_id).where(ComparisonStudy.document_id == doc, ComparisonStudy.status == "ACTIVE",
+        assert db.scalar(select(func.count()).select_from(ComparisonStudy).where(ComparisonStudy.document_id == doc, ComparisonStudy.status == "PROPOSED")) == 2
+        assert db.scalar(select(func.count()).select_from(ComparisonStudy).where(ComparisonStudy.document_id == doc, ComparisonStudy.status == "VOID")) >= 2   # 이전 판독 보존
+        sid = str(db.scalar(select(ComparisonStudy.study_id).where(ComparisonStudy.document_id == doc, ComparisonStudy.status == "PROPOSED",
                                                                    ComparisonStudy.sample_no == 1)))
     staff = client_for("staff.a@demo.local")
+    assert staff.get(f"/api/comparisons/{sid}").status_code == 404                     # 승인 전에는 직원에게 안 보임
+    assert staff.post(f"/api/comparisons/{sid}/approve", json={}).status_code == 403    # 승인은 관리자만
+    assert admin.post(f"/api/comparisons/{sid}/approve", json={"note": "확인"}).status_code == 200
+    assert admin.post(f"/api/comparisons/{sid}/approve", json={}).status_code == 409    # 중복 승인 없음
     lst = staff.get("/api/comparisons", params={"q": "Albumin"}).json()["items"]
     assert any(x["study_id"] == sid for x in lst)                                     # 직원 조회 가능
     det = staff.get(f"/api/comparisons/{sid}").json()
@@ -113,7 +118,66 @@ def test_ai_tool_search_comparisons():
         body = {"record_type": "COMPARISON", "header_row": m.header_row, "mapping": m.mapping}
     assert admin.put(f"/api/integration/mappings/{mid}", json=body).status_code == 200
     with SessionLocal() as db:
+        for st in db.scalars(select(ComparisonStudy).where(ComparisonStudy.document_id == doc, ComparisonStudy.status == "PROPOSED")):
+            assert admin.post(f"/api/comparisons/{st.study_id}/approve", json={}).status_code == 200
+    with SessionLocal() as db:
         u = db.scalar(select(User).where(User.email == "staff.a@demo.local"))
         ctx = tools.ToolContext(db=db, user=u, allowed=allowed_customer_ids(db, u), trace_id="t", calendar_run_id=uuid.uuid4())
         r = tools.execute(ctx, "search_comparisons", {"query": "Albumin"})
         assert r["status"] == "OK" and all(all("Albumin" in x["analyte"] for x in s["results"]) for s in r["records"])
+
+
+
+def test_hermes_reads_varying_format_then_admin_approves(monkeypatch):
+    """양식이 매번 달라 Hermes 가 판독(JSON) → 서버 검증·계산 → PROPOSED → 관리자 승인. Hermes 에 환자 이름이 가지 않는다."""
+    from app import comparison_hermes, hermes_bridge
+    from app.models import WorkJob
+    admin = client_for("admin@demo.local")
+    doc, _ = _upload(admin)
+    sent = []
+    answer = """판독했습니다.
+{"title": "합성 비교", "external_lab": "합성수탁", "samples": [
+  {"instrument": "합성장비", "results": [
+    {"source_row": 7, "analyte": "T.protein", "external": "7.25", "internal": "7.7", "unit": "g/dL", "reference": "6.60 ~ 8.30", "diff": "999"},
+    {"source_row": 99999, "analyte": "가짜행", "external": "1", "internal": "2"},
+    {"source_row": 8, "analyte": "", "external": "1", "internal": "2"}]},
+  {"instrument": null, "results": [{"source_row": 13, "analyte": "TSH", "external": "<0.01", "internal": "0.02", "unit": "uIU/mL"}]}],
+ "note": "두 번째 검체 장비 불명확"}"""
+    monkeypatch.setattr(hermes_bridge, "_call", lambda db, org, uid, prompt, *a, **k: (sent.append(prompt), (answer, {}))[1])
+    with SessionLocal() as db:
+        d = db.get(Document, doc)
+        comparison_hermes.enqueue(db, d, "비교", None)
+        comparison_hermes.enqueue(db, d, "비교", None)                               # 대기 중이면 중복 작업 없음
+        jobs_ = db.scalars(select(WorkJob).where(WorkJob.kind == "HERMES_COMPARISON", WorkJob.ref_id == doc)).all()
+        assert len(jobs_) == 1
+        comparison_hermes.execute(db, jobs_[0])
+    assert FAKE_PATIENT not in sent[0] and "[검체 구분]" in sent[0] and "R7:" in sent[0]   # 개인정보 가림·행 번호 전달
+    with SessionLocal() as db:
+        st = db.scalars(select(ComparisonStudy).where(ComparisonStudy.document_id == doc, ComparisonStudy.reader == "HERMES",
+                                                      ComparisonStudy.status == "PROPOSED").order_by(ComparisonStudy.sample_no)).all()
+        assert [s.sample_label for s in st] == ["검체 1", "검체 2"] and st[0].external_lab == "합성수탁" and "불명확" in st[0].reader_note
+        rs = db.scalars(select(ComparisonResult).where(ComparisonResult.study_id == st[0].study_id)).all()
+        assert [r.analyte for r in rs] == ["T.protein"]                                  # 없는 행·빈 검사명 버림
+        assert rs[0].diff == Decimal("0.45")                                              # Hermes 가 준 계산값(999) 무시, 서버 계산
+        sid = str(st[0].study_id)
+    assert admin.post(f"/api/comparisons/{sid}/approve", json={}).status_code == 200
+    with SessionLocal() as db:
+        assert db.get(ComparisonStudy, uuid.UUID(sid)).status == "ACTIVE"
+    rej = str(st[1].study_id)
+    assert admin.post(f"/api/comparisons/{rej}/reject", json={"note": "장비 확인 필요"}).status_code == 200
+    r = admin.post(f"/api/comparisons/documents/{doc}/reread")
+    assert r.status_code == 200 and r.json()["queued_sheets"] >= 1
+
+
+def test_hermes_unparseable_answer_stores_nothing(monkeypatch):
+    from app import comparison_hermes, hermes_bridge
+    from app.models import WorkJob
+    admin = client_for("admin@demo.local")
+    doc, _ = _upload(admin)
+    monkeypatch.setattr(hermes_bridge, "_call", lambda *a, **k: ("표를 읽을 수 없습니다", {}))
+    with SessionLocal() as db:
+        comparison_hermes.enqueue(db, db.get(Document, doc), "비교", None)
+        j = db.scalar(select(WorkJob).where(WorkJob.kind == "HERMES_COMPARISON", WorkJob.ref_id == doc))
+        comparison_hermes.execute(db, j)
+        assert db.get(WorkJob, j.job_id).checkpoint["outcome"] == "UNPARSEABLE"
+        assert not db.scalar(select(func.count()).select_from(ComparisonStudy).where(ComparisonStudy.document_id == doc, ComparisonStudy.reader == "HERMES"))

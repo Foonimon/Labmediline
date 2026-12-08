@@ -1,0 +1,130 @@
+"""비교검사 Hermes 판독(Owner 2026-12-08): 양식이 매번 달라 Hermes 가 시트를 직접 읽고 DB 구조(JSON)로 변환한다.
+
+- 최종 판독 = Hermes, 승인 = 관리자. Hermes 결과는 comparison_studies(PROPOSED, reader=HERMES)로 저장되고,
+  관리자가 승인해야 ACTIVE(사내 DB 반영)가 된다.
+- Hermes 에 보내기 전 개인정보를 가린다: '…님'·'성명' 줄은 '[검체 구분]'으로 바꾸고, 전화·주민번호 등은 기존 가림 규칙(redact).
+- Hermes 가 준 값은 원문 문자열로만 받고, 숫자 해석·차이·참고치 판정은 서버가 다시 계산한다. 없는 행 번호·빈 검사명은 버린다.
+"""
+import json
+import re
+
+from sqlalchemy import select
+
+from . import comparison as cmp
+from .audit import audit
+from .models import ComparisonStudy, Document, SourceRow
+
+PERSON_LINE = re.compile(r"(님\s*$|님\s*[\(\)]|성\s*명|환자\s*명|이\s*름)")
+MAX_ROWS = 1500
+SCHEMA = ('{"title": "시트 제목 또는 null", "external_lab": "비교(외부) 기관 이름 또는 null", '
+          '"samples": [{"instrument": "검사장비 또는 null", "results": [{"source_row": 7, "analyte": "검사명", "hl": null, "dp": null, '
+          '"external": "외부 기관 결과 원문", "internal": "원내 결과 원문", "unit": "단위", "reference": "참고치 원문"}]}], '
+          '"note": "판독 메모(불확실한 부분)"}')
+
+
+def sheet_text(db, document_id, sheet) -> tuple[str, set[int]]:
+    rows = db.scalars(select(SourceRow).where(SourceRow.document_id == document_id, SourceRow.sheet_name == sheet)
+                      .order_by(SourceRow.row_no).limit(MAX_ROWS)).all()
+    from .hermes_bridge import redact
+    lines, nos = [], set()
+    for r in rows:
+        cells = ["" if c in (None, "") else str(c).replace("\n", " ").strip() for c in (r.cells or [])]
+        if not any(cells):
+            continue
+        txt = " | ".join(cells).rstrip(" |")
+        if PERSON_LINE.search(txt) and sum(1 for c in cells if c) <= 2:
+            txt = "[검체 구분]"   # 환자 이름·나이 줄은 보내지 않는다(새 검체 시작 표시만)
+        txt, _ = redact(txt)
+        lines.append(f"R{r.row_no}: {txt}")
+        nos.add(r.row_no)
+    return "\n".join(lines), nos
+
+
+def enqueue(db, doc: Document, sheet: str, user_id=None) -> None:
+    """시트별 판독 작업 1건. 같은 시트 작업이 대기·진행 중이면 새로 만들지 않는다(다시 판독 = 다음 순번 키)."""
+    from sqlalchemy import func
+    from . import jobs
+    from .models import WorkJob
+    base = f"hermes-comparison:{doc.document_id}:{sheet}:"
+    if db.scalar(select(WorkJob.job_id).where(WorkJob.idempotency_key.like(base + "%"), WorkJob.status.in_(("QUEUED", "RUNNING")))):
+        return
+    n = db.scalar(select(func.count()).select_from(WorkJob).where(WorkJob.idempotency_key.like(base + "%"))) or 0
+    j = jobs.enqueue(db, org_id=doc.org_id, kind="HERMES_COMPARISON", ref_id=doc.document_id, key=f"{base}{n + 1}", user_id=user_id,
+                     max_attempts=2, timeout_seconds=600)
+    if "sheet" not in (j.checkpoint or {}):
+        j.checkpoint = {**(j.checkpoint or {}), "sheet": sheet}
+
+
+def parse(answer: str) -> dict | None:
+    for m in re.finditer(r"\{", answer or ""):
+        depth = 0
+        for i in range(m.start(), len(answer)):
+            depth += answer[i] == "{"
+            depth -= answer[i] == "}"
+            if depth == 0:
+                try:
+                    d = json.loads(answer[m.start():i + 1])
+                except ValueError:
+                    break
+                if isinstance(d, dict) and isinstance(d.get("samples"), list):
+                    return d
+                break
+    return None
+
+
+def store(db, doc: Document, sheet: str, data: dict, valid_rows: set[int], actor_id=None) -> int:
+    cmp.void_pending(db, doc.document_id, sheet)
+    n, sample_no = 0, 0
+    for smp in data.get("samples") or []:
+        results = [r for r in (smp.get("results") or []) if isinstance(r, dict) and str(r.get("analyte") or "").strip()
+                   and (r.get("external") not in (None, "") or r.get("internal") not in (None, ""))]
+        results = [r for r in results if not isinstance(r.get("source_row"), int) or r["source_row"] in valid_rows]   # 없는 행 번호는 버림
+        if not results:
+            continue
+        sample_no += 1
+        st = ComparisonStudy(org_id=doc.org_id, document_id=doc.document_id, sheet_name=sheet, sample_no=sample_no,
+                             sample_label=f"검체 {sample_no}", title=(str(data.get("title") or "")[:300] or None),
+                             external_lab=(str(data.get("external_lab") or "")[:100] or None),
+                             instrument=(str(smp.get("instrument") or "")[:200] or None), status="PROPOSED", reader="HERMES",
+                             reader_note=(str(data.get("note") or "")[:2000] or None), created_by=actor_id)
+        db.add(st)
+        db.flush()
+        for i, r in enumerate(results, 1):
+            cmp.add_result(db, st, i, {**r, "instrument": r.get("instrument") or smp.get("instrument"),
+                                       "source_row": r["source_row"] if isinstance(r.get("source_row"), int) else None})
+            n += 1
+    db.flush()
+    return n
+
+
+def execute(db, j) -> None:
+    from . import hermes_bridge, jobs
+    doc = db.get(Document, j.ref_id)
+    sheet = (j.checkpoint or {}).get("sheet")
+    if not doc or not sheet:
+        jobs.complete_in_tx(db); db.commit(); return
+    text, nos = sheet_text(db, doc.document_id, sheet)
+    prompt = ("[장비 비교검사 판독 — 사내 DB 변환] 아래는 업로드된 비교검사 시트입니다(행 번호 R…, 셀은 ' | ' 로 구분, 환자 정보는 가렸습니다). "
+              "양식은 매번 다릅니다. 각 검체(‘[검체 구분]’ 또는 머리글 반복으로 나뉨)의 항목별로 외부(타 기관) 결과와 원내 결과를 찾아 "
+              "아래 JSON 구조로만 변환하세요. 값은 시트에 적힌 원문 그대로(계산·추정 금지), 없으면 null. 병합 셀(위 칸과 같은 장비)은 이어 쓰세요. "
+              "환자 이름·나이 등 개인정보는 넣지 마세요. 마지막에 JSON 하나만 출력:\n" + SCHEMA + "\n\n시트 '" + sheet + "':\n" + text[:60000])
+    try:
+        answer, _ = hermes_bridge._call(db, doc.org_id, j.user_id, prompt, f"labmediline-comparison:{doc.org_id}", "hermes.comparison_read",
+                                        doc.document_id, {"sheet": sheet, "rows": len(nos)})
+    except hermes_bridge.HermesUnavailable as e:
+        if e.code in ("CALL_FAILED", "CIRCUIT_OPEN"):
+            raise   # 일시 장애 → 작업 큐 재시도
+        j.checkpoint = {**(j.checkpoint or {}), "outcome": f"HERMES_{e.code}"}
+        jobs.complete_in_tx(db); db.commit(); return
+    data = parse(answer)
+    if data is None:
+        j.checkpoint = {**(j.checkpoint or {}), "outcome": "UNPARSEABLE"}
+        audit(db, org_id=doc.org_id, actor_id=j.user_id, action="comparison.hermes_read", target_type="document", target_id=doc.document_id,
+              status="FAILED", detail={"sheet": sheet, "reason": "판독 결과 형식 오류"})
+        jobs.complete_in_tx(db); db.commit(); return
+    n = store(db, doc, sheet, data, nos, j.user_id)
+    j.checkpoint = {**(j.checkpoint or {}), "outcome": "PROPOSED", "results": n}
+    audit(db, org_id=doc.org_id, actor_id=j.user_id, action="comparison.hermes_read", target_type="document", target_id=doc.document_id,
+          detail={"sheet": sheet, "results": n})
+    jobs.complete_in_tx(db)
+    db.commit()

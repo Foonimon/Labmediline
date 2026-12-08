@@ -1536,7 +1536,12 @@ class ComparisonStudy(Base):
     customer_id: Mapped[uuid.UUID | None] = fk("customers.customer_id", True)
     device_id: Mapped[uuid.UUID | None] = fk("devices.device_id", True)
     study_date: Mapped[date | None] = mapped_column(Date)
-    status: Mapped[str] = mapped_column(String(12), nullable=False, default="ACTIVE")
+    status: Mapped[str] = mapped_column(String(12), nullable=False, default="PROPOSED")  # PROPOSED(판독·승인 대기)|ACTIVE(관리자 승인)|REJECTED|VOID
+    reader: Mapped[str] = mapped_column(String(12), nullable=False, default="MAPPING")   # MAPPING(열 매핑)|HERMES(Hermes 판독)
+    reader_note: Mapped[str | None] = mapped_column(Text)
+    approved_by: Mapped[uuid.UUID | None] = fk("users.user_id", True)
+    approved_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    review_note: Mapped[str | None] = mapped_column(Text)
     created_by: Mapped[uuid.UUID | None] = fk("users.user_id", True)
     created_at: Mapped[datetime] = created()
 

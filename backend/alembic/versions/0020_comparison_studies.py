@@ -1,4 +1,4 @@
-"""0020: 장비 비교검사(타 기관·원내 결과 비교) — 업로드 시트의 열 매핑 결과를 구조화해 저장. 추가형(기존 표 변경 없음).
+"""0020: 장비 비교검사(Hermes 판독 → 관리자 승인)(타 기관·원내 결과 비교) — 업로드 시트의 열 매핑 결과를 구조화해 저장. 추가형(기존 표 변경 없음).
 환자 이름 등 개인정보는 저장하지 않는다(검체는 '검체 1'처럼 시트 안 순번으로만 구분)."""
 from alembic import op
 import sqlalchemy as sa
@@ -25,10 +25,16 @@ def upgrade():
         sa.Column("customer_id", UUID(as_uuid=True), sa.ForeignKey("customers.customer_id")),
         sa.Column("device_id", UUID(as_uuid=True), sa.ForeignKey("devices.device_id")),
         sa.Column("study_date", sa.Date),
-        sa.Column("status", sa.String(12), nullable=False, server_default="ACTIVE"),
+        sa.Column("status", sa.String(12), nullable=False, server_default="PROPOSED"),
+        sa.Column("reader", sa.String(12), nullable=False, server_default="MAPPING"),
+        sa.Column("reader_note", sa.Text),
+        sa.Column("approved_by", UUID(as_uuid=True), sa.ForeignKey("users.user_id")),
+        sa.Column("approved_at", sa.DateTime(timezone=True)),
+        sa.Column("review_note", sa.Text),
         sa.Column("created_by", UUID(as_uuid=True), sa.ForeignKey("users.user_id")),
         sa.Column("created_at", sa.DateTime(timezone=True), server_default=sa.func.now(), nullable=False),
-        sa.CheckConstraint("status IN ('ACTIVE','VOID')", name="ck_comparison_status"))
+        sa.CheckConstraint("status IN ('PROPOSED','ACTIVE','REJECTED','VOID')", name="ck_comparison_status"),
+        sa.CheckConstraint("reader IN ('MAPPING','HERMES')", name="ck_comparison_reader"))
     op.create_index("ix_comparison_org_status", "comparison_studies", ["org_id", "status", "created_at"])
     op.create_index("ix_comparison_doc", "comparison_studies", ["document_id", "sheet_name"])
     op.create_table("comparison_results",

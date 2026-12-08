@@ -1,4 +1,7 @@
-"""장비 비교검사(Owner 2026-12-08): 업로드 시트(타 기관 결과 vs 원내 결과)를 열 매핑대로 구조화해 저장.
+"""장비 비교검사(Owner 2026-12-08): 업로드 시트(타 기관 결과 vs 원내 결과)를 구조화해 저장.
+
+최종 판독은 Hermes(양식이 매번 달라 Hermes 가 시트를 읽고 DB 구조로 변환 — comparison_hermes.py), 승인은 관리자.
+판독 결과는 PROPOSED(승인 대기)로 저장되고 관리자가 승인해야 ACTIVE(사내 DB 반영)가 된다. 열 매핑(아래)은 Hermes 를 쓸 수 없을 때의 대체 판독.
 
 - 데이터 통합 관리의 열 매핑 화면(record_type=COMPARISON)에서 '매핑 저장·재적용'을 누르면 이 모듈이 시트를 읽는다.
 - 한 시트에 검체(환자)가 여러 명이면 머리글이 다시 나오거나 '…님' 줄이 나올 때마다 새 검체로 나눈다.
@@ -60,13 +63,38 @@ def _cell(cells, i):
     return v or None
 
 
+def void_pending(db, document_id, sheet_name) -> int:
+    """같은 원본·시트를 다시 판독하면 아직 승인 안 된 이전 판독(PROPOSED)은 VOID(보존). 승인된 묶음(ACTIVE)은 건드리지 않는다."""
+    n = 0
+    for old in db.scalars(select(ComparisonStudy).where(ComparisonStudy.document_id == document_id, ComparisonStudy.sheet_name == sheet_name,
+                                                       ComparisonStudy.status == "PROPOSED")):
+        old.status, n = "VOID", n + 1
+    return n
+
+
+def add_result(db, study, seq: int, f: dict) -> ComparisonResult:
+    """판독 1행 → 결과 행. 숫자·참고치 해석과 차이·참고치 판정은 서버가 계산(판독기가 준 계산값은 쓰지 않음)."""
+    clip = lambda v, n: (str(v).strip()[:n] or None) if v not in (None, "") else None  # noqa: E731
+    ext_raw, int_raw, ref = clip(f.get("external"), 60), clip(f.get("internal"), 60), clip(f.get("reference"), 80)
+    lo, hi = parse_range(ref)
+    ev, iv = num(ext_raw), num(int_raw)
+    diff = (iv - ev) if ev is not None and iv is not None else None
+    pct = (diff / ev * 100).quantize(Decimal("0.01")) if diff is not None and ev not in (None, 0) else None
+    r = ComparisonResult(study_id=study.study_id, org_id=study.org_id, seq=seq, source_row=f.get("source_row"),
+                         instrument=clip(f.get("instrument"), 200), analyte=clip(f.get("analyte"), 200),
+                         hl_flag=clip(f.get("hl"), 20), dp_flag=clip(f.get("dp"), 20), external_raw=ext_raw, external_value=ev,
+                         internal_raw=int_raw, internal_value=iv, unit=clip(f.get("unit"), 40), reference_raw=ref,
+                         reference_low=lo, reference_high=hi, diff=diff, diff_pct=pct,
+                         external_in_range=_in(ev, lo, hi), internal_in_range=_in(iv, lo, hi))
+    db.add(r)
+    return r
+
+
 def import_sheet(db, doc, mapping, rows, user) -> int:
     """매핑된 시트 → comparison_studies(검체별) + comparison_results(항목별). 반환: 저장한 결과 행 수."""
     m = mapping.mapping or {}
     hdr_texts = {str(h).strip() for h in (mapping.headers or []) if h}
-    for old in db.scalars(select(ComparisonStudy).where(ComparisonStudy.document_id == doc.document_id,
-                                                       ComparisonStudy.sheet_name == mapping.sheet_name, ComparisonStudy.status == "ACTIVE")):
-        old.status = "VOID"   # 재적용: 이전 묶음 보존, 새로 만든다
+    void_pending(db, doc.document_id, mapping.sheet_name)
     title = None
     from .models import SourceRow
     for pre in db.scalars(select(SourceRow).where(SourceRow.document_id == doc.document_id, SourceRow.sheet_name == mapping.sheet_name,
@@ -85,7 +113,7 @@ def import_sheet(db, doc, mapping, rows, user) -> int:
         sample_no += 1
         cur = ComparisonStudy(org_id=doc.org_id, document_id=doc.document_id, mapping_id=mapping.mapping_id, sheet_name=mapping.sheet_name,
                               sample_no=sample_no, sample_label=f"검체 {sample_no}", title=title, external_lab=external_lab,
-                              created_by=user.user_id if user else None)
+                              status="PROPOSED", reader="MAPPING", created_by=user.user_id if user else None)
         db.add(cur)
         db.flush()
         studies.append(cur)
@@ -122,19 +150,11 @@ def import_sheet(db, doc, mapping, rows, user) -> int:
             new_study()
         if instrument and not cur.instrument:
             cur.instrument = instrument[:200]
-        ref = _cell(cells, m.get("reference_range"))
-        lo, hi = parse_range(ref)
-        ev, iv = num(ext_raw), num(int_raw)
-        diff = (iv - ev) if ev is not None and iv is not None else None
-        pct = (diff / ev * 100).quantize(Decimal("0.01")) if diff is not None and ev not in (None, 0) else None
         cur._seq += 1  # noqa: SLF001
-        db.add(ComparisonResult(study_id=cur.study_id, org_id=doc.org_id, seq=cur._seq, source_row=r.row_no, instrument=instrument,
-                                analyte=analyte[:200], hl_flag=_cell(cells, m.get("hl_flag")), dp_flag=_cell(cells, m.get("dp_flag")),
-                                external_raw=(ext_raw or None) and ext_raw[:60], external_value=ev,
-                                internal_raw=(int_raw or None) and int_raw[:60], internal_value=iv,
-                                unit=(_cell(cells, m.get("unit")) or None) and _cell(cells, m.get("unit"))[:40],
-                                reference_raw=(ref or None) and ref[:80], reference_low=lo, reference_high=hi,
-                                diff=diff, diff_pct=pct, external_in_range=_in(ev, lo, hi), internal_in_range=_in(iv, lo, hi)))
+        add_result(db, cur, cur._seq, {"instrument": instrument, "analyte": analyte, "hl": _cell(cells, m.get("hl_flag")),  # noqa: SLF001
+                                       "dp": _cell(cells, m.get("dp_flag")), "external": ext_raw, "internal": int_raw,
+                                       "unit": _cell(cells, m.get("unit")), "reference": _cell(cells, m.get("reference_range")),
+                                       "source_row": r.row_no})
         n += 1
     db.flush()
     audit(db, org_id=doc.org_id, actor_id=user.user_id if user else None, action="comparison.import", target_type="document",
@@ -152,7 +172,8 @@ def study_dict(db, s: ComparisonStudy, with_results=False) -> dict:
            "device_id": str(s.device_id) if s.device_id else None, "device": f"{d.model} {d.serial_no}" if d else None,
            "study_date": s.study_date.isoformat() if s.study_date else None, "status": s.status,
            "document": {"document_id": str(doc.document_id), "filename": doc.filename} if doc else None, "sheet": s.sheet_name,
-           "created_at": s.created_at.isoformat()}
+           "created_at": s.created_at.isoformat(), "reader": s.reader, "reader_note": s.reader_note,
+           "approved_at": s.approved_at.isoformat() if s.approved_at else None, "review_note": s.review_note}
     if with_results:
         rows = db.scalars(select(ComparisonResult).where(ComparisonResult.study_id == s.study_id).order_by(ComparisonResult.seq)).all()
         f = lambda v: str(v.normalize()) if v is not None else None  # noqa: E731

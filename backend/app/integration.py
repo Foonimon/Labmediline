@@ -17,6 +17,7 @@ from sqlalchemy import text, and_, func, select
 from sqlalchemy.orm import Session
 
 from .audit import audit
+from .config import get_settings
 from .datatypes import DATA_TYPES, EVENT_TYPES, FIELD_SPECS, HISTORY_TYPES, MASTER_TYPES, field_names, required_fields
 from .ingest import tabular
 from .ingest.extract import DATE_RE, KNOWN_ANALYTES, KNOWN_MODELS, norm_key, parse_date, parse_decimal
@@ -380,6 +381,10 @@ def process_tabular_document(db: Session, doc: Document, sheets: dict[str, list]
         stats["rows"] += len(rows) - (1 if hidx is not None else 0)
         db.flush()
         m = _make_mapping(db, doc, sheet, rows, record_types)
+        if doc.data_type == "COMPARISON" and get_settings().hermes_enabled:   # 비교검사: 양식이 매번 달라 Hermes 가 판독(Owner 2026-12-08)
+            from . import comparison_hermes
+            comparison_hermes.enqueue(db, doc, sheet)
+            continue
         if m.status == "SUGGESTED":
             stats["candidates"] += apply_mapping(db, m, user=None)
         else:
