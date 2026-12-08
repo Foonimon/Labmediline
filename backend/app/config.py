@@ -77,6 +77,9 @@ class Settings(BaseSettings):
     ocr_langs: str = "kor+eng"
     ocr_dpi: int = 300
     ocr_upscale: float = 1.0
+    ocr_reprocess_dpi: int = 400           # 관리자 SR OCR 재분석(강화 모드) 렌더링 DPI — 업로드 기본 경로는 ocr_dpi 유지
+    ocr_osd_min_confidence: float = 2.0    # 방향(OSD) 판정 신뢰도 하한 — 미만이면 회전하지 않음
+    sr_reprocess_job_timeout_seconds: int = 3600
     text_layer_min_chars: int = 40
     worker_max_attempts: int = 3
     worker_lease_seconds: int = 120

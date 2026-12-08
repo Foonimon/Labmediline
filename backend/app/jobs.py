@@ -79,7 +79,7 @@ def claim(db: Session, job_id=None, *, receipt=False):
             WHERE kind <> 'RECORD_REVIEW' AND ((status='QUEUED' AND (lease_until IS NULL OR lease_until < now() {"OR attempts = 0" if job_id else ""}))
                    OR (status='RUNNING' AND lease_until < now()))
               {"AND job_id = :jid" if job_id else ""}
-            ORDER BY job_no FOR UPDATE SKIP LOCKED LIMIT 1)
+            ORDER BY (kind = 'SR_REPROCESS'), job_no FOR UPDATE SKIP LOCKED LIMIT 1)  -- 대량 OCR 재분석은 다른 업무 뒤로(브리핑·검증 지연 방지)
         RETURNING job_id, attempts"""), {"w": WORKER_ID, "lease": s.job_lease_seconds, "jid": job_id}).first()
     db.commit()
     return (row[0],row[1]) if row and receipt else row[0] if row else None
@@ -202,6 +202,9 @@ def _dispatch(db: Session, j: WorkJob) -> None:
     elif j.kind == "HERMES_DELEGATE":
         from .harness.memory_tools import execute_delegate
         execute_delegate(db, j)
+    elif j.kind == "SR_REPROCESS":
+        from .sr_reprocess import execute as sr_reprocess
+        sr_reprocess(db, j)
     elif j.kind == "OUTBOX_SWEEP":
         from .memory_delivery import sweep
         sweep(db)
