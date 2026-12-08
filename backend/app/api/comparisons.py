@@ -47,6 +47,143 @@ def list_studies(q: str | None = None, customer_id: str | None = None, status: s
                                                                                        ComparisonStudy.status == "PROPOSED")) if user.role == "ADMIN" else None}
 
 
+class ReviewIn(BaseModel):
+    note: str | None = None
+
+
+@router.get("/api/comparisons/documents")
+def list_documents(status: str = "PROPOSED", user: User = Depends(current_user), db: Session = Depends(get_db)):
+    """병원(원본 파일) 단위 묶음(Owner 2026-12-08: 장비별이 아니라 병원에서 온 검체 전체를 한꺼번에 확인·승인)."""
+    from ..models import Document
+    if user.role != "ADMIN":
+        status = "ACTIVE"   # 직원은 승인된 자료만
+    elif status not in ("ACTIVE", "PROPOSED", "REJECTED", "ALL"):
+        status = "PROPOSED"
+    q = select(ComparisonStudy).where(ComparisonStudy.org_id == user.org_id, ComparisonStudy.document_id.is_not(None))
+    q = q.where(ComparisonStudy.status == status) if status != "ALL" else q.where(ComparisonStudy.status != "VOID")
+    groups: dict = {}
+    for st in db.scalars(q.order_by(ComparisonStudy.created_at.desc())):
+        if not _visible(db, user, st):
+            continue
+        g = groups.setdefault(st.document_id, {"studies": 0, "customers": set(), "labs": set(), "flagged": 0, "ids": []})
+        g["studies"] += 1
+        g["ids"].append(st.study_id)
+        g["customers"].add(st.customer_id)
+        if st.external_lab:
+            g["labs"].add(st.external_lab)
+        g["flagged"] += 1 if (st.reader_note or "").find("[서버 검증]") >= 0 else 0
+    items = []
+    for did, g in groups.items():
+        d = db.get(Document, did)
+        cids = {c for c in g["customers"] if c}
+        c = db.get(Customer, next(iter(cids))) if len(cids) == 1 else None
+        items.append({"document_id": str(did), "doc_no": d.doc_no if d else None, "filename": d.filename if d else None,
+                      "uploaded_at": d.created_at.isoformat() if d else None, "studies": g["studies"],
+                      "results": db.scalar(select(func.count()).select_from(ComparisonResult).where(ComparisonResult.study_id.in_(g["ids"]))),
+                      "customer_id": str(c.customer_id) if c else None, "customer": c.canonical_name if c else ("여러 병원" if len(cids) > 1 else None),
+                      "external_lab": ", ".join(sorted(g["labs"])) or None, "flagged_studies": g["flagged"]})
+    items.sort(key=lambda x: x["uploaded_at"] or "", reverse=True)
+    return {"items": items, "status": status, "can_manage": _manager(db, user), "can_approve": user.role == "ADMIN",
+            "pending": db.scalar(select(func.count()).select_from(ComparisonStudy).where(ComparisonStudy.org_id == user.org_id,
+                                                                                       ComparisonStudy.status == "PROPOSED")) if user.role == "ADMIN" else None}
+
+
+@router.get("/api/comparisons/documents/{document_id}")
+def document_detail(document_id: str, status: str = "PROPOSED", user: User = Depends(current_user), db: Session = Depends(get_db)):
+    """병원(원본) 1건의 검체 전체 + 항목 결과를 한 화면에."""
+    from ..models import Document
+    d = db.get(Document, parse_uuid(document_id))
+    if not d or d.org_id != user.org_id:
+        raise err(404, "NOT_FOUND", "원본 없음")
+    if user.role != "ADMIN":
+        status = "ACTIVE"
+    q = select(ComparisonStudy).where(ComparisonStudy.document_id == d.document_id)
+    q = q.where(ComparisonStudy.status == status) if status != "ALL" else q.where(ComparisonStudy.status != "VOID")
+    studies = [cmp.study_dict(db, st, with_results=True) for st in db.scalars(q.order_by(ComparisonStudy.sheet_name, ComparisonStudy.sample_no))
+               if _visible(db, user, st)]
+    if not studies:
+        raise err(404, "NOT_FOUND", "표시할 검체 없음")
+    cids = {x["customer_id"] for x in studies if x["customer_id"]}
+    return {"document": {"document_id": str(d.document_id), "doc_no": d.doc_no, "filename": d.filename}, "studies": studies,
+            "customer_id": next(iter(cids)) if len(cids) == 1 else None,
+            "customer": next((x["customer"] for x in studies if x["customer"]), None) if len(cids) == 1 else ("여러 병원" if cids else None),
+            "can_manage": _manager(db, user), "can_approve": user.role == "ADMIN"}
+
+
+class DocLinkIn(BaseModel):
+    customer_id: str | None = None
+    external_lab: str | None = None
+    study_date: date | None = None
+
+
+@router.put("/api/comparisons/documents/{document_id}")
+def link_document(document_id: str, body: DocLinkIn, user: User = Depends(current_user), db: Session = Depends(get_db)):
+    """병원·비교 기관·검사일을 원본의 검체 전체에 한 번에 지정(관리자·실무 팀장). 무효(VOID)·반려 검체는 그대로."""
+    if not _manager(db, user):
+        raise err(403, "FORBIDDEN", "관리자 또는 실무 팀장만")
+    sent = body.model_dump(exclude_unset=True)
+    cid = None
+    if sent.get("customer_id"):
+        cid = parse_uuid(body.customer_id)
+        c = db.get(Customer, cid)
+        if not c or c.org_id != user.org_id or cid not in allowed_customer_ids(db, user):
+            raise err(422, "CUSTOMER_INVALID", "병원(거래처)을 확인하세요")
+    rows = db.scalars(select(ComparisonStudy).where(ComparisonStudy.document_id == parse_uuid(document_id), ComparisonStudy.org_id == user.org_id,
+                                                    ComparisonStudy.status.in_(("PROPOSED", "ACTIVE"))).with_for_update()).all()
+    if not rows:
+        raise err(404, "NOT_FOUND", "검체 없음")
+    for st in rows:
+        if "customer_id" in sent:
+            if st.customer_id != cid:
+                st.device_id = None   # 병원이 바뀌면 다른 병원 장비 연결은 해제
+            st.customer_id = cid
+        if "external_lab" in sent:
+            st.external_lab = (body.external_lab or "").strip()[:100] or None
+        if "study_date" in sent:
+            st.study_date = body.study_date
+    audit(db, org_id=user.org_id, actor_id=user.user_id, action="comparison.link_document", target_type="document", target_id=parse_uuid(document_id),
+          detail={"studies": len(rows), **{k: str(v) if v is not None else None for k, v in sent.items()}})
+    db.commit()
+    return {"updated": len(rows)}
+
+
+@router.post("/api/comparisons/documents/{document_id}/approve")
+def approve_document(document_id: str, body: ReviewIn, admin: User = Depends(require_admin), db: Session = Depends(get_db)):
+    """원본(병원) 단위 일괄 승인 — 승인 대기 검체 전체를 ACTIVE 로. 병원이 지정돼 있어야 한다. 결과 없는 검체는 건너뜀."""
+    from datetime import datetime, timezone
+    rows = db.scalars(select(ComparisonStudy).where(ComparisonStudy.document_id == parse_uuid(document_id), ComparisonStudy.org_id == admin.org_id,
+                                                    ComparisonStudy.status == "PROPOSED").with_for_update()).all()
+    if not rows:
+        raise err(409, "NOT_PENDING", "승인 대기 검체가 없습니다")
+    if any(st.customer_id is None for st in rows):
+        raise err(422, "CUSTOMER_REQUIRED", "어느 병원 자료인지 먼저 지정하세요")
+    now, n, skipped = datetime.now(timezone.utc), 0, 0
+    for st in rows:
+        if not db.scalar(select(func.count()).select_from(ComparisonResult).where(ComparisonResult.study_id == st.study_id)):
+            skipped += 1
+            continue
+        st.status, st.approved_by, st.approved_at, st.review_note = "ACTIVE", admin.user_id, now, (body.note or None)
+        n += 1
+    audit(db, org_id=admin.org_id, actor_id=admin.user_id, action="comparison.approve_document", target_type="document",
+          target_id=parse_uuid(document_id), detail={"approved": n, "skipped_empty": skipped})
+    db.commit()
+    return {"approved": n, "skipped_empty": skipped}
+
+
+@router.post("/api/comparisons/documents/{document_id}/reject")
+def reject_document(document_id: str, body: ReviewIn, admin: User = Depends(require_admin), db: Session = Depends(get_db)):
+    rows = db.scalars(select(ComparisonStudy).where(ComparisonStudy.document_id == parse_uuid(document_id), ComparisonStudy.org_id == admin.org_id,
+                                                    ComparisonStudy.status == "PROPOSED").with_for_update()).all()
+    if not rows:
+        raise err(409, "NOT_PENDING", "승인 대기 검체가 없습니다")
+    for st in rows:
+        st.status, st.review_note = "REJECTED", (body.note or "관리자 반려")[:1000]
+    audit(db, org_id=admin.org_id, actor_id=admin.user_id, action="comparison.reject_document", target_type="document",
+          target_id=parse_uuid(document_id), detail={"rejected": len(rows)})
+    db.commit()
+    return {"rejected": len(rows)}
+
+
 @router.get("/api/comparisons/convertible")
 def convertible(admin: User = Depends(require_admin), db: Session = Depends(get_db)):
     """다른 유형(예: QC 및 Calibration)으로 잘못 올라간 엑셀 목록 — 관리자가 비교검사로 전환할 수 있다. 이미 승인 반영된 후보가 있는 원본은 제외."""
@@ -67,10 +204,6 @@ def get_study(study_id: str, user: User = Depends(current_user), db: Session = D
     if not s or not _visible(db, user, s) or (s.status != "ACTIVE" and user.role != "ADMIN"):
         raise err(404, "NOT_FOUND", "비교검사 없음")
     return cmp.study_dict(db, s, with_results=True) | {"can_manage": _manager(db, user), "can_approve": user.role == "ADMIN"}
-
-
-class ReviewIn(BaseModel):
-    note: str | None = None
 
 
 @router.post("/api/comparisons/{study_id}/approve")

@@ -5,82 +5,93 @@
 import { useState } from "react";
 import { api, qs } from "@/lib/api";
 import { errMsg, Guard, useApi, useToast } from "@/components/ui";
+import { CustomerPicker, type CustomerSel } from "@/components/Pickers";
 
 export default function Comparisons() {
-  const [q, setQ] = useState("");
-  const [term, setTerm] = useState("");
+  // Owner 2026-12-08: 장비별이 아니라 병원(원본 파일)에서 온 검체 전체를 한꺼번에 확인·승인.
   const [sel, setSel] = useState<string | null>(null);
-  const [status, setStatus] = useState("ACTIVE");
+  const [status, setStatus] = useState("PROPOSED");
   const [tick, setTick] = useState(0);
-  const list = useApi<any>("/api/comparisons" + qs({ q: term, status, t: tick }), [term, status, tick]);
+  const list = useApi<any>("/api/comparisons/documents" + qs({ status, t: tick }), [status, tick]);
+  const admin = !!list.data?.can_approve;
   return (
     <>
       <div className="head"><div><h1>장비 비교검사</h1>
-        <p>타 기관(외부) 결과와 원내 결과를 항목별로 비교합니다. 데이터 통합 관리에서 유형 &lsquo;장비 비교검사&rsquo;로 올리면 Hermes 가 양식을 읽어 변환하고, 관리자가 승인하면 사내 DB 에 반영됩니다. 환자 정보는 저장하지 않고 검체 순번만 남깁니다.</p></div></div>
-      {list.data?.can_approve && <Convert onDone={() => { setStatus("PROPOSED"); setTick((t) => t + 1); }} />}
-      <div className="split" style={{ gridTemplateColumns: "minmax(0,1fr) minmax(0,1.6fr)" }}>
-        <section className="panel">
-          <form className="row" onSubmit={(e) => { e.preventDefault(); setTerm(q); }}>
-            <input className="input" value={q} onChange={(e) => setQ(e.target.value)} placeholder="검사명·장비 검색 (예: Albumin)" aria-label="검색" />
-            <button className="btn sm">검색</button>
-            {list.data?.can_approve && <select className="input" aria-label="상태" value={status} onChange={(e) => { setStatus(e.target.value); setSel(null); }}>
-              <option value="ACTIVE">승인됨</option><option value="PROPOSED">승인 대기{list.data?.pending ? ` (${list.data.pending})` : ""}</option>
-              <option value="REJECTED">반려</option><option value="ALL">전체</option></select>}
-          </form>
-          <Guard q={list}>{(d) => d.items.length === 0 ? <div className="state">비교검사 자료가 없습니다.</div> : (
-            <div className="tbl"><table><thead><tr><th>검체</th><th>장비</th><th>비교 기관</th><th>판독</th><th>원본</th></tr></thead><tbody>
-              {d.items.map((s: any) => (
-                <tr key={s.study_id} className="click" onClick={() => setSel(s.study_id)} style={s.study_id === sel ? { outline: "2px solid var(--ink)" } : undefined}>
-                  <td>{s.sample_label}<div className="note">{s.study_date || s.created_at.slice(0, 10)}</div></td>
-                  <td>{s.instrument || "—"}{s.customer && <div className="note">{s.customer}</div>}</td>
-                  <td>{s.external_lab || "—"}</td>
-                  <td className="note">{s.reader === "HERMES" ? "Hermes" : "열 매핑"} · {({ PROPOSED: "승인 대기", ACTIVE: "승인됨", REJECTED: "반려", VOID: "대체됨" } as any)[s.status] || s.status}</td>
-                  <td className="note">{s.document?.filename || "—"}</td></tr>))}
-            </tbody></table></div>)}</Guard>
-        </section>
-        <section className="panel">{sel ? <Detail id={sel} onChange={() => setTick((t) => t + 1)} /> : <div className="state">왼쪽에서 검체를 고르세요.</div>}</section>
-      </div>
+        <p>병원에서 보낸 비교검사 파일 단위로 검체 전체를 한 화면에서 확인합니다. Hermes 가 양식을 읽어 변환하고, 관리자가 병원을 지정한 뒤 승인하면 사내 DB 에 반영됩니다. 환자 정보는 저장하지 않고 검체 순번만 남깁니다.</p></div></div>
+      {admin && <Convert onDone={() => { setStatus("PROPOSED"); setTick((t) => t + 1); }} />}
+      <section className="panel" style={{ marginBottom: 12 }}>
+        <div className="row">
+          <h2 style={{ margin: 0 }}>병원별 비교검사</h2>
+          {admin && <select className="input" aria-label="상태" value={status} onChange={(e) => { setStatus(e.target.value); setSel(null); }}>
+            <option value="PROPOSED">승인 대기{list.data?.pending ? ` (검체 ${list.data.pending})` : ""}</option><option value="ACTIVE">승인됨</option>
+            <option value="REJECTED">반려</option><option value="ALL">전체</option></select>}
+        </div>
+        <Guard q={list}>{(d) => d.items.length === 0 ? <div className="state">표시할 비교검사가 없습니다.</div> : (
+          <div className="tbl"><table><thead><tr><th>병원</th><th>파일</th><th className="r">검체</th><th className="r">항목 결과</th><th>비교 기관</th><th className="r">확인 필요</th></tr></thead><tbody>
+            {d.items.map((g: any) => (
+              <tr key={g.document_id} className="click" onClick={() => setSel(g.document_id)} style={g.document_id === sel ? { outline: "2px solid var(--ink)" } : undefined}>
+                <td>{g.customer || <span style={{ color: "var(--bad)" }}>병원 미지정</span>}</td>
+                <td>{g.filename}<div className="note">DOC-{String(g.doc_no).padStart(4, "0")} · {(g.uploaded_at || "").slice(0, 10)}</div></td>
+                <td className="r">{g.studies}</td><td className="r">{g.results}</td><td>{g.external_lab || "—"}</td>
+                <td className="r" style={g.flagged_studies ? { color: "var(--bad)" } : undefined}>{g.flagged_studies ? `검체 ${g.flagged_studies}` : "—"}</td></tr>))}
+          </tbody></table></div>)}</Guard>
+      </section>
+      {sel && <section className="panel"><DocDetail id={sel} status={status} onChange={() => setTick((t) => t + 1)} /></section>}
     </>
   );
 }
 
-function Detail({ id, onChange }: { id: string; onChange: () => void }) {
+function DocDetail({ id, status, onChange }: { id: string; status: string; onChange: () => void }) {
   const toast = useToast();
   const [tick, setTick] = useState(0);
-  const d = useApi<any>(`/api/comparisons/${id}` + qs({ t: tick }), [id, tick]);
+  const d = useApi<any>(`/api/comparisons/documents/${id}` + qs({ status, t: tick }), [id, status, tick]);
+  const [cust, setCust] = useState<CustomerSel>(null);
   const [lab, setLab] = useState("");
   const [day, setDay] = useState("");
-  const save = async (s: any) => {
-    try { await api.put(`/api/comparisons/${id}`, { external_lab: lab || s.external_lab, study_date: day || s.study_date || null }); setTick((t) => t + 1); toast("저장했습니다"); }
-    catch (e) { toast(errMsg(e)); }
-  };
-  return <Guard q={d}>{(s) => (
-    <>
-      <header><h2>{s.sample_label} · {s.instrument || "장비 미기재"}</h2><span className="note">{s.title || ""} · 비교 기관 {s.external_lab || "미기재"} · {s.reader === "HERMES" ? "Hermes 판독" : "열 매핑 판독"}</span></header>
-      {s.reader_note && <div className="note">Hermes 메모: {s.reader_note}</div>}
-      {s.status === "PROPOSED" && s.can_approve && <div className="row" style={{ margin: "6px 0" }}>
-        <button className="btn sm pri" onClick={async () => { try { await api.post(`/api/comparisons/${id}/approve`, {}); toast("승인했습니다 — 사내 DB 반영"); onChange(); setTick((t) => t + 1); } catch (e) { toast(errMsg(e)); } }}>원본과 대조 후 승인</button>
-        <button className="btn sm" onClick={async () => { const note = prompt("반려 사유") || "관리자 반려"; try { await api.post(`/api/comparisons/${id}/reject`, { note }); toast("반려했습니다"); onChange(); setTick((t) => t + 1); } catch (e) { toast(errMsg(e)); } }}>반려</button>
-        {s.document && <button className="btn sm" onClick={async () => { try { const r = await api.post(`/api/comparisons/documents/${s.document.document_id}/reread`); toast(`Hermes 다시 판독 요청(${r.queued_sheets}개 시트)`); } catch (e) { toast(errMsg(e)); } }}>Hermes 다시 판독</button>}
-        <span className="note">승인 대기 — 값은 원본 시트와 대조한 뒤 승인하세요.</span></div>}
-      {s.status === "REJECTED" && <div className="note">반려: {s.review_note}</div>}
-      <div className="tbl"><table><thead><tr><th>검사명</th><th className="r">{s.external_lab || "외부"}</th><th className="r">원내</th><th>단위</th><th>참고치</th><th className="r">차이</th><th className="r">차이율</th><th>HL</th></tr></thead><tbody>
-        {s.results.map((r: any) => (
-          <tr key={r.seq}>
-            <td>{r.analyte}</td>
-            <td className="r" style={r.external_in_range === false ? { color: "var(--bad)" } : undefined}>{r.external ?? "—"}</td>
-            <td className="r" style={r.internal_in_range === false ? { color: "var(--bad)" } : undefined}>{r.internal ?? "—"}</td>
-            <td>{r.unit || "—"}</td><td className="note">{r.reference || "—"}</td>
-            <td className="r">{r.diff ?? "—"}</td><td className="r">{r.diff_pct != null ? `${r.diff_pct}%` : "—"}</td><td>{r.hl || ""}</td></tr>))}
+  const [onlyFlag, setOnlyFlag] = useState(false);
+  const refresh = () => { setTick((t) => t + 1); onChange(); };
+  const act = async (fn: () => Promise<any>, msg: (r: any) => string) => { try { const r = await fn(); toast(msg(r)); refresh(); } catch (e) { toast(errMsg(e)); } };
+  return <Guard q={d}>{(g) => {
+    const studies = onlyFlag ? g.studies.filter((s: any) => (s.reader_note || "").includes("[서버 검증]")) : g.studies;
+    const pending = g.studies.filter((s: any) => s.status === "PROPOSED").length;
+    return (<>
+      <header><h2>{g.customer || "병원 미지정"} · {g.document.filename}</h2>
+        <span className="note">검체 {g.studies.length} · 항목 결과 {g.studies.reduce((n: number, s: any) => n + s.results.length, 0)}</span></header>
+      {g.can_manage && <div className="row" style={{ margin: "6px 0", alignItems: "flex-end" }}>
+        <div style={{ minWidth: 260 }}><CustomerPicker label={`병원 (${g.customer || "미지정"})`} value={cust} onChange={setCust} /></div>
+        <input className="input" placeholder={`비교 기관 (${g.studies[0]?.external_lab || "미기재"})`} value={lab} onChange={(e) => setLab(e.target.value)} />
+        <input className="input" type="date" value={day} onChange={(e) => setDay(e.target.value)} aria-label="검사일" />
+        <button className="btn sm" onClick={() => act(() => api.put(`/api/comparisons/documents/${id}`, {
+          ...(cust ? { customer_id: cust.customer_id } : {}), ...(lab ? { external_lab: lab } : {}), ...(day ? { study_date: day } : {}) }),
+          (r) => `검체 ${r.updated}개에 저장했습니다`)} disabled={!cust && !lab && !day}>검체 전체에 저장</button></div>}
+      {g.can_approve && pending > 0 && <div className="row" style={{ margin: "6px 0" }}>
+        <button className="btn sm pri" disabled={!g.customer_id} title={g.customer_id ? "" : "병원을 먼저 지정하세요"}
+          onClick={() => confirm(`승인 대기 검체 ${pending}개를 모두 승인할까요? 승인하면 사내 DB 에 반영됩니다.`) && act(() => api.post(`/api/comparisons/documents/${id}/approve`, {}), (r) => `검체 ${r.approved}개 승인 — 사내 DB 반영`)}>
+          원본과 대조 후 전체 승인 ({pending})</button>
+        <button className="btn sm" onClick={() => { const note = prompt("전체 반려 사유"); if (note !== null) act(() => api.post(`/api/comparisons/documents/${id}/reject`, { note: note || "관리자 반려" }), (r) => `검체 ${r.rejected}개 반려`); }}>전체 반려</button>
+        <button className="btn sm" onClick={() => confirm("이 파일을 Hermes 로 다시 판독할까요? 승인 대기 검체는 새 판독으로 바뀝니다(승인된 검체는 유지).") && act(() => api.post(`/api/comparisons/documents/${id}/reread`), (r) => `Hermes 다시 판독 요청(시트 ${r.queued_sheets}개) — 몇 분 뒤 새로고침`)}>Hermes 다시 판독</button>
+        {!g.customer_id && <span className="note" style={{ color: "var(--bad)" }}>승인 전에 어느 병원 자료인지 지정하세요.</span>}</div>}
+      <label className="note"><input type="checkbox" checked={onlyFlag} onChange={(e) => setOnlyFlag(e.target.checked)} /> 확인 필요(서버 검증 경고) 검체만 보기</label>
+      <div className="tbl"><table><thead><tr><th>검체</th><th>장비</th><th>검사명</th><th className="r">외부</th><th className="r">원내</th><th>단위</th><th>참고치</th><th className="r">차이</th><th className="r">차이율</th><th>HL</th></tr></thead><tbody>
+        {studies.map((s: any) => [
+          <tr key={s.study_id + "h"} style={{ background: "var(--soft, rgba(127,127,127,.08))" }}>
+            <td colSpan={10}><b>{s.sample_label}</b> <span className="note">{s.sheet} · {s.instrument || "장비 미기재"} · {({ PROPOSED: "승인 대기", ACTIVE: "승인됨", REJECTED: "반려" } as any)[s.status] || s.status}</span>
+              {s.status === "PROPOSED" && g.can_approve && <>
+                {" "}<button className="btn sm" onClick={() => act(() => api.post(`/api/comparisons/${s.study_id}/approve`, {}), () => `${s.sample_label} 승인`)} disabled={!g.customer_id}>이 검체만 승인</button>
+                {" "}<button className="btn sm" onClick={() => { const note = prompt(`${s.sample_label} 반려 사유`); if (note !== null) act(() => api.post(`/api/comparisons/${s.study_id}/reject`, { note: note || "관리자 반려" }), () => `${s.sample_label} 반려`); }}>이 검체 반려</button></>}
+              {s.reader_note && <div className="note" style={s.reader_note.includes("[서버 검증]") ? { color: "var(--bad)" } : undefined}>{s.reader_note}</div>}</td></tr>,
+          ...s.results.map((r: any) => (
+            <tr key={s.study_id + r.seq}>
+              <td className="note">{s.sample_label}</td><td className="note">{s.instrument || ""}</td><td>{r.analyte}</td>
+              <td className="r" style={r.external_in_range === false ? { color: "var(--bad)" } : undefined}>{r.external ?? "—"}</td>
+              <td className="r" style={r.internal_in_range === false ? { color: "var(--bad)" } : undefined}>{r.internal ?? "—"}</td>
+              <td>{r.unit || "—"}</td><td className="note">{r.reference || "—"}</td>
+              <td className="r">{r.diff ?? "—"}</td><td className="r">{r.diff_pct != null ? `${r.diff_pct}%` : "—"}</td><td>{r.hl || ""}</td></tr>))])}
       </tbody></table></div>
-      <div className="note">빨간 값 = 참고치 밖. 숫자가 아닌 값(예: &lt;0.01)은 원문만 표시하고 차이를 계산하지 않습니다.</div>
-      {s.can_manage && <div className="row" style={{ marginTop: 8 }}>
-        <input className="input" placeholder={`비교 기관 (${s.external_lab || "미기재"})`} value={lab} onChange={(e) => setLab(e.target.value)} />
-        <input className="input" type="date" value={day || s.study_date || ""} onChange={(e) => setDay(e.target.value)} aria-label="검사일" />
-        <button className="btn sm" onClick={() => save(s)}>정보 저장</button></div>}
-    </>)}</Guard>;
+      <div className="note">빨간 값 = 참고치 밖. 숫자가 아닌 값(예: &lt;0.01)은 원문만 표시하고 차이를 계산하지 않습니다. 원내·외부 칸에 장비명이 들어온 경우 서버가 비우고 검체 메모에 [서버 검증]으로 남깁니다.</div>
+    </>);
+  }}</Guard>;
 }
-
 
 // 다른 유형(예: QC 및 Calibration)으로 올라간 비교검사 엑셀 → 비교검사로 전환(관리자). 원본·추출 행은 보존, Hermes 판독 → 승인 대기.
 function Convert({ onDone }: { onDone: () => void }) {

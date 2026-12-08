@@ -34,6 +34,29 @@ def num(v) -> Decimal | None:
         return None
 
 
+RESULT_LIKE = re.compile(r"^\s*([<>≤≥=]\s*)?[-+]?\s*\d|^\s*\(?\s*[-+±]{1,4}\s*\)?\s*$|^\s*\d\s*\+|^\s*1\s*:\s*\d"
+                         r"|음성|양성|검출|정상|이상|neg|pos|reactive|trace|normal|n/?a", re.I)
+MODEL_LIKE = re.compile(r"^[A-Za-z]{1,6}[- ]?\d{2,5}[A-Za-z]{0,3}(\s*\(.*\))?$|장비|analy[sz]er|기기", re.I)
+
+
+def _same(a, b) -> bool:
+    k = lambda v: re.sub(r"[\s\-_()]", "", str(v or "")).lower()  # noqa: E731
+    return bool(k(a)) and k(a) == k(b)
+
+
+def check_value(v, instruments=(), others=()) -> str | None:
+    """결과 칸 값 검증(Owner 2026-12-08: 원내 칸에 수치 대신 장비명이 들어간 사례).
+    반환: None(정상) | 'INSTRUMENT'(장비명·모델명 → 비움) | 'NOT_RESULT'(결과 형식 아님 → 원문 유지·확인 필요)."""
+    if v in (None, ""):
+        return None
+    sv = str(v).strip()
+    if any(_same(sv, x) for x in instruments) or (MODEL_LIKE.search(sv) and not RESULT_LIKE.search(sv)):
+        return "INSTRUMENT"
+    if any(_same(sv, x) for x in others) or not RESULT_LIKE.search(sv):
+        return "NOT_RESULT"
+    return None
+
+
 def parse_range(raw) -> tuple[Decimal | None, Decimal | None]:
     """'6.60 ~ 8.30' / '≤40' / '<40' / '≥10' / '>10' → (하한, 상한). 모르면 (None, None)."""
     if raw is None:
@@ -77,6 +100,15 @@ def add_result(db, study, seq: int, f: dict) -> ComparisonResult:
     """판독 1행 → 결과 행. 숫자·참고치 해석과 차이·참고치 판정은 서버가 계산(판독기가 준 계산값은 쓰지 않음)."""
     clip = lambda v, n: (str(v).strip()[:n] or None) if v not in (None, "") else None  # noqa: E731
     ext_raw, int_raw, ref = clip(f.get("external"), 60), clip(f.get("internal"), 60), clip(f.get("reference"), 80)
+    insts = [x for x in (f.get("instrument"), study.instrument) if x]
+    others = [x for x in (f.get("analyte"), f.get("unit")) if x]
+    issues = []
+    for side, raw in (("외부", ext_raw), ("원내", int_raw)):
+        c = check_value(raw, insts, others)
+        if c:
+            issues.append(f"{side} '{raw}' " + ("장비명으로 보여 비움" if c == "INSTRUMENT" else "결과 형식 아님(확인 필요)"))
+            if c == "INSTRUMENT":
+                ext_raw, int_raw = (None, int_raw) if side == "외부" else (ext_raw, None)
     lo, hi = parse_range(ref)
     ev, iv = num(ext_raw), num(int_raw)
     diff = (iv - ev) if ev is not None and iv is not None else None
@@ -88,6 +120,10 @@ def add_result(db, study, seq: int, f: dict) -> ComparisonResult:
                          reference_low=lo, reference_high=hi, diff=diff, diff_pct=pct,
                          external_in_range=_in(ev, lo, hi), internal_in_range=_in(iv, lo, hi))
     db.add(r)
+    if issues:   # 검증 결과는 검체 메모에 남긴다(값을 지어내지 않음 — 관리자가 원본과 대조)
+        note = f"[서버 검증] {r.analyte}: " + "; ".join(issues)
+        study.reader_note = ((study.reader_note + "\n") if study.reader_note else "") + note
+        study.reader_note = study.reader_note[:4000]
     return r
 
 

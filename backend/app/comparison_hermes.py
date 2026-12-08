@@ -18,7 +18,8 @@ PERSON_LINE = re.compile(r"(님\s*$|님\s*[\(\)]|성\s*명|환자\s*명|이\s*�
 MAX_ROWS = 5000
 CHUNK = 80     # 한 번에 Hermes 에 보내는 행 수(긴 시트는 검체 경계에서 나눠 여러 작업으로 판독 — 응답 잘림 방지)
 HEAD = 6        # 나눈 조각마다 붙이는 시트 머리글(제목·열 이름) 참고 행 수
-SCHEMA = ('{"title": "시트 제목 또는 null", "external_lab": "비교(외부) 기관 이름 또는 null", '
+SCHEMA = ('{"title": "시트 제목 또는 null", "hospital": "자료를 보낸 병원(원내) 이름 — 시트·제목에 보이면, 없으면 null", '
+          '"external_lab": "비교(외부·수탁) 기관 이름 또는 null", '
           '"samples": [{"instrument": "검사장비 또는 null", "results": [{"source_row": 7, "analyte": "검사명", "hl": null, "dp": null, '
           '"external": "외부 기관 결과 원문", "internal": "원내 결과 원문", "unit": "단위", "reference": "참고치 원문"}]}], '
           '"note": "판독 메모(불확실한 부분)"}')
@@ -103,9 +104,27 @@ def parse(answer: str) -> dict | None:
     return None
 
 
+def match_customer(db, org_id, name):
+    """Hermes 가 읽은 병원 이름 → 거래처(정식 이름 또는 별칭이 정확히 한 곳과 같을 때만). 모르면 None(관리자가 지정)."""
+    from .models import Customer, CustomerAlias
+    n = str(name or "").strip()
+    if len(n) < 2:
+        return None
+    ids = set(db.scalars(select(Customer.customer_id).where(Customer.org_id == org_id, Customer.canonical_name == n)))
+    ids |= set(db.scalars(select(CustomerAlias.customer_id).where(CustomerAlias.org_id == org_id, CustomerAlias.alias == n)))
+    return ids.pop() if len(ids) == 1 else None
+
+
+def _doc_customer(db, document_id):
+    """같은 원본에서 관리자가 이미 지정한 병원이 있으면 이어 받는다(다시 판독해도 병원 연결 유지)."""
+    return db.scalar(select(ComparisonStudy.customer_id).where(ComparisonStudy.document_id == document_id,
+                                                               ComparisonStudy.customer_id.is_not(None)).order_by(ComparisonStudy.created_at.desc()).limit(1))
+
+
 def store(db, doc: Document, sheet: str, data: dict, valid_rows: set[int], actor_id=None) -> int:
     from sqlalchemy import func
     n = 0
+    cust = match_customer(db, doc.org_id, data.get("hospital"))
     sample_no = db.scalar(select(func.max(ComparisonStudy.sample_no)).where(   # 조각별 저장: 같은 시트의 기존 판독 뒤로 번호 이어 붙임
         ComparisonStudy.document_id == doc.document_id, ComparisonStudy.sheet_name == sheet, ComparisonStudy.status != "VOID")) or 0
     for smp in data.get("samples") or []:
@@ -119,6 +138,7 @@ def store(db, doc: Document, sheet: str, data: dict, valid_rows: set[int], actor
                              sample_label=f"검체 {sample_no}", title=(str(data.get("title") or "")[:300] or None),
                              external_lab=(str(data.get("external_lab") or "")[:100] or None),
                              instrument=(str(smp.get("instrument") or "")[:200] or None), status="PROPOSED", reader="HERMES",
+                             customer_id=cust or _doc_customer(db, doc.document_id),
                              reader_note=(str(data.get("note") or "")[:2000] or None), created_by=actor_id)
         db.add(st)
         db.flush()
@@ -141,6 +161,9 @@ def execute(db, j) -> None:
     part = f" (조각 {ck['part']}/{ck['parts']}, R{ck['lo']}~R{ck['hi']} — '(참고 머리글)' 줄은 열 이름 참고용이며 결과로 넣지 마세요)" if (ck.get("parts") or 1) > 1 else ""
     prompt = ("[장비 비교검사 판독 — 사내 DB 변환] 아래는 업로드된 비교검사 시트입니다(행 번호 R…, 셀은 ' | ' 로 구분, 환자 정보는 가렸습니다). "
               "양식은 매번 다릅니다. 각 검체(‘[검체 구분]’ 또는 머리글 반복으로 나뉨)의 항목별로 외부(타 기관) 결과와 원내 결과를 찾아 "
+              "먼저 머리글에서 어느 열이 외부 결과·원내 결과·장비인지 정한 뒤 모든 행에 같은 열을 적용하세요. "
+              "external·internal 에는 결과 값(숫자, <0.01, 음성/양성 등)만 넣고, 장비명·모델명(예: BS-240E)·검사명·단위는 절대 넣지 마세요(장비는 instrument). "
+              "결과 칸이 비어 있으면 null. "
               "아래 JSON 구조로만 변환하세요. 값은 시트에 적힌 원문 그대로(계산·추정 금지), 없으면 null. 병합 셀(위 칸과 같은 장비)은 이어 쓰세요. "
               "환자 이름·나이 등 개인정보는 넣지 마세요. 마지막에 JSON 하나만 출력:\n" + SCHEMA + "\n\n시트 '" + sheet + "'" + part + ":\n" + text[:60000])
     try:

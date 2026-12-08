@@ -255,3 +255,54 @@ def test_convert_misfiled_excel_to_comparison_hermes_chunks(monkeypatch):
                                                       ComparisonStudy.status == "PROPOSED").order_by(ComparisonStudy.sample_no)).all()
         assert [s.sample_no for s in st] == list(range(1, 41))                           # 검체가 조각 경계에서 잘리지 않음
         assert all(db.scalar(select(func.count()).select_from(ComparisonResult).where(ComparisonResult.study_id == s.study_id)) == 4 for s in st)
+
+
+def test_hospital_grouped_review_and_instrument_in_result_column(monkeypatch):
+    """Owner 2026-12-08: 병원(원본) 단위로 검체 전체 확인·일괄 승인, 병원 지정 필수, 원내 칸에 장비명이 들어오면 서버가 비우고 메모."""
+    from app import comparison_hermes, hermes_bridge
+    from app.models import Customer, WorkJob
+    admin = client_for("admin@demo.local")
+    doc, _ = _upload(admin)
+    answer = """{"title": "합성", "hospital": "존재하지않는합성병원", "external_lab": "합성수탁", "samples": [
+      {"instrument": "BS-240E", "results": [
+        {"source_row": 7, "analyte": "T.protein", "external": "7.25", "internal": "BS-240E", "unit": "g/dL"},
+        {"source_row": 8, "analyte": "Albumin", "external": "3.98", "internal": "4.3", "unit": "g/dL"}]},
+      {"instrument": "면역장비", "results": [{"source_row": 13, "analyte": "TSH", "external": "<0.01", "internal": "XN-1000"}]}]}"""
+    monkeypatch.setattr(hermes_bridge, "_call", lambda *a, **k: (answer, {}))
+    with SessionLocal() as db:
+        comparison_hermes.enqueue(db, db.get(Document, doc), "비교", None)
+        for j in db.scalars(select(WorkJob).where(WorkJob.kind == "HERMES_COMPARISON", WorkJob.ref_id == doc, WorkJob.status == "QUEUED")).all():
+            comparison_hermes.execute(db, j)
+    lst = admin.get("/api/comparisons/documents", params={"status": "PROPOSED"}).json()
+    g = next(x for x in lst["items"] if x["document_id"] == str(doc))
+    assert g["studies"] == 2 and g["results"] == 3 and g["customer"] is None and g["flagged_studies"] == 2   # 병원 모름 → 미지정
+    det = admin.get(f"/api/comparisons/documents/{doc}").json()
+    tp = det["studies"][0]["results"][0]
+    assert tp["analyte"] == "T.protein" and tp["internal"] is None and tp["external"] == "7.25"            # 장비명 → 비움
+    assert "[서버 검증]" in det["studies"][0]["reader_note"] and "BS-240E" in det["studies"][0]["reader_note"]
+    assert det["studies"][1]["results"][0]["internal"] is None
+    assert admin.post(f"/api/comparisons/documents/{doc}/approve", json={}).status_code == 422             # 병원 지정 전 승인 불가
+    staff = client_for("staff.a@demo.local")
+    assert staff.put(f"/api/comparisons/documents/{doc}", json={"external_lab": "x"}).status_code == 403
+    with SessionLocal() as db:
+        cid = str(db.scalar(select(Customer.customer_id).where(Customer.canonical_name == "다온의원")))
+    r = admin.put(f"/api/comparisons/documents/{doc}", json={"customer_id": cid, "study_date": "2026-12-01"})
+    assert r.status_code == 200 and r.json()["updated"] == 2
+    assert admin.get(f"/api/comparisons/documents/{doc}").json()["customer"] == "다온의원"
+    ok = admin.post(f"/api/comparisons/documents/{doc}/approve", json={})
+    assert ok.status_code == 200 and ok.json()["approved"] == 2
+    assert admin.post(f"/api/comparisons/documents/{doc}/approve", json={}).status_code == 409
+    sl = staff.get("/api/comparisons/documents", params={"status": "PROPOSED"}).json()                     # 직원은 승인분만
+    assert sl["status"] == "ACTIVE" and any(x["document_id"] == str(doc) and x["customer"] == "다온의원" for x in sl["items"])
+    # 다시 판독해도 병원 연결 이어 받기, Hermes 가 읽은 병원 이름이 거래처와 같으면 자동 연결
+    with SessionLocal() as db:
+        c = db.get(Customer, uuid.UUID(cid))
+        assert comparison_hermes.match_customer(db, c.org_id, "다온의원") == c.customer_id
+        assert comparison_hermes.match_customer(db, c.org_id, "없는병원") is None
+
+
+def test_check_value_rules():
+    assert cmp.check_value("7.25") is None and cmp.check_value("<0.01") is None and cmp.check_value("음성") is None
+    assert cmp.check_value("2+") is None and cmp.check_value("Negative") is None
+    assert cmp.check_value("BS-240E") == "INSTRUMENT" and cmp.check_value("XN-1000") == "INSTRUMENT"
+    assert cmp.check_value("생화학장비", ["생화학장비"]) == "INSTRUMENT" and cmp.check_value("Yellow") == "NOT_RESULT"
