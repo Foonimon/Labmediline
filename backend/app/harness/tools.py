@@ -326,7 +326,7 @@ def search_manuals(ctx: ToolContext, a: ManualsIn):
         model = standardize_model(ctx.db, ctx.user.org_id, a.model)[0] or a.model.strip()
         bonus = case((KnowledgeDocument.models.contains([model]), 0.25), else_=0.0)   # 동점이면 모델이 명시적으로 일치하는 문서를 모델 미상(공통) 문서보다 먼저
     rank = (score - penalty + bonus).label("rank")
-    base = select(KnowledgeChunk, KnowledgeDocument, score.label("hits"), rank, Document.mime).join(
+    base = select(KnowledgeChunk, KnowledgeDocument, score.label("hits"), rank, Document.mime, Document.filename).join(
         KnowledgeDocument, KnowledgeDocument.knowledge_id == KnowledgeChunk.knowledge_id).join(
         Document, Document.document_id == KnowledgeDocument.source_document_id).where(KnowledgeDocument.org_id == ctx.user.org_id, or_(*hit_exprs))
     if model:
@@ -347,8 +347,8 @@ def search_manuals(ctx: ToolContext, a: ManualsIn):
                       "models": k.models or [], "validity_status": k.validity_status, "revised_on": k.revised_on,
                       "matched_terms": int(hits), "query_terms": len(terms),
                       # DOCX·HWP 는 원본에 쪽 번호가 없다: page_no 는 본문 구간 번호이므로 '○쪽'으로 인용하지 않도록 locator 를 함께 준다
-                      "source_format": _SOURCE_FORMAT.get(mime, "FILE"),
-                      "locator": f"본문 {c.page_no}번째 구간(원본 쪽 번호 아님)" if mime in _OFFICE_MIMES else f"{c.page_no}쪽"}) for c, k, hits, _, mime in picked]
+                      "source_format": _SOURCE_FORMAT.get(mime, "FILE"), "source_file": fname,   # 같은 표지를 쓰는 문서의 구분용(제목은 원문에서 뽑은 값)
+                      "locator": f"본문 {c.page_no}번째 구간(원본 쪽 번호 아님)" if mime in _OFFICE_MIMES else f"{c.page_no}쪽"}) for c, k, hits, _, mime, fname in picked]
     return _out("OK" if recs else "EMPTY", ctx, records=recs, total=len(recs), scope={"query": a.query, "model": model, "approved_only": True})
 
 

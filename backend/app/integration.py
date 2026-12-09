@@ -490,6 +490,52 @@ def _label_fields(pages: list[Page], labels) -> dict:
     return out
 
 
+# ------------------------------------------------------------------ MANUAL 제목 추출(표지 첫머리) — PROPOSED(Owner 12-09 지시: 제목 추출 개선)
+# 이전: 1쪽 첫 줄 그대로 → 회사·부서명, 문서번호('File No.'), 문장 조각, 같은 표지를 쓰는 여러 지침서의 공통 문구가 제목이 되어 검색 결과를 구분할 수 없었다.
+# 지금: 1쪽(DOCX·HWP 는 첫 구간) 첫머리에서 제목답지 않은 줄을 건너뛰고 표지 구간(목차·장·번호 항목·표·버전 줄 직전까지)의 줄을 최대 TITLE_MAX_PIECES 개 합친다.
+# 모든 조각은 원문 줄의 부분 문자열이라 근거 검증(HAL-01: source_text 첫 줄이 해당 쪽 원문에 있어야 함)을 그대로 통과한다. 고를 줄이 없으면 이전처럼 첫 줄.
+TITLE_SCAN_LINES, TITLE_MAX_PIECES, TITLE_MAX_CHARS = 14, 3, 120
+_T_CUT = re.compile(r"\s*(?:file\s*no|rev(?:ision)?\.?\s*(?:no|date)|page\s*\d)\b.*$", re.I)                         # 줄 끝의 양식 문구('… Rev. No. 1')만 잘라낸다
+_T_SKIP = re.compile(r"machine\s+translated|\btel\b|\bfax\b|https?://|www\.|[\w.]+@[\w.]+|copyright|all\s+rights\s+reserved|^[\W\d_]*$", re.I)
+_T_ORG = re.compile(r"㈜|\(주\)|주식회사|\b(?:co\.?,?\s*ltd|ltd|inc|corp|gmbh)\b|(?:팀|부서|사업부|연구소|병원|의학과|센터|재단|협회|대학교?|지사|지점|메디칼|메디컬|메디텍|바이오|테크|코리아)\s*$", re.I)
+_T_STOP = re.compile(r"목\s*차|^(?:contents?|table\s+of\s+contents?)\b|^제\s*\d+\s*[장절편]|^chapter\s*\d+|^\d+(?:\.\d+)*\s*[.)]\s*\S|^[ⅠⅡⅢⅣⅤIVX]+\s*[.)]\s*\S|^[가-힣]\s*[.)]\s*\S"
+                     r"|^[-–—•▪▶▷■□●○※*➀-➉①-⑩]\s*\S|\||^ver(?:sion)?\.?\s*\d|^rev\.?\s*[a-z]?\d|^개정\s*\d|(?:19|20)\d{2}\s*[.\-/년]\s*\d{1,2}", re.I)
+_T_SENT = re.compile(r"(?:다|요|죠|까|세요|니다)[.!?]?$|[.…]{2,}$|[.!?]$")
+_T_WORDY = re.compile(r"[가-힣]{2}|[A-Za-z]{4}")      # 덧붙이는 줄에는 뜻 있는 단어가 있어야 한다(OCR 이 만든 'MEK SAA' 같은 조각 방지)
+
+
+def extract_manual_title(page_text: str) -> tuple[str, str] | None:
+    """표지 첫머리에서 제목을 만든다 → (제목, 근거 줄들(줄바꿈 연결)). 본문이 비면 None."""
+    raw = [re.sub(r"\s+", " ", ln).strip() for ln in (page_text or "").splitlines() if ln.strip()]
+    if not raw:
+        return None
+    picked: list[str] = []
+    base_hangul = False
+    for ln in raw[:TITLE_SCAN_LINES]:
+        ln = _T_CUT.sub("", ln).strip()
+        if not ln or _T_SKIP.search(ln) or _T_ORG.search(ln) and len(ln) <= 40:
+            continue                                                  # 회사·부서·연락처·양식 문구·숫자뿐인 줄은 건너뛴다
+        if _T_STOP.search(ln):
+            break                                                     # 목차·장·번호 항목·표·버전 줄: 표지 구간 끝
+        if len(ln) > 60 or _T_SENT.search(ln):
+            if picked:
+                break
+            continue                                                  # 문장은 제목이 아니다(제목을 못 찾으면 아래에서 첫 줄로 되돌아간다)
+        if picked:
+            if len(ln) > 40 or not _T_WORDY.search(ln) or (base_hangul and not re.search(r"[가-힣\d]", ln)):
+                continue                                              # 한글 제목 뒤의 영문 번역·긴 줄·뜻 없는 조각은 건너뛴다
+            if norm_key(ln) in norm_key(" ".join(picked)):
+                continue
+        else:
+            base_hangul = bool(re.search(r"[가-힣]", ln))
+        picked.append(ln)
+        if len(picked) >= TITLE_MAX_PIECES or len(" · ".join(picked)) >= TITLE_MAX_CHARS:
+            break
+    if not picked:
+        picked = [raw[0]]
+    return " · ".join(picked)[:TITLE_MAX_CHARS * 2], "\n".join(picked)
+
+
 def process_pdf_document(db: Session, doc: Document, pages: list[Page]) -> dict:
     texts = {p.page_no: p.ocr_text or "" for p in pages}
     if doc.data_type == "CONSULTATION":
@@ -499,14 +545,14 @@ def process_pdf_document(db: Session, doc: Document, pages: list[Page]) -> dict:
         create_label_candidate(db, doc, "CONSULTATION", flds, texts)
         return {"candidates": 1}
     # MANUAL / SOP: 제목·종류·적용 모델·버전 + 페이지 텍스트 (승인 후 검색 조각 생성)
-    first = next((ln.strip() for ln in (texts.get(1) or "").splitlines() if ln.strip()), None)
+    tt = extract_manual_title(texts.get(1) or "")
     meta = _label_fields(pages, [("manufacturer", "제조사"), ("revised_on", "개정일"), ("hw_version", "하드웨어"), ("sw_version", "소프트웨어"), ("scope", "적용 범위"),
                                  ("models", "적용 모델")])
     alltext = "\n".join(texts.values())
     found = detect_manual_models(db, doc.org_id, texts)  # 승인된 Master 모델만(퍼지 병합 없음). 표시는 표준명
     models = [f["model"] for f in found]
     ver = detect_manual_version(texts)
-    flds = {"title": {"raw": first, "normalized": first, "page_no": 1 if first else None, "source_text": first},
+    flds = {"title": {"raw": tt[0] if tt else None, "normalized": tt[0] if tt else None, "page_no": 1 if tt else None, "source_text": tt[1] if tt else None},
             "doc_kind": {"raw": "SOP" if re.search(r"SOP|표준\s*작업", alltext) else "MANUAL", "normalized": "SOP" if re.search(r"SOP|표준\s*작업", alltext) else "MANUAL",
                          "page_no": None, "source_text": None},
             "models": {"raw": ", ".join(models) or None, "normalized": ", ".join(models) or None,
