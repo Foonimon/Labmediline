@@ -63,101 +63,129 @@ def _p(text, st, empty_st=None):
     return Paragraph(escape(str(text)).replace("\n", "<br/>"), st)
 
 
+SERVICE_TYPES = [("장비설치", "Installation", r"설치|install"), ("장비점검", "P.M", r"점검|정기|P\.?M\b|preventive"),
+                 ("수리", "Repair", r"수리|교체|교환|조정|repair|replace"), ("장비교육", "Training", r"교육|training")]
+EXTRA_TYPE_SLOTS = 3   # Owner 2026-12-09: 아랫줄 3칸은 항목 미정 — 빈칸
+
+
+def _service_types(r: dict) -> set[str]:
+    """정본에 '서비스 구분' 칸이 없어 기록 문장(증상·원인·조치·결과)의 낱말로만 표시한다(추정, 해당 없으면 빈칸)."""
+    import re
+    text = " ".join(str(r.get(k) or "") for k in ("symptom", "suspected_cause", "confirmed_cause", "action", "outcome", "follow_up"))
+    return {ko for ko, _, rx in SERVICE_TYPES if re.search(rx, text, re.I)}
+
+
+def _lines(parts: list[str], n: int) -> list[str]:
+    out = []
+    for p in parts:
+        for ln in str(p).splitlines():
+            if ln.strip():
+                out.append(ln.strip())
+    return (out + [""] * n)[:max(n, len(out))]
+
+
 def render_service_report_pdf(r: dict, signature: dict | None = None) -> bytes:
-    """r: records._report_dict 결과 + qc/cal 목록(선택). PDF bytes 반환.
-    signature(Owner 2026-12-09): {"png": bytes, "signer": 고객 성명(선택), "date": "YYYY-MM-DD"} — 고객 확인 칸에 휴대폰 터치 서명을 넣는다."""
+    """r: records._report_dict 결과 + qc/cal·장비 제조사/설치일·회사명(선택). PDF bytes 반환.
+    양식(Owner 2026-12-09): SERVICE ASSIGNMENT — 서비스 구분(4칸+빈 3칸) · 장비/병원 정보 · 고장내역 · 수리내역/점검확인 · 부품 · 청구금액 · 의뢰/완료일 · 고객확인.
+    signature: {"png": bytes, "signer": 고객 성명(선택), "date": "YYYY-MM-DD"} — 고객확인 칸에 휴대폰 터치 서명."""
     _register_fonts()
     S = _styles()
     code = r.get("code") or "SR-?"
     buf = io.BytesIO()
-    doc = SimpleDocTemplate(buf, pagesize=A4, leftMargin=16 * mm, rightMargin=16 * mm, topMargin=14 * mm, bottomMargin=16 * mm,
-                            title=f"SERVICE REPORT {code}", author="Labmediline", subject=f"Service Report {code}", creator="Labmediline")
-    W = doc.width
-    story = []
+    doc = SimpleDocTemplate(buf, pagesize=A4, leftMargin=14 * mm, rightMargin=14 * mm, topMargin=12 * mm, bottomMargin=14 * mm,
+                            title=f"{code} Service Assignment", author="Labmediline")
+    W = A4[0] - 28 * mm
+    cen = ParagraphStyle("cen", parent=S["label"], alignment=1)
+    lab = ParagraphStyle("lab", parent=S["label"], alignment=1, fontName=FONT, fontSize=9.5)
+    val = ParagraphStyle("v", parent=S["val"], fontSize=9.5)
+    sec = ParagraphStyle("sec2", parent=S["label"], alignment=1, fontName=FONT_B, fontSize=11)
+    small = ParagraphStyle("sm", parent=S["val"], fontSize=8, leading=10, alignment=1)
+    T = lambda t, st=val: Paragraph(escape(str(t or "")).replace("\n", "<br/>"), st)  # noqa: E731
+    story = [Paragraph("SERVICE ASSIGNMENT", ParagraphStyle("tt", parent=S["title"], fontSize=21, leading=24)),
+             Paragraph(f"{escape(code)} · rev {r.get('revision') or 1}", ParagraphStyle("ts", parent=S["sub"], fontSize=8.5)), Spacer(1, 2 * mm)]
 
-    # 머리글: 제목 + 문서번호/개정
-    head = Table([[Paragraph("SERVICE REPORT", S["title"])], [Paragraph("서비스 리포트", S["sub"])]], colWidths=[W])
-    head.setStyle(TableStyle([("BOX", (0, 0), (-1, -1), 1.2, INK), ("BACKGROUND", (0, 0), (-1, -1), HEAD_BG),
-                              ("TOPPADDING", (0, 0), (-1, -1), 5), ("BOTTOMPADDING", (0, 0), (-1, -1), 5)]))
-    story += [head, Spacer(1, 3 * mm)]
-    meta = Table([[Paragraph("문서번호 Report No.", S["label"]), Paragraph(escape(code), S["val"]),
-                   Paragraph("개정 Rev.", S["label"]), Paragraph(str(r.get("revision") or 1), S["val"])]],
-                 colWidths=[W * 0.22, W * 0.38, W * 0.15, W * 0.25])
-    meta.setStyle(_grid(label_cols=(0, 2)))
-    story += [meta, Spacer(1, 3 * mm)]
+    # 1) 서비스 구분: 4칸 + 아랫줄 빈 3칸
+    on = _service_types(r)
+    box = lambda checked: "■" if checked else "□"  # noqa: E731
+    top = [Paragraph(f"{box(ko in on)} {ko}<br/>{en}", cen) for ko, en, _ in SERVICE_TYPES]
+    bottom = [Paragraph("□ ________________", cen) for _ in range(EXTRA_TYPE_SLOTS)] + [Paragraph("", cen)]
+    t = Table([top, bottom], colWidths=[W / 4] * 4, rowHeights=[12 * mm, 9 * mm])
+    t.setStyle(TableStyle([("BOX", (0, 0), (-1, -1), 1.0, INK), ("LINEBELOW", (0, 0), (-1, 0), 0.4, LINE),
+                           ("VALIGN", (0, 0), (-1, -1), "MIDDLE")]))
+    story.append(t)
 
-    # 방문·장비 정보
-    hospital = r.get("customer_name") or ""
-    if r.get("customer_region"):
-        hospital = f"{hospital} ({r['customer_region']})"
-    info_rows = [
-        [("방문일 Visit Date", r.get("occurred_at")), ("담당 엔지니어 Engineer", r.get("technician"))],
-        [("병원명 Hospital", hospital), ("장비 모델 Model", r.get("device_model"))],
-        [("일련번호 S/N", r.get("serial_no")), ("결과 근거", {"STAFF_REPORTED": "직원 보고", "DOCUMENTED": "원본 문서 기재"}.get(r.get("outcome_verification") or "", None))],
-    ]
-    info = Table([[_p(a[0], S["label"]), _p(a[1], S["val"], S["empty"]), _p(b[0], S["label"]), _p(b[1], S["val"], S["empty"])] for a, b in info_rows],
-                 colWidths=[W * 0.2, W * 0.3, W * 0.2, W * 0.3])
-    info.setStyle(_grid(label_cols=(0, 2)))
-    story += [Paragraph("1. 방문 · 장비 정보", S["sec"]), info]
+    # 2) 장비·병원 정보
+    lw, vw = W * 0.17, W * 0.33
+    dev = r.get("device_model") or ""
+    info = [[T("장 비 명", lab), T(dev), T("설 치 날 자", lab), T(r.get("installed_at") or "")],
+            [T("제 조 원", lab), T(r.get("manufacturer") or ""), T("일련번호/제조년월", lab), T(r.get("serial_no") or "")],
+            [T("병 원 명", lab), T(r.get("customer_name") or ""), T("전 화 번 호", lab), T("")],
+            [T("주 소", lab), T(r.get("customer_region") or ""), T("", lab), T("")]]
+    t = Table(info, colWidths=[lw, vw, lw, vw], rowHeights=[7.5 * mm] * 4)
+    t.setStyle(TableStyle([("GRID", (0, 0), (-1, -1), 0.5, LINE), ("BOX", (0, 0), (-1, -1), 1.0, INK), ("VALIGN", (0, 0), (-1, -1), "MIDDLE"),
+                           ("SPAN", (1, 3), (3, 3))]))
+    story.append(t)
 
-    # 서비스 내용
-    body_rows = [("증상 Symptom", r.get("symptom")), ("추정 원인 Suspected Cause", r.get("suspected_cause")),
-                 ("확정 원인 Confirmed Cause", r.get("confirmed_cause")), ("조치 내용 Action", r.get("action")),
-                 ("결과 Result", r.get("outcome")), ("후속 조치 Follow-up", r.get("follow_up"))]
-    body = Table([[_p(k, S["label"]), _p(v, S["val"], S["empty"])] for k, v in body_rows], colWidths=[W * 0.24, W * 0.76])
-    body.setStyle(_grid(label_cols=(0,), min_pad=6))
-    story += [Paragraph("2. 서비스 내용", S["sec"]), body]
+    def ruled(title, lines, n):
+        rows = [[T(title, sec)]] + [[T(x)] for x in _lines(lines, n)]
+        tt = Table(rows, colWidths=[W], rowHeights=[7 * mm] + [6.2 * mm] * (len(rows) - 1))
+        tt.setStyle(TableStyle([("BOX", (0, 0), (-1, -1), 1.0, INK), ("LINEBELOW", (0, 0), (-1, -1), 0.4, LINE),
+                                ("VALIGN", (0, 0), (-1, -1), "MIDDLE"), ("LEFTPADDING", (0, 0), (-1, -1), 8)]))
+        return tt
 
-    qc = r.get("qc") or []
-    if qc:
-        rows = [[Paragraph(h, S["label"]) for h in ("측정일", "항목", "Level", "Lot", "값", "단위")]]
-        rows += [[_p(x.get("measured_at"), S["cell"]), _p(x.get("analyte"), S["cell"]), _p(x.get("level") or "—", S["cell"]),
-                  _p(x.get("lot") or "—", S["cell"]), _p(x.get("value_raw"), S["cell"]), _p(x.get("unit") or "—", S["cell"])] for x in qc]
-        t = Table(rows, colWidths=[W * 0.17, W * 0.2, W * 0.12, W * 0.19, W * 0.16, W * 0.16], repeatRows=1)
-        t.setStyle(_grid(header=True))
-        story += [Paragraph("3. QC 결과 (원본 기재값)", S["sec"]), t]
-    cal = r.get("cal") or []
-    if cal:
-        rows = [[Paragraph(h, S["label"]) for h in ("수행일", "항목", "Lot", "결과")]]
-        rows += [[_p(x.get("performed_at"), S["cell"]), _p(x.get("analyte"), S["cell"]), _p(x.get("lot") or "—", S["cell"]),
-                  _p(x.get("result"), S["cell"])] for x in cal]
-        t = Table(rows, colWidths=[W * 0.2, W * 0.3, W * 0.25, W * 0.25], repeatRows=1)
-        t.setStyle(_grid(header=True))
-        story += [Paragraph(f"{4 if qc else 3}. Calibration", S["sec"]), t]
+    # 3) 고장내역 / 4) 수리내역·점검확인 (줄 나눔 그대로, 칸이 모자라면 줄을 늘린다)
+    fault = [r.get("symptom") or ""]
+    for k, lb in (("suspected_cause", "추정 원인"), ("confirmed_cause", "확정 원인")):
+        if r.get(k):
+            fault.append(f"{lb}: {r[k]}")
+    story.append(ruled("고장내역", fault, 5))
+    work = [r.get("action") or ""]
+    if r.get("outcome"):
+        work.append(f"결과: {r['outcome']}")
+    if r.get("follow_up"):
+        work.append(f"후속 조치: {r['follow_up']}")
+    for x in r.get("qc") or []:
+        work.append(f"QC {x.get('measured_at') or ''} {x.get('analyte') or ''} {x.get('level') or ''} Lot {x.get('lot') or '-'} : {x.get('value_raw') or ''} {x.get('unit') or ''}")
+    for x in r.get("cal") or []:
+        work.append(f"Calibration {x.get('performed_at') or ''} {x.get('analyte') or ''} Lot {x.get('lot') or '-'} : {x.get('result') or ''}")
+    story.append(ruled("수리내역/점검확인", work, 8))
 
-    # 서명란(고객/엔지니어)
-    sig_label = ParagraphStyle("sl", parent=S["label"], alignment=1)
-    cust_cell, cust_date = Paragraph("성명 / 서명 :", S["val"]), Paragraph("날짜 :", S["val"])
+    # 5) 부품(빈 5줄 + 계) · 청구금액
+    pw = [W * 0.14, W * 0.18, W * 0.3, W * 0.1, W * 0.13, W * 0.15]
+    parts = [[T("부품", cen), T("부품번호", cen), T("품 명", cen), T("수량", cen), T("단 가", cen), T("금 액", cen)]]
+    parts += [[""] + [""] * 5 for _ in range(5)]
+    parts += [["", T("계", cen), "", "", "", ""]]
+    t = Table(parts, colWidths=pw, rowHeights=[6.5 * mm] * len(parts))
+    t.setStyle(TableStyle([("GRID", (1, 0), (-1, -1), 0.4, LINE), ("BOX", (0, 0), (-1, -1), 1.0, INK), ("LINEAFTER", (0, 0), (0, -1), 0.5, LINE),
+                           ("SPAN", (0, 0), (0, -1)), ("SPAN", (1, -1), (2, -1)), ("VALIGN", (0, 0), (-1, -1), "MIDDLE")]))
+    story.append(t)
+    t = Table([[T("청구금액 (VAT 포함)", sec), T("원", ParagraphStyle("won", parent=val, alignment=2))]], colWidths=[W * 0.62, W * 0.38], rowHeights=[9 * mm])
+    t.setStyle(TableStyle([("BOX", (0, 0), (-1, -1), 1.0, INK), ("LINEAFTER", (0, 0), (0, 0), 0.5, LINE), ("VALIGN", (0, 0), (-1, -1), "MIDDLE")]))
+    story.append(t)
+
+    # 6) 의뢰일·완료일·엔지니어 확인·고객확인(서명)
+    done = r.get("occurred_at") or ""
+    sp = "\u00a0"
+    ymd = lambda d: f"{d[:4]} 년{sp*3}{d[5:7]} 월{sp*3}{d[8:10]} 일" if d and len(d) >= 10 else f"{sp*12}년{sp*10}월{sp*10}일"  # noqa: E731
+    cust_sig = ""
     if signature and signature.get("png"):
         img = RLImage(io.BytesIO(signature["png"]))
         ratio = img.imageWidth / max(1, img.imageHeight)
-        h = 17 * mm
-        img.drawHeight, img.drawWidth = h, min(h * ratio, W / 2 - 14 * mm)
-        img.hAlign = "LEFT"
-        cust_cell = [Paragraph(f"성명 : {escape(signature.get('signer') or '')}", S["val"]), Paragraph("서명 :", S["val"]), img]
-        cust_date = Paragraph(f"날짜 : {escape(signature.get('date') or '')}", S["val"])
-    sig = Table([[Paragraph("고객 확인 Customer", sig_label), Paragraph("담당 엔지니어 Engineer", sig_label)],
-                 [cust_cell, Paragraph(f"성명 : {escape(r.get('technician') or '')}<br/><br/>서명 :", S["val"])],
-                 [cust_date, Paragraph("날짜 :", S["val"])]],
-                colWidths=[W / 2, W / 2], rowHeights=[None, 30 * mm if signature else 24 * mm, 9 * mm])
-    sig.setStyle(TableStyle([("GRID", (0, 0), (-1, -1), 0.6, LINE), ("BOX", (0, 0), (-1, -1), 1.0, INK),
-                             ("BACKGROUND", (0, 0), (-1, 0), HEAD_BG), ("VALIGN", (0, 1), (-1, -1), "TOP"),
-                             ("TOPPADDING", (0, 0), (-1, -1), 5), ("LEFTPADDING", (0, 0), (-1, -1), 6)]))
-    story += [Spacer(1, 5 * mm), KeepTogether([Paragraph("확인 및 서명", S["sec"]), sig])]
-
+        h = 11 * mm
+        img.drawHeight, img.drawWidth = h, min(h * ratio, W * 0.3)
+        cust_sig = img
+    signer = (signature or {}).get("signer") or ""
+    rows = [[T("의 뢰 일", lab), T(ymd(""), cen), T("엔지니어확인", cen)],
+            [T("완 료 일", lab), T(ymd(done), cen), T(r.get("technician") or "", cen)],
+            [T("고 객 확 인", lab), T(f"소속: {r.get('customer_name') or ''}"), [T(f"담당: {signer}"), cust_sig] if cust_sig else T(f"담당: {signer}")]]
+    t = Table(rows, colWidths=[W * 0.14, W * 0.5, W * 0.36], rowHeights=[8 * mm, 9 * mm, 15 * mm if cust_sig else 9 * mm])
+    t.setStyle(TableStyle([("GRID", (0, 0), (-1, -1), 0.5, LINE), ("BOX", (0, 0), (-1, -1), 1.0, INK), ("VALIGN", (0, 0), (-1, -1), "MIDDLE")]))
+    story.append(t)
     gen = datetime.now(KST).strftime("%Y-%m-%d %H:%M KST")
-    story += [Spacer(1, 3 * mm), Paragraph(f"본 문서는 시스템 승인 기록({escape(code)}, rev {r.get('revision') or 1})에서 {gen}에 생성되었습니다. "
-                                           "미기재 항목은 원본 기록에 값이 없는 항목입니다.", S["foot"])]
-
-    def _page(canv, d):
-        canv.saveState()
-        canv.setFont(FONT, 7.5)
-        canv.setFillColor(LINE)
-        canv.drawString(16 * mm, 9 * mm, f"{code} · SERVICE REPORT")
-        canv.drawRightString(A4[0] - 16 * mm, 9 * mm, f"{d.page} 쪽")
-        canv.restoreState()
-
-    doc.build(story, onFirstPage=_page, onLaterPages=_page)
+    story += [Spacer(1, 2 * mm), Table([[Paragraph(f"승인 기록 {escape(code)}에서 {gen} 생성" + (f" · 고객 서명 {escape(signature.get('date') or '')}" if signature else ""), S["foot"]),
+                                         Paragraph(escape(r.get("org_name") or ""), ParagraphStyle("org", parent=S["foot"], alignment=2, fontName=FONT_B, fontSize=9))]],
+                                       colWidths=[W * 0.7, W * 0.3])]
+    doc.build(story)
     return buf.getvalue()
 
 

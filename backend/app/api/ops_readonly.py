@@ -257,7 +257,7 @@ def _mail_status(c):
     """메일 설정 여부(값은 호스트·포트·SSL 만, 계정·비밀번호 없음) + 최근 발송 결과."""
     from ..mailer import mail_configured
     s = get_settings()
-    return {"configured": mail_configured(), "enabled": s.report_email_enabled, "host": s.smtp_host or None, "port": s.smtp_port,
+    return {"configured": mail_configured(), "enabled": s.report_email_enabled, "provider": s.mail_provider, "resend_key_set": bool(s.resend_api_key), "host": s.smtp_host or None, "port": s.smtp_port,
             "ssl": s.smtp_ssl, "starttls": s.smtp_starttls, "user_set": bool(s.smtp_user), "password_set": bool(s.smtp_password),
             "from_set": bool(s.smtp_from),
             "recent": [dict(zip(("status", "reason", "count", "last"), r)) for r in _rows(c, _MAIL_LOG)]}

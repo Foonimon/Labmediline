@@ -32,7 +32,35 @@ def valid_email(addr: str) -> bool:
 
 def mail_configured() -> bool:
     s = get_settings()
-    return bool(s.report_email_enabled and s.smtp_host and s.smtp_from)
+    if not (s.report_email_enabled and s.smtp_from):
+        return False
+    if (s.mail_provider or "smtp").lower() == "resend":
+        return bool(s.resend_api_key)
+    return bool(s.smtp_host)
+
+
+def _send_resend(s, frm: str, to, cc, reply_to, subject, body, attachments) -> None:
+    """Resend HTTPS API(포트 443). Railway Hobby 의 SMTP 포트 차단 회피. 보내는 주소는 Resend 에서 인증한 도메인이어야 한다."""
+    import base64
+    import httpx
+    payload = {"from": frm, "to": list(to), "subject": subject, "text": body}
+    if cc:
+        payload["cc"] = list(cc)
+    if reply_to:
+        payload["reply_to"] = reply_to
+    if attachments:
+        payload["attachments"] = [{"filename": n, "content": base64.b64encode(d).decode()} for n, d, _ in attachments]
+    try:
+        r = httpx.post("https://api.resend.com/emails", json=payload, timeout=s.smtp_timeout_seconds,
+                       headers={"Authorization": f"Bearer {s.resend_api_key}"})
+    except httpx.HTTPError as e:
+        raise MailSendError(type(e).__name__) from e
+    if r.status_code >= 300:
+        try:
+            msg = (r.json() or {}).get("message") or ""
+        except ValueError:
+            msg = ""
+        raise MailSendError(f"Resend {r.status_code} {str(msg)[:120]}")
 
 
 def send_mail(to: list[str], subject: str, body: str, attachments: list[tuple[str, bytes, str]] = (), *, cc: list[str] = (),
@@ -55,6 +83,8 @@ def send_mail(to: list[str], subject: str, body: str, attachments: list[tuple[st
     msg["Subject"] = subject
     msg["Date"] = formatdate(localtime=True)
     msg["Message-ID"] = make_msgid(domain=s.smtp_from.rsplit("@", 1)[-1].strip(">") or None)
+    if (s.mail_provider or "smtp").lower() == "resend":
+        return _send_resend(s, str(msg["From"]), to, cc, reply_to, subject, body, attachments)
     msg.set_content(body)
     for name, data, mime in attachments:
         maintype, subtype = mime.split("/", 1)

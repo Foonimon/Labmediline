@@ -66,6 +66,8 @@ class Settings(BaseSettings):
 
     # 서비스 리포트 PDF 메일 발송(Owner 2026-12-08). 기본 꺼짐 — 회사 SMTP 계정을 Railway 변수로만 연결(비밀번호 커밋 금지)
     report_email_enabled: bool = False
+    mail_provider: str = "smtp"        # smtp | resend (Owner 2026-12-09 B: Railway Hobby 는 SMTP 포트 차단 → HTTPS 메일 API)
+    resend_api_key: str = ""           # Resend API 키(Railway 변수에만)
     smtp_host: str = ""
     smtp_port: int = 587
     smtp_user: str = ""

@@ -36,6 +36,12 @@ def _load(db: Session, user: User, report_id: str) -> tuple[ServiceReport, dict]
     out = _report_dict(db, r)
     out["qc"] = [row(x, "measured_at", "analyte", "level", "lot", "value_raw", "unit")
                  for x in db.scalars(select(QcResult).where(QcResult.report_id == r.report_id).order_by(QcResult.source_row))]
+    from ..models import Device, Org
+    d = db.get(Device, r.device_id) if r.device_id else None
+    out["manufacturer"] = d.manufacturer if d else None
+    out["installed_at"] = d.installed_at.isoformat() if d and d.installed_at else None
+    org = db.get(Org, r.org_id)
+    out["org_name"] = org.name if org else None
     out["cal"] = [row(x, "performed_at", "analyte", "lot", "result")
                   for x in db.scalars(select(CalEvent).where(CalEvent.report_id == r.report_id).order_by(CalEvent.source_row))]
     return r, out
@@ -285,6 +291,6 @@ def report_email(report_id: str, body: EmailReq, user: User = Depends(current_us
         raise err(503, "MAIL_NOT_CONFIGURED", mailer.NOT_CONFIGURED_MSG)
     except mailer.MailSendError as e:
         _log("FAILED", error=str(e)[:120])
-        raise err(502, "MAIL_SEND_FAILED", "메일 서버가 발송을 거부했거나 연결에 실패했습니다 — 주소·SMTP 설정 확인 필요 (발송되지 않음)")
+        raise err(502, "MAIL_SEND_FAILED", f"메일 발송 실패({str(e)[:100]}) — 주소·발송 설정 확인 필요 (발송되지 않음)")
     _log("OK")
     return {"sent": True, "recipient_count": n, "report_code": data["code"]}

@@ -76,7 +76,8 @@ def test_pdf_view(staff_b, report_ids, tmp_path):
         p = tmp_path / "sr.pdf"
         p.write_bytes(r.content)
         txt = subprocess.run(["pdftotext", "-layout", str(p), "-"], capture_output=True, text=True).stdout
-        assert "SERVICE REPORT" in txt and "서비스 리포트" in txt and own["code"] in txt and "방문일" in txt
+        # Owner 2026-12-09: SERVICE ASSIGNMENT 양식(서비스 구분·고장내역·수리내역/점검확인·부품·청구금액·완료일·고객확인)
+        assert "SERVICE ASSIGNMENT" in txt and own["code"] in txt and "고장내역" in txt and "수리내역/점검확인" in txt and "완료일" in txt.replace(" ", "")
         assert own["customer_name"] in txt
 
 
@@ -221,3 +222,37 @@ def test_signed_pdf_is_stored_listed_and_attached(admin, staff_b, report_ids, sm
         raise OSError(28, "No space left on device")
     monkeypatch.setattr(rp.Path, "write_bytes", full)
     assert admin.post(f"/api/reports/{rid}/signed", json={"customer_signature": _sig_png()}).json()["detail"]["code"] == "STORAGE_FULL"
+
+
+def test_resend_https_provider(admin, report_ids, monkeypatch):
+    """Owner 2026-12-09 B: Railway SMTP 포트 차단 → Resend HTTPS API 로 발송(첨부·참조·답장 주소·표시 이름). 실제 호출 없음(모의)."""
+    import base64
+
+    import httpx
+    s = get_settings()
+    for k, v in {"report_email_enabled": True, "mail_provider": "resend", "resend_api_key": "re_test_key", "smtp_host": "",
+                 "smtp_from": "service@example.invalid", "report_email_per_minute": 100}.items():
+        monkeypatch.setattr(s, k, v)
+    calls = []
+
+    def fake_post(url, json=None, headers=None, timeout=None):   # noqa: A002
+        calls.append({"url": url, "json": json, "headers": headers})
+        return httpx.Response(200, json={"id": "x"}, request=httpx.Request("POST", url))
+    monkeypatch.setattr(httpx, "post", fake_post)
+    monkeypatch.setattr(mailer.smtplib, "SMTP", lambda *a, **k: (_ for _ in ()).throw(AssertionError("SMTP 사용 안 함")))
+    rid = report_ids[0]["report_id"]
+    r = admin.post(f"/api/reports/{rid}/email", json={"to": "customer@example.invalid", "cc": ["cc1@example.invalid"], "reply_to": "staff@example.invalid"})
+    assert r.status_code == 200, r.text
+    c = calls[-1]
+    assert c["url"] == "https://api.resend.com/emails" and c["headers"]["Authorization"] == "Bearer re_test_key"
+    j = c["json"]
+    assert j["to"] == ["customer@example.invalid"] and j["cc"] == ["cc1@example.invalid"] and j["reply_to"] == "staff@example.invalid"
+    assert "service@example.invalid" in j["from"] and base64.b64decode(j["attachments"][0]["content"]).startswith(b"%PDF")
+
+    def deny(url, json=None, headers=None, timeout=None):   # noqa: A002
+        return httpx.Response(403, json={"message": "The domain is not verified"}, request=httpx.Request("POST", url))
+    monkeypatch.setattr(httpx, "post", deny)
+    e = admin.post(f"/api/reports/{rid}/email", json={"to": "customer@example.invalid"})
+    assert e.status_code == 502 and "not verified" in e.json()["detail"]["message"]
+    monkeypatch.setattr(s, "resend_api_key", "")
+    assert admin.post(f"/api/reports/{rid}/email", json={"to": "customer@example.invalid"}).json()["detail"]["code"] == "MAIL_NOT_CONFIGURED"
