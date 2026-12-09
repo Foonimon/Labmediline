@@ -12,24 +12,41 @@ export default function HermesConsole() {
   const [busy, setBusy] = useState(false);
   const [msgs, setMsgs] = useState<{ role: "user" | "assistant"; content: string; meta?: string }[]>([]);
   const end = useRef<HTMLDivElement>(null);
-  const KEY = "lml-hermes-chat";
-  useEffect(() => { try { const v = localStorage.getItem(KEY); if (v) setMsgs(JSON.parse(v)); } catch { /* 저장소 없음 */ } }, []);
-  useEffect(() => { try { localStorage.setItem(KEY, JSON.stringify(msgs.slice(-60))); } catch { /* 저장소 없음 */ } end.current?.scrollIntoView({ block: "end" }); }, [msgs]);
+  // 2026-12-09: 대화는 서버 작업(HERMES_INSTRUCT)으로 보관 — 화면을 닫거나 연결이 끊겨도 처리되고, 다른 기기에서도 이어 본다.
+  const CUT = "lml-hermes-cut";   // '새 대화' 기준 시각(이 브라우저 표시용)
+  const [items, setItems] = useState<any[]>([]);
+  const toMsgs = (xs: any[]) => xs.flatMap((x: any) => [{ role: "user" as const, content: x.question || "" },
+    ...(x.answer ? [{ role: "assistant" as const, content: x.answer, meta: `${x.masked ? `가린 항목 ${x.masked}개 · ` : ""}토큰 ${x.usage?.total_tokens ?? "?"}` }]
+      : x.error ? [{ role: "assistant" as const, content: "⚠ " + x.error }]
+      : ["QUEUED", "RUNNING"].includes(x.status) ? [] : [{ role: "assistant" as const, content: `⚠ 처리 실패(${x.status}) — 다시 보내 주세요` }])]);
+  const load = async () => {
+    try {
+      const r = await api.get("/api/admin/hermes/conversation?limit=40");
+      let cut = ""; try { cut = localStorage.getItem(CUT) || ""; } catch { /* 저장소 없음 */ }
+      const xs = r.items.filter((x: any) => !cut || (x.created_at || "") > cut);
+      setItems(xs); setMsgs(toMsgs(xs));
+      const pending = xs.some((x: any) => ["QUEUED", "RUNNING"].includes(x.status));
+      setBusy(pending);
+      return pending;
+    } catch { return false; }
+  };
+  useEffect(() => { load(); }, []);  // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => {   // 처리 중인 지시가 있으면 3초마다 결과 확인(새로고침·재접속 후에도 이어짐)
+    if (!busy) return;
+    const t = setInterval(async () => { if (!(await load())) { tasks.reload(); st.reload(); } }, 3000);
+    return () => clearInterval(t);
+  }, [busy]);  // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => { end.current?.scrollIntoView({ block: "end" }); }, [msgs]);
+  const newChat = () => { try { localStorage.setItem(CUT, new Date().toISOString()); } catch { /* 저장소 없음 */ } setItems([]); setMsgs([]); };
   const reload = () => { st.reload(); tasks.reload(); };
 
   const send = async () => {
     const q = text.trim();
     if (!q || busy) return;
-    const history = msgs.map(({ role, content }) => ({ role, content }));
+    const history = items.filter((x: any) => x.answer).flatMap((x: any) => [{ role: "user", content: x.question || "" }, { role: "assistant", content: x.answer }]);
     setMsgs(m => [...m, { role: "user", content: q }]); setText(""); setBusy(true);
-    try {
-      // 배포·재시작으로 연결이 끊기면 요청이 끝나지 않을 수 있다 — Hermes 제한 시간(240초)+여유 뒤 끊김으로 안내(2026-12-08)
-      const r: any = await Promise.race([api.post("/api/admin/hermes/instruct", { text: q, history }),
-        new Promise((_, rej) => setTimeout(() => rej(new Error("응답 연결이 끊겼습니다(서버 재시작 등). 잠시 뒤 다시 보내 주세요 — Hermes 가 처리하던 제안은 아래 '제안 작업'에 생길 수 있습니다.")), 300_000))]);
-      setMsgs(m => [...m, { role: "assistant", content: r.answer || "(빈 응답)", meta: `${r.masked ? `가린 항목 ${r.masked}개 · ` : ""}토큰 ${r.usage?.total_tokens ?? "?"}` }]);
-      tasks.reload();
-    } catch (e) { setMsgs(m => [...m, { role: "assistant", content: "⚠ " + errMsg(e) }]); }
-    finally { setBusy(false); st.reload(); }
+    try { await api.post("/api/admin/hermes/instruct", { text: q, history }); await load(); }
+    catch (e) { setMsgs(m => [...m, { role: "assistant", content: "⚠ " + errMsg(e) }]); setBusy(false); }
   };
   const decide = async (id: string, decision: string) => {
     try { await api.post(`/api/admin/hermes/tasks/${id}/decide`, { decision }); tasks.reload(); st.reload(); } catch (e) { toast(errMsg(e)); }
@@ -59,13 +76,13 @@ export default function HermesConsole() {
     </div>
     <div className="card" style={{ marginTop: 16 }}>
       <div style={{ display: "flex", alignItems: "center" }}><h3 style={{ margin: 0 }}>Hermes 1:1 대화 (Owner 전용)</h3>
-        <button className="btn" style={{ marginLeft: "auto" }} onClick={() => setMsgs([])}>새 대화</button></div>
+        <button className="btn" style={{ marginLeft: "auto" }} onClick={newChat}>새 대화</button></div>
       <div style={{ maxHeight: 460, overflow: "auto", margin: "12px 0", display: "grid", gap: 8 }}>
         {!msgs.length && <p className="note">데이터 점검·정합성 검증·파이프라인 상태·정책 정리 등을 지시하세요. 변경이 필요하면 Hermes 는 아래 '제안 작업'에 승인 대기로만 올립니다.</p>}
         {msgs.map((m, i) => <div key={i} style={{ justifySelf: m.role === "user" ? "end" : "start", maxWidth: "85%", whiteSpace: "pre-wrap",
           padding: "8px 12px", borderRadius: 12, background: m.role === "user" ? "var(--accent-soft, #1f3a3a)" : "var(--surface-2, #2a2a2a)" }}>
           {m.content}{m.meta && <div className="note">{m.meta}</div>}</div>)}
-        {busy && <div className="note">Hermes 처리 중…</div>}
+        {busy && <div className="note">Hermes 처리 중… (화면을 닫아도 서버에서 계속 처리되고, 다시 열면 결과가 보입니다)</div>}
         <div ref={end} />
       </div>
       <textarea rows={3} style={{ width: "100%" }} value={text} onChange={e => setText(e.target.value)}
@@ -73,7 +90,7 @@ export default function HermesConsole() {
         placeholder="예: 최근 실패한 데이터 적재를 점검하고 원인과 재처리 방안을 정리해 줘 (Enter 전송, Shift+Enter 줄바꿈)" />
       <div style={{ display: "flex", gap: 8, alignItems: "center" }}>
         <button className="btn primary" disabled={busy || !s?.enabled || s?.killed} onClick={send}>보내기</button>
-        <span className="note">대화는 이 브라우저에만 보관됩니다. 전화번호·주민번호·이메일·키 형태는 보내기 전에 가려집니다.</span>
+        <span className="note">대화는 서버에 보관됩니다(Owner 전용). 전화번호·주민번호·이메일·키 형태는 저장·전송 전에 가려집니다.</span>
       </div>
     </div>
     <div className="card" style={{ marginTop: 16 }}>
@@ -91,5 +108,44 @@ export default function HermesConsole() {
       </tbody></table></div>
       <p className="note">승인은 결정 기록이며 자동 실행이 아닙니다. 실제 실행 연결은 작업 유형별로 별도 승인 후 추가합니다.</p>
     </div>
+    <Cleanup onDone={() => st.reload()} />
   </div>;
+}
+
+/** Owner 2026-12-09: 처리 실패 문서·격리 작업을 골라 'Owner 승인 삭제'(보존형 — 원본·이력은 남기고 상태만 정리). */
+function Cleanup({ onDone }: { onDone: () => void }) {
+  const toast = useToast();
+  const q = useApi<any>("/api/admin/hermes/cleanup");
+  const [sel, setSel] = useState<Record<string, boolean>>({});
+  const [busy, setBusy] = useState(false);
+  const docs = q.data?.documents || [], jobs = q.data?.jobs || [];
+  if (!docs.length && !jobs.length) return <div className="card" style={{ marginTop: 16 }}><h3>실패·격리 정리</h3><p className="note">정리할 실패 문서·격리 작업이 없습니다.</p></div>;
+  const tg = (k: string) => setSel({ ...sel, [k]: !sel[k] });
+  const picked = Object.keys(sel).filter((k) => sel[k]);
+  const go = async () => {
+    if (!picked.length || !confirm(`선택한 ${picked.length}건을 'Owner 승인 삭제'로 정리할까요? 원본 파일과 이력은 남고 목록에서만 빠집니다.`)) return;
+    setBusy(true);
+    try {
+      const r = await api.post("/api/admin/hermes/cleanup", { document_ids: picked.filter((k) => k.startsWith("d:")).map((k) => k.slice(2)),
+        job_ids: picked.filter((k) => k.startsWith("j:")).map((k) => k.slice(2)), note: "Hermes 화면에서 Owner 지시" });
+      toast(`정리 완료 — 문서 ${r.documents.length}건 · 작업 ${r.jobs.length}건${r.skipped.length ? ` · 건너뜀 ${r.skipped.length}` : ""}`);
+      setSel({}); q.reload(); onDone();
+    } catch (e) { toast(errMsg(e)); } finally { setBusy(false); }
+  };
+  return (
+    <div className="card" style={{ marginTop: 16 }}>
+      <h3>실패·격리 정리 (Owner 승인 삭제)</h3>
+      <p className="note">고른 항목만 정리합니다. 원본 파일·추출 내용·작업 이력은 지우지 않고 &lsquo;[Owner 승인 삭제 날짜]&rsquo; 표시를 남깁니다. 저장 공간 부족으로 실패한 문서는 볼륨 확장 후 &lsquo;재시도&rsquo;할 수 있으니 필요하면 남겨 두세요.</p>
+      <div className="tbl"><table><thead><tr><th></th><th>항목</th><th>유형</th><th>오류</th></tr></thead><tbody>
+        {docs.map((d: any) => <tr key={d.document_id}><td><input type="checkbox" aria-label={`${d.code} 선택`} checked={!!sel["d:" + d.document_id]} onChange={() => tg("d:" + d.document_id)} /></td>
+          <td>{d.code} {d.filename}{d.pages ? <span className="note"> · {d.pages}쪽</span> : null}</td><td className="note">{d.data_type}</td>
+          <td className="note">{d.storage_full ? "저장 공간 부족(K2)" : d.error || "—"}</td></tr>)}
+        {jobs.map((j: any) => <tr key={j.job_id}><td><input type="checkbox" aria-label={`${j.code} 선택`} checked={!!sel["j:" + j.job_id]} onChange={() => tg("j:" + j.job_id)} /></td>
+          <td>{j.code} 작업</td><td className="note">{j.kind} · {j.status}</td><td className="note">{j.error || "—"}</td></tr>)}
+      </tbody></table></div>
+      <div style={{ display: "flex", gap: 8, marginTop: 8 }}>
+        <button className="btn" onClick={() => setSel(Object.fromEntries([...docs.filter((d: any) => !d.storage_full).map((d: any) => ["d:" + d.document_id, true]), ...jobs.map((j: any) => ["j:" + j.job_id, true])]))}>저장 공간 부족 외 전체 선택</button>
+        <button className="btn primary" disabled={busy || !picked.length} onClick={go}>{busy ? "정리 중…" : `선택 ${picked.length}건 Owner 승인 삭제`}</button>
+      </div>
+    </div>);
 }

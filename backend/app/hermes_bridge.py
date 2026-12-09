@@ -124,6 +124,48 @@ def health() -> dict:
         return {"reachable": False, "reason": type(e).__name__}
 
 
+INSTRUCT_KIND = "HERMES_INSTRUCT"
+
+
+def enqueue_instruct(db: Session, user: User, text: str, history: list[dict] | None = None):
+    """Owner 1:1 지시를 서버 작업으로(Owner 2026-12-09): 화면 연결이 끊기거나(30초 프록시·배포 재시작) 브라우저를 닫아도 처리·보관된다.
+    저장은 가린 문장만(전화·주민번호·이메일·키 형태 가림 후). 응답은 작업 checkpoint 에 남아 다른 기기에서도 대화를 이어 볼 수 있다."""
+    import uuid as _uuid
+    from . import jobs
+    gate(db, user.org_id)
+    clean, masked = redact(text)
+    hist = []
+    for m in (history or [])[-20:]:
+        if m.get("role") in ("user", "assistant") and isinstance(m.get("content"), str):
+            hist.append({"role": m["role"], "content": redact(m["content"][:8000])[0]})
+    j = jobs.enqueue(db, org_id=user.org_id, kind=INSTRUCT_KIND, ref_id=user.user_id, key=f"hermes-instruct:{_uuid.uuid4().hex}", user_id=user.user_id,
+                     max_attempts=2, timeout_seconds=900)
+    j.checkpoint = {**(j.checkpoint or {}), "question": clean, "history": hist, "masked": masked}
+    return j
+
+
+def execute_instruct(db: Session, j) -> None:
+    from . import jobs
+    ck = j.checkpoint or {}
+    user = db.get(User, j.user_id)
+    try:
+        res = instruct(db, user, ck.get("question") or "", ck.get("history") or [])
+    except HermesUnavailable as e:
+        if e.code in ("CALL_FAILED", "CIRCUIT_OPEN") and (j.attempts or 0) < (j.max_attempts or 1):
+            raise   # 일시 장애·재시작 → 작업 큐가 한 번 더 시도
+        j.checkpoint = {**ck, "error": str(e), "error_code": e.code}
+        jobs.complete_in_tx(db); db.commit(); return
+    j.checkpoint = {**ck, "answer": res["answer"], "usage": res.get("usage") or {}, "masked": (ck.get("masked") or 0) + (res.get("masked") or 0)}
+    jobs.complete_in_tx(db)
+    db.commit()
+
+
+def instruct_dict(j) -> dict:
+    ck = j.checkpoint or {}
+    return {"job_id": str(j.job_id), "status": j.status, "question": ck.get("question"), "answer": ck.get("answer"), "error": ck.get("error"),
+            "usage": ck.get("usage"), "masked": ck.get("masked"), "attempts": j.attempts, "created_at": j.created_at.isoformat() if j.created_at else None}
+
+
 def instruct(db: Session, user: User, text: str, history: list[dict] | None = None) -> dict:
     """Owner 1:1 채팅 → Hermes. 최근 대화(최대 20개)를 함께 보내 맥락 유지, 세션 키는 Owner 별 고정(장기 기억 범위)."""
     gate(db, user.org_id)

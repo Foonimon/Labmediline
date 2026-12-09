@@ -202,6 +202,9 @@ def _dispatch(db: Session, j: WorkJob) -> None:
     elif j.kind == "HERMES_DELEGATE":
         from .harness.memory_tools import execute_delegate
         execute_delegate(db, j)
+    elif j.kind == "HERMES_INSTRUCT":
+        from .hermes_bridge import execute_instruct
+        execute_instruct(db, j)
     elif j.kind == "HERMES_COMPARISON":
         from .comparison_hermes import execute as comparison_read
         comparison_read(db, j)

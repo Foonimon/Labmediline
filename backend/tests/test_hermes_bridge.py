@@ -8,7 +8,9 @@ import pytest
 from app import hermes_bridge as hb
 from app.config import get_settings
 from app.db import SessionLocal
-from app.models import AuditLog, WorkJob
+from sqlalchemy import select
+
+from app.models import AuditLog, User, WorkJob
 from tests.conftest import client_for
 
 TOKEN = "m" * 40
@@ -80,8 +82,16 @@ def test_instruct_redacts_and_kill_switch_and_breaker(cfg, monkeypatch):
         sent.update(json=json, headers=headers, url=url)
         return httpx.Response(200, json={"choices": [{"message": {"content": "합성 응답"}}], "usage": {"total_tokens": 10}}, request=httpx.Request("POST", url))
     monkeypatch.setattr(hb.httpx, "post", fake_post)
-    r = c.post("/api/admin/hermes/instruct", json={"text": "010-1234-5678 로 연락한 건 점검"})
-    assert r.status_code == 200 and r.json()["masked"] == 1
+    r = c.post("/api/admin/hermes/instruct", json={"text": "010-1234-5678 로 연락한 건 점검"})   # 2026-12-09: 서버 작업으로 접수 → 결과 조회
+    assert r.status_code == 200 and r.json()["masked"] == 1 and "010-1234-5678" not in (r.json()["question"] or "")   # 저장도 가린 문장만
+    import time as _t
+    for _ in range(100):
+        res = c.get(f"/api/admin/hermes/instruct/{r.json()['job_id']}").json()
+        if res["status"] in ("SUCCEEDED", "FAILED", "QUARANTINED"):
+            break
+        _t.sleep(0.1)
+    assert res["status"] == "SUCCEEDED" and res["answer"] == "합성 응답", res
+    assert any(x["job_id"] == r.json()["job_id"] for x in c.get("/api/admin/hermes/conversation").json()["items"])   # 서버 대화 보관
     assert "010-1234-5678" not in sent["json"]["messages"][0]["content"] and sent["headers"]["X-Hermes-Session-Key"].startswith("labmediline-admin:")
     # 비상 중지 → 지시·MCP 모두 차단, 재시작 후에도 유지(감사 기록 기반)
     assert c.post("/api/admin/hermes/kill", json={"on": True, "reason": "합성"}).json()["killed"] is True
@@ -93,7 +103,15 @@ def test_instruct_redacts_and_kill_switch_and_breaker(cfg, monkeypatch):
     def boom(*a, **k):
         raise httpx.ConnectError("down")
     monkeypatch.setattr(hb.httpx, "post", boom)
-    codes = [c.post("/api/admin/hermes/instruct", json={"text": "x"}).json()["detail"]["code"] for _ in range(4)]
+    codes = []
+    with SessionLocal() as db:
+        owner = db.scalar(select(User).where(User.email == "admin@demo.local"))
+        for _ in range(4):
+            try:
+                hb.instruct(db, owner, "x")
+            except hb.HermesUnavailable as e:
+                codes.append(e.code)
+        db.commit()
     assert codes[:3] == ["CALL_FAILED"] * 3 and codes[3] == "CIRCUIT_OPEN"
     assert c.get("/api/admin/hermes/status").json()["circuit"] == "OPEN"
 

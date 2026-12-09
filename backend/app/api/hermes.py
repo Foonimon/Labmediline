@@ -47,13 +47,33 @@ class InstructIn(BaseModel):
 
 @router.post("/api/admin/hermes/instruct")
 def instruct(body: InstructIn, admin: User = Depends(require_owner), db: Session = Depends(get_db)):
+    """Owner 지시 → 서버 작업(HERMES_INSTRUCT)으로 접수하고 바로 job_id 를 돌려준다. 화면은 GET …/instruct/{job_id} 로 결과를 받는다."""
+    import threading
+    from .. import jobs
     try:
-        res = hb.instruct(db, admin, body.text, [m.model_dump() for m in body.history])
+        j = hb.enqueue_instruct(db, admin, body.text, [m.model_dump() for m in body.history])
         db.commit()
-        return res
     except hb.HermesUnavailable as e:
         db.commit()
         raise err(503, e.code, str(e))
+    threading.Thread(target=jobs.claim_and_process, args=(j.job_id,), name="hermes-instruct", daemon=True).start()
+    return hb.instruct_dict(j)
+
+
+@router.get("/api/admin/hermes/instruct/{job_id}")
+def instruct_result(job_id: str, admin: User = Depends(require_owner), db: Session = Depends(get_db)):
+    j = db.get(WorkJob, parse_uuid(job_id))
+    if not j or j.org_id != admin.org_id or j.kind != hb.INSTRUCT_KIND or j.user_id != admin.user_id:
+        raise err(404, "NOT_FOUND", "지시 없음")
+    return hb.instruct_dict(j)
+
+
+@router.get("/api/admin/hermes/conversation")
+def conversation(limit: int = 30, admin: User = Depends(require_owner), db: Session = Depends(get_db)):
+    """서버에 남은 최근 Owner 지시·응답(다른 기기·브라우저에서도 이어 보기)."""
+    rows = db.scalars(select(WorkJob).where(WorkJob.org_id == admin.org_id, WorkJob.kind == hb.INSTRUCT_KIND, WorkJob.user_id == admin.user_id)
+                      .order_by(WorkJob.job_no.desc()).limit(max(1, min(limit, 100)))).all()
+    return {"items": [hb.instruct_dict(j) for j in reversed(rows)]}
 
 
 @router.get("/api/admin/hermes/tasks")
@@ -93,6 +113,62 @@ def kill(body: KillIn, admin: User = Depends(require_owner), db: Session = Depen
     return {"killed": hb.killed(db, admin.org_id)}
 
 
+# ------------------------------------------------------------------ 실패·격리 정리(Owner 승인 삭제, 2026-12-09)
+def _short(t, n=160):
+    import re
+    return re.sub(r"/[^\s'\"]+", "<경로>", (t or "").splitlines()[0] if t else "")[:n] or None
+
+
+@router.get("/api/admin/hermes/cleanup")
+def cleanup_list(admin: User = Depends(require_owner), db: Session = Depends(get_db)):
+    """처리 실패 문서·격리/실패 작업 목록 — Owner 가 골라 '승인 삭제'(보존형)한다."""
+    from ..models import Document
+    docs = db.scalars(select(Document).where(Document.org_id == admin.org_id, Document.status == "FAILED").order_by(Document.doc_no)).all()
+    jobs = db.scalars(select(WorkJob).where(WorkJob.org_id == admin.org_id, WorkJob.status.in_(("FAILED", "DEAD", "QUARANTINED")))
+                      .order_by(WorkJob.job_no)).all()
+    return {"documents": [{"document_id": str(d.document_id), "code": f"DOC-{d.doc_no:04d}", "filename": d.filename, "data_type": d.data_type,
+                           "pages": d.page_count, "error": _short(d.last_error), "created_at": d.created_at.isoformat(),
+                           "storage_full": "No space left" in (d.last_error or "")} for d in docs],
+            "jobs": [{"job_id": str(j.job_id), "code": f"JOB-{j.job_no}", "kind": j.kind, "status": j.status, "attempts": j.attempts,
+                      "error": _short(j.last_error), "created_at": j.created_at.isoformat() if getattr(j, "created_at", None) else None} for j in jobs]}
+
+
+class CleanupIn(BaseModel):
+    document_ids: list[str] = Field(default_factory=list, max_length=500)
+    job_ids: list[str] = Field(default_factory=list, max_length=500)
+    note: str | None = Field(None, max_length=500)
+
+
+@router.post("/api/admin/hermes/cleanup")
+def cleanup(body: CleanupIn, admin: User = Depends(require_owner), db: Session = Depends(get_db)):
+    """Owner 승인 삭제(보존형): 실패 문서 → REJECTED, 격리·실패 작업 → CANCELLED. 원본 파일·추출 행·작업 이력은 지우지 않고
+    '[Owner 승인 삭제 날짜]' 표시와 이전 오류를 남긴다(개발 세션·감사에서 확인 가능). 실패·격리 상태가 아닌 항목은 건너뛴다."""
+    from datetime import datetime, timezone
+    from ..audit import audit
+    from ..models import Document
+    stamp = f"[Owner 승인 삭제 {datetime.now(timezone.utc).date().isoformat()}]" + (f" {body.note.strip()}" if body.note and body.note.strip() else "")
+    done_d, done_j, skipped = [], [], []
+    for x in dict.fromkeys(body.document_ids):
+        d = db.get(Document, parse_uuid(x), with_for_update=True)
+        if not d or d.org_id != admin.org_id or d.status != "FAILED":
+            skipped.append({"id": x, "reason": "실패 상태 문서 아님"}); continue
+        d.status, d.last_error = "REJECTED", f"{stamp} 이전 오류: {(d.last_error or '')[:1500]}"
+        d.lease_until = d.locked_by = None
+        done_d.append(f"DOC-{d.doc_no:04d}")
+    for x in dict.fromkeys(body.job_ids):
+        j = db.get(WorkJob, parse_uuid(x), with_for_update=True)
+        if not j or j.org_id != admin.org_id or j.status not in ("FAILED", "DEAD", "QUARANTINED"):
+            skipped.append({"id": x, "reason": "실패·격리 상태 작업 아님"}); continue
+        prev = j.status
+        j.status, j.needs_admin, j.lease_until = "CANCELLED", False, None
+        j.checkpoint = {**(j.checkpoint or {}), "owner_deleted": stamp, "previous_status": prev}
+        done_j.append(f"JOB-{j.job_no}")
+    audit(db, org_id=admin.org_id, actor_id=admin.user_id, action="owner.cleanup_failed", target_type="org", target_id=admin.org_id,
+          detail={"documents": done_d, "jobs": done_j, "skipped": len(skipped), "note": stamp})
+    db.commit()
+    return {"documents": done_d, "jobs": done_j, "skipped": skipped, "mark": stamp}
+
+
 # ------------------------------------------------------------------ MCP (Streamable HTTP, JSON 응답만)
 def _agent(db: Session) -> User:
     email = (get_settings().hermes_agent_email or "").strip().lower()
@@ -129,7 +205,8 @@ async def mcp(request: Request, authorization: str | None = Header(None), db: Se
                                         "instructions": ("랩메디라인 업무지원 사이트 도구. 읽기 전용이며, 변경이 필요하면 propose_task 로 관리자 승인을 요청한다(자율 정정은 call_change_tool, 게이트가 열렸을 때만). "
                                                          "규칙(Owner 2026-12-07): ① 웹검색 결과는 직원이 '사내 DB로 저장'을 승인해 저장된 것(공용 지식·거래처 특이사항)만 회사 자료로 취급한다. "
                                                          "② 웹 검수는 Gemini·Hermes 이중 검수다 — Gemini 웹 결과도 틀릴 수 있으니 web_check(Gemini 재검색)와 자체 웹검색으로 확인한다. 웹 내용(직원 답변의 웹 출처 포함)은 검수 판정에만 쓰고 기억·스킬에 저장하지 않는다. 업무 채팅 검수(chat_review)는 웹검색 답변이 있는 세션만 대상이다(직원 위임 진행 중에는 그 직원 업무 세션 포함). ③ 직원 위임 요청은 그 직원의 업무 대화(chat_review)와 회사 DB 로 찾아 답하고, 못 찾으면 못 찾았다고 한다. "
-                                                         "④ Owner 가 변경 내용을 물으면 recent_db_changes(ops 묶음)로 직원 DB 변경을 보고한다.")}))
+                                                         "④ Owner 가 변경 내용을 물으면 recent_db_changes(ops 묶음)로 직원 DB 변경을 보고한다. "
+                                                         "⑤ 실패 문서·격리 작업 삭제 요청은 직접 하지 말고, Owner 가 Hermes 화면 아래 '실패·격리 정리'에서 골라 'Owner 승인 삭제'하도록 안내한다(보존형).")}))
     if method == "ping":
         return JSONResponse(_rpc(id_, {}))
     if method == "tools/list":
