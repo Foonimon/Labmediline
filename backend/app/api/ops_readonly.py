@@ -185,6 +185,16 @@ def _storage_usage(_conn):
                     pass
         dirs[top.name if top.is_dir() else "(files)"] = {"mb": round(size / 1e6, 1), "files": n}
     out["dirs"] = dirs
+    kinds = {}
+    for dp, _, fs in os.walk(root / "derived") if (root / "derived").exists() else []:
+        for f in fs:
+            k = f.split("-")[0] if "-" in f else "other"
+            k = {"rx": "rx-raster"}.get(k, k)
+            try:
+                kinds.setdefault(k, [0, 0]); kinds[k][0] += os.path.getsize(os.path.join(dp, f)); kinds[k][1] += 1
+            except OSError:
+                pass
+    out["derived_kinds"] = {k: {"mb": round(v[0] / 1e6, 1), "files": v[1]} for k, v in kinds.items()}   # raster(중간 이미지)·view(열람 이미지) 등
     import tempfile
     try:
         tu = shutil.disk_usage(tempfile.gettempdir())

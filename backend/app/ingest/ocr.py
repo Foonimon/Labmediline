@@ -177,8 +177,10 @@ def process_page(path: Path, mime: str, page_no: int, workdir: Path) -> PageResu
             view = _render_pdf_page(path, page_no, 100, workdir / f"view-{page_no}")
             return PageResult(text=text, words=words, text_source="TEXT_LAYER", engine="pdftotext", engine_version=poppler_version(),
                               confidence=None, width=w, height=h, view_image=view)
-        raster = _render_pdf_page(path, page_no, s.ocr_dpi, workdir / f"raster-{page_no}")
-        img = Image.open(raster)
+        import tempfile
+        with tempfile.TemporaryDirectory() as td:   # OCR 용 고해상도 중간 이미지는 저장 볼륨에 남기지 않는다(운영 볼륨 가득 참, Owner 2026-12-09)
+            img = Image.open(_render_pdf_page(path, page_no, s.ocr_dpi, Path(td) / f"raster-{page_no}"))
+            img.load()
     else:
         img = Image.open(path)
         img.load()
@@ -282,7 +284,10 @@ def process_page_enhanced(path: Path, mime: str, page_no: int, workdir: Path, *,
         text, _, _, _ = _pdf_text_layer(path, page_no)
         if len(re.sub(r"\s", "", text)) >= s.text_layer_min_chars:
             return process_page(path, mime, page_no, workdir)
-        img = Image.open(_render_pdf_page(path, page_no, s.ocr_reprocess_dpi, workdir / f"rx-raster-{page_no}"))
+        import tempfile
+        with tempfile.TemporaryDirectory() as td:   # 중간 이미지는 임시 폴더(볼륨 미사용)
+            img = Image.open(_render_pdf_page(path, page_no, s.ocr_reprocess_dpi, Path(td) / f"rx-raster-{page_no}"))
+            img.load()
     else:
         img = Image.open(path)
         img.load()
