@@ -204,6 +204,30 @@ def _storage_usage(_conn):
     return out
 
 
+_SR_DOCS = """
+SELECT CASE WHEN d.mime LIKE '%pdf' THEN 'pdf' WHEN d.mime LIKE 'image%' THEN 'image' WHEN d.mime LIKE '%sheet%' OR d.mime LIKE '%excel%' THEN 'excel' ELSE d.mime END,
+       d.status, count(*), coalesce(sum(d.page_count), 0), min(d.created_at)::date::text, max(d.created_at)::date::text
+FROM documents d WHERE d.data_type = 'SERVICE_REPORT' GROUP BY 1, 2 ORDER BY 1, 2"""
+_SR_CANDS = """
+SELECT c.source_type, c.status, count(*), count(DISTINCT c.document_id), count(DISTINCT c.lineage_id)
+FROM record_candidates c WHERE c.record_type = 'SERVICE_REPORT' AND c.status <> 'SUPERSEDED' GROUP BY 1, 2 ORDER BY 1, 2"""
+_SR_REPORTS = """
+SELECT r.source_type, (rr.candidate_id IS NOT NULL) AS direct, count(*), count(DISTINCT r.source_document_id),
+       count(*) FILTER (WHERE r.revision > 1), min(r.approved_at)::date::text, max(r.approved_at)::date::text
+FROM service_reports r LEFT JOIN record_registrations rr ON rr.report_id = r.report_id GROUP BY 1, 2 ORDER BY 1, 2"""
+_SR_PER_DOC = """
+SELECT n, count(*) FROM (SELECT c.document_id, count(DISTINCT c.lineage_id) n FROM record_candidates c
+  WHERE c.record_type = 'SERVICE_REPORT' AND c.document_id IS NOT NULL AND c.status <> 'SUPERSEDED' GROUP BY 1) x GROUP BY 1 ORDER BY 1"""
+
+
+def _sr_breakdown(c):
+    return {"documents": [dict(zip(("format", "status", "files", "pages", "first_day", "last_day"), r)) for r in _rows(c, _SR_DOCS)],
+            "candidates": [dict(zip(("source", "status", "candidates", "documents", "lineages"), r)) for r in _rows(c, _SR_CANDS)],
+            "candidates_per_document": {str(n): k for n, k in _rows(c, _SR_PER_DOC)},
+            "reports": [dict(zip(("source", "direct_registration", "reports", "documents", "revised", "first_day", "last_day"), r))
+                        for r in _rows(c, _SR_REPORTS)]}
+
+
 def _cmp_status(c):
     return {"jobs": [dict(zip(("doc_no", "status", "outcome", "jobs", "attempts", "parts", "results", "errors"), r)) for r in _rows(c, _CMP_JOBS)],
             "studies": [dict(zip(("doc_no", "reader", "status", "studies", "results", "both_numeric", "out_of_range", "with_reference",
@@ -223,6 +247,7 @@ QUERIES = {
     "comparison-read": ("비교검사 Hermes 판독 진행·결과 건수(원본 번호·상태·건수만, 값·이름 없음)", _cmp_status),
     "manual-import": ("매뉴얼 수입 최근 7일 상태 건수(형식·상태·검수 소견 코드·승인 문서, 파일명·본문 없음)", _man_status),
     "storage-usage": ("운영 저장 공간 사용량(폴더별 합계·파일 수, 파일명 없음)", _storage_usage),
+    "sr-breakdown": ("서비스 리포트 원본·후보·정본 출처별 건수(문서당 후보 수 분포, 이름·내용 없음)", _sr_breakdown),
     "raw-age": ("Raw 후보 중 달력 3개월 경과 건수(삭제 없음, RQ-02)", lambda c: {k: {"older_than_3_months": int(o), "total": int(t)} for k, o, t in _rows(c, _RAW_AGE)}),
 }
 
