@@ -329,9 +329,10 @@ MCP_TOOLS = {
                          "제한된 데이터 정정(기본 꺼짐, OD-09 게이트). name=describe 로 도구·조건 확인. 변경마다 변경 ID·전후 값 감사, rollback_change 로 되돌림. 게이트가 닫혀 있으면 propose_task 사용"),
     "owner_action": ({"type": "object", "required": ["name"], "additionalProperties": False,
                       "properties": {"name": {"type": "string", "enum": ["describe", "approve_verified", "approve_candidates", "reject_candidates",
-                                                                         "retry_failed_documents", "cleanup_failed", "decide_task", "comparison_document"]},
+                                                                         "retry_failed_documents", "cleanup_failed", "decide_task", "comparison_document",
+                                                                         "hermes_read", "confirm_hermes_values"]},
                                      "arguments": {"type": "object"}}},
-                     "Owner 지시 실행(Owner 가 Hermes 화면에서 요청한 일을 지금 처리 중일 때만 동작, 스스로 실행 불가). 일괄 승인·반려·재시도·실패 정리(보존형)·제안 결정·비교검사 처리. name=describe 로 도구·인자 확인. 실행 전 대상 건수를 조회로 확인하고 결과를 그대로 보고"),
+                     "Owner 지시 실행(Owner 가 Hermes 화면에서 요청한 일을 지금 처리 중일 때만 동작, 스스로 실행 불가). 일괄 승인·반려·재시도·실패 정리(보존형)·제안 결정·비교검사 처리·업로드 자료 판독(hermes_read)·판독값 확인(confirm_hermes_values, Owner 가 원본 대조했다고 말할 때만). name=describe 로 도구·인자 확인. 실행 전 대상 건수를 조회로 확인하고 결과를 그대로 보고"),
     "propose_task": ({"type": "object", "required": ["title", "description", "action_type", "risk"], "additionalProperties": False, "properties": {
         "title": {"type": "string", "maxLength": 200}, "description": {"type": "string", "maxLength": 4000},
         "action_type": {"type": "string", "enum": list(GATED_ACTIONS)}, "risk": {"type": "string", "enum": list(RISKS)}}},

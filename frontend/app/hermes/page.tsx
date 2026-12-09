@@ -59,7 +59,7 @@ export default function HermesConsole() {
   const s = st.data;
   const label: Record<string, string> = { AWAITING_APPROVAL: "승인 대기", APPROVED: "승인됨", REJECTED: "거절", CANCELLED: "중지" };
   const open = (tasks.data?.items || []).filter((t: any) => ["AWAITING_APPROVAL", "APPROVED"].includes(t.status));
-  const QUICK = ["검수 통과된 후보 전부 일괄 승인해줘", "처리 실패 문서 중 저장 공간 부족 외에는 재시도해줘", "현재 처리 대기·실패 현황 요약해줘"];
+  const QUICK = ["검수 통과된 후보 전부 일괄 승인해줘", "보완 필요한 업로드 자료 전부 판독해서 채워줘", "처리 실패 문서 중 저장 공간 부족 외에는 재시도해줘", "현재 처리 대기·실패 현황 요약해줘"];
 
   return <div className="page hermes-page">
     <div className="page-head" style={{ display: "flex", alignItems: "center", gap: 12, flexWrap: "wrap" }}>
@@ -99,6 +99,7 @@ export default function HermesConsole() {
             <b>{x.label}</b> <span className="note">{x.hint}</span>
             <div className="note">{x.waiting ? `대기 ${x.waiting} ` : ""}{x.running ? `· 처리 중 ${x.running} ` : ""}{x.problem ? <span style={{ color: "var(--bad)" }}>· 문제 {x.problem}</span> : null}</div>
             {x.key === "review" && x.waiting > 0 && <button className="btn sm" disabled={busy} onClick={() => send("검수 통과(VERIFIED)된 후보 전부 일괄 승인해줘")}>Hermes 에게 일괄 승인 요청</button>}
+            {x.key === "review" && x.problem > 0 && <button className="btn sm" disabled={busy} onClick={() => send("보완 필요한 업로드 자료 전부 이미지까지 보고 판독해서 채워줘 (hermes_read all_pending)")}>Hermes 판독 요청</button>}
             {x.key === "failed" && x.problem > 0 && <button className="btn sm" disabled={busy} onClick={() => send("처리 실패 문서 중 저장 공간 부족 외에는 재시도하고, 결과를 알려줘")}>재시도 요청</button>}
           </div>))}
         <h3 style={{ marginTop: 12 }}>제안 작업 {open.length ? `(${open.length})` : ""}</h3>

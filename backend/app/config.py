@@ -32,6 +32,8 @@ class Settings(BaseSettings):
     hermes_agent_email: str = ""       # Hermes 도구 호출을 기록할 서비스 계정
     hermes_owner_email: str = ""       # Hermes 지휘는 이 Owner 계정 1명만(비우면 지휘 API 전부 차단)
     hermes_timeout_seconds: int = 60  # 운영 DB 읽기 전용 조회 토큰(32자 이상, 비우면 기능 꺼짐)
+    hermes_auto_read: bool = True        # Owner 2026-12-09: 업로드 후보 중 자동 추출 부족분을 Hermes 가 판독(hermes_reader)
+    hermes_vision_enabled: bool = True   # 판독 때 쪽 이미지(손글씨) 함께 전송 — 끄면 OCR 글자만
     hermes_owner_actions_enabled: bool = True   # Owner 2026-12-09: Owner 지시 처리 중에만 Hermes 실행 도구 허용(끄면 즉시 차단)
     token_ttl_minutes: int = 60 * 12
     cookie_secure: bool = False  # 로컬 http 개발용. 운영(HTTPS)에서는 true

@@ -236,8 +236,15 @@ SELECT j.status, count(*), max(j.attempts), max(j.created_at)::text,
 FROM work_jobs j WHERE j.kind = 'HERMES_INSTRUCT' AND j.created_at > now() - interval '2 days' GROUP BY 1 ORDER BY 1"""
 
 
+_HERMES_READ = """
+SELECT j.status, coalesce(split_part(j.checkpoint->>'outcome', ':', 1), '-'), count(*),
+       count(*) FILTER (WHERE (j.checkpoint->>'image_seen')::boolean), coalesce(sum((j.checkpoint->>'images_sent')::int), 0)
+FROM work_jobs j WHERE j.kind = 'HERMES_READ' AND j.created_at > now() - interval '7 days' GROUP BY 1, 2 ORDER BY 1, 2"""
+
+
 def _hermes_activity(c):
-    return {"instruct_jobs": [dict(zip(("status", "jobs", "max_attempts", "last_created", "avg_seconds", "answered", "errored", "error_codes"), r))
+    return {"read_jobs": [dict(zip(("status", "outcome", "jobs", "image_seen", "images_sent"), r)) for r in _rows(c, _HERMES_READ)],
+            "instruct_jobs": [dict(zip(("status", "jobs", "max_attempts", "last_created", "avg_seconds", "answered", "errored", "error_codes"), r))
                               for r in _rows(c, _HERMES_INSTR)]}
 
 

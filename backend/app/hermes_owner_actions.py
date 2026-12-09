@@ -164,7 +164,48 @@ def comparison_document(db, owner, a):
     raise ValueError("op 는 link|approve|reject|reread")
 
 
+def hermes_read(db, owner, a):
+    """업로드 자료 Hermes 판독 대기열 등록 {document_ids? | candidate_ids? | all_pending: true, record_types?}. 결과는 후보 새 버전(원본 확인 전)."""
+    from . import hermes_reader as hr
+    from .models import Document
+    import uuid
+    n, seen = 0, 0
+    if a.get("all_pending"):
+        q = select(RecordCandidate).where(RecordCandidate.org_id == owner.org_id, RecordCandidate.status.in_(hr.PENDING),
+                                          RecordCandidate.document_id.is_not(None))
+        if a.get("record_types"):
+            q = q.where(RecordCandidate.record_type.in_([str(t) for t in a["record_types"]]))
+        for c in db.scalars(q.limit(500)):
+            seen += 1; n += hr.enqueue(db, c, owner.user_id)
+    for x in _ids(a.get("candidate_ids")):
+        c = db.get(RecordCandidate, uuid.UUID(x))
+        if c and c.org_id == owner.org_id:
+            seen += 1; n += hr.enqueue(db, c, owner.user_id)
+    for x in _ids(a.get("document_ids")):
+        d = db.get(Document, uuid.UUID(x))
+        if d and d.org_id == owner.org_id:
+            seen += 1; n += hr.enqueue_document(db, d, owner.user_id)
+    db.commit()
+    return {"queued": n, "considered": seen, "note": "판독은 순서대로 진행됩니다. 결과는 후보 새 버전(원본 확인 전)으로 들어갑니다."}
+
+
+def confirm_hermes_values(db, owner, a):
+    """Owner 가 원본과 대조한 뒤 Hermes 판독값 '확인' {candidate_ids | all: true} → 원본 확인 표시 후 재검증(승인 가능해짐)."""
+    from . import hermes_reader as hr
+    from .models import Correction
+    ids = _ids(a.get("candidate_ids"))
+    if a.get("all"):
+        sub = select(Correction.to_candidate_id).where(Correction.reason.like("Hermes 판독%"))
+        lineages = select(RecordCandidate.lineage_id).where(RecordCandidate.candidate_id.in_(sub))
+        ids = [str(c) for c in db.scalars(select(RecordCandidate.candidate_id).where(
+            RecordCandidate.org_id == owner.org_id, RecordCandidate.lineage_id.in_(lineages),
+            RecordCandidate.status.in_(("NEEDS_INPUT", "VERIFIED", "FAILED"))).limit(500))]
+    return hr.confirm(db, owner, ids)
+
+
 ACTIONS = {
+    "hermes_read": (hermes_read, "업로드 자료(손글씨 포함) Hermes 판독 {document_ids? | candidate_ids? | all_pending: true, record_types?}"),
+    "confirm_hermes_values": (confirm_hermes_values, "Owner 가 원본 대조 후 Hermes 판독값 확인 {candidate_ids | all: true} → 승인 가능"),
     "approve_verified": (approve_verified, "검수 통과(VERIFIED) 후보 일괄 승인 {record_types?: [MANUAL, SERVICE_REPORT, QC, CAL, CONSULTATION…], limit?}"),
     "approve_candidates": (approve_candidates, "지정 후보 승인 {candidate_ids: [...]} (VERIFIED 만 통과)"),
     "reject_candidates": (reject_candidates, "지정 후보 반려 {candidate_ids, reason}"),
