@@ -36,7 +36,7 @@ def test_unknown_query_rejected(client):
 def test_all_fixed_queries_return_counts_only(client):
     h = {"X-Ops-Token": TOKEN}
     names = [q["name"] for q in client.get("/api/ops/readonly", headers=h).json()["queries"]]
-    assert set(names) == {"revision", "sr-inventory", "table-counts", "raw-age", "hermes-health", "search-suggestion-stored", "sr-anchor-survey", "backup-status", "comparison-read", "manual-import", "storage-usage", "sr-breakdown"}
+    assert set(names) == {"revision", "sr-inventory", "table-counts", "raw-age", "hermes-health", "search-suggestion-stored", "sr-anchor-survey", "backup-status", "comparison-read", "manual-import", "storage-usage", "sr-breakdown", "hermes-activity"}
     for n in names:
         r = client.get(f"/api/ops/readonly/{n}", headers=h)
         assert r.status_code == 200, r.text

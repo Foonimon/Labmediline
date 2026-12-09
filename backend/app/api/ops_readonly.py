@@ -228,6 +228,19 @@ def _sr_breakdown(c):
                         for r in _rows(c, _SR_REPORTS)]}
 
 
+_HERMES_INSTR = """
+SELECT j.status, count(*), max(j.attempts), max(j.created_at)::text,
+       round(avg(extract(epoch FROM (j.updated_at - j.created_at)))::numeric, 1),
+       count(*) FILTER (WHERE j.checkpoint ? 'answer'), count(*) FILTER (WHERE j.checkpoint ? 'error'),
+       string_agg(DISTINCT j.checkpoint->>'error_code', ',')
+FROM work_jobs j WHERE j.kind = 'HERMES_INSTRUCT' AND j.created_at > now() - interval '2 days' GROUP BY 1 ORDER BY 1"""
+
+
+def _hermes_activity(c):
+    return {"instruct_jobs": [dict(zip(("status", "jobs", "max_attempts", "last_created", "avg_seconds", "answered", "errored", "error_codes"), r))
+                              for r in _rows(c, _HERMES_INSTR)]}
+
+
 def _cmp_status(c):
     return {"jobs": [dict(zip(("doc_no", "status", "outcome", "jobs", "attempts", "parts", "results", "errors"), r)) for r in _rows(c, _CMP_JOBS)],
             "studies": [dict(zip(("doc_no", "reader", "status", "studies", "results", "both_numeric", "out_of_range", "with_reference",
@@ -248,6 +261,7 @@ QUERIES = {
     "manual-import": ("매뉴얼 수입 최근 7일 상태 건수(형식·상태·검수 소견 코드·승인 문서, 파일명·본문 없음)", _man_status),
     "storage-usage": ("운영 저장 공간 사용량(폴더별 합계·파일 수, 파일명 없음)", _storage_usage),
     "sr-breakdown": ("서비스 리포트 원본·후보·정본 출처별 건수(문서당 후보 수 분포, 이름·내용 없음)", _sr_breakdown),
+    "hermes-activity": ("Hermes Owner 지시 작업 최근 2일 상태·소요 시간·응답/오류 건수(내용 없음)", _hermes_activity),
     "raw-age": ("Raw 후보 중 달력 3개월 경과 건수(삭제 없음, RQ-02)", lambda c: {k: {"older_than_3_months": int(o), "total": int(t)} for k, o, t in _rows(c, _RAW_AGE)}),
 }
 
