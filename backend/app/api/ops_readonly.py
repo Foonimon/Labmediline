@@ -163,6 +163,37 @@ def _man_status(c):
             "knowledge": dict(zip(("approved_docs", "with_models", "with_version", "distinct_titles", "chunks", "max_same_title"), _rows(c, _MAN_KNOW)[0]))}
 
 
+def _storage_usage(_conn):
+    """운영 저장 공간 사용량(최상위 폴더별 합계 MB·파일 수만, 파일명 없음) + 남은 공간."""
+    import os
+    import shutil
+    root = get_settings().storage_dir
+    out = {}
+    try:
+        du = shutil.disk_usage(root)
+        out["disk"] = {"total_mb": round(du.total / 1e6, 1), "used_mb": round(du.used / 1e6, 1), "free_mb": round(du.free / 1e6, 1)}
+    except OSError as e:
+        out["disk"] = {"error": type(e).__name__}
+    dirs = {}
+    for top in sorted(p for p in root.iterdir()) if root.exists() else []:
+        size = n = 0
+        for dp, _, fs in os.walk(top) if top.is_dir() else [(str(root), [], [top.name])]:
+            for f in fs:
+                try:
+                    size += os.path.getsize(os.path.join(dp, f)); n += 1
+                except OSError:
+                    pass
+        dirs[top.name if top.is_dir() else "(files)"] = {"mb": round(size / 1e6, 1), "files": n}
+    out["dirs"] = dirs
+    import tempfile
+    try:
+        tu = shutil.disk_usage(tempfile.gettempdir())
+        out["tmp"] = {"free_mb": round(tu.free / 1e6, 1), "total_mb": round(tu.total / 1e6, 1)}
+    except OSError:
+        pass
+    return out
+
+
 def _cmp_status(c):
     return {"jobs": [dict(zip(("doc_no", "status", "outcome", "jobs", "attempts", "parts", "results", "errors"), r)) for r in _rows(c, _CMP_JOBS)],
             "studies": [dict(zip(("doc_no", "reader", "status", "studies", "results", "both_numeric", "out_of_range", "with_reference",
@@ -181,6 +212,7 @@ QUERIES = {
     "backup-status": ("논리 백업·복원 시험 최근 결과(구조화 요약, P1-T7)", lambda c: _backup_summary()),
     "comparison-read": ("비교검사 Hermes 판독 진행·결과 건수(원본 번호·상태·건수만, 값·이름 없음)", _cmp_status),
     "manual-import": ("매뉴얼 수입 최근 7일 상태 건수(형식·상태·검수 소견 코드·승인 문서, 파일명·본문 없음)", _man_status),
+    "storage-usage": ("운영 저장 공간 사용량(폴더별 합계·파일 수, 파일명 없음)", _storage_usage),
     "raw-age": ("Raw 후보 중 달력 3개월 경과 건수(삭제 없음, RQ-02)", lambda c: {k: {"older_than_3_months": int(o), "total": int(t)} for k, o, t in _rows(c, _RAW_AGE)}),
 }
 
