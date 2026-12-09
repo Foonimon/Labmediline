@@ -135,6 +135,9 @@ SELECT CASE WHEN d.mime LIKE '%pdf' THEN 'pdf' WHEN d.mime LIKE '%word%' THEN 'd
        d.status, count(*), coalesce(sum(d.page_count), 0),
        string_agg(DISTINCT substring(coalesce(d.last_error, '') from '^([A-Z_]+)'), ',')
 FROM documents d WHERE d.data_type = 'MANUAL' AND d.created_at > now() - interval '7 days' GROUP BY 1, 2 ORDER BY 1, 2"""
+_MAN_FAILS = """
+SELECT d.doc_no, d.page_count, d.checkpoint_page, d.attempts, left(regexp_replace(coalesce(d.last_error, ''), '/[^ ]*', '<path>', 'g'), 160)
+FROM documents d WHERE d.data_type = 'MANUAL' AND d.status = 'FAILED' AND d.created_at > now() - interval '7 days' ORDER BY d.doc_no"""
 _MAN_CANDS = """
 SELECT c.status, count(*) FROM record_candidates c JOIN documents d ON d.document_id = c.document_id
 WHERE d.data_type = 'MANUAL' AND d.created_at > now() - interval '7 days' GROUP BY 1 ORDER BY 1"""
@@ -155,6 +158,7 @@ FROM knowledge_documents k LEFT JOIN (SELECT title, count(*) n FROM knowledge_do
 
 def _man_status(c):
     return {"documents": [dict(zip(("format", "status", "files", "pages_or_sections", "errors"), r)) for r in _rows(c, _MAN_DOCS)],
+            "failed": [dict(zip(("doc_no", "pages", "checkpoint_page", "attempts", "error"), r)) for r in _rows(c, _MAN_FAILS)],
             "candidates": dict(_rows(c, _MAN_CANDS)), "finding_codes": dict(_rows(c, _MAN_CODES)), "text_source": dict(_rows(c, _MAN_TEXT)),
             "knowledge": dict(zip(("approved_docs", "with_models", "with_version", "distinct_titles", "chunks", "max_same_title"), _rows(c, _MAN_KNOW)[0]))}
 
