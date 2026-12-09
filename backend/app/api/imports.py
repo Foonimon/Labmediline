@@ -16,6 +16,50 @@ from .common import Paging, err, jsonable, parse_uuid, row
 router = APIRouter(tags=["imports"])
 DOC_STATUSES = ["QUEUED", "PROCESSING", "NEEDS_REVIEW", "APPROVED", "REGISTERED", "FAILED", "REJECTED"]
 MAX_FILE_BYTES = 50 * 1024 * 1024
+MAX_ZIP_BYTES = 300 * 1024 * 1024          # 압축파일 자체
+MAX_ZIP_ENTRIES = 1000
+MAX_ZIP_TOTAL = 2 * 1024 * 1024 * 1024     # 풀었을 때 합계(압축 폭탄 방지)
+
+
+def expand_zip(name: str, data: bytes) -> tuple[list[tuple[str, bytes, str]], list[dict]]:
+    """Owner 2026-12-09: 압축파일(.zip) 하나로 여러 원본 등록. 안의 파일을 꺼내 각각 일반 업로드와 같은 검사(형식·내용·중복)를 거친다.
+    폴더 구조는 원본 경로 기록(origin_path)으로만 남기고 파일명은 마지막 이름만 쓴다. 숨김·시스템 파일·중첩 압축은 건너뛴다.
+    반환: ([(파일명, 내용, 압축 안 경로)], [건너뛴 항목 사유])."""
+    import io
+    import zipfile
+    out, skipped = [], []
+    try:
+        zf = zipfile.ZipFile(io.BytesIO(data))
+    except zipfile.BadZipFile:
+        return [], [{"filename": name, "outcome": "REJECTED", "detail": "압축파일을 열 수 없습니다(손상 또는 ZIP 아님)"}]
+    infos = [i for i in zf.infolist() if not i.is_dir()]
+    if len(infos) > MAX_ZIP_ENTRIES:
+        return [], [{"filename": name, "outcome": "REJECTED", "detail": f"압축 안 파일 수 초과({MAX_ZIP_ENTRIES}개)"}]
+    if sum(i.file_size for i in infos) > MAX_ZIP_TOTAL:
+        return [], [{"filename": name, "outcome": "REJECTED", "detail": "압축을 푼 전체 크기 초과(2GB)"}]
+    for i in infos:
+        inner = i.filename
+        if not (i.flag_bits & 0x800):                      # UTF-8 표시가 없으면 Windows 한글(CP949) 이름
+            try:
+                inner = inner.encode("cp437").decode("cp949")
+            except (UnicodeEncodeError, UnicodeDecodeError):
+                pass
+        base = inner.replace("\\", "/").rsplit("/", 1)[-1]
+        if not base or base.startswith((".", "~$")) or "__MACOSX/" in inner or base.lower() in ("thumbs.db", "desktop.ini"):
+            continue                                       # 숨김·임시·시스템 파일은 조용히 건너뜀
+        if i.flag_bits & 0x1:
+            skipped.append({"filename": base, "outcome": "REJECTED", "detail": "암호가 걸린 압축 항목"})
+            continue
+        if base.lower().endswith((".zip", ".7z", ".rar", ".alz", ".egg")):
+            skipped.append({"filename": base, "outcome": "REJECTED", "detail": "압축 안의 압축파일은 풀지 않습니다 — 따로 올려 주세요"})
+            continue
+        if i.file_size > MAX_FILE_BYTES:
+            skipped.append({"filename": base, "outcome": "REJECTED", "detail": "파일 크기 초과(50MB)"})
+            continue
+        with zf.open(i) as f:
+            body = f.read(MAX_FILE_BYTES + 1)              # 헤더 크기를 속인 항목 방지
+        out.append((base[:300], body, f"zip:{name}/{inner}"[:500]))
+    return out, skipped
 
 
 def _doc_dict(d: Document) -> dict:
@@ -103,8 +147,22 @@ async def upload(files: list[UploadFile] = File(...), batch_name: str = Form("�
     db.flush()
     results = []
     for uf in files:
+        name = Path(uf.filename or "unnamed").name[:300]
+        if name.lower().endswith(".zip"):
+            data = await uf.read(MAX_ZIP_BYTES + 1)
+            if len(data) > MAX_ZIP_BYTES:
+                db.add(ImportEvent(batch_id=batch.batch_id, filename=name, outcome="REJECTED", detail="압축파일 크기 초과(300MB)"))
+                results.append({"filename": name, "outcome": "REJECTED", "detail": "압축파일 크기 초과(300MB) — 나눠서 올려 주세요"})
+                continue
+            entries, skipped = expand_zip(name, data)
+            for sk in skipped:
+                db.add(ImportEvent(batch_id=batch.batch_id, filename=sk["filename"], outcome="REJECTED", detail=sk["detail"]))
+            results.extend(skipped)
+            for ename, body, opath in entries:
+                results.append(register_file(db, user, batch, ename, body, data_type, origin="UPLOAD", origin_path=opath))
+            continue
         data = await uf.read()
-        results.append(register_file(db, user, batch, Path(uf.filename or "unnamed").name[:300], data, data_type))
+        results.append(register_file(db, user, batch, name, data, data_type))
     return finish_batch(db, user, batch, results, attested)
 
 

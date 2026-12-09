@@ -139,7 +139,7 @@ def instruct(db: Session, user: User, text: str, history: list[dict] | None = No
     headers = {"Authorization": f"Bearer {key}", "X-Hermes-Session-Key": f"labmediline-admin:{user.user_id}"}
     started = time.monotonic()
     try:
-        r = httpx.post(base + "/v1/chat/completions", json=body, headers=headers, timeout=t)
+        r = httpx.post(base + "/v1/chat/completions", json=body, headers=headers, timeout=max(t, 280))   # 화면 대기 300초 안쪽(도구 여러 번 쓰는 지시)
         r.raise_for_status()
         data = r.json()
         BREAKER.ok()
