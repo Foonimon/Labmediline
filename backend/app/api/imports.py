@@ -57,7 +57,9 @@ def register_file(db: Session, user: User, batch: ImportBatch, name: str, data: 
     mime = storage.detect_mime(name, data)
     sha = storage.sha256_bytes(data)
     ext = Path(name).suffix.lower().lstrip(".").replace("jpeg", "jpg")
-    if not mime or ext not in DATA_TYPES[data_type]["formats"]:
+    from ..ingest import office
+
+    if not mime or ext not in DATA_TYPES[data_type]["formats"] or (mime in office.OFFICE_MIMES and not office.sniff(mime, data)):
         allowed = "/".join(DATA_TYPES[data_type]["formats"]).upper()
         db.add(ImportEvent(batch_id=batch.batch_id, filename=name, sha256=sha, outcome="REJECTED", detail=f"지원하지 않는 형식 또는 내용 불일치 ({allowed})"))
         return {"filename": name, "outcome": "REJECTED", "detail": f"지원 형식: {allowed}"}

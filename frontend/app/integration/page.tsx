@@ -77,7 +77,7 @@ export default function Integration() {
             onDrop={(e) => { e.preventDefault(); setDrag(false); setFiles([...files, ...Array.from(e.dataTransfer.files)]); }} onClick={() => inp.current?.click()} role="button" tabIndex={0}>
             {files.length ? files.map((f) => f.name).join(", ") : "파일을 끌어다 놓거나 눌러서 선택하세요 · 동일 파일은 SHA-256 으로 중복 차단"}
           </div>
-          <input ref={inp} id="files" type="file" multiple className="sr-only" aria-label="업로드 파일 선택" accept=".xlsx,.xls,.pdf,.png,.jpg,.jpeg"
+          <input ref={inp} id="files" type="file" multiple className="sr-only" aria-label="업로드 파일 선택" accept=".xlsx,.xls,.pdf,.png,.jpg,.jpeg,.docx,.hwp"
             onChange={(e) => { const picked = Array.from(e.target.files || []); setFiles((f) => [...f, ...picked]); }} />
           <label className="row note" htmlFor="att"><input id="att" type="checkbox" checked={att} onChange={(e) => setAtt(e.target.checked)} /> 합성 데이터 또는 사용 승인된 회사 자료임을 확인합니다 (필수, 감사 로그 기록)</label>
           <div className="row"><button className="btn pri" disabled={busy || !files.length || !att} onClick={upload}>{busy ? "등록 중…" : "등록"}</button>{files.length > 0 && <button className="btn" onClick={() => setFiles([])}>선택 취소</button>}</div>

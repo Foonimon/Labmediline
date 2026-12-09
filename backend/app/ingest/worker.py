@@ -21,7 +21,7 @@ from ..audit import audit
 from ..config import get_settings
 from ..db import SessionLocal
 from ..models import Document, JobLog, Page
-from . import ocr, storage
+from . import ocr, office, storage
 from .extract import extract
 
 WORKER_ID = f"{socket.gethostname()}:{os.getpid()}"
@@ -70,6 +70,89 @@ def _fail(db, doc: Document, msg: str, retryable: bool):
     db.commit()
 
 
+def _extract_office_pages(db, doc: Document, path) -> list | None:
+    """DOCX·HWP: 원문 텍스트를 직접 추출해 '구간'을 pages 로 저장(OCR·이미지 없음). 형식 문제는 재시도 없이 실패 처리하고 None."""
+    try:
+        res = office.extract(path.read_bytes(), doc.mime)
+    except office.OfficeError as e:
+        _fail(db, doc, str(e), retryable=False)
+        return None
+    if not res.blocks:
+        _fail(db, doc, "NO_TEXT: 추출된 본문 텍스트가 없습니다(이미지로만 된 문서일 수 있음)", retryable=False)
+        return None
+    existing = {p.page_no: p for p in db.scalars(select(Page).where(Page.document_id == doc.document_id))}
+    now = datetime.now(timezone.utc)
+    for i, text_ in enumerate(res.blocks, 1):
+        p = existing.get(i)
+        if p is None:
+            p = Page(document_id=doc.document_id, page_no=i)
+            db.add(p)
+        p.status, p.text_source, p.ocr_text, p.words = "DONE", res.source, text_, None
+        p.width = p.height = p.rotation = p.confidence = None
+        p.ocr_engine, p.engine_version, p.error, p.processed_at = "office-extract", office.VERSION, None, now
+    for no, p in existing.items():
+        if no > len(res.blocks):  # 재처리로 구간 수가 줄면 남는 구간 삭제(후보 필드는 page_no 숫자만 참조)
+            db.delete(p)
+    doc.page_count = len(res.blocks)
+    doc.checkpoint_page = len(res.blocks)
+    _log(db, doc, "OFFICE_EXTRACTED", f"format={res.source} {res.stats}")
+    db.commit()
+    return list(db.scalars(select(Page).where(Page.document_id == doc.document_id).order_by(Page.page_no)))
+
+
+def _ocr_pages(db, doc: Document, path) -> list | None:
+    """PDF·이미지: 쪽별 텍스트 레이어/OCR. 실패하면 _fail 로 처리하고 None."""
+    try:
+        n = ocr.page_count(path, doc.mime)
+    except Exception as e:  # 손상 파일: 재시도해도 동일 → 즉시 실패
+        _fail(db, doc, f"INVALID_FILE: {e}", retryable=False)
+        return None
+    doc.page_count = n
+    existing = {p.page_no: p for p in db.scalars(select(Page).where(Page.document_id == doc.document_id))}
+    for i in range(1, n + 1):
+        if i not in existing:
+            p = Page(document_id=doc.document_id, page_no=i, status="PENDING")
+            db.add(p)
+            existing[i] = p
+    db.commit()
+    _keep_transcript_text(db, doc, existing)
+    workdir = storage.derived_dir(str(doc.document_id))
+    failed = []
+    for i in range(1, n + 1):
+        p = existing[i]
+        if p.status == "DONE" and p.text_source != "TRANSCRIPT":
+            continue  # 체크포인트: 처리 완료 페이지는 재처리하지 않음(전산화본 텍스트만 있는 쪽은 실제 OCR 필요, S3)
+        if _stop:
+            raise KeyboardInterrupt
+        try:
+            r = ocr.process_page(path, doc.mime, i, workdir)
+            if not r.text.strip() and r.text_source != "BLANK":  # 실제 빈 페이지(BLANK)만 허용 — 글자가 있는데 못 읽은 쪽은 계속 실패 처리
+                raise ocr.OcrError("NO_TEXT: 인식된 텍스트 없음")
+            p.status, p.text_source, p.ocr_text, p.words = "DONE", r.text_source, r.text, r.words
+            p.width, p.height, p.rotation = r.width, r.height, int(round(r.rotation * 10))
+            p.ocr_engine, p.engine_version = r.engine, r.engine_version
+            p.confidence = round(r.confidence, 2) if r.confidence is not None else None
+            p.error, p.processed_at = None, datetime.now(timezone.utc)
+            doc.checkpoint_page = i
+            _log(db, doc, "PAGE_DONE", f"page={i} source={r.text_source} conf={p.confidence}")
+        except Exception as e:
+            p.status, p.error = "FAILED", str(e)[:1000]
+            failed.append(i)
+            _log(db, doc, "PAGE_FAILED", f"page={i} {e}")
+        _renew(db, doc)
+        db.commit()
+        if os.environ.get("WORKER_TEST_SLEEP_PER_PAGE"):
+            time.sleep(float(os.environ["WORKER_TEST_SLEEP_PER_PAGE"]))
+    if failed:
+        _fail(db, doc, f"OCR 실패 페이지: {failed}", retryable=True)
+        return None
+    pages = list(db.scalars(select(Page).where(Page.document_id == doc.document_id).order_by(Page.page_no)))
+    if pages and all(p.text_source == "BLANK" for p in pages):  # 모든 쪽이 빈 페이지면 처리할 내용이 없다 — 재시도 무의미
+        _fail(db, doc, "NO_TEXT: 모든 페이지가 빈 페이지", retryable=False)
+        return None
+    return pages
+
+
 def process(document_id: uuid.UUID) -> None:
     s = get_settings()
     db = SessionLocal()
@@ -97,54 +180,10 @@ def process(document_id: uuid.UUID) -> None:
             register_uploaded_document(db,doc)
             db.commit()
             return
-        try:
-            n = ocr.page_count(path, doc.mime)
-        except Exception as e:  # 손상 파일: 재시도해도 동일 → 즉시 실패
-            _fail(db, doc, f"INVALID_FILE: {e}", retryable=False)
+        pages = _extract_office_pages(db, doc, path) if doc.mime in storage.OFFICE_MIMES else _ocr_pages(db, doc, path)
+        if pages is None:  # 실패 처리(_fail)가 끝난 경우
             return
-        doc.page_count = n
-        existing = {p.page_no: p for p in db.scalars(select(Page).where(Page.document_id == doc.document_id))}
-        for i in range(1, n + 1):
-            if i not in existing:
-                p = Page(document_id=doc.document_id, page_no=i, status="PENDING")
-                db.add(p)
-                existing[i] = p
-        db.commit()
-        _keep_transcript_text(db, doc, existing)
-        workdir = storage.derived_dir(str(doc.document_id))
-        failed = []
-        for i in range(1, n + 1):
-            p = existing[i]
-            if p.status == "DONE" and p.text_source != "TRANSCRIPT":
-                continue  # 체크포인트: 처리 완료 페이지는 재처리하지 않음(전산화본 텍스트만 있는 쪽은 실제 OCR 필요, S3)
-            if _stop:
-                raise KeyboardInterrupt
-            try:
-                r = ocr.process_page(path, doc.mime, i, workdir)
-                if not r.text.strip() and r.text_source != "BLANK":  # 실제 빈 페이지(BLANK)만 허용 — 글자가 있는데 못 읽은 쪽은 계속 실패 처리
-                    raise ocr.OcrError("NO_TEXT: 인식된 텍스트 없음")
-                p.status, p.text_source, p.ocr_text, p.words = "DONE", r.text_source, r.text, r.words
-                p.width, p.height, p.rotation = r.width, r.height, int(round(r.rotation * 10))
-                p.ocr_engine, p.engine_version = r.engine, r.engine_version
-                p.confidence = round(r.confidence, 2) if r.confidence is not None else None
-                p.error, p.processed_at = None, datetime.now(timezone.utc)
-                doc.checkpoint_page = i
-                _log(db, doc, "PAGE_DONE", f"page={i} source={r.text_source} conf={p.confidence}")
-            except Exception as e:
-                p.status, p.error = "FAILED", str(e)[:1000]
-                failed.append(i)
-                _log(db, doc, "PAGE_FAILED", f"page={i} {e}")
-            _renew(db, doc)
-            db.commit()
-            if os.environ.get("WORKER_TEST_SLEEP_PER_PAGE"):
-                time.sleep(float(os.environ["WORKER_TEST_SLEEP_PER_PAGE"]))
-        if failed:
-            _fail(db, doc, f"OCR 실패 페이지: {failed}", retryable=True)
-            return
-        pages = list(db.scalars(select(Page).where(Page.document_id == doc.document_id).order_by(Page.page_no)))
-        if pages and all(p.text_source == "BLANK" for p in pages):  # 모든 쪽이 빈 페이지면 처리할 내용이 없다 — 재시도 무의미
-            _fail(db, doc, "NO_TEXT: 모든 페이지가 빈 페이지", retryable=False)
-            return
+        n = len(pages)
         if doc.data_type == "CHAT_FILE":  # AI 대화 첨부: OCR 원문만 보존, 후보·검수 대기 없음
             doc.status, doc.locked_by, doc.lease_until, doc.last_error = "OCR_DONE", None, None, None
             _log(db, doc, "OCR_DONE", f"pages={n}")

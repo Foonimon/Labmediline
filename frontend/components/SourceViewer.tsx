@@ -18,18 +18,21 @@ export function SourceViewer({ documentId, pageCount, pages, boxes = [], page, o
     if (!pages) api.get(`/api/sources/documents/${documentId}/pages/${page}`).then((d) => setMeta(d.page)).catch(() => setMeta(null));
   }, [documentId, page, pages]);
   const w = p?.width || 1, h = p?.height || 1;
+  // DOCX·HWP 는 원본에 쪽 번호·이미지가 없다: 본문 텍스트 '구간'을 보여 주고 원본 파일은 별도로 연다
+  const textOnly = p?.text_source === "DOCX_TEXT" || p?.text_source === "HWP_TEXT";
+  const unit = textOnly ? "구간" : "쪽";
   return (
     <div className="col">
       <div className="row">
         <button className="btn sm" disabled={page <= 1} onClick={() => onPage(page - 1)}>◀</button>
-        <span className="note num">{page} / {pageCount || 1} 쪽</span>
+        <span className="note num">{page} / {pageCount || 1} {unit}</span>
         <button className="btn sm" disabled={page >= (pageCount || 1)} onClick={() => onPage(page + 1)}>▶</button>
         {admin && <a className="btn sm" href={`/api/sources/documents/${documentId}/original`} target="_blank" rel="noreferrer">원본 파일</a>}
-        <button className="btn sm" onClick={() => setShowText(!showText)}>{showText ? "이미지 보기" : "OCR 텍스트"}</button>
-        {p && <span className="note">{p.text_source === "TEXT_LAYER" ? "PDF 텍스트 레이어" : p.text_source === "BLANK" ? "빈 페이지(글자 없음)" : `OCR 신뢰도 ${p.confidence ?? "—"}`}</span>}
+        {!textOnly && <button className="btn sm" onClick={() => setShowText(!showText)}>{showText ? "이미지 보기" : "OCR 텍스트"}</button>}
+        {p && <span className="note">{p.text_source === "TEXT_LAYER" ? "PDF 텍스트 레이어" : p.text_source === "BLANK" ? "빈 페이지(글자 없음)" : textOnly ? `${p.text_source === "HWP_TEXT" ? "HWP" : "DOCX"} 원문 텍스트 추출 · 원본에는 쪽 번호가 없습니다` : `OCR 신뢰도 ${p.confidence ?? "—"}`}</span>}
       </div>
       {p?.status === "FAILED" && <div className="state err">이 페이지는 처리 실패: {p.error}</div>}
-      {showText ? <pre className="code" style={{ maxHeight: 520 }}>{p?.ocr_text || "(텍스트 없음)"}</pre> : imgErr ? <div className="state">페이지 이미지가 없습니다 (OCR 미완료 또는 Excel 원본).</div> : (
+      {showText || textOnly ? <pre className="code" style={{ maxHeight: 520 }}>{p?.ocr_text || "(텍스트 없음)"}</pre> : imgErr ? <div className="state">페이지 이미지가 없습니다 (OCR 미완료 또는 Excel 원본).</div> : (
         <div className="viewer">
           {/* eslint-disable-next-line @next/next/no-img-element */}
           <img src={`/api/sources/documents/${documentId}/pages/${page}/image`} alt={`원본 ${page}쪽`} onError={() => setImgErr(true)} />

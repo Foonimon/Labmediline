@@ -12,6 +12,7 @@ from pathlib import Path
 from typing import Protocol
 
 from ..config import get_settings
+from .office import DOCX_MIME, HWP_MIME, OFFICE_MIMES  # noqa: F401 — OFFICE_MIMES 는 worker 가 storage 에서 가져다 쓴다
 
 ALLOWED = {
     ".pdf": "application/pdf",
@@ -20,6 +21,8 @@ ALLOWED = {
     ".jpeg": "image/jpeg",
     ".xlsx": "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
     ".xls": "application/vnd.ms-excel",
+    ".docx": DOCX_MIME,      # 매뉴얼·지침서(MANUAL) 전용 — 텍스트 직접 추출(ingest/office.py)
+    ".hwp": HWP_MIME,
 }
 MAGIC = {
     "application/pdf": [b"%PDF"],
@@ -27,6 +30,8 @@ MAGIC = {
     "image/jpeg": [b"\xff\xd8\xff"],
     "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet": [b"PK\x03\x04"],
     "application/vnd.ms-excel": [b"\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1"],
+    DOCX_MIME: [b"PK\x03\x04"],
+    HWP_MIME: [b"\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1"],   # 내용 검증(FileHeader 서명)은 register_file 의 office.sniff
 }
 EXCEL_MIMES = {"application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", "application/vnd.ms-excel"}
 
