@@ -6,22 +6,34 @@ export function SignaturePad({ onChange, height = 180 }: { onChange: (dataUrl: s
   const ref = useRef<HTMLCanvasElement>(null);
   const drawing = useRef(false);
   const last = useRef<[number, number] | null>(null);
-  const [empty, setEmpty] = useState(true);
+  const [empty, _setEmpty] = useState(true);
+  const emptyRef = useRef(true);
+  const setEmpty = (v: boolean) => { emptyRef.current = v; _setEmpty(v); };
 
   useEffect(() => {
+    // 휴대폰 흔들림 방지(Owner 2026-12-09): ① 주소창이 접히며 생기는 높이 변화(resize)에는 캔버스를 다시 만들지 않고 폭이 바뀔 때만,
+    // 다시 만들 때도 그린 서명을 보존 ② 캔버스 위 터치는 화면·모달 스크롤로 전달하지 않음(passive:false preventDefault)
     const c = ref.current!;
+    let lastW = 0;
     const fit = () => {
+      const w = Math.round(c.clientWidth);
+      if (!w || w === lastW) return;
       const dpr = Math.max(1, window.devicePixelRatio || 1);
-      const w = c.clientWidth;
+      const keep = lastW ? c.toDataURL("image/png") : null;
+      lastW = w;
       c.width = Math.round(w * dpr); c.height = Math.round(height * dpr);
       const g = c.getContext("2d")!;
       g.setTransform(dpr, 0, 0, dpr, 0, 0);
       g.lineWidth = 2.6; g.lineCap = "round"; g.lineJoin = "round"; g.strokeStyle = "#111";
-      setEmpty(true); onChange(null);
+      if (keep && !emptyRef.current) { const im = new Image(); im.onload = () => g.drawImage(im, 0, 0, w, height); im.src = keep; }
     };
     fit();
-    window.addEventListener("resize", fit);
-    return () => window.removeEventListener("resize", fit);
+    const ro = new ResizeObserver(() => fit());
+    ro.observe(c);
+    const stop = (e: TouchEvent) => { if (e.cancelable) e.preventDefault(); };
+    c.addEventListener("touchstart", stop, { passive: false });
+    c.addEventListener("touchmove", stop, { passive: false });
+    return () => { ro.disconnect(); c.removeEventListener("touchstart", stop); c.removeEventListener("touchmove", stop); };
   }, [height]);  // eslint-disable-line react-hooks/exhaustive-deps
 
   const pt = (e: React.PointerEvent): [number, number] => { const r = ref.current!.getBoundingClientRect(); return [e.clientX - r.left, e.clientY - r.top]; };
@@ -44,13 +56,14 @@ export function SignaturePad({ onChange, height = 180 }: { onChange: (dataUrl: s
     onChange(ref.current!.toDataURL("image/png"));
   };
   const clear = () => {
-    const c = ref.current!; c.getContext("2d")!.clearRect(0, 0, c.width, c.height);
+    const c = ref.current!; const g = c.getContext("2d")!;
+    g.save(); g.setTransform(1, 0, 0, 1, 0, 0); g.clearRect(0, 0, c.width, c.height); g.restore();
     setEmpty(true); onChange(null);
   };
   return (
     <div>
-      <div style={{ position: "relative", border: "1px dashed var(--line-2)", borderRadius: 12, background: "#fff" }}>
-        <canvas ref={ref} aria-label="고객 서명 입력" style={{ width: "100%", height, display: "block", touchAction: "none", borderRadius: 12, cursor: "crosshair" }}
+      <div style={{ position: "relative", border: "1px dashed var(--line-2)", borderRadius: 12, background: "#fff", overscrollBehavior: "contain", touchAction: "none", userSelect: "none", WebkitUserSelect: "none" }}>
+        <canvas ref={ref} aria-label="고객 서명 입력" style={{ width: "100%", height, display: "block", touchAction: "none", borderRadius: 12, cursor: "crosshair", WebkitTouchCallout: "none" } as React.CSSProperties}
           onPointerDown={down} onPointerMove={move} onPointerUp={up} onPointerCancel={up} onPointerLeave={up} />
         {empty && <span style={{ position: "absolute", inset: 0, display: "grid", placeItems: "center", color: "#999", pointerEvents: "none", fontSize: ".9rem" }}>여기에 손가락으로 서명하세요</span>}
       </div>
