@@ -32,7 +32,7 @@ def _scan():
 def test_hermes_reads_upload_and_owner_confirms(monkeypatch):
     s = get_settings()
     for k, v in {"hermes_enabled": True, "hermes_base_url": "http://hermes.test:8642", "hermes_api_key": "k" * 20,
-                 "hermes_agent_email": "admin@demo.local", "hermes_owner_email": "admin@demo.local", "hermes_vision_enabled": True}.items():
+                 "hermes_agent_email": "admin@demo.local", "hermes_owner_email": "admin@demo.local", "hermes_vision_enabled": True, "hermes_read_enabled": True}.items():
         monkeypatch.setattr(s, k, v)
     monkeypatch.setattr(s, "hermes_auto_read", False)   # 자동 등록은 끄고 직접 대기열에
     hb.BREAKER.ok()
@@ -86,3 +86,16 @@ def test_hermes_reads_upload_and_owner_confirms(monkeypatch):
     codes2 = [i["code"] for i in admin.get(f"/api/candidates/{nid}").json()["latest_case"]["items"]]
     assert not any(c == "SRC-01" and "hospital" in str(c) for c in codes2)
     hb.BREAKER.ok()
+
+
+def test_reading_is_held_by_default(monkeypatch):
+    """K3 보류: 기본값이면 자동·요청 판독 모두 대기열에 들어가지 않는다."""
+    import pytest
+    s = get_settings()
+    monkeypatch.setattr(s, "hermes_read_enabled", False)
+    with SessionLocal() as db:
+        c = db.scalar(select(RecordCandidate).where(RecordCandidate.document_id.is_not(None)).limit(1))
+        with pytest.raises(hr.Held):
+            hr.enqueue(db, c)
+        from app.models import Document
+        assert hr.auto_after_extract(db, db.get(Document, c.document_id)) == 0

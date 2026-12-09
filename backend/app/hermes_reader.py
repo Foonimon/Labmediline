@@ -33,11 +33,24 @@ def _agent(db, org_id):
     return u if (u and u.active) else None
 
 
+class Held(Exception):
+    pass
+
+
 def enqueue(db, cand: RecordCandidate, user_id=None) -> bool:
+    """판독 대기열(후보 버전별 1건, 이미 대기·진행 중이면 생략). 보류(hermes_read_enabled=False) 중이면 Held."""
+    from sqlalchemy import func
     from . import jobs
+    from .models import WorkJob
+    if not get_settings().hermes_read_enabled:
+        raise Held("Hermes 판독 보류 중(K3) — HERMES_READ_ENABLED 를 켠 뒤 다시 요청하세요")
     if cand.record_type not in READABLE or not cand.document_id or cand.status not in PENDING:
         return False
-    jobs.enqueue(db, org_id=cand.org_id, kind=KIND, ref_id=cand.candidate_id, key=f"hermes-read:{cand.candidate_id}", user_id=user_id,
+    base = f"hermes-read:{cand.candidate_id}:"
+    if db.scalar(select(WorkJob.job_id).where(WorkJob.idempotency_key.like(base + "%"), WorkJob.status.in_(("QUEUED", "RUNNING")))):
+        return False
+    n = db.scalar(select(func.count()).select_from(WorkJob).where(WorkJob.idempotency_key.like(base + "%"))) or 0
+    jobs.enqueue(db, org_id=cand.org_id, kind=KIND, ref_id=cand.candidate_id, key=f"{base}{n + 1}", user_id=user_id,
                  max_attempts=2, timeout_seconds=600)
     return True
 
@@ -51,7 +64,7 @@ def enqueue_document(db, doc: Document, user_id=None) -> int:
 
 def auto_after_extract(db, doc: Document) -> int:
     s = get_settings()
-    if not (s.hermes_enabled and s.hermes_auto_read):
+    if not (s.hermes_enabled and s.hermes_read_enabled and s.hermes_auto_read):
         return 0
     return enqueue_document(db, doc)
 
@@ -140,6 +153,9 @@ def execute(db, j) -> None:
     from . import hermes_bridge as hb
     from . import jobs
     from .datatypes import FIELD_SPECS
+    if not get_settings().hermes_read_enabled:   # 보류 중 남은 대기열은 실행하지 않고 'HELD' 로 닫는다(재개 후 다시 요청하면 새로 등록)
+        j.checkpoint = {**(j.checkpoint or {}), "outcome": "HELD"}
+        jobs.complete_in_tx(db); db.commit(); return
     cand = db.get(RecordCandidate, j.ref_id)
     if cand is not None and cand.status == "SUPERSEDED":   # 그 사이 정정됐으면 최신 버전 판독
         cand = db.scalar(select(RecordCandidate).where(RecordCandidate.lineage_id == cand.lineage_id).order_by(RecordCandidate.version.desc()).limit(1))

@@ -169,6 +169,8 @@ def hermes_read(db, owner, a):
     from . import hermes_reader as hr
     from .models import Document
     import uuid
+    if not get_settings().hermes_read_enabled:
+        return {"queued": 0, "held": True, "note": "Hermes 판독은 Owner 지시로 보류 중입니다(K3: 운영 저장 공간 부족). HERMES_READ_ENABLED 를 켠 뒤 다시 요청하세요."}
     n, seen = 0, 0
     if a.get("all_pending"):
         q = select(RecordCandidate).where(RecordCandidate.org_id == owner.org_id, RecordCandidate.status.in_(hr.PENDING),
