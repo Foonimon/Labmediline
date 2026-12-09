@@ -114,7 +114,7 @@ def activity_dict(db, a: WorkActivity) -> dict:
     c = db.get(Customer, a.customer_id) if a.customer_id else None
     u = db.get(User, a.performer_user_id)
     return {"activity_id": str(a.activity_id), "occurred_on": a.occurred_on.isoformat(), "activity_type": a.activity_type,
-            "performer": u.name if u else None, "performer_department": a.performer_department,
+            "performer": u.name if u else None, "performer_user_id": str(a.performer_user_id), "performer_department": a.performer_department,
             "customer_id": str(a.customer_id) if a.customer_id else None, "customer": c.canonical_name if c else None,
             "start_at": a.start_at.isoformat() if a.start_at else None, "end_at": a.end_at.isoformat() if a.end_at else None,
             "duration_min": a.duration_min, "travel_min": a.travel_min, "face_to_face": a.face_to_face, "purpose": a.purpose,

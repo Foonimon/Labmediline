@@ -27,6 +27,7 @@ export default function ReportDetail({ params }: { params: Promise<{ id: string 
                 <tr key={k}><th style={{ width: 100 }}>{k}</th><td>{v || <span className="muted">미기재</span>}</td></tr>
               ))}
             </tbody></table></div>
+            {r.qc_cal_not_resynced && <div className="note" style={{ color: "var(--bad)" }}>이 리포트는 정본 개정(rev {r.revision})되었습니다. 아래 QC·Calibration 행은 자동으로 다시 맞추지 않으니 원본과 다시 확인하세요.</div>}
             {r.qc.length > 0 && (<><h3>QC (원본 그대로)</h3><div className="tbl"><table><thead><tr><th>측정일</th><th>항목</th><th>Level</th><th>Lot</th><th className="r">값</th><th>단위</th><th>위치</th></tr></thead><tbody>
               {r.qc.map((x: any) => <tr key={x.qc_id}><td className="num">{x.measured_at}</td><td>{x.analyte}</td><td>{x.level || "—"}</td><td className="mono">{x.lot || "—"}</td><td className="r">{x.value_raw}</td><td>{x.unit || "—"}</td><td className="note">p.{x.page_no} · 행 {x.source_row}</td></tr>)}
             </tbody></table></div></>)}

@@ -61,7 +61,7 @@ export default function Reports() {
                 {d.items.map((r: any) => (
                   <tr key={r.qc_id}><td className="num">{r.measured_at}</td><td>{r.customer_name}<div className="note mono">{r.device_model} {r.serial_no}</div></td><td>{r.analyte}</td><td>{r.level || "—"}</td><td className="mono">{r.lot || "—"}</td>
                     <td className="r">{r.value_raw}</td><td>{r.unit || "—"}</td><td className="note">{r.reference_low != null ? `${r.reference_low}~${r.reference_high}` : "원문 기준 없음"}</td>
-                    <td>{r.report_id ? <Link className="tag" href={`/reports/${r.report_id}`}>{r.report_code}</Link> : <span className="tag">Excel {r.source_row ? `R${r.source_row}` : ""}</span>}</td></tr>
+                    <td>{r.report_id ? <Link className="tag" href={`/reports/${r.report_id}`}>{r.report_code}</Link> : <span className="tag">Excel {r.source_row ? `R${r.source_row}` : ""}</span>}{r.report_revised && <span className="note" style={{ color: "var(--bad)" }} title="원 리포트가 정본 개정됨 — QC 행 재확인 필요"> 개정됨</span>}</td></tr>
                 ))}
               </tbody></table></div>
             ) : (

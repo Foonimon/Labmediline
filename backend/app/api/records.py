@@ -199,6 +199,16 @@ def lookup_customers(q: str = "", limit: int = Query(20, ge=1, le=50), user: Use
     return {"items": items, "total_count": total, "truncated": total > len(items)}
 
 
+@router.get("/api/lookup/staff")
+def lookup_staff(q: str = "", limit: int = Query(20, ge=1, le=50), user: User = Depends(current_user), db: Session = Depends(get_db)):
+    """REC-08: 공동 수행자 선택용 동료 검색 — 같은 회사 활성 직원의 이름·부서만(이메일·역할·권한 정보 없음)."""
+    base = select(User).where(User.org_id == user.org_id, User.active.is_(True))
+    if q.strip():
+        base = base.where(User.name.ilike(f"%{q.strip()}%"))
+    rows = db.scalars(base.order_by(User.name).limit(limit)).all()
+    return {"items": [{"user_id": str(u.user_id), "name": u.name, "department": u.department or None} for u in rows]}
+
+
 @router.get("/api/lookup/devices")
 def lookup_devices(q: str = "", customer_id: str | None = None, include_inactive: bool = False, limit: int = Query(20, ge=1, le=50),
                    user: User = Depends(current_user), db: Session = Depends(get_db)):
@@ -273,6 +283,7 @@ def report_detail(report_id: str, user: User = Depends(current_user), db: Sessio
     out = _report_dict(db, r)
     out["direct_registration"] = {"registered_by": str(reg.registered_by), "review_status": reg.review_status} if reg else None
     out["revision"] = r.revision
+    out["qc_cal_not_resynced"] = bool(r.revision > 1 and (qc or cal))   # REC-08(AF-14): 개정 후 QC/Cal 행은 원본 재확인 필요(사람 재확인, Owner 결정 유지)
     out["editable"] = _can_edit_report(db, user)
     out["qc"] = [row(x, "qc_id", "measured_at", "analyte", "level", "lot", "value", "value_raw", "unit", "reference_low", "reference_high", "page_no", "source_row") for x in qc]
     out["cal"] = [row(x, "cal_id", "performed_at", "analyte", "lot", "result", "page_no", "source_row") for x in cal]
@@ -287,7 +298,7 @@ def report_detail(report_id: str, user: User = Depends(current_user), db: Sessio
 
 
 def _qc_query(user, allowed, device_id, customer_id, analyte, date_from, date_to):
-    base = (select(QcResult, Device, Customer, ServiceReport.report_no).join(Device, Device.device_id == QcResult.device_id)
+    base = (select(QcResult, Device, Customer, ServiceReport.report_no, ServiceReport.revision).join(Device, Device.device_id == QcResult.device_id)
             .join(Customer, Customer.customer_id == Device.customer_id).outerjoin(ServiceReport, ServiceReport.report_id == QcResult.report_id)
             .where(trusted(QcResult), QcResult.org_id == user.org_id, Device.customer_id.in_(allowed)))
     if device_id:
@@ -303,10 +314,11 @@ def _qc_query(user, allowed, device_id, customer_id, analyte, date_from, date_to
     return base.order_by(QcResult.measured_at.desc(), Device.serial_no, QcResult.analyte, QcResult.level, QcResult.qc_id)
 
 
-def _qc_row(q, d, c, rn) -> dict:
+def _qc_row(q, d, c, rn, rv=None) -> dict:
     return row(q, "qc_id", "measured_at", "analyte", "level", "lot", "value", "value_raw", "unit", "reference_low", "reference_high",
                "source_document_id", "page_no", "source_row", "report_id") | {"device_model": d.model, "serial_no": d.serial_no, "device_id": str(d.device_id),
-                                                                             "customer_name": c.canonical_name, "customer_region": c.region, "report_code": f"SR-{rn:04d}" if rn else None}
+                                                                             "customer_name": c.canonical_name, "customer_region": c.region, "report_code": f"SR-{rn:04d}" if rn else None,
+                                                                             "report_revised": bool(rv and rv > 1)}   # REC-08(AF-14): 원 리포트 정본 개정 — QC 행은 자동 재동기화 안 됨
 
 
 @router.get("/api/qc")
@@ -328,7 +340,7 @@ def qc_csv(device_id: str | None = None, customer_id: str | None = None, analyte
     buf = io.StringIO()
     w = csv.writer(buf)
     w.writerow(["qc_id", "measured_at", "customer", "region", "model", "serial_no", "analyte", "level", "lot", "value", "unit", "report", "page_no"])
-    for q, d, c, rn in rows_:
+    for q, d, c, rn, _rv in rows_:
         w.writerow([q.qc_id, q.measured_at, c.canonical_name, c.region, d.model, d.serial_no, q.analyte, q.level, q.lot, q.value_raw, q.unit, f"SR-{rn:04d}" if rn else f"Excel {q.source_sheet or ''} R{q.source_row}", q.page_no])
     audit(db, org_id=user.org_id, actor_id=user.user_id, action="records.qc_export", detail={"rows": len(rows_)})
     db.commit()

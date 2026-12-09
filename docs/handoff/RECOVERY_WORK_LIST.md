@@ -119,4 +119,5 @@
 | REC-05 | AF-07 공동 수행·업무 연결·KPI(인터뷰 15) | IMPLEMENTED · LOCAL_PASS — migration 없이 기존 칸 사용, 개인 각 1건·팀 고유 1건·정정 이력·장애 사건 단위 | 완료 — 화면은 REC-08, 다음 REC-06 |
 | REC-06 | AF-18 일정 추천·제안 채팅 연결(인터뷰 16), AF-05 지도 | AF-18 IMPLEMENTED · LOCAL_PASS / AF-05 BLOCKED(거래처 좌표 없음) · 채팅 왕복·시간 상한 제거(Owner 12-08) | 다음 REC-07 |
 | REC-07 | AF-08 08:00 자동 브리핑(인터뷰 17) | 격리 검증 12/12 PASS → 운영 스케줄러 활성화(직원별 기본 OFF 유지) | 직원 활성 후 실사이트 생성 확인 · 다음 REC-08 |
-| REC-08~09 | | 대기 | |
+| REC-08 | AF-07 화면·AF-10·AF-14 화면 연결 | IMPLEMENTED · LOCAL_PASS — 업무 활동 카드 공동 수행자 표시·정정(주담당자·관리자, 동료 검색 `/api/lookup/staff` 이름·부서만), QC 목록 '개정됨'·리포트 상세 QC/Cal 재확인 안내(정본 개정 시 자동 재동기화 없음 유지). AF-10: 거래처 직접 입력 선택 칸 잔존 없음(records 는 검색 화면) | 완료 |
+| REC-09 | AF-12·AF-16·AF-17·AF-19 | IMPLEMENTED · LOCAL_PASS — 화면 단위 E2E `e2e/rec09_pages.cjs`(관리자 13·직원 5 화면 + 권한 3건, 21/21, 외부 AI 호출 없음), 불안정 시험 OCR 혼동 문자 접어 비교, graphify 로컬 AST 갱신, 문서 동기화. 레거시 `run_e2e.cjs`(R1 이전 기대값)는 보존·대체 / AF-15 레거시 코드 삭제는 결정 대기 | 완료 |

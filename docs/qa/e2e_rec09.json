@@ -1,0 +1,134 @@
+{
+  "base": "http://127.0.0.1:3000",
+  "at": "2026-12-09T00:57:33.892Z",
+  "pass": 21,
+  "total": 21,
+  "results": [
+    {
+      "id": "A01",
+      "name": "admin@demo.local 대시보드",
+      "result": "PASS",
+      "detail": "HTTP 200"
+    },
+    {
+      "id": "A02",
+      "name": "admin@demo.local AI 채팅",
+      "result": "PASS",
+      "detail": "HTTP 200"
+    },
+    {
+      "id": "A03",
+      "name": "admin@demo.local 거래처·장비",
+      "result": "PASS",
+      "detail": "HTTP 200"
+    },
+    {
+      "id": "A04",
+      "name": "admin@demo.local 서비스 리포트·QC",
+      "result": "PASS",
+      "detail": "HTTP 200"
+    },
+    {
+      "id": "A05",
+      "name": "admin@demo.local 검수",
+      "result": "PASS",
+      "detail": "HTTP 200"
+    },
+    {
+      "id": "A06",
+      "name": "admin@demo.local 직원 등록 업무자료",
+      "result": "PASS",
+      "detail": "HTTP 200"
+    },
+    {
+      "id": "A07",
+      "name": "admin@demo.local 업무 활동",
+      "result": "PASS",
+      "detail": "HTTP 200"
+    },
+    {
+      "id": "A08",
+      "name": "admin@demo.local 장비 비교검사",
+      "result": "PASS",
+      "detail": "HTTP 200"
+    },
+    {
+      "id": "A09",
+      "name": "admin@demo.local 대화 지식",
+      "result": "PASS",
+      "detail": "HTTP 200"
+    },
+    {
+      "id": "A10",
+      "name": "admin@demo.local 데이터 통합",
+      "result": "PASS",
+      "detail": "HTTP 200"
+    },
+    {
+      "id": "A11",
+      "name": "admin@demo.local Hermes",
+      "result": "PASS",
+      "detail": "HTTP 200"
+    },
+    {
+      "id": "A12",
+      "name": "admin@demo.local SR 진단",
+      "result": "PASS",
+      "detail": "HTTP 200"
+    },
+    {
+      "id": "A13",
+      "name": "admin@demo.local 직원 관리",
+      "result": "PASS",
+      "detail": "HTTP 200"
+    },
+    {
+      "id": "A90",
+      "name": "비교검사 관리자 상태 선택·병원별 목록",
+      "result": "PASS",
+      "detail": "상태 선택 표시"
+    },
+    {
+      "id": "S01",
+      "name": "staff.a@demo.local AI 채팅",
+      "result": "PASS",
+      "detail": "HTTP 200"
+    },
+    {
+      "id": "S02",
+      "name": "staff.a@demo.local 거래처·장비",
+      "result": "PASS",
+      "detail": "HTTP 200"
+    },
+    {
+      "id": "S03",
+      "name": "staff.a@demo.local 업무 활동",
+      "result": "PASS",
+      "detail": "HTTP 200"
+    },
+    {
+      "id": "S04",
+      "name": "staff.a@demo.local 장비 비교검사",
+      "result": "PASS",
+      "detail": "HTTP 200"
+    },
+    {
+      "id": "S05",
+      "name": "staff.a@demo.local 개인 비서",
+      "result": "PASS",
+      "detail": "HTTP 200"
+    },
+    {
+      "id": "S90",
+      "name": "직원은 비교검사 상태 선택 없음(승인분만)",
+      "result": "PASS",
+      "detail": "승인분만"
+    },
+    {
+      "id": "S91",
+      "name": "직원 메뉴에 관리자 화면 없음",
+      "result": "PASS",
+      "detail": "숨김"
+    }
+  ]
+}

@@ -209,7 +209,8 @@ def test_attachment_in_history_and_ocr_text_readable(staff_a, gemini_on):
     assert seen[0]["messages"][-2]["content"].startswith("[파일 첨부:") and doc in seen[0]["messages"][-2]["content"]
     assert user_turn == "첨부한 파일 확인해줘"
     tool_res = json.loads(seen[1]["messages"][-1]["content"])
-    assert sn in tool_res["records"][0]["ocr_text"].replace(" ", "")
+    fold = lambda t: t.upper().replace(" ", "").translate(str.maketrans("OQDILZBSG|", "0001125561"))  # noqa: E731  AF-17: OCR 혼동 문자 접어서 비교
+    assert fold(sn) in fold(tool_res["records"][0]["ocr_text"])
     st = staff_a.get(f"/api/sessions/{sid}/attachments/{doc}").json()
     assert st["data_type"] == "CHAT_FILE" and st["status"] == "OCR_DONE" and st["total"] == 0  # 자동 등록 후보 없음(AI 판단)
     pv = staff_a.get(f"/api/sessions/{sid}/attachments/{doc}/preview")

@@ -20,6 +20,9 @@
 
 12-07 추가 결정 A·B·C(ADR-OWNER-20261207-C): 복구도 단위별 Push·배포 유지 / 웹 검수 Gemini·Hermes 이중 검수(웹 결과 Hermes 전달 허용) / 자동 검수·채팅 검수는 웹검색 답변만(비동기, 내부 DB 답변 자동 검증은 `HERMES_VERIFY_DB_ANSWERS` 기본 false).
 12-07 운영 설정(Railway api 변수, 값 비공개 항목 없음): `ALL_STAFF_ALL_CUSTOMERS=true`, `HERMES_STAFF_DELEGATION_ENABLED=true`, `HERMES_CHAT_REVIEW_ENABLED=true`, `HERMES_VERIFY_ENABLED=true`. Hermes 자율 쓰기(`HERMES_AUTONOMOUS_WRITES_ENABLED`)는 OD-09 게이트 전까지 꺼짐.
+### 2026-12-09 REC-08·09 완료
+REC-08(공동 수행자 화면·QC/Cal 정본 개정 표시)·REC-09(화면 E2E 21/21·불안정 시험·graphify·문서) LOCAL_PASS, 백엔드 441 passed·tsc·next build. 매뉴얼 1단계(다른 세션 `3572d84`)는 12-08 병합·배포(`be8947f`). 매뉴얼 2단계(HWP·docx)는 다른 세션 진행 중 — 받을 때 최신 `wip/mvp-stage1-4` 위에서 병합, MANUAL 형식은 현재 pdf 만.
+
 ### 책갈피 (Owner 지정, 나중에 이어서 볼 항목)
 - **K1 — 비교검사 DOC-0020·0021 판독 확인·승인 (2026-12-08 보류)**: 운영 `be8947f` 기준 Hermes 재판독 완료(승인 대기). DOC-0020 검체 45·결과 389(둘 다 숫자 291, 원내 빈 칸 72, 원내 문자 26, 서버 검증 경고 검체 9), DOC-0021 검체 36·결과 499(둘 다 숫자 464, 원내 빈 칸 32, 경고 검체 3). 두 파일 모두 병원 미지정. 재개 시: ① 장비 비교검사 화면 → 병원 지정 '검체 전체에 저장' ② '확인 필요 검체만 보기'로 원본 대조 ③ DOC-0020 원내 빈 칸이 원본에 값이 있으면 해당 행 캡처 → 판독 지시 보정 ④ 전체 승인. 건수 확인: 운영 읽기 전용 조회 `comparison-read`.
 
