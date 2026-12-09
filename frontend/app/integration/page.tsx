@@ -68,7 +68,7 @@ export default function Integration() {
         </>
       )}</Guard>
       <div className="split">
-        <section className="panel"><header><h2>일괄 업로드</h2><span className="note">Excel(.xlsx, .xls) · PDF · 스캔 이미지</span></header>
+        <section className="panel"><header><h2>일괄 업로드</h2><span className="note">Excel(.xlsx, .xls) · PDF · 스캔 이미지 · 한글(.hwp) · 워드(.docx) — 여러 파일 한 번에 선택 가능</span></header>
           <div className="row"><label className="note" htmlFor="dt">데이터 유형</label>
             <select id="dt" className="input" value={dt} onChange={(e) => setDt(e.target.value)}>
               {Object.entries(types).sort((a: any, b: any) => a[1].order - b[1].order).map(([k, v]: any) => <option key={k} value={k}>{String(v.order).padStart(2, "0")} {v.label} ({v.formats.join("/")})</option>)}
@@ -81,6 +81,7 @@ export default function Integration() {
             onChange={(e) => { const picked = Array.from(e.target.files || []); setFiles((f) => [...f, ...picked]); }} />
           <label className="row note" htmlFor="att"><input id="att" type="checkbox" checked={att} onChange={(e) => setAtt(e.target.checked)} /> 합성 데이터 또는 사용 승인된 회사 자료임을 확인합니다 (필수, 감사 로그 기록)</label>
           <div className="row"><button className="btn pri" disabled={busy || !files.length || !att} onClick={upload}>{busy ? "등록 중…" : "등록"}</button>{files.length > 0 && <button className="btn" onClick={() => setFiles([])}>선택 취소</button>}</div>
+          <ManualBulk />
           {result && (
             <div className="src"><b>{result.batch_code}</b> 제출 {result.reconciliation.submitted} = 등록 {result.reconciliation.registered_events} + 중복 {result.reconciliation.duplicates} + 거부 {result.reconciliation.rejected_files} {result.reconciliation.reconciled ? <Pill kind="p-ok">대사 일치</Pill> : <Pill kind="p-bad">대사 불일치</Pill>}
               {result.results.map((r: any, i: number) => <div key={i} className="note">{r.filename} → <St s={r.outcome === "REGISTERED" ? "QUEUED" : r.outcome === "DUPLICATE" ? "AMBIGUOUS" : "REJECTED"} /> {r.outcome} {r.detail || ""}</div>)}
@@ -113,5 +114,33 @@ export default function Integration() {
         <div className="note">추출 성공률 = 후보로 만든 행 / 등록 행 · 검증 실패율 = (실패+보완) / 후보 · 실패 데이터는 삭제하지 않습니다</div>
       </section>
     </>
+  );
+}
+
+
+/** Owner 2026-12-09: 매뉴얼·SOP 를 여러 개 올린 뒤 한 건씩 승인하지 않도록 — 검수 통과(VERIFIED) 매뉴얼만 일괄 승인. 소견 있는 후보는 대상 아님. */
+function ManualBulk() {
+  const toast = useToast();
+  const v = useApi<any>("/api/candidates?status=VERIFIED&record_type=MANUAL&page_size=1");
+  const n = useApi<any>("/api/candidates?status=NEEDS_INPUT,FAILED&record_type=MANUAL&page_size=1");
+  const [busy, setBusy] = useState(false);
+  const ready = v.data?.total ?? 0;
+  const held = n.data?.total ?? 0;
+  if (!ready && !held) return null;
+  const go = async () => {
+    if (!confirm(`검수를 통과한 매뉴얼 ${ready}건을 모두 승인할까요? 승인하면 AI 매뉴얼 검색에 바로 나옵니다.`)) return;
+    setBusy(true);
+    try {
+      const r = await api.post("/api/candidates/approve-verified", { record_type: "MANUAL" });
+      toast(`매뉴얼 ${r.approved}건 승인${r.skipped.length ? ` · ${r.skipped.length}건 막힘(${[...new Set(r.skipped.map((x: any) => x.code))].join(", ")}) — 검수 화면에서 확인` : ""}`);
+      v.reload(); n.reload();
+    } catch (e) { toast(errMsg(e), true); } finally { setBusy(false); }
+  };
+  return (
+    <div className="src">
+      <b>매뉴얼·SOP 승인</b> <span className="note">검수 통과 {ready}건{held ? ` · 확인 필요 ${held}건(검수 화면에서 건별 처리)` : ""}</span>
+      <div className="row"><button className="btn sm pri" disabled={busy || !ready} onClick={go}>{busy ? "승인 중…" : `검수 통과 매뉴얼 ${ready}건 일괄 승인`}</button>
+        {held > 0 && <Link className="btn sm" href="/review">확인 필요 {held}건 보기</Link>}</div>
+    </div>
   );
 }

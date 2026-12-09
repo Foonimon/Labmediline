@@ -263,6 +263,37 @@ class ApproveIn(BaseModel):
     expected_version: int | None = None
 
 
+class BulkApproveIn(BaseModel):
+    record_type: str = Field("MANUAL", pattern="^MANUAL$")   # Owner 2026-12-09: 매뉴얼·SOP 만(서비스 리포트 등 업무 기록은 건별 승인 유지)
+    limit: int = Field(200, ge=1, le=500)
+
+
+@router.post("/approve-verified")
+def approve_verified(body: BulkApproveIn, user: User = Depends(require_admin), db: Session = Depends(get_db)):
+    """검수 통과(VERIFIED) 매뉴얼 후보 일괄 승인(관리자). 건마다 기존 승인 경로(재검증·중복 차단 포함)를 그대로 거치고,
+    막힌 건은 건너뛰며 사유를 돌려준다. 검수 소견이 있는 후보(NEEDS_INPUT·FAILED)는 대상이 아니다."""
+    ids = db.scalars(select(RecordCandidate.candidate_id).where(RecordCandidate.org_id == user.org_id, RecordCandidate.record_type == body.record_type,
+                                                                RecordCandidate.status == "VERIFIED")
+                     .order_by(RecordCandidate.created_at).limit(body.limit)).all()
+    done, skipped = [], []
+    for cid in ids:
+        try:
+            svc.approve(db, cid, user=user)
+            db.commit()
+            done.append(str(cid))
+        except svc.CandidateError as e:
+            db.rollback()
+            if e.code == "VALIDATION_BLOCKED":
+                svc.record_block(db, cid, user)
+                db.commit()
+            skipped.append({"candidate_id": str(cid), "code": e.code, "message": e.message})
+    from ..audit import audit
+    audit(db, org_id=user.org_id, actor_id=user.user_id, action="candidates.approve_verified",
+          detail={"record_type": body.record_type, "approved": len(done), "skipped": len(skipped)})
+    db.commit()
+    return {"approved": len(done), "skipped": skipped, "approved_ids": done}
+
+
 @router.post("/{candidate_id}/approve")
 def approve(candidate_id: str, body: ApproveIn, user: User = Depends(current_user), db: Session = Depends(get_db)):
     cand = _get_review(db, user, candidate_id)

@@ -126,7 +126,8 @@ def store(db, doc: Document, sheet: str, data: dict, valid_rows: set[int], actor
     n = 0
     cust = match_customer(db, doc.org_id, data.get("hospital"))
     sample_no = db.scalar(select(func.max(ComparisonStudy.sample_no)).where(   # 조각별 저장: 같은 시트의 기존 판독 뒤로 번호 이어 붙임
-        ComparisonStudy.document_id == doc.document_id, ComparisonStudy.sheet_name == sheet, ComparisonStudy.status != "VOID")) or 0
+        ComparisonStudy.document_id == doc.document_id, ComparisonStudy.sheet_name == sheet, ComparisonStudy.status != "VOID",
+        ComparisonStudy.reader == "HERMES")) or 0   # 열 매핑 판독(대체 경로)이 늦게 저장돼도 Hermes 검체 번호는 1부터
     for smp in data.get("samples") or []:
         results = [r for r in (smp.get("results") or []) if isinstance(r, dict) and str(r.get("analyte") or "").strip()
                    and (r.get("external") not in (None, "") or r.get("internal") not in (None, ""))]
