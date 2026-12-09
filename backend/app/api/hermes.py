@@ -113,6 +113,48 @@ def kill(body: KillIn, admin: User = Depends(require_owner), db: Session = Depen
     return {"killed": hb.killed(db, admin.org_id)}
 
 
+# ------------------------------------------------------------------ 처리 현황 원형 시각화(Owner 2026-12-09)
+@router.get("/api/admin/hermes/overview")
+def overview(admin: User = Depends(require_owner), db: Session = Depends(get_db)):
+    """서버 처리 흐름 단계별 '남은 것·처리 중·완료·문제' 건수 + Hermes 가 참조하는 기억(서버 보관분) 요약. 내용·이름 없음."""
+    from sqlalchemy import func
+    from ..models import ComparisonStudy, Document, FailureCase, KnowledgeDocument, MemoryVersion, RecordCandidate
+    org = admin.org_id
+    d = {s: n for s, n in db.execute(select(Document.status, func.count()).where(Document.org_id == org).group_by(Document.status))}
+    c = {s: n for s, n in db.execute(select(RecordCandidate.status, func.count()).where(RecordCandidate.org_id == org).group_by(RecordCandidate.status))}
+    jb = db.execute(select(WorkJob.kind, WorkJob.status, func.count()).where(WorkJob.org_id == org).group_by(WorkJob.kind, WorkJob.status)).all()
+    def jobs(prefix=None, kinds=None, statuses=("QUEUED",)):
+        return sum(n for k, s, n in jb if s in statuses and ((kinds and k in kinds) or (prefix and k.startswith(prefix)) or (not kinds and not prefix)))
+    cmp = {s: n for s, n in db.execute(select(ComparisonStudy.status, func.count()).where(ComparisonStudy.org_id == org).group_by(ComparisonStudy.status))}
+    stages = [
+        {"key": "upload", "label": "업로드 접수", "waiting": d.get("QUEUED", 0), "running": d.get("PROCESSING", 0), "done": None, "problem": 0,
+         "hint": "원본 저장 후 처리 대기"},
+        {"key": "extract", "label": "OCR·추출", "waiting": 0, "running": d.get("PROCESSING", 0), "done": d.get("NEEDS_REVIEW", 0) + d.get("APPROVED", 0),
+         "problem": d.get("FAILED", 0), "hint": "글자 인식·후보 생성"},
+        {"key": "review", "label": "검수", "waiting": c.get("VERIFIED", 0), "running": c.get("VALIDATING", 0) + c.get("DRAFT", 0),
+         "done": None, "problem": c.get("NEEDS_INPUT", 0) + c.get("FAILED", 0), "hint": "검수 통과=승인 가능, 문제=보완 필요"},
+        {"key": "approve", "label": "승인·사내 DB", "waiting": 0, "running": 0, "done": c.get("APPROVED", 0) + c.get("REGISTERED", 0), "problem": 0,
+         "hint": "승인된 정본"},
+        {"key": "ai_review", "label": "독립 검수", "waiting": jobs(kinds=("AI_REVIEW", "RECORD_REVIEW")), "running": jobs(kinds=("AI_REVIEW", "RECORD_REVIEW"), statuses=("RUNNING",)),
+         "done": None, "problem": jobs(kinds=("AI_REVIEW", "RECORD_REVIEW"), statuses=("FAILED", "QUARANTINED", "DEAD")), "hint": "총괄 AI 사후 검수"},
+        {"key": "hermes", "label": "Hermes 작업", "waiting": jobs(prefix="HERMES_"), "running": jobs(prefix="HERMES_", statuses=("RUNNING",)),
+         "done": None, "problem": jobs(prefix="HERMES_", statuses=("FAILED", "QUARANTINED", "DEAD")), "hint": "지시·판독·검증·위임"},
+        {"key": "comparison", "label": "비교검사", "waiting": cmp.get("PROPOSED", 0), "running": 0, "done": cmp.get("ACTIVE", 0), "problem": 0,
+         "hint": "판독 결과 승인 대기"},
+        {"key": "failed", "label": "실패·격리", "waiting": 0, "running": 0, "done": None,
+         "problem": d.get("FAILED", 0) + sum(n for k, s, n in jb if s in ("FAILED", "QUARANTINED", "DEAD")), "hint": "재시도 또는 Owner 승인 삭제"},
+    ]
+    since = select(WorkJob).where(WorkJob.org_id == org, WorkJob.kind == hb.INSTRUCT_KIND, WorkJob.user_id == admin.user_id)
+    memory = {"conversations": db.scalar(select(func.count()).select_from(since.subquery())),
+              "last_conversation": db.scalar(select(func.max(WorkJob.created_at)).where(WorkJob.org_id == org, WorkJob.kind == hb.INSTRUCT_KIND)),
+              "shared_memory_versions": db.scalar(select(func.count()).select_from(MemoryVersion).where(MemoryVersion.org_id == org)),
+              "manuals": db.scalar(select(func.count()).select_from(KnowledgeDocument).where(KnowledgeDocument.org_id == org)),
+              "cbr_cases": db.scalar(select(func.count()).select_from(FailureCase).where(FailureCase.org_id == org)),
+              "proposals_waiting": sum(n for k, s, n in jb if k == hb.TASK_KIND and s == "AWAITING_APPROVAL"),
+              "owner_actions_enabled": get_settings().hermes_owner_actions_enabled}
+    return {"stages": stages, "memory": memory}
+
+
 # ------------------------------------------------------------------ 실패·격리 정리(Owner 승인 삭제, 2026-12-09)
 def _short(t, n=160):
     import re
@@ -206,7 +248,9 @@ async def mcp(request: Request, authorization: str | None = Header(None), db: Se
                                                          "규칙(Owner 2026-12-07): ① 웹검색 결과는 직원이 '사내 DB로 저장'을 승인해 저장된 것(공용 지식·거래처 특이사항)만 회사 자료로 취급한다. "
                                                          "② 웹 검수는 Gemini·Hermes 이중 검수다 — Gemini 웹 결과도 틀릴 수 있으니 web_check(Gemini 재검색)와 자체 웹검색으로 확인한다. 웹 내용(직원 답변의 웹 출처 포함)은 검수 판정에만 쓰고 기억·스킬에 저장하지 않는다. 업무 채팅 검수(chat_review)는 웹검색 답변이 있는 세션만 대상이다(직원 위임 진행 중에는 그 직원 업무 세션 포함). ③ 직원 위임 요청은 그 직원의 업무 대화(chat_review)와 회사 DB 로 찾아 답하고, 못 찾으면 못 찾았다고 한다. "
                                                          "④ Owner 가 변경 내용을 물으면 recent_db_changes(ops 묶음)로 직원 DB 변경을 보고한다. "
-                                                         "⑤ 실패 문서·격리 작업 삭제 요청은 직접 하지 말고, Owner 가 Hermes 화면 아래 '실패·격리 정리'에서 골라 'Owner 승인 삭제'하도록 안내한다(보존형).")}))
+                                                         "⑤ Owner 가 대화창에서 실행을 요청하면(일괄 승인·반려·재시도·실패·격리 정리·제안 결정·비교검사 처리) owner_action 으로 바로 실행하고, "
+                                                         "실행 전 대상 건수를 조회로 확인한 뒤 실행 결과(성공·건너뜀 사유)를 그대로 보고한다. Owner 요청이 없는 변경은 실행하지 말고 propose_task 로 제안한다. "
+                                                         "owner_action 에 없는 일(스키마·영구 삭제·계정·권한·과금·배포)은 할 수 없다고 말한다.")}))
     if method == "ping":
         return JSONResponse(_rpc(id_, {}))
     if method == "tools/list":

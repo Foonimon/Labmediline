@@ -1,0 +1,204 @@
+"""Owner 지시 실행 도구(Owner 2026-12-09: "모든 권한을 헤르메스에게 주고 스스로 하지 않고 내가 요청하는 것들 전부 처리").
+
+- 실행 조건(매 호출 확인): ① Owner 가 Hermes 화면에서 보낸 지시가 지금 처리 중(HERMES_INSTRUCT RUNNING, 15분 이내)일 때만
+  → Hermes 가 스스로(정기 점검·검수 중) 실행할 수 없다. ② 비상 중지 아님. ③ HERMES_OWNER_ACTIONS_ENABLED(기본 켜짐, 끄면 즉시 차단).
+- 실행 주체는 Owner 계정: 기존 화면 버튼과 같은 서버 경로(승인 재검증·중복 차단·권한·감사)를 그대로 거친다. 임의 SQL·스키마 변경·
+  영구 삭제·계정/권한/과금/배포 변경은 도구가 없다(삭제는 보존형 'Owner 승인 삭제'만).
+- 모든 실행은 감사 기록 'hermes.owner_action'(지시 작업 번호·도구·대상 수·결과)을 남긴다.
+"""
+from datetime import datetime, timedelta, timezone
+
+from sqlalchemy import select
+
+from .audit import audit
+from .config import get_settings
+from .models import RecordCandidate, User, WorkJob
+
+
+class NotAllowed(Exception):
+    pass
+
+
+def _owner(db, org_id) -> User:
+    email = (get_settings().hermes_owner_email or "").strip().lower()
+    u = db.scalar(select(User).where(User.org_id == org_id, User.email == email)) if email else None
+    if not u or not u.active or u.role != "ADMIN":
+        raise NotAllowed("Owner 계정(HERMES_OWNER_EMAIL) 확인 불가")
+    return u
+
+
+def active_instruct(db, org_id):
+    since = datetime.now(timezone.utc) - timedelta(minutes=15)
+    return db.scalar(select(WorkJob).where(WorkJob.org_id == org_id, WorkJob.kind == "HERMES_INSTRUCT", WorkJob.status == "RUNNING",
+                                          WorkJob.started_at >= since).order_by(WorkJob.started_at.desc()).limit(1))
+
+
+def gate(db, org_id):
+    from . import hermes_bridge as hb
+    if not get_settings().hermes_owner_actions_enabled:
+        raise NotAllowed("Owner 지시 실행 도구가 꺼져 있습니다(HERMES_OWNER_ACTIONS_ENABLED)")
+    if hb.killed(db, org_id):
+        raise NotAllowed("비상 중지 중")
+    j = active_instruct(db, org_id)
+    if not j:
+        raise NotAllowed("Owner 가 Hermes 화면에서 보낸 지시를 처리하는 중에만 실행할 수 있습니다(스스로 실행 불가) — propose_task 로 제안하세요")
+    return j, _owner(db, org_id)
+
+
+def _ids(v, cap=500):
+    if not v:
+        return []
+    if not isinstance(v, list):
+        raise ValueError("목록(list)으로 주세요")
+    return [str(x) for x in v][:cap]
+
+
+# ------------------------------------------------------------------ 도구
+def approve_verified(db, owner, a):
+    """검수 통과(VERIFIED) 후보 일괄 승인. record_types 생략 = 전 유형. 건마다 기존 승인 경로(재검증·중복 차단)."""
+    from . import candidates as svc
+    types = a.get("record_types")
+    q = select(RecordCandidate.candidate_id).where(RecordCandidate.org_id == owner.org_id, RecordCandidate.status == "VERIFIED")
+    if types:
+        q = q.where(RecordCandidate.record_type.in_([str(t) for t in types]))
+    ids = db.scalars(q.order_by(RecordCandidate.created_at).limit(min(int(a.get("limit") or 500), 500))).all()
+    return _approve_many(db, owner, ids, svc)
+
+
+def approve_candidates(db, owner, a):
+    from . import candidates as svc
+    import uuid
+    return _approve_many(db, owner, [uuid.UUID(x) for x in _ids(a.get("candidate_ids"))], svc)
+
+
+def _approve_many(db, owner, ids, svc):
+    done, skipped = [], []
+    for cid in ids:
+        try:
+            svc.approve(db, cid, user=owner)
+            db.commit()
+            done.append(str(cid))
+        except svc.CandidateError as e:
+            db.rollback()
+            if e.code == "VALIDATION_BLOCKED":
+                svc.record_block(db, cid, owner); db.commit()
+            skipped.append({"candidate_id": str(cid), "code": e.code, "message": e.message})
+    codes = {}
+    for s in skipped:
+        codes[s["code"]] = codes.get(s["code"], 0) + 1
+    return {"approved": len(done), "skipped": len(skipped), "skipped_by_code": codes, "skipped_items": skipped[:30]}
+
+
+def reject_candidates(db, owner, a):
+    from . import candidates as svc
+    import uuid
+    reason = str(a.get("reason") or "").strip()
+    if not reason:
+        raise ValueError("reason(반려 사유)이 필요합니다")
+    done, skipped = 0, []
+    for x in _ids(a.get("candidate_ids")):
+        c = db.get(RecordCandidate, uuid.UUID(x))
+        if not c or c.org_id != owner.org_id:
+            skipped.append({"candidate_id": x, "code": "NOT_FOUND"}); continue
+        try:
+            svc.reject(db, c, user=owner, reason=reason); db.commit(); done += 1
+        except svc.CandidateError as e:
+            db.rollback(); skipped.append({"candidate_id": x, "code": e.code})
+    return {"rejected": done, "skipped": skipped[:30]}
+
+
+def retry_failed_documents(db, owner, a):
+    """처리 실패 문서 재시도. document_ids 또는 all=true(저장 공간 부족 실패는 include_storage_full=true 일 때만)."""
+    from .api.imports import retry
+    from .models import Document
+    import uuid
+    if a.get("all"):
+        docs = db.scalars(select(Document).where(Document.org_id == owner.org_id, Document.status == "FAILED")).all()
+        if not a.get("include_storage_full"):
+            docs = [d for d in docs if "No space left" not in (d.last_error or "")]
+        ids = [str(d.document_id) for d in docs]
+    else:
+        ids = _ids(a.get("document_ids"))
+    done, skipped = [], []
+    for x in ids:
+        try:
+            r = retry(x, user=owner, db=db); done.append(r["code"])
+        except Exception as e:   # noqa: BLE001 — 건별 결과 보고
+            db.rollback(); skipped.append({"document_id": x, "error": getattr(e, "detail", None) or type(e).__name__})
+    return {"requeued": done, "skipped": skipped[:30]}
+
+
+def cleanup_failed(db, owner, a):
+    """처리 실패 문서·격리 작업 'Owner 승인 삭제'(보존형). all_failed=true 면 전부(keep_storage_full 기본 true)."""
+    from .api.hermes import CleanupIn, cleanup
+    from .models import Document
+    dids, jids = _ids(a.get("document_ids")), _ids(a.get("job_ids"))
+    if a.get("all_failed"):
+        docs = db.scalars(select(Document).where(Document.org_id == owner.org_id, Document.status == "FAILED")).all()
+        if a.get("keep_storage_full", True):
+            docs = [d for d in docs if "No space left" not in (d.last_error or "")]
+        dids = [str(d.document_id) for d in docs]
+        jids = [str(j.job_id) for j in db.scalars(select(WorkJob).where(WorkJob.org_id == owner.org_id,
+                                                                        WorkJob.status.in_(("FAILED", "DEAD", "QUARANTINED"))))]
+    return cleanup(CleanupIn(document_ids=dids, job_ids=jids, note=str(a.get("note") or "Hermes 대화 지시")[:200]), admin=owner, db=db)
+
+
+def decide_task(db, owner, a):
+    from .api.hermes import DecideIn, decide
+    return decide(str(a.get("task_id")), DecideIn(decision=str(a.get("decision") or ""), note=a.get("note")), admin=owner, db=db)
+
+
+def comparison_document(db, owner, a):
+    """비교검사 원본 단위: op=link(customer_id·external_lab·study_date) | approve | reject(note) | reread."""
+    from .api import comparisons as cp
+    did, op = str(a.get("document_id") or ""), str(a.get("op") or "")
+    if op == "link":
+        body = cp.DocLinkIn(**{k: a[k] for k in ("customer_id", "external_lab", "study_date") if k in a})
+        return cp.link_document(did, body, user=owner, db=db)
+    if op == "approve":
+        return cp.approve_document(did, cp.ReviewIn(note=a.get("note")), admin=owner, db=db)
+    if op == "reject":
+        return cp.reject_document(did, cp.ReviewIn(note=a.get("note") or "Hermes 대화 지시 반려"), admin=owner, db=db)
+    if op == "reread":
+        return cp.reread(did, admin=owner, db=db)
+    raise ValueError("op 는 link|approve|reject|reread")
+
+
+ACTIONS = {
+    "approve_verified": (approve_verified, "검수 통과(VERIFIED) 후보 일괄 승인 {record_types?: [MANUAL, SERVICE_REPORT, QC, CAL, CONSULTATION…], limit?}"),
+    "approve_candidates": (approve_candidates, "지정 후보 승인 {candidate_ids: [...]} (VERIFIED 만 통과)"),
+    "reject_candidates": (reject_candidates, "지정 후보 반려 {candidate_ids, reason}"),
+    "retry_failed_documents": (retry_failed_documents, "처리 실패 문서 재시도 {document_ids? | all: true, include_storage_full?: false}"),
+    "cleanup_failed": (cleanup_failed, "실패 문서·격리 작업 Owner 승인 삭제(보존형) {document_ids?, job_ids? | all_failed: true, keep_storage_full?: true}"),
+    "decide_task": (decide_task, "제안 작업 결정 {task_id, decision: APPROVE|REJECT|STOP}"),
+    "comparison_document": (comparison_document, "비교검사 원본 {document_id, op: link|approve|reject|reread, customer_id?, note?}"),
+}
+
+
+def describe():
+    return {"tools": {k: d for k, (_, d) in ACTIONS.items()},
+            "rule": "Owner 가 Hermes 화면에서 요청한 일만 실행. 스스로 판단한 변경은 propose_task. 실행 전 대상 건수를 조회로 확인하고, 실행 후 결과(성공·건너뜀 사유)를 그대로 보고."}
+
+
+def call(db, agent, name, args):
+    if name == "describe":
+        return describe()
+    if name not in ACTIONS:
+        raise ValueError(f"알 수 없는 도구: {name}")
+    job, owner = gate(db, agent.org_id)
+    fn = ACTIONS[name][0]
+    try:
+        out = fn(db, owner, args or {})
+    except Exception as e:
+        db.rollback()
+        audit(db, org_id=owner.org_id, actor_id=owner.user_id, action="hermes.owner_action", status="ERROR",
+              detail={"tool": name, "instruct_job": job.job_no, "error": str(getattr(e, "detail", None) or e)[:300]})
+        db.commit()
+        raise
+    from fastapi.encoders import jsonable_encoder
+    out = jsonable_encoder(out)
+    audit(db, org_id=owner.org_id, actor_id=owner.user_id, action="hermes.owner_action",
+          detail={"tool": name, "instruct_job": job.job_no, "via": "hermes", "summary": {k: (v if isinstance(v, (int, str)) else len(v) if isinstance(v, list) else None)
+                                                                                         for k, v in (out.items() if isinstance(out, dict) else [])}})
+    db.commit()
+    return out

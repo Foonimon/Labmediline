@@ -448,3 +448,9 @@ body.resizing{user-select:none;cursor:col-resize}
 .task-form label,.task-card label{display:flex;flex-direction:column;gap:4px;font-size:.8rem;color:var(--muted)}
 .nav-links>div:first-child>.grp{border-top:0;margin-top:0;padding-top:2px}
 .task-card>.btn,.task-card>.row>.btn{align-self:flex-start}
+/* Hermes 화면(Owner 2026-12-09): 왼쪽 대화 · 오른쪽 처리 목록 */
+.hermes-grid{display:grid;grid-template-columns:minmax(0,1fr) 320px;gap:12px;align-items:stretch;margin-top:10px}
+.hermes-chat{display:flex;flex-direction:column;height:min(70vh,760px);min-height:420px;border:1px solid var(--line);border-radius:14px;overflow:hidden;background:var(--bg)}
+.hermes-side{border:1px solid var(--line);border-radius:14px;padding:10px 12px;overflow:auto;height:min(70vh,760px);min-height:420px}
+.hermes-side h3{margin:4px 0 8px;font-size:.95rem}
+@media (max-width:900px){.hermes-grid{grid-template-columns:1fr}.hermes-side{height:auto}.ring-wrap{grid-template-columns:1fr!important}}

@@ -3,22 +3,25 @@ import { useEffect, useRef, useState } from "react";
 import { api } from "@/lib/api";
 import { errMsg, useApi, useToast } from "@/components/ui";
 
-/** Hermes 중앙 오케스트레이터 지휘(관리자 전용, PROPOSED). 기본 꺼짐. 제안 작업은 승인 전 실행되지 않는다. */
+/** Hermes 중앙 AI(Owner 전용). Owner 2026-12-09 화면 구성: 왼쪽 대화(일반 AI 채팅처럼) · 오른쪽 처리 목록 · 아래 서버 처리 흐름 원형 그래프.
+ *  Owner 가 대화창에서 요청한 일은 Hermes 가 바로 실행(owner_action, 지시 처리 중에만) — 스스로는 실행하지 않고 제안만. */
 export default function HermesConsole() {
   const toast = useToast();
   const st = useApi<any>("/api/admin/hermes/status");
   const tasks = useApi<any>("/api/admin/hermes/tasks");
+  const ov = useApi<any>("/api/admin/hermes/overview");
   const [text, setText] = useState("");
   const [busy, setBusy] = useState(false);
   const [msgs, setMsgs] = useState<{ role: "user" | "assistant"; content: string; meta?: string }[]>([]);
   const end = useRef<HTMLDivElement>(null);
-  // 2026-12-09: 대화는 서버 작업(HERMES_INSTRUCT)으로 보관 — 화면을 닫거나 연결이 끊겨도 처리되고, 다른 기기에서도 이어 본다.
-  const CUT = "lml-hermes-cut";   // '새 대화' 기준 시각(이 브라우저 표시용)
+  const CUT = "lml-hermes-cut";   // '새 대화' 기준 시각(이 브라우저 표시용, 서버 기록은 유지)
   const [items, setItems] = useState<any[]>([]);
-  const toMsgs = (xs: any[]) => xs.flatMap((x: any) => [{ role: "user" as const, content: x.question || "" },
-    ...(x.answer ? [{ role: "assistant" as const, content: x.answer, meta: `${x.masked ? `가린 항목 ${x.masked}개 · ` : ""}토큰 ${x.usage?.total_tokens ?? "?"}` }]
+  const toMsgs = (xs: any[]) => xs.filter((x: any) => (x.question || "").trim()).flatMap((x: any) => [{ role: "user" as const, content: x.question || "" },
+    ...(x.status === "SUCCEEDED" && !x.answer && !x.error ? [{ role: "assistant" as const, content: "(빈 응답 — 다시 물어봐 주세요)" }]
+      : x.answer ? [{ role: "assistant" as const, content: x.answer, meta: `${x.masked ? `가린 항목 ${x.masked}개 · ` : ""}토큰 ${x.usage?.total_tokens ?? "?"}` }]
       : x.error ? [{ role: "assistant" as const, content: "⚠ " + x.error }]
       : ["QUEUED", "RUNNING"].includes(x.status) ? [] : [{ role: "assistant" as const, content: `⚠ 처리 실패(${x.status}) — 다시 보내 주세요` }])]);
+  const refreshSide = () => { st.reload(); tasks.reload(); ov.reload(); };
   const load = async () => {
     try {
       const r = await api.get("/api/admin/hermes/conversation?limit=40");
@@ -31,17 +34,15 @@ export default function HermesConsole() {
     } catch { return false; }
   };
   useEffect(() => { load(); }, []);  // eslint-disable-line react-hooks/exhaustive-deps
-  useEffect(() => {   // 처리 중인 지시가 있으면 3초마다 결과 확인(새로고침·재접속 후에도 이어짐)
+  useEffect(() => {
     if (!busy) return;
-    const t = setInterval(async () => { if (!(await load())) { tasks.reload(); st.reload(); } }, 3000);
+    const t = setInterval(async () => { ov.reload(); if (!(await load())) refreshSide(); }, 3000);
     return () => clearInterval(t);
   }, [busy]);  // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => { end.current?.scrollIntoView({ block: "end" }); }, [msgs]);
   const newChat = () => { try { localStorage.setItem(CUT, new Date().toISOString()); } catch { /* 저장소 없음 */ } setItems([]); setMsgs([]); };
-  const reload = () => { st.reload(); tasks.reload(); };
-
-  const send = async () => {
-    const q = text.trim();
+  const send = async (q0?: string) => {
+    const q = (q0 ?? text).trim();
     if (!q || busy) return;
     const history = items.filter((x: any) => x.answer).flatMap((x: any) => [{ role: "user", content: x.question || "" }, { role: "assistant", content: x.answer }]);
     setMsgs(m => [...m, { role: "user", content: q }]); setText(""); setBusy(true);
@@ -49,7 +50,7 @@ export default function HermesConsole() {
     catch (e) { setMsgs(m => [...m, { role: "assistant", content: "⚠ " + errMsg(e) }]); setBusy(false); }
   };
   const decide = async (id: string, decision: string) => {
-    try { await api.post(`/api/admin/hermes/tasks/${id}/decide`, { decision }); tasks.reload(); st.reload(); } catch (e) { toast(errMsg(e)); }
+    try { await api.post(`/api/admin/hermes/tasks/${id}/decide`, { decision }); refreshSide(); } catch (e) { toast(errMsg(e)); }
   };
   const kill = async (on: boolean) => {
     if (on && !confirm("Hermes 를 비상 중지합니다. 지시와 도구 호출이 모두 막힙니다.")) return;
@@ -57,59 +58,110 @@ export default function HermesConsole() {
   };
   const s = st.data;
   const label: Record<string, string> = { AWAITING_APPROVAL: "승인 대기", APPROVED: "승인됨", REJECTED: "거절", CANCELLED: "중지" };
+  const open = (tasks.data?.items || []).filter((t: any) => ["AWAITING_APPROVAL", "APPROVED"].includes(t.status));
+  const QUICK = ["검수 통과된 후보 전부 일괄 승인해줘", "처리 실패 문서 중 저장 공간 부족 외에는 재시도해줘", "현재 처리 대기·실패 현황 요약해줘"];
 
-  return <div className="page">
-    <div className="page-head"><div><h1>중앙 AI (Hermes)</h1>
-      <p>관리자 자연어 지시 → Hermes 가 읽기 전용 점검 도구로 상태를 보고, 변경이 필요하면 승인 대기 작업으로만 제안합니다. 승인 전에는 아무것도 실행되지 않습니다.</p></div>
-      <button className="btn" onClick={reload}>새로고침</button></div>
-    <div className="card" style={{ display: "flex", gap: 16, flexWrap: "wrap", alignItems: "center" }}>
-      {s ? <>
-        <span>연결: <b>{!s.enabled ? "꺼짐" : s.health?.reachable ? "정상" : "응답 없음"}</b></span>
-        <span>회로 차단: <b>{s.circuit === "OPEN" ? "열림(차단 중)" : "닫힘"}</b></span>
-        <span>비상 중지: <b>{s.killed ? "중지됨" : "아니오"}</b></span>
-        <span>승인 대기: <b>{s.pending_approvals}</b></span>
-        {s.health?.detail?.version && <span className="note">Hermes {s.health.detail.version}</span>}
-        <span style={{ marginLeft: "auto" }}>{s.killed
-          ? <button className="btn" onClick={() => kill(false)}>재개</button>
-          : <button className="btn danger" onClick={() => kill(true)}>비상 중지</button>}</span>
-      </> : <span className="note">상태 불러오는 중…</span>}
+  return <div className="page hermes-page">
+    <div className="page-head" style={{ display: "flex", alignItems: "center", gap: 12, flexWrap: "wrap" }}>
+      <h1 style={{ margin: 0 }}>중앙 AI (Hermes)</h1>
+      {s && <span className="note">연결 <b>{!s.enabled ? "꺼짐" : s.health?.reachable ? "정상" : "응답 없음"}</b> · 회로 <b>{s.circuit === "OPEN" ? "차단" : "닫힘"}</b> · 비상 중지 <b>{s.killed ? "중지됨" : "아니오"}</b>{s.health?.detail?.version ? ` · Hermes ${s.health.detail.version}` : ""}</span>}
+      <span style={{ marginLeft: "auto", display: "flex", gap: 6 }}>
+        <button className="btn sm" onClick={() => { refreshSide(); load(); }}>새로고침</button>
+        <button className="btn sm" onClick={newChat}>새 대화</button>
+        {s && <button className="btn sm" onClick={() => kill(!s.killed)}>{s.killed ? "재개" : "비상 중지"}</button>}
+      </span>
     </div>
-    <div className="card" style={{ marginTop: 16 }}>
-      <div style={{ display: "flex", alignItems: "center" }}><h3 style={{ margin: 0 }}>Hermes 1:1 대화 (Owner 전용)</h3>
-        <button className="btn" style={{ marginLeft: "auto" }} onClick={newChat}>새 대화</button></div>
-      <div style={{ maxHeight: 460, overflow: "auto", margin: "12px 0", display: "grid", gap: 8 }}>
-        {!msgs.length && <p className="note">데이터 점검·정합성 검증·파이프라인 상태·정책 정리 등을 지시하세요. 변경이 필요하면 Hermes 는 아래 '제안 작업'에 승인 대기로만 올립니다.</p>}
-        {msgs.map((m, i) => <div key={i} style={{ justifySelf: m.role === "user" ? "end" : "start", maxWidth: "85%", whiteSpace: "pre-wrap",
-          padding: "8px 12px", borderRadius: 12, background: m.role === "user" ? "var(--accent-soft, #1f3a3a)" : "var(--surface-2, #2a2a2a)" }}>
-          {m.content}{m.meta && <div className="note">{m.meta}</div>}</div>)}
-        {busy && <div className="note">Hermes 처리 중… (화면을 닫아도 서버에서 계속 처리되고, 다시 열면 결과가 보입니다)</div>}
-        <div ref={end} />
-      </div>
-      <textarea rows={3} style={{ width: "100%" }} value={text} onChange={e => setText(e.target.value)}
-        onKeyDown={e => { if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) { e.preventDefault(); send(); } }}
-        placeholder="예: 최근 실패한 데이터 적재를 점검하고 원인과 재처리 방안을 정리해 줘 (Enter 전송, Shift+Enter 줄바꿈)" />
-      <div style={{ display: "flex", gap: 8, alignItems: "center" }}>
-        <button className="btn primary" disabled={busy || !s?.enabled || s?.killed} onClick={send}>보내기</button>
-        <span className="note">대화는 서버에 보관됩니다(Owner 전용). 전화번호·주민번호·이메일·키 형태는 저장·전송 전에 가려집니다.</span>
-      </div>
+    <div className="hermes-grid">
+      <section className="hermes-chat">
+        <div className="msgs">
+          {!msgs.length && <div className="state">무엇이든 요청하세요. 예: &ldquo;검수 통과된 매뉴얼 전부 승인해줘&rdquo; · &ldquo;실패 문서 정리해줘&rdquo;. Hermes 는 Owner 가 요청한 일만 실행하고, 스스로 판단한 변경은 오른쪽 &lsquo;제안&rsquo;으로만 올립니다.
+            <div style={{ display: "flex", gap: 6, flexWrap: "wrap", marginTop: 10, justifyContent: "center" }}>{QUICK.map((q) => <button key={q} className="btn sm" onClick={() => send(q)}>{q}</button>)}</div></div>}
+          {msgs.map((m, i) => m.role === "user"
+            ? <div key={i} className="msg u">{m.content}</div>
+            : <div key={i} className="msg a"><div className="meta">Hermes{m.meta ? ` · ${m.meta}` : ""}</div>{m.content}</div>)}
+          {busy && <div className="msg a"><div className="meta">Hermes</div><span className="note">처리 중… 화면을 닫아도 서버에서 계속 처리됩니다.</span></div>}
+          <div ref={end} />
+        </div>
+        <div className="composer-wrap">
+          <form className="composer" onSubmit={(e) => { e.preventDefault(); send(); }}>
+            <textarea rows={2} value={text} onChange={e => setText(e.target.value)} aria-label="Hermes 에게 요청"
+              onKeyDown={e => { if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) { e.preventDefault(); send(); } }}
+              placeholder="요청 입력 (Enter 전송 · Shift+Enter 줄바꿈) — 승인·반려·재시도·정리 등은 말하면 바로 처리합니다" />
+            <div className="bar"><span className="note">대화는 서버 보관(Owner 전용) · 개인정보 형태는 가림</span>
+              <button className="send" disabled={busy || !s?.enabled || s?.killed || !text.trim()} aria-label="보내기">↑</button></div>
+          </form>
+        </div>
+      </section>
+      <aside className="hermes-side">
+        <h3>처리 목록</h3>
+        {(ov.data?.stages || []).filter((x: any) => x.waiting || x.running || x.problem).map((x: any) => (
+          <div key={x.key} className="src" style={{ marginBottom: 6 }}>
+            <b>{x.label}</b> <span className="note">{x.hint}</span>
+            <div className="note">{x.waiting ? `대기 ${x.waiting} ` : ""}{x.running ? `· 처리 중 ${x.running} ` : ""}{x.problem ? <span style={{ color: "var(--bad)" }}>· 문제 {x.problem}</span> : null}</div>
+            {x.key === "review" && x.waiting > 0 && <button className="btn sm" disabled={busy} onClick={() => send("검수 통과(VERIFIED)된 후보 전부 일괄 승인해줘")}>Hermes 에게 일괄 승인 요청</button>}
+            {x.key === "failed" && x.problem > 0 && <button className="btn sm" disabled={busy} onClick={() => send("처리 실패 문서 중 저장 공간 부족 외에는 재시도하고, 결과를 알려줘")}>재시도 요청</button>}
+          </div>))}
+        <h3 style={{ marginTop: 12 }}>제안 작업 {open.length ? `(${open.length})` : ""}</h3>
+        {open.map((t: any) => <div key={t.task_id} className="src" style={{ marginBottom: 6 }}>
+          <b>#{t.no} {t.title}</b> <span className="note">{t.action_type} · 위험 {t.risk} · {label[t.status] || t.status}</span>
+          <div className="note" style={{ maxHeight: 90, overflow: "auto" }}>{t.description}</div>
+          <div style={{ display: "flex", gap: 4, marginTop: 4 }}>
+            {t.status === "AWAITING_APPROVAL" && <><button className="btn sm" onClick={() => send(`제안 #${t.no} 내용대로 지금 실행해줘`)} disabled={busy}>Hermes 에게 실행 요청</button>
+              <button className="btn sm" onClick={() => decide(t.task_id, "REJECT")}>거절</button></>}
+            {t.status === "APPROVED" && <button className="btn sm" onClick={() => decide(t.task_id, "STOP")}>중지</button>}
+          </div></div>)}
+        {!open.length && <p className="note">대기 중인 제안이 없습니다.</p>}
+      </aside>
     </div>
-    <div className="card" style={{ marginTop: 16 }}>
-      <h3>제안 작업</h3>
-      <div className="tbl"><table><thead><tr><th>#</th><th>제목</th><th>유형</th><th>위험</th><th>상태</th><th></th></tr></thead><tbody>
-        {(tasks.data?.items || []).map((t: any) => <tr key={t.task_id}>
-          <td>{t.no}</td><td>{t.title}<div className="note">{t.description}</div></td><td>{t.action_type}</td><td>{t.risk}</td>
-          <td>{label[t.status] || t.status}</td>
-          <td style={{ whiteSpace: "nowrap" }}>{t.status === "AWAITING_APPROVAL" && <>
-            <button className="btn" onClick={() => decide(t.task_id, "APPROVE")}>승인</button>{" "}
-            <button className="btn" onClick={() => decide(t.task_id, "REJECT")}>거절</button></>}
-            {t.status === "APPROVED" && <button className="btn" onClick={() => decide(t.task_id, "STOP")}>중지</button>}</td>
-        </tr>)}
-        {!(tasks.data?.items || []).length && <tr><td colSpan={6} className="note">제안된 작업이 없습니다.</td></tr>}
-      </tbody></table></div>
-      <p className="note">승인은 결정 기록이며 자동 실행이 아닙니다. 실제 실행 연결은 작업 유형별로 별도 승인 후 추가합니다.</p>
-    </div>
-    <Cleanup onDone={() => st.reload()} />
+    <ProcessRing data={ov.data} />
+    <Cleanup onDone={refreshSide} />
   </div>;
+}
+
+/** 서버 처리 흐름 원형 그래프: 단계가 원을 따라 이어지고, 각 단계 원 크기·색 = 남은 일(대기)·처리 중·문제. 가운데 = Hermes 기억(서버 보관분). */
+function ProcessRing({ data }: { data: any }) {
+  const [sel, setSel] = useState<string | null>(null);
+  if (!data) return null;
+  const st: any[] = data.stages || [];
+  const m = data.memory || {};
+  const W = 640, H = 420, cx = W / 2, cy = H / 2, R = 160;
+  const pos = st.map((_, i) => { const a = -Math.PI / 2 + (i * 2 * Math.PI) / st.length; return [cx + R * Math.cos(a), cy + R * Math.sin(a)]; });
+  const size = (x: any) => 18 + Math.min(26, Math.sqrt((x.waiting || 0) + (x.running || 0) + (x.problem || 0)) * 4);
+  const color = (x: any) => (x.problem ? "var(--bad, #d9534f)" : x.running ? "var(--warn, #e0a030)" : x.waiting ? "var(--accent, #3a8fd8)" : "var(--ok, #3aa76d)");
+  const cur = st.find((x) => x.key === sel);
+  return (
+    <div className="card" style={{ marginTop: 16 }}>
+      <h3 style={{ marginTop: 0 }}>현재 서버 처리 과정</h3>
+      <p className="note">원을 따라 업로드 → 추출 → 검수 → 승인 순서로 흐릅니다. 원 크기 = 남은 일의 양, 색 = <span style={{ color: "var(--accent, #3a8fd8)" }}>대기</span> · <span style={{ color: "var(--warn, #e0a030)" }}>처리 중</span> · <span style={{ color: "var(--bad, #d9534f)" }}>문제 있음</span> · <span style={{ color: "var(--ok, #3aa76d)" }}>남은 일 없음</span>. 단계를 누르면 자세히 봅니다.</p>
+      <div style={{ display: "grid", gridTemplateColumns: "minmax(0, 2fr) minmax(0, 1fr)", gap: 12, alignItems: "start" }} className="ring-wrap">
+        <svg viewBox={`0 0 ${W} ${H}`} style={{ width: "100%", height: "auto" }} role="img" aria-label="서버 처리 흐름 원형 그래프">
+          <circle cx={cx} cy={cy} r={R} fill="none" stroke="var(--line, #444)" strokeDasharray="4 6" />
+          {pos.map(([x, y], i) => { const [x2, y2] = pos[(i + 1) % pos.length]; const mx = (x + x2) / 2, my = (y + y2) / 2;
+            return <path key={"e" + i} d={`M${x},${y} Q${cx + (mx - cx) * 1.12},${cy + (my - cy) * 1.12} ${x2},${y2}`} fill="none" stroke="var(--line-2, #666)" strokeWidth={1.5} markerEnd="url(#arr)" />; })}
+          <defs><marker id="arr" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="var(--line-2, #666)" /></marker></defs>
+          <circle cx={cx} cy={cy} r={74} fill="var(--sunk, rgba(127,127,127,.12))" stroke="var(--line-2, #888)" />
+          <text x={cx} y={cy - 30} textAnchor="middle" fontSize="15" fontWeight="700" fill="currentColor">Hermes 기억</text>
+          <text x={cx} y={cy - 8} textAnchor="middle" fontSize="11" fill="currentColor">대화 {m.conversations ?? 0} · 공용 기억 {m.shared_memory_versions ?? 0}</text>
+          <text x={cx} y={cy + 10} textAnchor="middle" fontSize="11" fill="currentColor">매뉴얼 {m.manuals ?? 0} · 장애 사례 {m.cbr_cases ?? 0}</text>
+          <text x={cx} y={cy + 28} textAnchor="middle" fontSize="11" fill="currentColor">제안 대기 {m.proposals_waiting ?? 0}</text>
+          {st.map((x, i) => { const [px, py] = pos[i]; const r = size(x); const busy = x.running > 0;
+            return <g key={x.key} onClick={() => setSel(sel === x.key ? null : x.key)} style={{ cursor: "pointer" }}>
+              <circle cx={px} cy={py} r={r} fill={color(x)} fillOpacity={sel === x.key ? 0.95 : 0.75} stroke={sel === x.key ? "var(--ink, #fff)" : "none"} strokeWidth={2}>
+                {busy && <animate attributeName="r" values={`${r};${r + 4};${r}`} dur="1.6s" repeatCount="indefinite" />}</circle>
+              <text x={px} y={py + 4} textAnchor="middle" fontSize="12" fontWeight="700" fill="#fff">{(x.waiting || 0) + (x.running || 0) + (x.problem || 0) || "✓"}</text>
+              <text x={px} y={py + r + 14} textAnchor="middle" fontSize="12" fill="currentColor">{x.label}</text>
+            </g>; })}
+        </svg>
+        <div>
+          {cur ? <div className="src"><b>{cur.label}</b><div className="note">{cur.hint}</div>
+            <div className="note">대기 {cur.waiting} · 처리 중 {cur.running} · 문제 {cur.problem}{cur.done != null ? ` · 완료 ${cur.done}` : ""}</div></div>
+            : <div className="note">단계를 누르면 남은 일·처리 중·문제 건수를 보여 줍니다.</div>}
+          <div className="note" style={{ marginTop: 8 }}>Owner 지시 실행: <b>{m.owner_actions_enabled ? "켜짐" : "꺼짐"}</b> — 대화창에서 요청한 일만 실행합니다.</div>
+          <div className="note">마지막 대화: {m.last_conversation ? String(m.last_conversation).slice(0, 16).replace("T", " ") : "—"}</div>
+          <div className="note">Hermes 자체 장기 기억(Hermes 서버 안)은 이 화면에서 읽지 않습니다. 위 숫자는 사이트 DB 에 남아 Hermes 가 도구로 참조하는 자료입니다.</div>
+        </div>
+      </div>
+    </div>);
 }
 
 /** Owner 2026-12-09: 처리 실패 문서·격리 작업을 골라 'Owner 승인 삭제'(보존형 — 원본·이력은 남기고 상태만 정리). */
