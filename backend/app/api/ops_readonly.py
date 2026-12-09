@@ -130,6 +130,35 @@ WHERE action IN ('hermes.comparison_read', 'comparison.hermes_read', 'comparison
   AND created_at > now() - interval '3 days' GROUP BY 1, 2 ORDER BY 1, 2"""
 
 
+_MAN_DOCS = """
+SELECT CASE WHEN d.mime LIKE '%pdf' THEN 'pdf' WHEN d.mime LIKE '%word%' THEN 'docx' WHEN d.mime LIKE '%hwp%' THEN 'hwp' ELSE d.mime END,
+       d.status, count(*), coalesce(sum(d.page_count), 0),
+       string_agg(DISTINCT substring(coalesce(d.last_error, '') from '^([A-Z_]+)'), ',')
+FROM documents d WHERE d.data_type = 'MANUAL' AND d.created_at > now() - interval '7 days' GROUP BY 1, 2 ORDER BY 1, 2"""
+_MAN_CANDS = """
+SELECT c.status, count(*) FROM record_candidates c JOIN documents d ON d.document_id = c.document_id
+WHERE d.data_type = 'MANUAL' AND d.created_at > now() - interval '7 days' GROUP BY 1 ORDER BY 1"""
+_MAN_CODES = """
+SELECT f.code, count(DISTINCT v.candidate_id) FROM failure_items f JOIN validation_cases v ON v.case_id = f.case_id
+JOIN record_candidates c ON c.candidate_id = v.candidate_id JOIN documents d ON d.document_id = c.document_id
+WHERE d.data_type = 'MANUAL' AND d.created_at > now() - interval '7 days' AND c.status <> 'SUPERSEDED'
+GROUP BY 1 ORDER BY 2 DESC"""
+_MAN_TEXT = """
+SELECT p.text_source, count(*) FROM pages p JOIN documents d ON d.document_id = p.document_id
+WHERE d.data_type = 'MANUAL' AND d.created_at > now() - interval '7 days' GROUP BY 1 ORDER BY 1"""
+_MAN_KNOW = """
+SELECT count(*), count(*) FILTER (WHERE jsonb_array_length(coalesce(k.models, '[]'::jsonb)) > 0), count(*) FILTER (WHERE k.doc_version IS NOT NULL),
+       count(DISTINCT k.title), (SELECT count(*) FROM knowledge_chunks kc WHERE kc.knowledge_id IN (SELECT knowledge_id FROM knowledge_documents)),
+       coalesce(max(t.n), 0)
+FROM knowledge_documents k LEFT JOIN (SELECT title, count(*) n FROM knowledge_documents GROUP BY title) t ON t.title = k.title"""
+
+
+def _man_status(c):
+    return {"documents": [dict(zip(("format", "status", "files", "pages_or_sections", "errors"), r)) for r in _rows(c, _MAN_DOCS)],
+            "candidates": dict(_rows(c, _MAN_CANDS)), "finding_codes": dict(_rows(c, _MAN_CODES)), "text_source": dict(_rows(c, _MAN_TEXT)),
+            "knowledge": dict(zip(("approved_docs", "with_models", "with_version", "distinct_titles", "chunks", "max_same_title"), _rows(c, _MAN_KNOW)[0]))}
+
+
 def _cmp_status(c):
     return {"jobs": [dict(zip(("doc_no", "status", "outcome", "jobs", "attempts", "parts", "results", "errors"), r)) for r in _rows(c, _CMP_JOBS)],
             "studies": [dict(zip(("doc_no", "reader", "status", "studies", "results", "both_numeric", "out_of_range", "with_reference",
@@ -147,6 +176,7 @@ QUERIES = {
     "sr-anchor-survey": ("SR 원본 쪽 앵커 Backfill 조사(P1-T8 S4, 건수만)", lambda c: _rows(c, _SR_ANCHOR_SURVEY)[0][0]),
     "backup-status": ("논리 백업·복원 시험 최근 결과(구조화 요약, P1-T7)", lambda c: _backup_summary()),
     "comparison-read": ("비교검사 Hermes 판독 진행·결과 건수(원본 번호·상태·건수만, 값·이름 없음)", _cmp_status),
+    "manual-import": ("매뉴얼 수입 최근 7일 상태 건수(형식·상태·검수 소견 코드·승인 문서, 파일명·본문 없음)", _man_status),
     "raw-age": ("Raw 후보 중 달력 3개월 경과 건수(삭제 없음, RQ-02)", lambda c: {k: {"older_than_3_months": int(o), "total": int(t)} for k, o, t in _rows(c, _RAW_AGE)}),
 }
 
