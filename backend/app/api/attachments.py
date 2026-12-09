@@ -76,6 +76,9 @@ async def attach(session_id: str, files: list[UploadFile] = File(...), data_type
             out.append({"filename": f.filename, "outcome": "REJECTED", "detail": "파일 크기 초과(50MB)"})
             continue
         name = f.filename or "첨부"
+        if name.lower().rsplit(".", 1)[-1] in ("docx", "hwp"):   # 문서 형식 수입은 관리자 '매뉴얼·지침서' 수입 화면 전용(채팅 첨부로 후보가 생기지 않게)
+            out.append({"filename": name, "outcome": "REJECTED", "detail": "채팅 첨부에서는 지원하지 않는 형식입니다(관리자 수입 화면 사용)"})
+            continue
         # Owner 2026-12-01: AI 대화(direct)에서는 자동 분류·후보 생성 없이 OCR 만(무엇을 할지는 AI 판단). 명시 유형·직접 등록은 기존대로.
         ocr_only = name.lower().rsplit(".", 1)[-1] in DATA_TYPES["CHAT_FILE"]["formats"]
         dt = ("CHAT_FILE" if ocr_only else guess_type(name, hint)) if data_type == "AUTO" else data_type

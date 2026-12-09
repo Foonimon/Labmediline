@@ -18,7 +18,7 @@ from ..api.common import jsonable
 from ..config import get_settings
 from ..identify import resolve_customer as _resolve_customer
 from ..ingest.extract import norm_key
-from ..models import CalEvent, Consultation, Customer, CustomerAlias, Device, EquipmentModel, KnowledgeChunk, KnowledgeDocument, QcResult, RecordCandidate, SalesLine, ServiceReport, User
+from ..models import CalEvent, Consultation, Customer, CustomerAlias, Device, Document, EquipmentModel, KnowledgeChunk, KnowledgeDocument, QcResult, RecordCandidate, SalesLine, ServiceReport, User
 
 
 @dataclass
@@ -269,6 +269,9 @@ def search_consultations(ctx: ToolContext, a: ConsultationsIn):
 
 
 _JOSA = re.compile(r"(?:으로|에서|에게|까지|부터|이나|이란|은|는|이|가|을|를|의|에|로|와|과|도|만)$")
+_SOURCE_FORMAT = {"application/pdf": "PDF", "application/x-hwp": "HWP",
+                  "application/vnd.openxmlformats-officedocument.wordprocessingml.document": "DOCX", "image/png": "IMAGE", "image/jpeg": "IMAGE"}
+_OFFICE_MIMES = {"application/x-hwp", "application/vnd.openxmlformats-officedocument.wordprocessingml.document"}
 SEARCH_MAX_TERMS = 6
 SEARCH_PER_DOC = 2  # 한 문서가 결과를 독점하지 않도록 상위 결과 안에서 문서당 최대 쪽 수(부족하면 나머지로 채움)
 
@@ -323,8 +326,9 @@ def search_manuals(ctx: ToolContext, a: ManualsIn):
         model = standardize_model(ctx.db, ctx.user.org_id, a.model)[0] or a.model.strip()
         bonus = case((KnowledgeDocument.models.contains([model]), 0.25), else_=0.0)   # 동점이면 모델이 명시적으로 일치하는 문서를 모델 미상(공통) 문서보다 먼저
     rank = (score - penalty + bonus).label("rank")
-    base = select(KnowledgeChunk, KnowledgeDocument, score.label("hits"), rank).join(
-        KnowledgeDocument, KnowledgeDocument.knowledge_id == KnowledgeChunk.knowledge_id).where(KnowledgeDocument.org_id == ctx.user.org_id, or_(*hit_exprs))
+    base = select(KnowledgeChunk, KnowledgeDocument, score.label("hits"), rank, Document.mime).join(
+        KnowledgeDocument, KnowledgeDocument.knowledge_id == KnowledgeChunk.knowledge_id).join(
+        Document, Document.document_id == KnowledgeDocument.source_document_id).where(KnowledgeDocument.org_id == ctx.user.org_id, or_(*hit_exprs))
     if model:
         base = base.where(or_(KnowledgeDocument.models.is_(None), KnowledgeDocument.models == [], KnowledgeDocument.models.contains([model])))
     rows = ctx.db.execute(base.order_by(rank.desc(), KnowledgeDocument.revised_on.desc().nulls_last(), KnowledgeDocument.knowledge_id, KnowledgeChunk.page_no)
@@ -341,7 +345,10 @@ def search_manuals(ctx: ToolContext, a: ManualsIn):
     recs = [jsonable({"knowledge_id": k.knowledge_id, "title": k.title, "doc_kind": k.doc_kind, "doc_version": k.doc_version, "page_no": c.page_no,
                       "excerpt": _excerpt(c.text, terms), "source_document_id": k.source_document_id,
                       "models": k.models or [], "validity_status": k.validity_status, "revised_on": k.revised_on,
-                      "matched_terms": int(hits), "query_terms": len(terms)}) for c, k, hits, _ in picked]
+                      "matched_terms": int(hits), "query_terms": len(terms),
+                      # DOCX·HWP 는 원본에 쪽 번호가 없다: page_no 는 본문 구간 번호이므로 '○쪽'으로 인용하지 않도록 locator 를 함께 준다
+                      "source_format": _SOURCE_FORMAT.get(mime, "FILE"),
+                      "locator": f"본문 {c.page_no}번째 구간(원본 쪽 번호 아님)" if mime in _OFFICE_MIMES else f"{c.page_no}쪽"}) for c, k, hits, _, mime in picked]
     return _out("OK" if recs else "EMPTY", ctx, records=recs, total=len(recs), scope={"query": a.query, "model": model, "approved_only": True})
 
 

@@ -10,7 +10,7 @@ DATA_TYPES = {
     "SERVICE_REPORT": {"order": 3, "label": "과거 서비스리포트", "folder": "03_service_reports", "record_types": ["SERVICE_REPORT"], "formats": ["pdf", "png", "jpg", "xlsx", "xls"]},
     "QC_CAL": {"order": 4, "label": "QC 및 Calibration 이력", "folder": "04_qc_calibration", "record_types": ["QC", "CAL"], "formats": ["xlsx", "xls", "pdf", "png", "jpg"]},
     "CONSULTATION": {"order": 5, "label": "상담·통화·기타 업무 이력", "folder": "05_consultations", "record_types": ["CONSULTATION"], "formats": ["xlsx", "xls", "pdf"]},
-    "MANUAL": {"order": 6, "label": "기술 매뉴얼 및 SOP", "folder": "06_manuals", "record_types": ["MANUAL"], "formats": ["pdf"]},
+    "MANUAL": {"order": 6, "label": "기술 매뉴얼 및 SOP", "folder": "06_manuals", "record_types": ["MANUAL"], "formats": ["pdf", "docx", "hwp"]},
     # 한 통합 문서(Excel)에 거래처 시트와 장비 시트가 함께 있는 고객사 원본 — 시트별로 기록 유형을 판별한다.
     # 거래처 후보가 먼저 승인되어야 장비가 연결된다(장비는 '기준 데이터 승인 대기' 로 보존 후 재검증).
     "MASTER_COMBINED": {"order": 1, "label": "거래처+장비 통합 Master(한 파일)", "folder": None, "record_types": ["CUSTOMER", "EQUIPMENT", "EQUIPMENT_EVENT"], "formats": ["xlsx", "xls"]},

@@ -562,6 +562,22 @@ def _today():
     return datetime.now(timezone.utc).date()
 
 
+DUP_BODY_SIMILARITY = 0.8   # 제목·버전이 같은 매뉴얼을 '같은 문서'로 보는 본문 유사도(8자 조각 Jaccard) 하한 — PROPOSED(Owner 12-09 결정: 본문까지 비교)
+
+
+def _shingles(text: str, n: int = 8) -> set[str]:
+    t = re.sub(r"\s+", "", text or "")
+    return {t[i:i + n] for i in range(max(1, len(t) - n + 1))} if t else set()
+
+
+def body_similarity(a: str, b: str) -> float | None:
+    """두 본문의 겹침 비율(0~1). 한쪽이 비어 비교할 수 없으면 None(호출 쪽이 이전처럼 제목·버전만으로 판정)."""
+    sa, sb = _shingles(a), _shingles(b)
+    if not sa or not sb:
+        return None
+    return len(sa & sb) / len(sa | sb)
+
+
 def record_findings(db: Session, cand: RecordCandidate, sources: dict) -> list[Finding]:
     F: list[Finding] = []
     rt = cand.record_type
@@ -752,9 +768,16 @@ def record_findings(db: Session, cand: RecordCandidate, sources: dict) -> list[F
                                                                               Consultation.occurred_at == parse_date(v["occurred_at"]), Consultation.content == v["content"])):
                 F.append(Finding("DUP-01", "MAJOR", "동일 상담 기록 존재", target="record"))
     elif rt == "MANUAL":
-        if db.scalar(select(func.count()).select_from(KnowledgeDocument).where(KnowledgeDocument.org_id == cand.org_id, KnowledgeDocument.title == v.get("title"),
-                                                                                KnowledgeDocument.doc_version.is_not_distinct_from(v.get("doc_version")))):
-            F.append(Finding("DUP-01", "MAJOR", "동일 제목·버전의 승인 매뉴얼 존재", target="record"))
+        # 제목·버전만으로는 서로 다른 문서를 같은 문서로 오판한다(제목이 첫 줄 그대로라 '○○ 지침서' 같은 일반어이고 버전이 비는 경우가 흔함, 실자료 27건 중 12건 오탐).
+        # 제목·버전이 같은 승인 문서 중 본문까지 거의 같은 것(유사도 DUP_BODY_SIMILARITY 이상)이 있을 때만 차단한다. 자기 자신(이미 승인된 후보)은 제외.
+        text_now = "\n".join(str(sources[k]) for k in sorted(sources, key=str)) if sources else ""
+        for k in db.scalars(select(KnowledgeDocument).where(KnowledgeDocument.org_id == cand.org_id, KnowledgeDocument.title == v.get("title"),
+                                                            KnowledgeDocument.doc_version.is_not_distinct_from(v.get("doc_version")),
+                                                            KnowledgeDocument.candidate_id != cand.candidate_id).limit(10)):
+            sim = body_similarity(text_now, "\n".join(c.text for c in db.scalars(select(KnowledgeChunk).where(KnowledgeChunk.knowledge_id == k.knowledge_id).order_by(KnowledgeChunk.page_no))))
+            if sim is None or sim >= DUP_BODY_SIMILARITY:
+                F.append(Finding("DUP-01", "MAJOR", "동일 제목·버전의 승인 매뉴얼 존재" + ("" if sim is None else f"(본문 유사도 {sim:.0%})"), target="record"))
+                break
     return F
 
 
