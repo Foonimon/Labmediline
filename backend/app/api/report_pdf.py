@@ -5,6 +5,7 @@
   SMTP 미설정/꺼짐이면 503 MAIL_NOT_CONFIGURED — 발송한 척하지 않는다. 발송마다 감사 기록(본문·주소 미저장, 수신자 수·결과만).
 """
 from datetime import datetime, timedelta, timezone
+from pathlib import Path
 
 from fastapi import APIRouter, Depends, Response
 from pydantic import BaseModel, Field, field_validator
@@ -109,6 +110,80 @@ def report_pdf_signed(report_id: str, body: SignedPdfReq, user: User = Depends(c
                     headers={"Content-Disposition": f'inline; filename="{data["code"]}-signed.pdf"', "Cache-Control": "no-store"})
 
 
+# ------------------------------------------------------------------ 서명본 보관(Owner 2026-12-09)
+import json as _json
+import re as _re
+
+SIGNED_DIR = "signed_reports"
+_SIGNED_NAME = _re.compile(r"^\d{8}T\d{6}Z-[0-9a-f]{12}\.pdf$")
+
+
+def _signed_dir(report_id):
+    return Path(get_settings().storage_dir) / SIGNED_DIR / str(report_id)
+
+
+def _store_signed(r, user, pdf: bytes, sig: dict) -> dict:
+    """서명본 PDF 를 서버 저장소에 보관(덮어쓰기 없음, 새 파일). 저장 공간 부족이면 저장 실패를 그대로 알린다(K2)."""
+    import hashlib
+    now = datetime.now(timezone.utc)
+    name = f"{now.strftime('%Y%m%dT%H%M%SZ')}-{hashlib.sha256(pdf).hexdigest()[:12]}.pdf"
+    d = _signed_dir(r.report_id)
+    try:
+        d.mkdir(parents=True, exist_ok=True)
+        (d / name).write_bytes(pdf)
+        (d / (name + ".json")).write_text(_json.dumps({"signer": sig.get("signer"), "signed_on": sig.get("date"), "by": user.name,
+                                                       "by_user_id": str(user.user_id), "at": now.isoformat(), "bytes": len(pdf)}, ensure_ascii=False))
+    except OSError as e:
+        for f in (d / name, d / (name + ".json")):
+            try:
+                f.unlink(missing_ok=True)
+            except OSError:
+                pass
+        raise err(507, "STORAGE_FULL" if getattr(e, "errno", None) == 28 else "STORAGE_ERROR",
+                  "서명본을 서버에 저장하지 못했습니다(운영 저장 공간 부족 — K2). 서명은 이번 메일 첨부에는 들어갑니다.")
+    return {"signed_id": name, "signer": sig.get("signer"), "signed_on": sig.get("date"), "at": now.isoformat()}
+
+
+@router.post("/api/reports/{report_id}/signed")
+def save_signed(report_id: str, body: SignedPdfReq, user: User = Depends(current_user), db: Session = Depends(get_db)):
+    """고객 터치 서명 완료 → 서명본 PDF 생성·서버 보관. 메일은 이 서명본을 첨부한다(signed_id)."""
+    r, data = _load(db, user, report_id)
+    sig = _signature(body.customer_signature, body.customer_signer)
+    pdf = _pdf(data, sig)
+    out = _store_signed(r, user, pdf, sig)
+    audit(db, org_id=user.org_id, actor_id=user.user_id, action="records.report_signed", target_type="service_report", target_id=r.report_id,
+          detail={"signed_id": out["signed_id"], "bytes": len(pdf)})
+    db.commit()
+    return out
+
+
+@router.get("/api/reports/{report_id}/signed")
+def list_signed(report_id: str, user: User = Depends(current_user), db: Session = Depends(get_db)):
+    r, _ = _load(db, user, report_id)
+    d = _signed_dir(r.report_id)
+    items = []
+    for f in sorted(d.glob("*.pdf"), reverse=True) if d.exists() else []:
+        meta = {}
+        try:
+            meta = _json.loads((d / (f.name + ".json")).read_text())
+        except (OSError, ValueError):
+            pass
+        items.append({"signed_id": f.name, "signer": meta.get("signer"), "signed_on": meta.get("signed_on"), "by": meta.get("by"), "at": meta.get("at")})
+    return {"items": items}
+
+
+@router.get("/api/reports/{report_id}/signed/{signed_id}")
+def get_signed(report_id: str, signed_id: str, user: User = Depends(current_user), db: Session = Depends(get_db)):
+    r, data = _load(db, user, report_id)
+    if not _SIGNED_NAME.match(signed_id) or not (_signed_dir(r.report_id) / signed_id).exists():
+        raise err(404, "NOT_FOUND", "서명본 없음")
+    audit(db, org_id=user.org_id, actor_id=user.user_id, action="records.report_signed_view", target_type="service_report", target_id=r.report_id,
+          detail={"signed_id": signed_id})
+    db.commit()
+    return Response((_signed_dir(r.report_id) / signed_id).read_bytes(), media_type="application/pdf",
+                    headers={"Content-Disposition": f'inline; filename="{data["code"]}-signed.pdf"', "Cache-Control": "no-store"})
+
+
 MAX_CC = 5
 
 
@@ -129,6 +204,7 @@ class EmailReq(BaseModel):
     message: str | None = Field(default=None, max_length=4000)
     customer_signature: str | None = Field(default=None, max_length=600_000)   # Owner 2026-12-09: 휴대폰 터치 고객 서명(PNG data URL), 저장 안 함
     customer_signer: str | None = Field(default=None, max_length=50)
+    signed_id: str | None = Field(default=None, max_length=60)   # 보관된 서명본을 첨부(우선)
 
     @field_validator("to")
     @classmethod
@@ -177,7 +253,7 @@ def report_email(report_id: str, body: EmailReq, user: User = Depends(current_us
 
     def _log(status: str, **detail):
         audit(db, org_id=user.org_id, actor_id=user.user_id, action=EMAIL_ACTION, target_type="service_report", target_id=r.report_id,
-              status=status, detail={"recipient_count": n, "report_code": data["code"], "customer_signed": bool(body.customer_signature), **detail})
+              status=status, detail={"recipient_count": n, "report_code": data["code"], "customer_signed": bool(body.customer_signature or body.signed_id), "signed_id": body.signed_id, **detail})
         db.commit()
 
     if not mailer.mail_configured():
@@ -188,8 +264,12 @@ def report_email(report_id: str, body: EmailReq, user: User = Depends(current_us
             _recent_sends(db, user, now - timedelta(days=1)) >= s.report_email_per_day:
         _log("RATE_LIMITED")
         raise err(429, "RATE_LIMITED", "메일 전송이 너무 잦습니다 — 잠시 후 다시 시도하세요")
-    sig = _signature(body.customer_signature, body.customer_signer)
-    pdf = _pdf(data, sig)
+    if body.signed_id:
+        if not _SIGNED_NAME.match(body.signed_id) or not (_signed_dir(r.report_id) / body.signed_id).exists():
+            raise err(404, "SIGNED_NOT_FOUND", "보관된 서명본이 없습니다 — 서명을 다시 해 주세요")
+        pdf = (_signed_dir(r.report_id) / body.signed_id).read_bytes()
+    else:
+        pdf = _pdf(data, _signature(body.customer_signature, body.customer_signer))
     device = " ".join(x for x in (data.get("device_model"), data.get("serial_no")) if x) or "미기재"
     text = (f"{data['code']} 서비스 리포트 PDF 를 첨부합니다.\n\n"
             f"방문일: {data.get('occurred_at')}\n병원: {data.get('customer_name')}\n장비: {device}\n"

@@ -194,3 +194,30 @@ def test_customer_touch_signature_in_pdf_and_email(admin, report_ids, smtp_on):
     with SessionLocal() as db:
         a = db.scalar(select(AuditLog).where(AuditLog.action == "records.report_email").order_by(AuditLog.created_at.desc()).limit(1))
         assert a.detail["customer_signed"] is True and "합성 고객" not in str(a.detail)        # 서명자 이름·이미지 미저장
+
+
+def test_signed_pdf_is_stored_listed_and_attached(admin, staff_b, report_ids, smtp_on, tmp_path, monkeypatch):
+    """Owner 2026-12-09: 서명본 PDF 서버 보관 → 목록·열람 → 메일은 보관본 첨부. 권한 밖 직원은 못 봄. 저장 공간 부족이면 507."""
+    own, other = report_ids
+    rid = own["report_id"]
+    r = admin.post(f"/api/reports/{rid}/signed", json={"customer_signature": _sig_png(), "customer_signer": "합성 고객"})
+    assert r.status_code == 200, r.text
+    sid = r.json()["signed_id"]
+    lst = admin.get(f"/api/reports/{rid}/signed").json()["items"]
+    assert lst[0]["signed_id"] == sid and lst[0]["signer"] == "합성 고객"
+    pdf = admin.get(f"/api/reports/{rid}/signed/{sid}")
+    assert pdf.status_code == 200 and b"/Subtype /Image" in pdf.content
+    assert admin.get(f"/api/reports/{rid}/signed/..%2Fx.pdf").status_code == 404                  # 경로 조작 차단
+    e = admin.post(f"/api/reports/{rid}/email", json={"to": "customer@example.invalid", "signed_id": sid})
+    assert e.status_code == 200
+    att = [p for p in smtp_on[-1]["msg"].iter_attachments()][0].get_content()
+    assert att == pdf.content                                                                     # 보관본 그대로 첨부
+    rid2 = other["report_id"]
+    s2 = admin.post(f"/api/reports/{rid2}/signed", json={"customer_signature": _sig_png()}).json()["signed_id"]
+    assert staff_b.get(f"/api/reports/{rid2}/signed/{s2}").status_code in (403, 404)               # 거래처 범위 밖
+    from app.api import report_pdf as rp
+
+    def full(*a, **k):
+        raise OSError(28, "No space left on device")
+    monkeypatch.setattr(rp.Path, "write_bytes", full)
+    assert admin.post(f"/api/reports/{rid}/signed", json={"customer_signature": _sig_png()}).json()["detail"]["code"] == "STORAGE_FULL"
