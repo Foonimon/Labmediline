@@ -16,7 +16,7 @@ from reportlab.lib.styles import ParagraphStyle
 from reportlab.lib.units import mm
 from reportlab.pdfbase import pdfmetrics
 from reportlab.pdfbase.ttfonts import TTFont
-from reportlab.platypus import KeepTogether, Paragraph, SimpleDocTemplate, Spacer, Table, TableStyle
+from reportlab.platypus import Image as RLImage, KeepTogether, Paragraph, SimpleDocTemplate, Spacer, Table, TableStyle
 
 FONT_DIRS = (Path("/usr/share/fonts/truetype/nanum"), Path("/usr/share/fonts/nanum"))
 FONT, FONT_B = "NanumGothic", "NanumGothicBold"
@@ -63,8 +63,9 @@ def _p(text, st, empty_st=None):
     return Paragraph(escape(str(text)).replace("\n", "<br/>"), st)
 
 
-def render_service_report_pdf(r: dict) -> bytes:
-    """r: records._report_dict 결과 + qc/cal 목록(선택). PDF bytes 반환."""
+def render_service_report_pdf(r: dict, signature: dict | None = None) -> bytes:
+    """r: records._report_dict 결과 + qc/cal 목록(선택). PDF bytes 반환.
+    signature(Owner 2026-12-09): {"png": bytes, "signer": 고객 성명(선택), "date": "YYYY-MM-DD"} — 고객 확인 칸에 휴대폰 터치 서명을 넣는다."""
     _register_fonts()
     S = _styles()
     code = r.get("code") or "SR-?"
@@ -126,10 +127,19 @@ def render_service_report_pdf(r: dict) -> bytes:
 
     # 서명란(고객/엔지니어)
     sig_label = ParagraphStyle("sl", parent=S["label"], alignment=1)
+    cust_cell, cust_date = Paragraph("성명 / 서명 :", S["val"]), Paragraph("날짜 :", S["val"])
+    if signature and signature.get("png"):
+        img = RLImage(io.BytesIO(signature["png"]))
+        ratio = img.imageWidth / max(1, img.imageHeight)
+        h = 17 * mm
+        img.drawHeight, img.drawWidth = h, min(h * ratio, W / 2 - 14 * mm)
+        img.hAlign = "LEFT"
+        cust_cell = [Paragraph(f"성명 : {escape(signature.get('signer') or '')}", S["val"]), Paragraph("서명 :", S["val"]), img]
+        cust_date = Paragraph(f"날짜 : {escape(signature.get('date') or '')}", S["val"])
     sig = Table([[Paragraph("고객 확인 Customer", sig_label), Paragraph("담당 엔지니어 Engineer", sig_label)],
-                 [Paragraph("성명 / 서명 :", S["val"]), Paragraph(f"성명 : {escape(r.get('technician') or '')}<br/><br/>서명 :", S["val"])],
-                 [Paragraph("날짜 :", S["val"]), Paragraph("날짜 :", S["val"])]],
-                colWidths=[W / 2, W / 2], rowHeights=[None, 24 * mm, 9 * mm])
+                 [cust_cell, Paragraph(f"성명 : {escape(r.get('technician') or '')}<br/><br/>서명 :", S["val"])],
+                 [cust_date, Paragraph("날짜 :", S["val"])]],
+                colWidths=[W / 2, W / 2], rowHeights=[None, 30 * mm if signature else 24 * mm, 9 * mm])
     sig.setStyle(TableStyle([("GRID", (0, 0), (-1, -1), 0.6, LINE), ("BOX", (0, 0), (-1, -1), 1.0, INK),
                              ("BACKGROUND", (0, 0), (-1, 0), HEAD_BG), ("VALIGN", (0, 1), (-1, -1), "TOP"),
                              ("TOPPADDING", (0, 0), (-1, -1), 5), ("LEFTPADDING", (0, 0), (-1, -1), 6)]))

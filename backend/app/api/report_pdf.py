@@ -40,9 +40,44 @@ def _load(db: Session, user: User, report_id: str) -> tuple[ServiceReport, dict]
     return r, out
 
 
-def _pdf(data: dict) -> bytes:
+MAX_SIG_BYTES = 400_000
+
+
+def _signature(data_url: str | None, signer: str | None) -> dict | None:
+    """휴대폰 터치 서명(PNG data URL) 검사·정리: 투명 배경을 흰색으로, 크기 제한. 서버에 저장하지 않는다(이번 PDF 에만 사용)."""
+    if not data_url:
+        return None
+    import base64
+    import io
+    from PIL import Image
+    if not data_url.startswith("data:image/png;base64,"):
+        raise err(422, "SIGNATURE_INVALID", "서명 이미지 형식 오류(PNG)")
     try:
-        return render_service_report_pdf(data)
+        raw = base64.b64decode(data_url.split(",", 1)[1], validate=True)
+        if len(raw) > MAX_SIG_BYTES:
+            raise ValueError("too big")
+        im = Image.open(io.BytesIO(raw))
+        im.load()
+        if im.width < 50 or im.height < 20 or im.width > 4000 or im.height > 3000:
+            raise ValueError("size")
+        rgba = im.convert("RGBA")
+        bg = Image.new("RGB", rgba.size, "white")
+        bg.paste(rgba, mask=rgba.split()[3])
+        bbox = Image.eval(bg.convert("L"), lambda v: 255 - v).getbbox()   # 빈 서명 거부 + 여백 잘라내기
+        if not bbox:
+            raise err(422, "SIGNATURE_EMPTY", "서명이 비어 있습니다")
+        pad = 8
+        bg = bg.crop((max(0, bbox[0] - pad), max(0, bbox[1] - pad), min(bg.width, bbox[2] + pad), min(bg.height, bbox[3] + pad)))
+        out = io.BytesIO(); bg.save(out, "PNG")
+    except ValueError:
+        raise err(422, "SIGNATURE_INVALID", "서명 이미지를 읽을 수 없습니다")
+    kst = datetime.now(timezone(timedelta(hours=9))).date().isoformat()
+    return {"png": out.getvalue(), "signer": (signer or "").strip()[:50] or None, "date": kst}
+
+
+def _pdf(data: dict, signature: dict | None = None) -> bytes:
+    try:
+        return render_service_report_pdf(data, signature)
     except PdfFontMissing as e:
         raise err(500, "PDF_FONT_MISSING", str(e))
 
@@ -55,6 +90,23 @@ def report_pdf(report_id: str, user: User = Depends(current_user), db: Session =
     db.commit()
     return Response(pdf, media_type="application/pdf",
                     headers={"Content-Disposition": f'inline; filename="{data["code"]}.pdf"', "Cache-Control": "no-store"})
+
+
+class SignedPdfReq(BaseModel):
+    customer_signature: str = Field(max_length=600_000)
+    customer_signer: str | None = Field(default=None, max_length=50)
+
+
+@router.post("/api/reports/{report_id}/pdf")
+def report_pdf_signed(report_id: str, body: SignedPdfReq, user: User = Depends(current_user), db: Session = Depends(get_db)):
+    """고객 터치 서명을 넣은 PDF 미리보기(서명은 저장하지 않음)."""
+    r, data = _load(db, user, report_id)
+    pdf = _pdf(data, _signature(body.customer_signature, body.customer_signer))
+    audit(db, org_id=user.org_id, actor_id=user.user_id, action="records.report_pdf", target_type="service_report", target_id=r.report_id,
+          detail={"customer_signed": True})
+    db.commit()
+    return Response(pdf, media_type="application/pdf",
+                    headers={"Content-Disposition": f'inline; filename="{data["code"]}-signed.pdf"', "Cache-Control": "no-store"})
 
 
 MAX_CC = 5
@@ -75,6 +127,8 @@ class EmailReq(BaseModel):
     reply_to: str | None = None
     subject: str | None = Field(default=None, max_length=200)
     message: str | None = Field(default=None, max_length=4000)
+    customer_signature: str | None = Field(default=None, max_length=600_000)   # Owner 2026-12-09: 휴대폰 터치 고객 서명(PNG data URL), 저장 안 함
+    customer_signer: str | None = Field(default=None, max_length=50)
 
     @field_validator("to")
     @classmethod
@@ -123,7 +177,7 @@ def report_email(report_id: str, body: EmailReq, user: User = Depends(current_us
 
     def _log(status: str, **detail):
         audit(db, org_id=user.org_id, actor_id=user.user_id, action=EMAIL_ACTION, target_type="service_report", target_id=r.report_id,
-              status=status, detail={"recipient_count": n, "report_code": data["code"], **detail})
+              status=status, detail={"recipient_count": n, "report_code": data["code"], "customer_signed": bool(body.customer_signature), **detail})
         db.commit()
 
     if not mailer.mail_configured():
@@ -134,7 +188,8 @@ def report_email(report_id: str, body: EmailReq, user: User = Depends(current_us
             _recent_sends(db, user, now - timedelta(days=1)) >= s.report_email_per_day:
         _log("RATE_LIMITED")
         raise err(429, "RATE_LIMITED", "메일 전송이 너무 잦습니다 — 잠시 후 다시 시도하세요")
-    pdf = _pdf(data)
+    sig = _signature(body.customer_signature, body.customer_signer)
+    pdf = _pdf(data, sig)
     device = " ".join(x for x in (data.get("device_model"), data.get("serial_no")) if x) or "미기재"
     text = (f"{data['code']} 서비스 리포트 PDF 를 첨부합니다.\n\n"
             f"방문일: {data.get('occurred_at')}\n병원: {data.get('customer_name')}\n장비: {device}\n"

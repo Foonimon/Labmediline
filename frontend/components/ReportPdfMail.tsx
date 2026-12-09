@@ -8,6 +8,7 @@ import { useEffect, useState } from "react";
 import { api } from "@/lib/api";
 import { Modal, errMsg } from "@/components/ui";
 import { useMe } from "@/components/Shell";
+import { SignaturePad } from "@/components/SignaturePad";
 
 const EMAIL_RE = /^[^\s@,;<>"]+@[^\s@,;<>"]+\.[^\s@,;<>"]+$/;
 
@@ -32,6 +33,22 @@ function MailModal({ reportId, code, onClose }: { reportId: string; code: string
   const [message, setMessage] = useState("");
   const [busy, setBusy] = useState(false);
   const [msg, setMsg] = useState<{ ok: boolean; text: string } | null>(null);
+  // Owner 2026-12-09: 메일 주소 입력 전, 휴대폰 화면에서 고객 터치 서명 → PDF '고객 확인' 칸에 들어감(서버 저장 안 함)
+  const [step, setStep] = useState<"sign" | "mail">("sign");
+  const [sig, setSig] = useState<string | null>(null);
+  const [signer, setSigner] = useState("");
+  const [skipSig, setSkipSig] = useState(false);
+  async function preview() {
+    if (!sig) return;
+    const w = window.open("", "_blank");
+    try {
+      const res = await fetch(`/api/reports/${reportId}/pdf`, { method: "POST", credentials: "same-origin", cache: "no-store",
+        headers: { "Content-Type": "application/json", "X-Requested-With": "labmediline" }, body: JSON.stringify({ customer_signature: sig, customer_signer: signer.trim() || null }) });
+      if (!res.ok) { const j = await res.json().catch(() => null); throw new Error(j?.detail?.message || `요청 실패 (${res.status})`); }
+      const url = URL.createObjectURL(await res.blob());
+      if (w) w.location.href = url; else window.location.href = url;
+    } catch (e) { w?.close(); setMsg({ ok: false, text: errMsg(e) }); }
+  }
 
   const ccFilled = cc.map((x) => x.trim()).filter(Boolean);
   const bad = [from.trim(), to.trim(), ...ccFilled].filter((x) => x && !EMAIL_RE.test(x));
@@ -42,7 +59,8 @@ function MailModal({ reportId, code, onClose }: { reportId: string; code: string
     setMsg(null);
     try {
       const r = await api.post<{ sent: boolean; recipient_count: number }>(`/api/reports/${reportId}/email`,
-        { to: to.trim(), cc: ccFilled, reply_to: from.trim() || null, subject: subject.trim() || null, message: message.trim() || null });
+        { to: to.trim(), cc: ccFilled, reply_to: from.trim() || null, subject: subject.trim() || null, message: message.trim() || null,
+          customer_signature: skipSig ? null : sig, customer_signer: skipSig ? null : (signer.trim() || null) });
       setMsg({ ok: true, text: `${code} PDF 를 ${r.recipient_count}명에게 보냈습니다.` });
     } catch (e) {
       setMsg({ ok: false, text: errMsg(e) });
@@ -55,7 +73,22 @@ function MailModal({ reportId, code, onClose }: { reportId: string; code: string
   const field = (v: string) => ({ "aria-invalid": !!v.trim() && !EMAIL_RE.test(v.trim()) });
   return (
     <Modal title={`${code} PDF 메일 보내기`} onClose={onClose}>
+      {step === "sign" ? (
       <div style={{ display: "flex", flexDirection: "column", gap: 10 }}>
+        <div className="note"><b>1단계 · 고객 확인 서명</b> — 고객이 화면에 직접 서명하면 PDF 의 &lsquo;고객 확인&rsquo; 칸에 들어갑니다. 서명 이미지는 서버에 저장하지 않고 이번 PDF 에만 쓰입니다.</div>
+        <label style={lab}>고객 성명 (선택)
+          <input className="input" value={signer} maxLength={50} placeholder="예: 홍길동" onChange={(e) => setSigner(e.target.value)} /></label>
+        <SignaturePad onChange={setSig} />
+        <div className="row" style={{ flexWrap: "wrap", gap: 6 }}>
+          <button className="btn" disabled={!sig} onClick={preview}>서명 넣은 PDF 미리보기</button>
+          <button className="btn pri" disabled={!sig} onClick={() => { setSkipSig(false); setStep("mail"); }}>서명 완료 → 메일 주소 입력</button>
+          <button className="btn" onClick={() => { setSkipSig(true); setStep("mail"); }}>서명 없이 진행</button>
+        </div>
+        {msg && <div className={msg.ok ? "state" : "state err"} role="status">{msg.text}</div>}
+      </div>
+      ) : (
+      <div style={{ display: "flex", flexDirection: "column", gap: 10 }}>
+        <div className="note"><b>2단계 · 메일 보내기</b> — {skipSig || !sig ? "고객 서명 없음" : `고객 서명 포함${signer.trim() ? ` (${signer.trim()})` : ""}`} · <button className="btn sm" onClick={() => setStep("sign")}>서명 다시 하기</button></div>
         <label style={lab}>보내는 메일 (답장 받을 주소)
           <input className="input" type="email" inputMode="email" value={from} placeholder="name@example.com" {...field(from)} onChange={(e) => setFrom(e.target.value)} /></label>
         <label style={lab}>받는 메일 (필수)
@@ -70,12 +103,13 @@ function MailModal({ reportId, code, onClose }: { reportId: string; code: string
         <label style={lab}>본문 (선택)
           <textarea className="input" rows={4} value={message} maxLength={4000} onChange={(e) => setMessage(e.target.value)} /></label>
         {bad.length > 0 && <div className="note" style={{ color: "var(--bad)" }}>이메일 형식을 확인하세요: {bad.join(", ")}</div>}
-        <div className="note">첨부: {code}.pdf · 회사 메일 계정으로 발송되고 받는 사람에게는 보낸 직원 이름이 표시되며, 답장은 &lsquo;보내는 메일&rsquo;로 갑니다. 발송 기록은 감사 로그에 남습니다(주소·본문은 저장하지 않음).</div>
+        <div className="note">첨부: {code}.pdf{!skipSig && sig ? "(고객 서명 포함)" : ""} · 회사 메일 계정으로 발송되고 받는 사람에게는 보낸 직원 이름이 표시되며, 답장은 &lsquo;보내는 메일&rsquo;로 갑니다. 발송 기록은 감사 로그에 남습니다(주소·본문은 저장하지 않음).</div>
         <div className="row">
           <button className="btn pri" disabled={!canSend} onClick={send}>{busy ? "보내는 중…" : "메일 보내기"}</button>
         </div>
         {msg && <div className={msg.ok ? "state" : "state err"} role="status">{msg.text}</div>}
       </div>
+      )}
     </Modal>
   );
 }

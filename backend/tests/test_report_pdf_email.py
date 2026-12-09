@@ -164,3 +164,33 @@ def test_email_rate_limited(staff_a, monkeypatch, smtp_on):
     codes = [staff_a.post(f"/api/reports/{own['report_id']}/email", json={"to": ["a@example.com"]}).status_code for _ in range(4)]
     assert codes[-1] == 429 and codes.count(200) <= 2
     assert len(smtp_on) == codes.count(200)
+
+
+def _sig_png(blank=False):
+    import base64
+    import io
+    from PIL import Image, ImageDraw
+    im = Image.new("RGBA", (600, 200), (0, 0, 0, 0))
+    if not blank:
+        ImageDraw.Draw(im).line([(40, 150), (200, 60), (380, 160), (560, 50)], fill=(0, 0, 0, 255), width=6)
+    b = io.BytesIO(); im.save(b, "PNG")
+    return "data:image/png;base64," + base64.b64encode(b.getvalue()).decode()
+
+
+def test_customer_touch_signature_in_pdf_and_email(admin, report_ids, smtp_on):
+    """Owner 2026-12-09: 휴대폰 터치 고객 서명 → PDF 고객 확인 칸(이미지), 메일 첨부 PDF 에도 포함, 서명은 저장하지 않음."""
+    own, _ = report_ids
+    rid = own["report_id"]
+    plain = admin.get(f"/api/reports/{rid}/pdf").content
+    r = admin.post(f"/api/reports/{rid}/pdf", json={"customer_signature": _sig_png(), "customer_signer": "합성 고객"})
+    assert r.status_code == 200 and r.headers["content-type"] == "application/pdf"
+    assert b"/Subtype /Image" in r.content and b"/Subtype /Image" not in plain            # 서명 이미지가 들어감
+    assert admin.post(f"/api/reports/{rid}/pdf", json={"customer_signature": _sig_png(blank=True)}).json()["detail"]["code"] == "SIGNATURE_EMPTY"
+    assert admin.post(f"/api/reports/{rid}/pdf", json={"customer_signature": "data:image/jpeg;base64,AAAA"}).json()["detail"]["code"] == "SIGNATURE_INVALID"
+    e = admin.post(f"/api/reports/{rid}/email", json={"to": "customer@example.invalid", "customer_signature": _sig_png(), "customer_signer": "합성 고객"})
+    assert e.status_code == 200, e.text
+    att = [p for p in smtp_on[-1]["msg"].iter_attachments()][0].get_content()
+    assert b"/Subtype /Image" in att                                                      # 메일 PDF 에도 서명
+    with SessionLocal() as db:
+        a = db.scalar(select(AuditLog).where(AuditLog.action == "records.report_email").order_by(AuditLog.created_at.desc()).limit(1))
+        assert a.detail["customer_signed"] is True and "합성 고객" not in str(a.detail)        # 서명자 이름·이미지 미저장
