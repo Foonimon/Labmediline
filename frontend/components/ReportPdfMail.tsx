@@ -67,16 +67,22 @@ function MailModal({ reportId, code, onClose }: { reportId: string; code: string
     } finally { setSaving(false); }
   }
   async function preview() {
+    // 휴대폰(Owner 2026-12-09): 새 탭에 PDF 데이터를 여는 방식은 모바일 브라우저가 막는다 → 파일로 내려받아 기기 PDF 보기로 연다.
     if (!sig) return;
-    const w = window.open("", "_blank");
+    setMsg(null);
     try {
       const res = await fetch(`/api/reports/${reportId}/pdf`, { method: "POST", credentials: "same-origin", cache: "no-store",
         headers: { "Content-Type": "application/json", "X-Requested-With": "labmediline" }, body: JSON.stringify({ customer_signature: sig, customer_signer: signer.trim() || null }) });
       if (!res.ok) { const j = await res.json().catch(() => null); throw new Error(j?.detail?.message || `요청 실패 (${res.status})`); }
       const url = URL.createObjectURL(await res.blob());
-      if (w) w.location.href = url; else window.location.href = url;
-    } catch (e) { w?.close(); setMsg({ ok: false, text: errMsg(e) }); }
+      const a = document.createElement("a");
+      a.href = url; a.download = `${code}-서명본-미리보기.pdf`; a.rel = "noopener";
+      document.body.appendChild(a); a.click(); a.remove();
+      setTimeout(() => URL.revokeObjectURL(url), 60_000);
+      setMsg({ ok: true, text: "서명 넣은 PDF 를 내려받았습니다 — 다운로드 알림이나 파일 앱에서 여세요." });
+    } catch (e) { setMsg({ ok: false, text: errMsg(e) }); }
   }
+
 
   const ccFilled = cc.map((x) => x.trim()).filter(Boolean);
   const bad = [from.trim(), to.trim(), ...ccFilled].filter((x) => x && !EMAIL_RE.test(x));

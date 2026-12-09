@@ -248,6 +248,21 @@ def _hermes_activity(c):
                               for r in _rows(c, _HERMES_INSTR)]}
 
 
+_MAIL_LOG = """
+SELECT a.status, coalesce(a.detail->>'reason', left(a.detail->>'error', 80), '-'), count(*), max(a.created_at)::text
+FROM audit_logs a WHERE a.action = 'records.report_email' AND a.created_at > now() - interval '3 days' GROUP BY 1, 2 ORDER BY 4 DESC"""
+
+
+def _mail_status(c):
+    """메일 설정 여부(값은 호스트·포트·SSL 만, 계정·비밀번호 없음) + 최근 발송 결과."""
+    from ..mailer import mail_configured
+    s = get_settings()
+    return {"configured": mail_configured(), "enabled": s.report_email_enabled, "host": s.smtp_host or None, "port": s.smtp_port,
+            "ssl": s.smtp_ssl, "starttls": s.smtp_starttls, "user_set": bool(s.smtp_user), "password_set": bool(s.smtp_password),
+            "from_set": bool(s.smtp_from),
+            "recent": [dict(zip(("status", "reason", "count", "last"), r)) for r in _rows(c, _MAIL_LOG)]}
+
+
 def _cmp_status(c):
     return {"jobs": [dict(zip(("doc_no", "status", "outcome", "jobs", "attempts", "parts", "results", "errors"), r)) for r in _rows(c, _CMP_JOBS)],
             "studies": [dict(zip(("doc_no", "reader", "status", "studies", "results", "both_numeric", "out_of_range", "with_reference",
@@ -269,6 +284,7 @@ QUERIES = {
     "storage-usage": ("운영 저장 공간 사용량(폴더별 합계·파일 수, 파일명 없음)", _storage_usage),
     "sr-breakdown": ("서비스 리포트 원본·후보·정본 출처별 건수(문서당 후보 수 분포, 이름·내용 없음)", _sr_breakdown),
     "hermes-activity": ("Hermes Owner 지시 작업 최근 2일 상태·소요 시간·응답/오류 건수(내용 없음)", _hermes_activity),
+    "mail-status": ("메일 발송 설정 여부·최근 발송 결과(계정·비밀번호·주소 없음)", _mail_status),
     "raw-age": ("Raw 후보 중 달력 3개월 경과 건수(삭제 없음, RQ-02)", lambda c: {k: {"older_than_3_months": int(o), "total": int(t)} for k, o, t in _rows(c, _RAW_AGE)}),
 }
 
