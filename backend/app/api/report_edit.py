@@ -56,7 +56,8 @@ def edit_report(report_id: str, body: ReportEditIn, user: User = Depends(current
             continue
         new = sent[f]
         if isinstance(new, str):
-            new = new.strip() or None
+            from ..ingest.extract import norm_text
+            new = norm_text(new)   # 줄 나눔 유지, 줄 안 공백만 정리(Owner 2026-12-08)
         if f == "occurred_at" and new is None:
             raise err(422, "DATE_REQUIRED", "방문일은 비울 수 없습니다")
         old = getattr(r, f)

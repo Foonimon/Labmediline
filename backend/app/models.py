@@ -1517,3 +1517,56 @@ class RecordRegistration(Base):
     source_digest: Mapped[str] = mapped_column(String(64), nullable=False)
     registered_at: Mapped[datetime] = created()
     __table_args__ = (Index("ix_registration_org_review","org_id","review_status","registered_at"),)
+
+
+
+class ComparisonStudy(Base):
+    """0020 장비 비교검사 묶음(시트의 검체 1건). 환자 이름은 저장하지 않는다(검체 순번만)."""
+    __tablename__ = "comparison_studies"
+    study_id: Mapped[uuid.UUID] = pk()
+    org_id: Mapped[uuid.UUID] = fk("orgs.org_id")
+    document_id: Mapped[uuid.UUID | None] = fk("documents.document_id", True)
+    mapping_id: Mapped[uuid.UUID | None] = fk("import_mappings.mapping_id", True)
+    sheet_name: Mapped[str | None] = mapped_column(String(120))
+    sample_no: Mapped[int] = mapped_column(Integer, nullable=False, default=1)
+    sample_label: Mapped[str] = mapped_column(String(60), nullable=False)
+    title: Mapped[str | None] = mapped_column(String(300))
+    external_lab: Mapped[str | None] = mapped_column(String(100))
+    instrument: Mapped[str | None] = mapped_column(String(200))
+    customer_id: Mapped[uuid.UUID | None] = fk("customers.customer_id", True)
+    device_id: Mapped[uuid.UUID | None] = fk("devices.device_id", True)
+    study_date: Mapped[date | None] = mapped_column(Date)
+    status: Mapped[str] = mapped_column(String(12), nullable=False, default="PROPOSED")  # PROPOSED(판독·승인 대기)|ACTIVE(관리자 승인)|REJECTED|VOID
+    reader: Mapped[str] = mapped_column(String(12), nullable=False, default="MAPPING")   # MAPPING(열 매핑)|HERMES(Hermes 판독)
+    reader_note: Mapped[str | None] = mapped_column(Text)
+    approved_by: Mapped[uuid.UUID | None] = fk("users.user_id", True)
+    approved_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    review_note: Mapped[str | None] = mapped_column(Text)
+    created_by: Mapped[uuid.UUID | None] = fk("users.user_id", True)
+    created_at: Mapped[datetime] = created()
+
+
+class ComparisonResult(Base):
+    """0020 비교검사 항목별 결과: 외부(타 기관) 값·원내 값·단위·참고치와 계산한 차이."""
+    __tablename__ = "comparison_results"
+    result_id: Mapped[uuid.UUID] = pk()
+    study_id: Mapped[uuid.UUID] = fk("comparison_studies.study_id")
+    org_id: Mapped[uuid.UUID] = fk("orgs.org_id")
+    seq: Mapped[int] = mapped_column(Integer, nullable=False)
+    source_row: Mapped[int | None] = mapped_column(Integer)
+    instrument: Mapped[str | None] = mapped_column(String(200))
+    analyte: Mapped[str] = mapped_column(String(200), nullable=False)
+    hl_flag: Mapped[str | None] = mapped_column(String(20))
+    dp_flag: Mapped[str | None] = mapped_column(String(20))
+    external_raw: Mapped[str | None] = mapped_column(String(60))
+    external_value: Mapped[Decimal | None] = mapped_column(Numeric(18, 6))
+    internal_raw: Mapped[str | None] = mapped_column(String(60))
+    internal_value: Mapped[Decimal | None] = mapped_column(Numeric(18, 6))
+    unit: Mapped[str | None] = mapped_column(String(40))
+    reference_raw: Mapped[str | None] = mapped_column(String(80))
+    reference_low: Mapped[Decimal | None] = mapped_column(Numeric(18, 6))
+    reference_high: Mapped[Decimal | None] = mapped_column(Numeric(18, 6))
+    diff: Mapped[Decimal | None] = mapped_column(Numeric(18, 6))
+    diff_pct: Mapped[Decimal | None] = mapped_column(Numeric(18, 4))
+    external_in_range: Mapped[bool | None] = mapped_column(Boolean)
+    internal_in_range: Mapped[bool | None] = mapped_column(Boolean)

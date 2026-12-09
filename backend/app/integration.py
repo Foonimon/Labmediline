@@ -18,6 +18,7 @@ from sqlalchemy import text, and_, func, select
 from sqlalchemy.orm import Session
 
 from .audit import audit
+from .config import get_settings
 from .datatypes import DATA_TYPES, EVENT_TYPES, FIELD_SPECS, HISTORY_TYPES, MASTER_TYPES, field_names, required_fields
 from .ingest import tabular
 from .ingest.extract import DATE_RE, KNOWN_ANALYTES, norm_key, parse_date, parse_decimal
@@ -189,7 +190,8 @@ def normalize(db: Session, org_id, record_type: str, field: str, raw: str | None
     if field == "customer_code":
         m = re.search(r"(\d+)", v)
         return f"CUS-{int(m.group(1)):06d}" if m else None
-    return re.sub(r"\s+", " ", v)
+    from .ingest.extract import norm_text
+    return norm_text(v)   # Owner 2026-12-08: 서술 항목 줄 나눔 유지(줄 안 공백만 정리)
 
 
 # ------------------------------------------------------------------ identification (strict)
@@ -434,6 +436,10 @@ def process_tabular_document(db: Session, doc: Document, sheets: dict[str, list]
         stats["rows"] += len(rows) - (1 if hidx is not None else 0)
         db.flush()
         m = _make_mapping(db, doc, sheet, rows, record_types)
+        if doc.data_type == "COMPARISON" and get_settings().hermes_enabled:   # 비교검사: 양식이 매번 달라 Hermes 가 판독(Owner 2026-12-08)
+            from . import comparison_hermes
+            comparison_hermes.enqueue(db, doc, sheet)
+            continue
         if m.status == "SUGGESTED":
             stats["candidates"] += apply_mapping(db, m, user=None)
         else:
@@ -533,6 +539,18 @@ def apply_mapping(db: Session, mapping: ImportMapping, user) -> int:
         m.status = "SUPERSEDED"
     rows = db.scalars(select(SourceRow).where(SourceRow.document_id == doc.document_id, SourceRow.sheet_name == mapping.sheet_name,
                                               SourceRow.row_no > (mapping.header_row or 0), SourceRow.is_header.is_(False)).order_by(SourceRow.row_no)).all()
+    if rt == "COMPARISON":   # Owner 2026-12-08: 비교검사는 후보·승인 대신 별도 구조로 바로 저장(재적용 시 이전 묶음 보존)
+        from . import comparison
+        missing = [f for f in required_fields(rt) if f not in mapping.mapping]
+        if missing:
+            mapping.status, mapping.missing_required = "INCOMPLETE", missing
+            return 0
+        n = comparison.import_sheet(db, doc, mapping, rows, user)
+        mapping.status, mapping.missing_required = "APPLIED", []
+        doc.status = "APPROVED"   # 비교검사는 후보 승인 단계가 없음(구조화 저장 = 반영)
+        audit(db, org_id=doc.org_id, actor_id=user.user_id if user else None, action="integration.apply_mapping", target_type="document",
+              target_id=doc.document_id, detail={"sheet": mapping.sheet_name, "version": mapping.version, "record_type": rt, "comparison_results": n})
+        return n
     from . import candidates as svc
 
     n = 0

@@ -5,7 +5,7 @@ from fastapi import Depends, FastAPI
 from sqlalchemy import func, select, text
 from sqlalchemy.orm import Session
 
-from .api import knowledge, report_edit, report_pdf, direct_records, attachments, auth, candidates, cbr, imports, integration, master_changes, monitor, ops, ops_readonly, hermes, personal, sr_transcript, practical, practice, asset_reconcile, quality, records, schedule_opt, sessions, team, users
+from .api import comparisons, knowledge, report_edit, report_pdf, direct_records, attachments, auth, candidates, cbr, imports, integration, master_changes, monitor, ops, ops_readonly, hermes, personal, sr_transcript, sr_diagnostics, practical, practice, asset_reconcile, quality, records, schedule_opt, sessions, team, users
 from .api.common import Paging, row
 from . import jobs
 from .config import get_settings
@@ -33,9 +33,11 @@ async def lifespan(app: FastAPI):
 
 app = FastAPI(title="통합 AI 업무지원 시스템 API (MVP 1~4단계)", version=APP_VERSION, lifespan=lifespan,
               description="모든 모델 응답은 Fixture(DEMO)/Manual 입니다. 실제 Claude API·웹 검색은 5단계 후속이며 비활성.")
-for r in (knowledge, report_edit, report_pdf, asset_reconcile, direct_records, attachments, auth, imports, integration, candidates, quality, records, sessions, cbr, monitor, master_changes, ops, ops_readonly, hermes, sr_transcript, users, team, practical, personal, schedule_opt, practice):
+for r in (comparisons, knowledge, report_edit, report_pdf, asset_reconcile, direct_records, attachments, auth, imports, integration, candidates, quality, records, sessions, cbr, monitor, master_changes, ops, ops_readonly, hermes, sr_transcript, sr_diagnostics, users, team, practical, personal, schedule_opt, practice):
     app.include_router(r.router)
 app.include_router(monitor.hrouter)
+from .api import sr_reprocess as _sr_reprocess_api  # noqa: E402  관리자 SR OCR 재분석(Owner 2026-12-08)
+app.include_router(_sr_reprocess_api.router)
 
 
 @app.get("/api/health")

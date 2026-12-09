@@ -27,6 +27,18 @@ FIELDS = [
     ("follow_up", "후속 조치"),
 ]
 FIELD_KO = dict(FIELDS)
+# Owner 2026-12-08: 여러 줄로 쓰는 서술 항목 — OCR 원문 줄 나눔을 그대로 보존(다음 라벨·구역 전까지 이어지는 줄 포함)
+MULTILINE_FIELDS = {"symptom", "suspected_cause", "confirmed_cause", "action", "outcome", "follow_up"}
+_STOP_RE = re.compile(r"(서명|\bsignature\b|확인자|고객\s*확인)", re.I)
+
+
+def norm_text(v: str | None) -> str | None:
+    """서술 값 정리: 줄 나눔은 유지하고 줄 안의 연속 공백만 하나로, 빈 줄은 뺀다."""
+    if v is None:
+        return None
+    lines = [re.sub(r"[ \t\u00a0]+", " ", ln).strip() for ln in str(v).replace("\r\n", "\n").replace("\r", "\n").split("\n")]
+    out = "\n".join(ln for ln in lines if ln)
+    return out or None
 KNOWN_ANALYTES = ["HbA1c", "CRP", "TSH", "T4"]
 KNOWN_MODELS = ["DPH20", "AFIAS-6", "LX-7180", "LX-7810"]  # OCR 표기 보정용 후보 (정확 일치 우선)
 DATE_RE = re.compile(r"(\d{4})\s*[-./]\s*(\d{1,2})\s*[-./]\s*(\d{1,2})")
@@ -127,7 +139,7 @@ def _normalize_field(name: str, raw: str | None):
         return _closest(tok, KNOWN_MODELS, 0.75) or tok
     if name == "serial":
         return raw.strip().upper().replace(" ", "")
-    return re.sub(r"\s+", " ", raw).strip()
+    return norm_text(raw)
 
 
 def _parse_qc_row(line: Line, row_no: int) -> dict:
@@ -202,11 +214,14 @@ def extract(pages: list[tuple[int, str, list | None]]) -> Extraction:
     ex = Extraction()
     section = None
     qc_no = cal_no = 0
+    cur = None   # 이어 붙이는 중인 여러 줄 서술 항목
     for page_no, text, words in pages:
+        cur = None   # 쪽이 바뀌면 이어 붙이지 않음
         for line in page_lines(page_no, text, words):
             t = line.text
             compact = norm_key(t)
             if t.startswith("[") or t.startswith("|"):
+                cur = None
                 if "cal" in compact:
                     section = "CAL"
                     continue
@@ -227,6 +242,7 @@ def extract(pages: list[tuple[int, str, list | None]]) -> Extraction:
                     cal_no += 1
                     ex.rows.append(_parse_cal_row(line, cal_no))
                 continue
+            matched = None
             for name, rx in LABEL_RES:
                 if name in ex.fields:
                     continue
@@ -234,7 +250,26 @@ def extract(pages: list[tuple[int, str, list | None]]) -> Extraction:
                 if m:
                     raw = m.group(1).strip() or None
                     ex.fields[name] = {"raw": raw, "normalized": _normalize_field(name, raw), **_src(line)}
+                    matched = name
                     break
+            if matched:
+                cur = matched if matched in MULTILINE_FIELDS else None
+                continue
+            if any(rx.match(t) for _, rx in LABEL_RES) or _STOP_RE.search(t):
+                cur = None   # 이미 읽은 라벨이 다시 나오거나 서명란 → 이어 붙이기 끝
+                continue
+            if cur and t.strip():
+                f = ex.fields[cur]
+                f["raw"] = (f["raw"] + "\n" if f["raw"] else "") + t.strip()
+                f["normalized"] = _normalize_field(cur, f["raw"])
+                f["source_text"] = (f["source_text"] or "") + "\n" + t
+                if f.get("bbox") and line.bbox:   # 원문 표시 영역은 이어진 줄까지 합친다
+                    a, b = f["bbox"], line.bbox
+                    x1, y1 = min(a[0], b[0]), min(a[1], b[1])
+                    x2, y2 = max(a[0] + a[2], b[0] + b[2]), max(a[1] + a[3], b[1] + b[3])
+                    f["bbox"] = [x1, y1, x2 - x1, y2 - y1]
+                if line.conf is not None and f.get("confidence") is not None:
+                    f["confidence"] = round(min(f["confidence"], line.conf), 2)
     for name, _ in FIELDS:
         if name not in ex.fields:
             ex.fields[name] = {"raw": None, "normalized": None, "page_no": None, "bbox": None, "source_text": None, "confidence": None}

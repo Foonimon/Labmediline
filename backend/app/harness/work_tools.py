@@ -10,7 +10,7 @@ import uuid
 from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
-from sqlalchemy import func, select
+from sqlalchemy import func, or_, select
 
 from .. import master_changes as mc
 from ..models import Customer, Device, MasterChangeRequest, RecordCandidate
@@ -647,3 +647,36 @@ def get_my_activities(ctx, a: MyActivitiesIn):
     return _out("OK" if out else "EMPTY", ctx, records=out, total=len(out), source_ids=[x["activity_id"] for x in out],
                 scope={"owner": "SELF", "start": a.start, "end": a.end},
                 note="confirmation_status=DRAFT 는 직원 미확인 초안. 보고에는 확정/초안을 구분해 적는다.")
+
+
+
+# ------------------------------------------------------------------ 장비 비교검사 조회(Owner 2026-12-08, 0020)
+class ComparisonSearchIn(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    query: str | None = Field(default=None, max_length=100, description="검사명(예: Albumin)·검사장비 일부")
+    customer_id: uuid.UUID | None = None
+    limit: int = Field(default=10, ge=1, le=50)
+
+
+def search_comparisons(ctx, a: ComparisonSearchIn):
+    """비교검사(타 기관 결과 vs 원내 결과) 조회. 검체는 순번만(환자 정보 없음). 차이=원내−외부, 차이율=차이/외부."""
+    from .tools import _out
+    from .. import comparison as cmp
+    from ..models import ComparisonResult, ComparisonStudy
+    if a.customer_id and a.customer_id not in ctx.allowed:
+        return _out("DENIED", ctx, error="CUSTOMER_SCOPE_DENIED")
+    q = select(ComparisonStudy).where(ComparisonStudy.org_id == ctx.user.org_id, ComparisonStudy.status == "ACTIVE",
+                                      or_(ComparisonStudy.customer_id.is_(None), ComparisonStudy.customer_id.in_(ctx.allowed)))
+    if a.customer_id:
+        q = q.where(ComparisonStudy.customer_id == a.customer_id)
+    if a.query:
+        like = f"%{a.query.strip()}%"
+        q = q.where(or_(ComparisonStudy.instrument.ilike(like),
+                        ComparisonStudy.study_id.in_(select(ComparisonResult.study_id).where(ComparisonResult.analyte.ilike(like)))))
+    total = ctx.db.scalar(select(func.count()).select_from(q.subquery()))
+    rows = ctx.db.scalars(q.order_by(ComparisonStudy.created_at.desc(), ComparisonStudy.sample_no).limit(a.limit)).all()
+    recs = [cmp.study_dict(ctx.db, s, with_results=True) for s in rows]
+    if a.query:
+        for r in recs:
+            r["results"] = [x for x in r["results"] if a.query.lower() in x["analyte"].lower()] or r["results"]
+    return _out("OK" if recs else "EMPTY", ctx, records=recs, total=total, source_ids=[r["study_id"] for r in recs])

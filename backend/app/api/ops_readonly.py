@@ -105,6 +105,39 @@ def _rows(conn, sql):
     return [list(r) for r in conn.execute(text(sql))]
 
 
+_CMP_JOBS = """
+SELECT d.doc_no, j.status, coalesce(j.checkpoint->>'outcome', '-'), count(*), sum(j.attempts),
+       max((j.checkpoint->>'parts')::int), coalesce(sum((j.checkpoint->>'results')::int), 0),
+       string_agg(DISTINCT substring(coalesce(j.last_error, '') from '([A-Za-z_]+(Error|Timeout|Exception|Unavailable|FAILED|OPEN))'), ',')
+FROM work_jobs j JOIN documents d ON d.document_id = j.ref_id
+WHERE j.kind = 'HERMES_COMPARISON' GROUP BY 1, 2, 3 ORDER BY 1, 2, 3"""
+_CMP_STUDIES = """
+SELECT d.doc_no, s.reader, s.status, count(DISTINCT s.study_id), count(r.result_id),
+       count(r.result_id) FILTER (WHERE r.external_value IS NOT NULL AND r.internal_value IS NOT NULL),
+       count(r.result_id) FILTER (WHERE r.external_in_range = false OR r.internal_in_range = false),
+       count(r.result_id) FILTER (WHERE r.reference_raw IS NOT NULL), count(DISTINCT r.analyte),
+       count(DISTINCT s.study_id) FILTER (WHERE s.reader_note IS NOT NULL),
+       count(r.result_id) FILTER (WHERE r.external_raw IS NULL), count(r.result_id) FILTER (WHERE r.internal_raw IS NULL),
+       count(r.result_id) FILTER (WHERE r.internal_raw IS NOT NULL AND r.internal_value IS NULL),
+       count(r.result_id) FILTER (WHERE r.external_raw IS NOT NULL AND r.external_value IS NULL),
+       count(DISTINCT s.study_id) FILTER (WHERE s.reader_note LIKE '%[서버 검증]%'),
+       count(DISTINCT s.customer_id)
+FROM comparison_studies s JOIN documents d ON d.document_id = s.document_id
+LEFT JOIN comparison_results r ON r.study_id = s.study_id GROUP BY 1, 2, 3 ORDER BY 1, 2, 3"""
+_CMP_AUDIT = """
+SELECT action, status, count(*), max(created_at)::text FROM audit_logs
+WHERE action IN ('hermes.comparison_read', 'comparison.hermes_read', 'comparison.convert', 'comparison.reread', 'comparison.approve', 'comparison.reject')
+  AND created_at > now() - interval '3 days' GROUP BY 1, 2 ORDER BY 1, 2"""
+
+
+def _cmp_status(c):
+    return {"jobs": [dict(zip(("doc_no", "status", "outcome", "jobs", "attempts", "parts", "results", "errors"), r)) for r in _rows(c, _CMP_JOBS)],
+            "studies": [dict(zip(("doc_no", "reader", "status", "studies", "results", "both_numeric", "out_of_range", "with_reference",
+                                  "distinct_analytes", "with_note", "external_empty", "internal_empty", "internal_text", "external_text",
+                                  "server_flagged_studies", "customers"), r)) for r in _rows(c, _CMP_STUDIES)],
+            "audit": [dict(zip(("action", "status", "count", "last_at"), r)) for r in _rows(c, _CMP_AUDIT)]}
+
+
 QUERIES = {
     "revision": ("운영 DB migration revision", lambda c: {"alembic_version": [r[0] for r in _rows(c, "SELECT version_num FROM alembic_version")]}),
     "sr-inventory": ("서비스 리포트 출처 앵커·중복 분류 건수(SR-PIPE §13.1)", lambda c: {k: int(v) for k, v in _rows(c, _SR_ANCHOR)}),
@@ -113,6 +146,7 @@ QUERIES = {
     "search-suggestion-stored": ("저장된 Google 검색 제안 HTML 범위(P1-T9 R2, 건수·크기만)", lambda c: dict(zip(("messages", "bytes", "sessions", "first_day", "last_day"), _rows(c, _CHIP_STORED)[0]))),
     "sr-anchor-survey": ("SR 원본 쪽 앵커 Backfill 조사(P1-T8 S4, 건수만)", lambda c: _rows(c, _SR_ANCHOR_SURVEY)[0][0]),
     "backup-status": ("논리 백업·복원 시험 최근 결과(구조화 요약, P1-T7)", lambda c: _backup_summary()),
+    "comparison-read": ("비교검사 Hermes 판독 진행·결과 건수(원본 번호·상태·건수만, 값·이름 없음)", _cmp_status),
     "raw-age": ("Raw 후보 중 달력 3개월 경과 건수(삭제 없음, RQ-02)", lambda c: {k: {"older_than_3_months": int(o), "total": int(t)} for k, o, t in _rows(c, _RAW_AGE)}),
 }
 
