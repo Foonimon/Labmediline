@@ -21,8 +21,8 @@ def test_direct_sr_editable_by_admin_and_team_lead_not_staff(scenario):
     rid = a["report_id"]
     det = admin.get(f"/api/reports/{rid}").json()
     assert det["direct_registration"] and det["editable"] is True and det["revision"] >= 1
-    assert staff.get(f"/api/reports/{rid}").json()["editable"] is False
-    assert staff.put(f"/api/reports/{rid}", json={"expected_revision": det["revision"], "symptom": "x", "reason": "직원 시도"}).status_code == 403
+    # Owner 2026-12-11 결정 변경: 모든 직원이 서비스리포트를 직접 수정(이전: 관리자·팀장만). 수정 가능 표시만 확인하고 실제 수정은 아래 흐름 유지.
+    assert staff.get(f"/api/reports/{rid}").json()["editable"] is True
     r = admin.put(f"/api/reports/{rid}", json={"expected_revision": det["revision"], "symptom": "합성 수정 후 증상", "action": "합성 부품 교체", "reason": "오기 정정"})
     assert r.status_code == 200, r.text
     assert r.json()["symptom"] == "합성 수정 후 증상" and r.json()["revision"] == det["revision"] + 1

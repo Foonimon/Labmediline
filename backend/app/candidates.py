@@ -3,6 +3,7 @@
 정본(service_reports/qc_results/cal_events)은 approve() 의 단일 트랜잭션에서만 생성된다.
 """
 import copy
+import re
 import uuid
 from datetime import date
 from decimal import Decimal
@@ -616,6 +617,10 @@ def _approve_report(db: Session, cand: RecordCandidate, user, expected_version) 
     occurred = parse_date(flds.get("visit_date"))
     if not (cand.customer_id and occurred):
         raise CandidateError("VALIDATION_BLOCKED", "거래처와 방문일이 확정되어야 합니다")
+    return _create_report(db, cand, user, flds, occurred)
+
+
+def _create_report(db: Session, cand: RecordCandidate, user, flds: dict, occurred, action: str = "candidate.approve", extra: dict | None = None) -> ServiceReport:
     lineage_ids = select(RecordCandidate.candidate_id).where(RecordCandidate.lineage_id == cand.lineage_id)
     prev = db.scalar(select(ServiceReport).where(ServiceReport.candidate_id.in_(lineage_ids)).with_for_update())
     if prev is not None:
@@ -662,10 +667,79 @@ def _approve_report(db: Session, cand: RecordCandidate, user, expected_version) 
     from .memory_delivery import deliver
 
     deliver(db, ev)
-    audit(db, org_id=cand.org_id, actor_id=user.user_id, action="candidate.approve", target_type="service_report", target_id=report.report_id,
-          detail={"candidate_id": str(cand.candidate_id), "version": cand.version})
+    audit(db, org_id=cand.org_id, actor_id=user.user_id, action=action, target_type="service_report", target_id=report.report_id,
+          detail={"candidate_id": str(cand.candidate_id), "version": cand.version, **(extra or {})})
     db.flush()
     return report
+
+
+# ------------------------------------------------------------------ Owner 강제 승인 (Owner 2026-12-11)
+# "입력을 했는데도 에러가 나온다 그냥 전부 승인처리해주고 나중에 서비스리포트 수정을 모든 직원이 직접 할수있게"
+# 보완 필요(MAJOR) 소견은 Owner 결정으로 넘기되, DB 구조상 필수인 거래처·방문일은 있어야 한다(거래처 자동 생성 금지).
+# 치명(CRITICAL: 원문에 없는 값·다른 거래처 장비 등) 소견이 있으면 넘기지 않는다. 불확실 표시는 값에 그대로 남긴다.
+FORCEABLE = ("VERIFIED", "NEEDS_INPUT")
+_MARKERS = re.compile(r"판독\s*불명|확인\s*필요|추정|[\[\]?]")
+_DATE_RE = re.compile(r"(\d{4})\s*[년./-]\s*(\d{1,2})\s*[월./-]\s*(\d{1,2})")
+
+
+def lenient(raw: str | None) -> str | None:
+    """'[OO병원 추정]' → 'OO병원'. 불확실 표시만 지운 값(식별·날짜 해석용). 저장 값은 원문을 그대로 둔다."""
+    if not raw:
+        return None
+    v = re.sub(r"\s+", " ", _MARKERS.sub(" ", raw)).strip(" :·,")
+    return v or None
+
+
+def _lenient_date(raw: str | None):
+    m = _DATE_RE.search(lenient(raw) or "")
+    if not m:
+        return None
+    try:
+        d = date(int(m.group(1)), int(m.group(2)), int(m.group(3)))
+    except ValueError:
+        return None
+    return d if d <= date.today() else None
+
+
+def force_approve(db: Session, candidate_id, *, user, reason: str) -> dict:
+    db.execute(text("select pg_advisory_xact_lock(hashtextextended(:key,0))"), {"key": "direct-registration:" + str(user.org_id)})
+    cand = db.scalar(select(RecordCandidate).where(RecordCandidate.candidate_id == candidate_id).with_for_update().execution_options(populate_existing=True))
+    if cand is None or cand.org_id != user.org_id or cand.record_type != "SERVICE_REPORT":
+        raise CandidateError("NOT_FOUND", "서비스리포트 후보 없음", 404)
+    existing = db.scalar(select(ServiceReport).where(ServiceReport.candidate_id == cand.candidate_id))
+    if existing:
+        return {"report_id": str(existing.report_id), "code": f"SR-{existing.report_no:04d}", "already": True}
+    if cand.status not in FORCEABLE or is_discarded(cand):
+        raise CandidateError("NOT_FORCEABLE", f"강제 승인 대상 아님(현재 {cand.status})", 409)
+    case = validate(db, cand, actor_id=user.user_id)
+    db.flush()   # autoflush 꺼짐: 방금 기록한 소견을 읽기 전에 반영
+    items = list(db.scalars(select(FailureItem).where(FailureItem.case_id == case.case_id)))
+    critical = [i.code for i in items if i.severity == "CRITICAL"]
+    if critical:
+        raise CandidateError("CRITICAL_FINDING", "치명 소견이 있어 강제 승인 불가: " + ", ".join(sorted(set(critical))), 409)
+    fs = list(fields_of(db, cand.candidate_id))
+    raw = {f.field_name: f.raw_value for f in fs}
+    flds = {f.field_name: (f.normalized_value if f.normalized_value not in (None, "") else (f.raw_value or None)) for f in fs}
+    occurred = parse_date((next((f.normalized_value for f in fs if f.field_name == "visit_date"), None))) or _lenient_date(raw.get("visit_date"))
+    customer_id, device_id = cand.customer_id, cand.device_id
+    if not customer_id:
+        name, region = split_hospital(lenient(raw.get("hospital")))
+        rc = resolve_customer(db, user.org_id, name, region)
+        if rc["status"] == "OK" and rc.get("method") == "EXACT":
+            customer_id = uuid.UUID(rc["customer_id"])
+    if not customer_id:
+        raise CandidateError("NO_CUSTOMER", "거래처를 정할 수 없습니다 — 검토 화면에서 거래처를 고른 뒤 다시 승인하세요", 422)
+    if not occurred:
+        raise CandidateError("NO_DATE", "방문일을 날짜로 읽을 수 없습니다 — 검토 화면에서 방문일을 입력한 뒤 다시 승인하세요", 422)
+    if not device_id:
+        rd = resolve_device(db, user.org_id, customer_id, lenient(raw.get("model")), None, occurred)
+        if rd["status"] in ("OK", "NEEDS_CONFIRM") and len(rd.get("candidates") or []) == 1 and not rd.get("conflict"):
+            device_id = uuid.UUID(rd["candidates"][0]["device_id"])
+    cand.customer_id, cand.device_id = customer_id, device_id
+    rep = _create_report(db, cand, user, flds, occurred, action="candidate.owner_force_approve",
+                         extra={"reason": reason, "bypassed": sorted({i.code for i in items}), "device_linked": bool(device_id)})
+    return {"report_id": str(rep.report_id), "code": f"SR-{rep.report_no:04d}", "device_linked": bool(device_id),
+            "bypassed": sorted({i.code for i in items})}
 
 
 def reject(db: Session, cand: RecordCandidate, *, user, reason: str) -> None:

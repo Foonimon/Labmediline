@@ -8,7 +8,7 @@ import { api } from "@/lib/api";
 import { Loading, ToastProvider } from "./ui";
 import { LoginNotice } from "./LoginNotice";
 
-export type Me = { user_id: string; email: string; name: string; role: "ADMIN" | "STAFF"; department: string; org_name: string; agent_id: string; policy_version: string; must_change_password?: boolean; test_ai?: { provider: string; label: string; model: string; fallback?: string }[]; ai_models?: { provider: string; family: string; model: string; available: boolean; reason: string }[] };
+export type Me = { user_id: string; email: string; name: string; role: "ADMIN" | "STAFF"; department: string; org_name: string; agent_id: string; policy_version: string; must_change_password?: boolean; is_owner?: boolean; test_ai?: { provider: string; label: string; model: string; fallback?: string }[]; ai_models?: { provider: string; family: string; model: string; available: boolean; reason: string }[] };
 const MeCtx = createContext<Me | null>(null);
 export const useMe = () => useContext(MeCtx) as Me;
 

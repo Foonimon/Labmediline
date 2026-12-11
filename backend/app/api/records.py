@@ -266,8 +266,7 @@ def reports(customer_id: str | None = None, device_id: str | None = None, date_f
 
 
 def _can_edit_report(db, user) -> bool:
-    from .. import practice as pr
-    return user.role == "ADMIN" or bool(pr.team_lead_role(db, user))
+    return bool(user.active)   # Owner 2026-12-11: 모든 직원 수정 가능
 
 
 @router.get("/api/reports/{report_id}")

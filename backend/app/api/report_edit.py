@@ -32,18 +32,20 @@ class ReportEditIn(BaseModel):
     action: str | None = Field(default=None, max_length=4000)
     outcome: str | None = Field(default=None, max_length=4000)
     follow_up: str | None = Field(default=None, max_length=4000)
+    customer_id: str | None = None
+    device_id: str | None = None   # "" = 장비 연결 해제
     reason: str = Field(min_length=2, max_length=500)
 
 
 def _editor(db, user) -> bool:
-    from .. import practice as pr
-    return user.role == "ADMIN" or bool(pr.team_lead_role(db, user))
+    """Owner 2026-12-11: 모든 직원이 서비스리포트를 직접 수정(동시 수정 차단·변경 전후 감사는 그대로)."""
+    return bool(user.active)
 
 
 @router.put("/api/reports/{report_id}")
 def edit_report(report_id: str, body: ReportEditIn, user: User = Depends(current_user), db: Session = Depends(get_db)):
     if not _editor(db, user):
-        raise err(403, "FORBIDDEN", "서비스리포트 수정은 관리자 또는 실무 팀장만")
+        raise err(403, "FORBIDDEN", "비활성 계정은 수정할 수 없습니다")
     r = db.get(ServiceReport, parse_uuid(report_id), with_for_update=True, populate_existing=True)
     if not r or r.org_id != user.org_id or r.customer_id not in allowed_customer_ids(db, user):
         raise err(404, "NOT_FOUND", "리포트 없음")
@@ -65,6 +67,23 @@ def edit_report(report_id: str, body: ReportEditIn, user: User = Depends(current
             changed[f] = {"before": old.isoformat() if hasattr(old, "isoformat") else old,
                           "after": new.isoformat() if hasattr(new, "isoformat") else new}
             setattr(r, f, new)
+    old_device = r.device_id
+    if "customer_id" in sent or "device_id" in sent:
+        from ..models import Device
+        cid = parse_uuid(sent["customer_id"]) if sent.get("customer_id") else r.customer_id
+        if cid not in allowed_customer_ids(db, user):
+            raise err(404, "NOT_FOUND", "거래처 없음")
+        did = r.device_id if "device_id" not in sent else (parse_uuid(sent["device_id"]) if sent["device_id"] else None)
+        if "customer_id" in sent and "device_id" not in sent and cid != r.customer_id:
+            did = None   # 거래처를 바꾸면 이전 거래처 장비 연결은 끊는다
+        if did is not None:
+            d = db.get(Device, did)
+            if not d or d.org_id != user.org_id or d.customer_id != cid:
+                raise err(422, "DEVICE_MISMATCH", "선택한 장비가 그 거래처 장비가 아닙니다")
+        for f, new in (("customer_id", cid), ("device_id", did)):
+            if getattr(r, f) != new:
+                changed[f] = {"before": str(getattr(r, f)) if getattr(r, f) else None, "after": str(new) if new else None}
+                setattr(r, f, new)
     if not changed:
         from .records import report_detail
         return report_detail(report_id, user, db)
@@ -72,8 +91,8 @@ def edit_report(report_id: str, body: ReportEditIn, user: User = Depends(current
     audit(db, org_id=user.org_id, actor_id=user.user_id, action="report.edit", target_type="service_report", target_id=r.report_id,
           detail={"revision": r.revision, "changed": changed, "reason": body.reason, "qc_cal_rows": "not_resynced"})
     from .. import cbr
-    if r.device_id:
-        cbr.rebuild_device(db, r.device_id)
+    for dev in {r.device_id, old_device} - {None}:
+        cbr.rebuild_device(db, dev)
     cust = db.get(Customer, r.customer_id)
     last = db.scalar(select(func.max(MemoryVersion.version)).where(MemoryVersion.subject_type == "SERVICE_REPORT",
                                                                    MemoryVersion.subject_id == r.report_id)) or 0

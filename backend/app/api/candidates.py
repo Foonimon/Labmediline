@@ -236,7 +236,11 @@ def revise(candidate_id: str, body: ReviseIn, user: User = Depends(current_user)
         raise err(422, "REASON_REQUIRED", "정정 사유를 입력하세요")
     from ..datatypes import field_names
 
-    unknown = set(body.fields) - set(field_names(cand.record_type)) - (set(svc.TEXT_FIELDS) if cand.record_type == "SERVICE_REPORT" else set())
+    existing = {f.field_name for f in svc.fields_of(db, cand.candidate_id)}   # 전산화본 추가 항목(작업구분·고객서명 등)도 고칠 수 있게(Owner 12-11)
+    if cand.extractor_version == svc.TRANSCRIPT_EXTRACTOR:
+        from ..sr_transcript import EXTRA_KEYS
+        existing |= set(EXTRA_KEYS)
+    unknown = set(body.fields) - set(field_names(cand.record_type)) - existing - (set(svc.TEXT_FIELDS) if cand.record_type == "SERVICE_REPORT" else set())
     if unknown:
         raise err(422, "UNKNOWN_FIELD", f"알 수 없는 필드: {unknown}")
     try:

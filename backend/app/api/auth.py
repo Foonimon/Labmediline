@@ -27,7 +27,8 @@ def me_dict(db: Session, u: User) -> dict:
     org = db.get(Org, u.org_id)
     return {"user_id": str(u.user_id), "email": u.email, "name": u.name, "role": u.role, "department": u.department,
             "org_id": str(u.org_id), "org_name": org.name, "agent_id": str(agent.agent_id) if agent else None,
-            "policy_version": agent.policy_version if agent else None, "test_ai": _test_ai(u), "ai_models": _ai_models(u), "must_change_password": u.must_change_password}
+            "policy_version": agent.policy_version if agent else None, "test_ai": _test_ai(u), "ai_models": _ai_models(u), "must_change_password": u.must_change_password,
+            "is_owner": bool(get_settings().hermes_owner_email) and u.role == "ADMIN" and u.email.lower() == get_settings().hermes_owner_email.strip().lower()}
 
 
 def _test_ai(u: User) -> list[dict]:

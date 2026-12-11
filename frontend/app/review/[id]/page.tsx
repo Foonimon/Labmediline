@@ -1,6 +1,7 @@
 "use client";
 import Link from "next/link";
 import { use, useEffect, useMemo, useState } from "react";
+import { useMe } from "@/components/Shell";
 import { api, kst } from "@/lib/api";
 import { SourceViewer, type Box } from "@/components/SourceViewer";
 import { errMsg, Guard, Pill, RuleBadge, St, useApi, useToast } from "@/components/ui";
@@ -42,6 +43,18 @@ export default function ReviewDetail({ params }: { params: Promise<{ id: string 
   const editable = c && !["APPROVED", "REJECTED", "SUPERSEDED"].includes(c.status);
   const dirty = Object.keys(fe).length > 0 || Object.keys(re).length > 0 || cust !== (c?.customer_id || "") || dev !== (c?.device_id || "") || !!decision;
   const go = (cid: string) => (location.href = `/review/${cid}`);
+  const me = useMe();
+  const force = async (all: boolean) => {
+    const why = reason.trim() || "Owner 강제 승인(원본 대조 후 리포트 화면에서 수정)";
+    if (!window.confirm(all ? "이 원본의 보완 필요·검증 통과 SR 후보를 모두 Owner 결정으로 승인할까요?\n거래처·방문일을 정할 수 없는 건은 건너뜁니다." : "이 후보를 Owner 결정으로 승인할까요?")) return;
+    setBusy(true);
+    try {
+      const r = await api.post<any>("/api/admin/sr/force-approve", all ? { document_id: c.document_id, reason: why } : { candidate_ids: [c.candidate_id], reason: why });
+      const sk = r.skipped as any[];
+      toast(`강제 승인 ${r.approved}건` + (sk.length ? ` · 건너뜀 ${sk.length}건: ${[...new Set(sk.map((x) => x.message))].join(" / ")}` : ""), sk.length > 0);
+      q.reload();
+    } catch (e) { toast(errMsg(e), true); } finally { setBusy(false); }
+  };
 
   const revise = async () => {
     if (!reason.trim()) { toast("정정 사유를 입력하세요", true); return; }
@@ -158,6 +171,13 @@ export default function ReviewDetail({ params }: { params: Promise<{ id: string 
                   <button className="btn warn" disabled={busy} onClick={() => action("discard")} title="중복으로 올라온 후보를 검수 목록에서 삭제(보존형)">중복 삭제</button>
                   <button className="btn pri" disabled={busy || c.status !== "VERIFIED" || dirty} onClick={() => action("approve")} title={c.status !== "VERIFIED" ? "차단 오류가 남아 있으면 승인할 수 없습니다" : ""}>승인</button>
                 </div>
+                {me?.is_owner && c.record_type === "SERVICE_REPORT" && ["VERIFIED", "NEEDS_INPUT"].includes(c.status) && (
+                  <div className="row">
+                    <button className="btn pri" disabled={busy || dirty} onClick={() => force(false)} title="보완 필요 소견을 넘기고 정본 등록(거래처·방문일 필요)">Owner 강제 승인</button>
+                    {c.document_id && <button className="btn" disabled={busy || dirty} onClick={() => force(true)}>이 원본 SR 전체 강제 승인</button>}
+                    <span className="note">등록 후 모든 직원이 리포트 화면에서 수정할 수 있습니다. 치명 소견·거래처 미정 건은 건너뜁니다.</span>
+                  </div>
+                )}
               </>
             )}
           </section>

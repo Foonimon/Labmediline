@@ -192,6 +192,10 @@ def to_candidate_fields(pg: dict) -> dict:
     return out
 
 
+EXTRA_KEYS = ("work_types", "manufacturer", "installed_on", "phone", "address", "parts", "parts_total", "billed_total_vat",
+              "requested_on", "customer_signer", "customer_sign", "transcript_note")
+
+
 def extra_fields(pg: dict) -> dict:
     """기존 필드에 없는 양식 항목은 원문 그대로 추가 필드로 보존(검토 화면 표시용)."""
     f = pg["fields"]

@@ -60,3 +60,40 @@ def my_queue(user: User = Depends(current_user), db: Session = Depends(get_db)):
                       "document": docs[c.document_id].filename if c.document_id in docs else None,
                       "needs_check": sum(1 for v in mk.values() if v in ("unreadable", "inferred", "pending_review"))})
     return {"items": items, "pending": len(items), "done": done}
+
+
+# ------------------------------------------------------------------ Owner 강제 승인 (Owner 2026-12-11)
+from pydantic import BaseModel, Field  # noqa: E402
+
+
+class ForceIn(BaseModel):
+    candidate_ids: list[str] = Field(default_factory=list, max_length=200)
+    document_id: str | None = None
+    reason: str = Field(min_length=2, max_length=500)
+
+
+@router.post("/api/admin/sr/force-approve")
+def force_approve(body: ForceIn, db: Session = Depends(get_db), admin: User = Depends(require_admin)):
+    """보완 필요 SR 후보를 Owner 결정으로 승인(정본 등록). 건마다 따로 처리하고 막힌 건은 사유와 함께 돌려준다.
+    거래처·방문일이 없거나 치명 소견이 있으면 넘기지 않는다. 등록 후 모든 직원이 리포트 화면에서 고칠 수 있다."""
+    from .. import candidates as svc
+    from .hermes import require_owner
+
+    require_owner(admin)
+    ids = [parse_uuid(x) for x in body.candidate_ids]
+    if body.document_id:
+        ids += list(db.scalars(select(RecordCandidate.candidate_id).where(
+            RecordCandidate.org_id == admin.org_id, RecordCandidate.document_id == parse_uuid(body.document_id),
+            RecordCandidate.record_type == "SERVICE_REPORT", RecordCandidate.status.in_(svc.FORCEABLE)).order_by(RecordCandidate.created_at)))
+    if not ids:
+        raise err(422, "EMPTY", "승인할 후보가 없습니다")
+    done, skipped = [], []
+    for cid in dict.fromkeys(ids):
+        try:
+            res = svc.force_approve(db, cid, user=admin, reason=body.reason.strip())
+            db.commit()
+            done.append({"candidate_id": str(cid), **res})
+        except svc.CandidateError as e:
+            db.rollback()
+            skipped.append({"candidate_id": str(cid), "code": e.code, "message": e.message})
+    return {"approved": len(done), "skipped": skipped, "items": done}
