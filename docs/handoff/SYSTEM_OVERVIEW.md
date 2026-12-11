@@ -54,6 +54,7 @@
 ```
 
 - **api 는 외부 도메인이 없다.** 브라우저는 web 의 `/api/*` 프록시만 쓴다(쿠키 인증·CSRF 헤더 `X-Requested-With`).
+  단 내부 전용 경로 `/api/hermes/mcp`(Hermes→api 내부망)와 `/api/ops/readonly*`(토큰 조회)는 `frontend/middleware.ts` 가 웹에서 404 로 막는다. Hermes 의 `SITE_MCP_URL` 은 반드시 api 내부망 주소여야 한다(웹 주소면 연결이 끊긴다).
 - 볼륨: api-volume 500MB(**가득 참 — K2**), Postgres 500MB(약 230MB 사용), hermes-volume 500MB.
 - 요금제: Hobby. **SMTP 포트(25·465·587) 차단** → 메일 발송 불가(K2). HTTPS 메일(Resend) 코드는 준비됨.
 - 기동 순서(`backend/start.sh`): `alembic upgrade head` → `scripts.ops_init`(관리자 초기화, 멱등) → ingest worker 백그라운드 → uvicorn.
@@ -70,7 +71,8 @@
 
 ### 2.3 운영 상태를 보는 방법(운영 DB 직접 접속 금지)
 
-`GET /api/ops/readonly/{name}` — 읽기 전용 트랜잭션 + SELECT 전용 역할, **건수·분류만** 돌려준다(헤더 `X-Ops-Token`, 운영 변수 `OPS_READONLY_TOKEN`).
+`GET /api/ops/readonly/{name}` — 읽기 전용 트랜잭션 + SELECT 전용 역할, **건수·분류만** 돌려준다(헤더 `X-Ops-Token`, 운영 변수 `OPS_READONLY_TOKEN`). 이 토큰 경로는 api 내부망에서만 닿는다(웹은 404).
+웹 주소로 조회하려면 관리자로 로그인한 뒤 `GET /api/admin/ops-readonly/{name}`(같은 고정 조회, 쿠키 인증)을 쓴다. 두 경로는 분당 30회 한도를 공유하고 잘못된 토큰 시도도 센다.
 
 | 조회 이름 | 용도 |
 |---|---|

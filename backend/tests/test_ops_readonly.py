@@ -76,3 +76,24 @@ def test_writes_blocked_and_users_hidden():
         finally:
             t.rollback()
 
+
+
+# ---------------------------------------------------------------- 점검 5번: 웹 노출 차단의 대체 경로·한도
+def test_admin_session_path_runs_the_same_fixed_queries(admin, staff_a):
+    r = admin.get("/api/admin/ops-readonly/revision")
+    assert r.status_code == 200 and r.json()["read_only"] is True and r.json()["query"] == "revision"
+    names = [q["name"] for q in admin.get("/api/admin/ops-readonly").json()["queries"]]
+    assert "storage-usage" in names and "backup-status" in names
+    assert admin.get("/api/admin/ops-readonly/drop-table").status_code == 404
+    assert staff_a.get("/api/admin/ops-readonly/revision").status_code == 403                      # 직원 불가
+    assert TestClient(app).get("/api/admin/ops-readonly/revision").status_code == 401              # 비로그인 불가
+
+
+def test_wrong_token_attempts_count_toward_the_rate_limit(client):
+    ops_readonly._calls.clear()
+    try:
+        assert [client.get("/api/ops/readonly/revision", headers={"X-Ops-Token": "x" * 40}).status_code for _ in range(30)] == [401] * 30
+        assert client.get("/api/ops/readonly/revision", headers={"X-Ops-Token": "x" * 40}).status_code == 429   # 추측 대입 차단
+        assert client.get("/api/ops/readonly/revision", headers={"X-Ops-Token": TOKEN}).status_code == 429
+    finally:
+        ops_readonly._calls.clear()

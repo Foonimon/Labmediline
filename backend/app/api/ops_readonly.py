@@ -10,11 +10,13 @@ import logging
 import threading
 import time
 
-from fastapi import APIRouter, Header
+from fastapi import APIRouter, Depends, Header
 from sqlalchemy import text
 
 from ..config import get_settings
 from ..db import engine
+from ..models import User
+from ..security import require_admin
 from ..sr_anchor import SURVEY_SQL as _SR_ANCHOR_SURVEY
 from .common import err
 
@@ -308,18 +310,23 @@ def _ensure_role() -> bool:
         return _role_ok
 
 
-def _auth(token: str | None) -> None:
-    expected = get_settings().ops_readonly_token
-    if len(expected) < 32:
-        raise err(404, "NOT_FOUND", "없음")
-    if not token or not hmac.compare_digest(token.encode(), expected.encode()):
-        raise err(401, "UNAUTHORIZED", "조회 토큰이 올바르지 않습니다")
+def _rate() -> None:
+    """분당 30회(토큰·관리자 경로 공통). 잘못된 토큰 시도도 센다 — 추측 대입을 같은 한도로 막는다."""
     now = time.monotonic()
     with _lock:
         _calls[:] = [t for t in _calls if now - t < 60]
         if len(_calls) >= 30:
             raise err(429, "RATE_LIMITED", "잠시 후 다시 시도하세요")
         _calls.append(now)
+
+
+def _auth(token: str | None) -> None:
+    expected = get_settings().ops_readonly_token
+    if len(expected) < 32:
+        raise err(404, "NOT_FOUND", "없음")
+    _rate()
+    if not token or not hmac.compare_digest(token.encode(), expected.encode()):
+        raise err(401, "UNAUTHORIZED", "조회 토큰이 올바르지 않습니다")
 
 
 def execute_readonly(fn):
@@ -355,4 +362,24 @@ def query(name: str, x_ops_token: str | None = Header(None)):
     if name not in QUERIES:
         raise err(404, "UNKNOWN_QUERY", "정해진 조회만 실행할 수 있습니다")
     log.info("ops_readonly query=%s", name)
+    return run_query(name)
+
+
+# 관리자 세션(로그인 쿠키) 경로 — 웹 프록시는 /api/ops/readonly·/api/hermes/mcp 를 인터넷에 내지 않는다(frontend/middleware.ts).
+# 운영 읽기 조회를 웹 주소로 하려면 관리자로 로그인한 뒤 이 경로를 쓴다(같은 고정 조회·같은 읽기 전용 실행).
+arouter = APIRouter(prefix="/api/admin/ops-readonly", tags=["ops-readonly"])
+
+
+@arouter.get("")
+def admin_list_queries(_admin: User = Depends(require_admin)):
+    _rate()
+    return {"queries": [{"name": k, "title": v[0]} for k, v in QUERIES.items()]}
+
+
+@arouter.get("/{name}")
+def admin_query(name: str, admin: User = Depends(require_admin)):
+    _rate()
+    if name not in QUERIES:
+        raise err(404, "UNKNOWN_QUERY", "정해진 조회만 실행할 수 있습니다")
+    log.info("ops_readonly(admin) query=%s", name)
     return run_query(name)
