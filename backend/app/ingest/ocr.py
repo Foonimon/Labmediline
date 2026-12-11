@@ -167,6 +167,22 @@ def _render_pdf_page(path: Path, page_no: int, dpi: int, out_prefix: Path) -> Pa
     return out_prefix.with_suffix(".png")
 
 
+def save_view(img: Image.Image, dest: Path) -> None:
+    """열람용 쪽 이미지 저장: 가로가 view_image_max_width 를 넘으면 비율 유지 축소 + PNG 최적화(OCR 은 원해상도로 이미 끝난 뒤).
+    좌표 환산은 쪽 width/height 비율이라 축소해도 오버레이가 맞는다. 임시 파일에 쓴 뒤 rename — 쓰다 실패해도 기존 이미지 유지."""
+    import os
+    mx = get_settings().view_image_max_width
+    if mx and img.width > mx:
+        img = img.resize((mx, max(1, round(img.height * mx / img.width))), Image.LANCZOS)
+    tmp = dest.with_name(dest.name + ".tmp")
+    try:
+        img.save(tmp, "PNG", optimize=True)
+        os.replace(tmp, dest)
+    except OSError:
+        tmp.unlink(missing_ok=True)
+        raise
+
+
 def process_page(path: Path, mime: str, page_no: int, workdir: Path) -> PageResult:
     s = get_settings()
     if mime == "application/pdf":
@@ -189,9 +205,13 @@ def process_page(path: Path, mime: str, page_no: int, workdir: Path) -> PageResu
     scale = s.ocr_upscale if proc.width < 2000 else 1.0  # 저해상도 스캔 확대 (정답셋 평가로 결정, DECISIONS 참조)
     if scale != 1.0:
         proc = proc.resize((int(proc.width * scale), int(proc.height * scale)), Image.LANCZOS)
+    import tempfile
     proc_path = workdir / f"view-{page_no}.png"
-    proc.save(proc_path, "PNG")
-    text, words, conf = _tesseract_tsv(proc_path)
+    with tempfile.TemporaryDirectory() as td2:   # OCR 입력·tesseract 출력(.tsv/.txt)은 임시 폴더 — 볼륨에는 열람 이미지만 남긴다
+        ocr_in = Path(td2) / f"ocr-{page_no}.png"
+        proc.save(ocr_in, "PNG")
+        text, words, conf = _tesseract_tsv(ocr_in)
+    save_view(proc, proc_path)
     if blank and not text.strip():  # 인식된 글자가 없고 이미지도 실제로 비어 있음 → 오류가 아니라 '빈 페이지'
         return PageResult(text="", words=[], text_source="BLANK", engine=f"tesseract({s.ocr_langs},psm6)", engine_version=tesseract_version(),
                           confidence=None, width=proc.width, height=proc.height, rotation=angle, view_image=proc_path)
@@ -296,7 +316,10 @@ def process_page_enhanced(path: Path, mime: str, page_no: int, workdir: Path, *,
         f = 2400 / gray.width
         gray = gray.resize((int(gray.width * f), int(gray.height * f)), Image.LANCZOS)
     flat = flatten_binarize(gray)  # 방향·기울기 판정은 평탄화 이진 영상으로(저대비·조명 얼룩에서도 판정되도록)
-    probe = workdir / f"rx-osd-{page_no}.png"
+    import tempfile
+    scratch_td = tempfile.TemporaryDirectory()   # 강화 OCR 중간 산출물 전부 임시 폴더 — 예외가 나도 볼륨에 남지 않는다
+    scratch = Path(scratch_td.name)
+    probe = scratch / f"rx-osd-{page_no}.png"
     flat.save(probe, "PNG")
     beat()
     rot, rconf = _osd_rotation(probe)
@@ -311,18 +334,19 @@ def process_page_enhanced(path: Path, mime: str, page_no: int, workdir: Path, *,
     variants = {"contrast": gray, "flat": flat}
     best = None
     for vname, vimg in variants.items():
-        vpath = workdir / f"rx-{vname}-{page_no}.png"
+        vpath = scratch / f"rx-{vname}-{page_no}.png"
         vimg.save(vpath, "PNG")
         for psm in (6, 4):
             beat()
-            text, words, conf = _tesseract_tsv(vpath, psm=psm, base=workdir / f"rx-{vname}-{page_no}-psm{psm}")
+            text, words, conf = _tesseract_tsv(vpath, psm=psm, base=scratch / f"rx-{vname}-{page_no}-psm{psm}")
             sc = score_text(text, words, conf)
             if best is None or sc > best[0]:
                 best = (sc, vname, psm, text, words, conf)
     sc, vname, psm, text, words, conf = best
     view = workdir / f"view-{page_no}.png"
-    variants[vname].save(view, "PNG")
-    for f in workdir.glob(f"rx-*-{page_no}*"):  # 중간 산출물 정리(최종 view 만 보존)
+    save_view(variants[vname], view)
+    scratch_td.cleanup()
+    for f in workdir.glob(f"rx-*-{page_no}*"):  # 이전 버전이 남긴 중간 산출물 정리(최종 view 만 보존)
         f.unlink(missing_ok=True)
     return PageResult(text=text, words=words, text_source="OCR",
                       engine=f"{ENHANCED_ENGINE}({s.ocr_langs},{vname},psm{psm},{s.ocr_reprocess_dpi}dpi,rot{rot})",

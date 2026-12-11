@@ -13,6 +13,7 @@ import threading
 import time
 import traceback
 import uuid
+from contextlib import contextmanager
 from contextvars import ContextVar
 from datetime import datetime, timedelta, timezone
 
@@ -69,7 +70,7 @@ def enqueue(db: Session, *, org_id, kind: str, ref_id, key: str, user_id=None, s
     return db.scalar(select(WorkJob).where(WorkJob.idempotency_key == key))
 
 
-def claim(db: Session, job_id=None, *, receipt=False):
+def claim(db: Session, job_id=None, *, receipt=False, only_kind: str | None = None, exclude_kind: str | None = None):
     s = get_settings()
     row = db.execute(text(f"""
         UPDATE work_jobs SET status='RUNNING', locked_by=:w, attempts=attempts+1, started_at=now(), updated_at=now(),
@@ -79,8 +80,10 @@ def claim(db: Session, job_id=None, *, receipt=False):
             WHERE kind <> 'RECORD_REVIEW' AND ((status='QUEUED' AND (lease_until IS NULL OR lease_until < now() {"OR attempts = 0" if job_id else ""}))
                    OR (status='RUNNING' AND lease_until < now()))
               {"AND job_id = :jid" if job_id else ""}
+              {"AND kind = :only" if only_kind else ""} {"AND kind <> :excl" if exclude_kind else ""}
             ORDER BY (kind = 'SR_REPROCESS'), job_no FOR UPDATE SKIP LOCKED LIMIT 1)  -- 대량 OCR 재분석은 다른 업무 뒤로(브리핑·검증 지연 방지)
-        RETURNING job_id, attempts"""), {"w": WORKER_ID, "lease": s.job_lease_seconds, "jid": job_id}).first()
+        RETURNING job_id, attempts"""), {"w": WORKER_ID, "lease": s.job_lease_seconds, "jid": job_id,
+                                                           **({"only": only_kind} if only_kind else {}), **({"excl": exclude_kind} if exclude_kind else {})}).first()
     db.commit()
     return (row[0],row[1]) if row and receipt else row[0] if row else None
 
@@ -107,6 +110,43 @@ def renew(db: Session) -> None:
     if jid:
         j=fenced_job(db)
         j.lease_until=datetime.now(timezone.utc)+timedelta(seconds=get_settings().job_lease_seconds)
+
+
+@contextmanager
+def heartbeat(interval: float | None = None):
+    """오래 걸리는 동기 외부 호출(Hermes 등) 동안 별도 스레드가 lease 를 주기적으로 연장한다.
+    연장 조건은 점유자·시도 번호가 모두 같을 때뿐이라, 이미 다른 시도가 가져갔으면 연장하지 않고 lost 를 세운다.
+    업무 밖(current_job 없음)에서는 아무 일도 하지 않는다. yield 값: 임대를 잃으면 set 되는 Event."""
+    jid, att, worker = current_job.get(), current_attempt.get(), WORKER_ID
+    lost = threading.Event()
+    if not jid or att is None:
+        yield lost
+        return
+    s = get_settings()
+    every = interval or max(1.0, s.job_lease_seconds / 3)
+    stop = threading.Event()
+
+    def beat():
+        while not stop.wait(every):
+            try:
+                with SessionLocal() as bdb:
+                    n = bdb.execute(text("UPDATE work_jobs SET lease_until = now() + make_interval(secs => :l), updated_at = now() "
+                                         "WHERE job_id = :j AND status = 'RUNNING' AND locked_by = :w AND attempts = :a"),
+                                    {"l": s.job_lease_seconds, "j": jid, "w": worker, "a": att}).rowcount
+                    bdb.commit()
+                if not n:
+                    lost.set()
+                    return
+            except Exception:  # noqa: BLE001 — DB 일시 장애: 다음 주기에 다시 시도(lease 가 남아 있는 동안은 유효)
+                pass
+
+    t = threading.Thread(target=beat, name="job-heartbeat", daemon=True)
+    t.start()
+    try:
+        yield lost
+    finally:
+        stop.set()
+        t.join(timeout=5)
 
 
 def checkpoint(db: Session, step: str, data: dict | None = None) -> None:
@@ -266,10 +306,19 @@ def process(job_id, attempt=None) -> str:
         current_job.reset(token)
 
 
-def claim_and_process(job_id=None) -> str | None:
+def claim_kind(kind: str):
+    """특정 종류 업무 1건 점유 → (job_id, attempt) 또는 None. 전용 실행기가 빈 자리가 있을 때 사용."""
     db = SessionLocal()
     try:
-        claimed = claim(db, job_id, receipt=True)
+        return claim(db, receipt=True, only_kind=kind)
+    finally:
+        db.close()
+
+
+def claim_and_process(job_id=None, *, exclude_kind: str | None = None) -> str | None:
+    db = SessionLocal()
+    try:
+        claimed = claim(db, job_id, receipt=True, exclude_kind=exclude_kind)
     finally:
         db.close()
     return process(*claimed) if claimed else None
@@ -323,7 +372,9 @@ def loop(poll: float | None = None, stop: threading.Event | None = None) -> None
                     with SessionLocal() as db:
                         enqueue_due(db)
                 last_sweep = time.time()
-            if claim_and_process() is None:
+            from . import job_executor
+            moved = job_executor.pump()   # 채팅은 전용 실행기(빈 자리만큼)로 — 루프 스레드를 점유하지 않는다
+            if claim_and_process(exclude_kind="AGENT_RUN" if job_executor.enabled() else None) is None and not moved:
                 stop.wait(poll)
         except Exception as e:  # noqa: BLE001 — DB 일시 장애 시 종료하지 않고 대기
             print(f"[jobs] 오류 — {type(e).__name__}: {str(e)[:150]} · 5초 후 재시도", flush=True)

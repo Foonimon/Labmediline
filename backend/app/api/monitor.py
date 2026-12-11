@@ -7,6 +7,7 @@ from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from ..audit import audit
+from ..config import get_settings
 from ..db import get_db
 from ..models import (AgentRun, AuditLog, ChatSession, ContextCheckpoint, ContextHandoff, ContextUsage, HarnessVersion, ModelSpec,
                       OrchestratorRequest, WebSearchRequest, WorkJob, User)
@@ -71,6 +72,16 @@ def overview(user: User = Depends(require_admin), db: Session = Depends(get_db))
                                  for h in db.scalars(select(HarnessVersion).where(HarnessVersion.org_id == org).order_by(HarnessVersion.created_at.desc()))]},
         "review": review,
     }
+
+
+@router.get("/storage")
+def storage_health(user: User = Depends(require_admin), db: Session = Depends(get_db)):
+    """저장 볼륨 사용률(OK/WARN/CRIT)과 백업 경고. 화면 상단 배너용 — 파일명·내용 없음."""
+    from .. import backup
+    from ..ingest import storage as st
+    root = get_settings().storage_dir
+    root.mkdir(parents=True, exist_ok=True)
+    return {"storage": st.usage(root), "backup_alert": backup.alert(db) if backup.available() else None}
 
 
 @router.get("/jobs")

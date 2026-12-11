@@ -160,7 +160,10 @@ def create_run(body: RunIn, bg: BackgroundTasks, user: User = Depends(current_us
         db.rollback()
         raise err(e.status, e.code, e.message)
     if created:  # 업무는 이미 영속 큐에 있음. 응답 후 즉시 처리 시도 — 실패·중단 시 job loop/worker 가 회수
-        bg.add_task(jobs.claim_and_process, runtime.job_id_for(db, run.run_id))
+        from .. import job_executor
+        jid = runtime.job_id_for(db, run.run_id)
+        if not job_executor.submit_chat(jid):   # 전용 실행기를 쓰지 않는 설정이면 기존 방식
+            bg.add_task(jobs.claim_and_process, jid)
     return _run_dict(db, user, run) | {"created": created}
 
 

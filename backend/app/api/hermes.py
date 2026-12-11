@@ -3,6 +3,7 @@ import hmac
 import json
 
 from fastapi import APIRouter, Depends, Header, Request
+from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import JSONResponse, Response
 from pydantic import BaseModel, Field
 from sqlalchemy import select
@@ -224,6 +225,22 @@ def _rpc(id_, result=None, error=None):
     return {"jsonrpc": "2.0", "id": id_, **({"error": error} if error else {"result": result})}
 
 
+def _tools_call(db: Session, id_, name, args):
+    agent = _agent(db)
+    try:
+        out = hb.mcp_call(db, agent, name, args)
+        db.commit()
+        return JSONResponse(_rpc(id_, {"content": [{"type": "text", "text": json.dumps(out, ensure_ascii=False, default=str)}], "isError": False}))
+    except KeyError:
+        return JSONResponse(_rpc(id_, error={"code": -32602, "message": f"unknown tool: {name}"}))
+    except PermissionError:
+        db.rollback()
+        return JSONResponse(_rpc(id_, {"content": [{"type": "text", "text": "관리자가 Hermes 를 비상 중지했습니다"}], "isError": True}))
+    except ValueError as e:
+        db.rollback()
+        return JSONResponse(_rpc(id_, {"content": [{"type": "text", "text": f"입력 오류: {e}"}], "isError": True}))
+
+
 @router.post("/api/hermes/mcp")
 async def mcp(request: Request, authorization: str | None = Header(None), db: Session = Depends(get_db)):
     token = get_settings().hermes_mcp_token
@@ -256,18 +273,7 @@ async def mcp(request: Request, authorization: str | None = Header(None), db: Se
     if method == "tools/list":
         return JSONResponse(_rpc(id_, {"tools": [{"name": n, "description": d, "inputSchema": s} for n, (s, d) in hb.MCP_TOOLS.items()]}))
     if method == "tools/call":
-        agent = _agent(db)
         name, args = params.get("name"), params.get("arguments") or {}
-        try:
-            out = hb.mcp_call(db, agent, name, args)
-            db.commit()
-            return JSONResponse(_rpc(id_, {"content": [{"type": "text", "text": json.dumps(out, ensure_ascii=False, default=str)}], "isError": False}))
-        except KeyError:
-            return JSONResponse(_rpc(id_, error={"code": -32602, "message": f"unknown tool: {name}"}))
-        except PermissionError:
-            db.rollback()
-            return JSONResponse(_rpc(id_, {"content": [{"type": "text", "text": "관리자가 Hermes 를 비상 중지했습니다"}], "isError": True}))
-        except ValueError as e:
-            db.rollback()
-            return JSONResponse(_rpc(id_, {"content": [{"type": "text", "text": f"입력 오류: {e}"}], "isError": True}))
+        # 도구는 동기 DB 작업(대량 승인 포함)이다 — 이벤트 루프에서 직접 실행하면 그동안 모든 요청이 멈춘다. 스레드풀로 보낸다.
+        return await run_in_threadpool(_tools_call, db, id_, name, args)
     return JSONResponse(_rpc(id_, error={"code": -32601, "message": "method not found"}))

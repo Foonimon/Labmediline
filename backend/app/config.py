@@ -53,6 +53,7 @@ class Settings(BaseSettings):
     hermes_chat_review_enabled: bool = False  # OD-03 업무 채팅 원문 검수 — 직원 고지 확인(Owner) 후에만 켬
     backup_enabled: bool = False       # 매일 논리 덤프·주기 복원 시험(P1-T7). 운영 api 서비스에서만 켬
     pg_bin_dir: str = "/usr/lib/postgresql/18/bin"  # PostgreSQL 18 도구(서버와 같은 메이저 버전)
+    chat_executor_workers: int = 6     # 채팅(AGENT_RUN) 동시 실행 상한(전용 스레드풀). 0=사용 안 함(요청 후처리 방식). 초과분은 DB 큐에서 대기
     job_loop_in_api: bool = True       # API 프로세스 안에서 job loop 실행(별도 worker 없이도 재시작 복구)
     job_max_attempts: int = 3
     job_timeout_seconds: int = 300
@@ -78,6 +79,13 @@ class Settings(BaseSettings):
     smtp_timeout_seconds: int = 20
     report_email_per_minute: int = 3   # 직원 1명당 분당 발송 상한(남용 방지)
     report_email_per_day: int = 50     # 직원 1명당 일일 발송 상한
+
+    # 저장 공간(api-volume) 보호
+    storage_min_free_mb: int = 100          # 원본 저장 뒤에도 이만큼은 남아야 한다(백업·열람 이미지·서명본 여유) — 부족하면 507
+    storage_warn_percent: int = 80
+    storage_crit_percent: int = 90
+    view_image_max_width: int = 1654        # 열람용 쪽 이미지 최대 가로(px, A4 200dpi). OCR 은 원해상도로 하고 저장본만 줄인다(좌표는 쪽 가로·세로 비율 사용)
+    stale_tmp_minutes: int = 60
 
     # OCR
     ocr_langs: str = "kor+eng"

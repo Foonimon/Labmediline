@@ -30,6 +30,8 @@ log = logging.getLogger("backup")
 KEY_TABLES = ("customers", "devices", "service_reports", "record_candidates", "extracted_fields", "documents", "qc_results", "cal_events",
               "work_activities", "master_change_requests")
 KEEP = 2
+RETRY_AFTER = timedelta(hours=2)   # 실패한 날은 이 간격으로 재시도(성공하면 그날은 끝)
+LOW_SPACE_FACTOR = 1.5           # 덤프 예상 크기 대비 필요한 여유 배수
 RESTORE_EVERY = timedelta(days=7)
 _run_lock = threading.Lock()
 
@@ -53,10 +55,15 @@ def _libpq_env(url: str) -> dict:
 
 
 def _fingerprint(conn) -> dict:
+    """테이블별 행 수 + 핵심 표 내용 지문. 지문은 행 해시의 합(순서 무관·상수 메모리) — 표 전체를 한 문자열로 모으지 않는다."""
     tables = [r[0] for r in conn.execute(text("select table_name from information_schema.tables where table_schema='public' and table_type='BASE TABLE' order by 1"))]
-    counts = {t: conn.execute(text(f'select count(*) from "{t}"')).scalar() for t in tables}
-    hashes = {t: conn.execute(text(f"select md5(coalesce(string_agg(x::text, '|' order by x::text), '')) from \"{t}\" x")).scalar()
-              for t in KEY_TABLES if t in tables}
+    counts, hashes = {}, {}
+    for t in tables:
+        if t in KEY_TABLES:  # 행 수와 지문을 한 번의 스캔으로
+            n, h = conn.execute(text(f'select count(*), coalesce(sum(hashtextextended(x::text, 0)::numeric), 0)::text from "{t}" x')).one()
+            counts[t], hashes[t] = n, h
+        else:
+            counts[t] = conn.execute(text(f'select count(*) from "{t}"')).scalar()
     rev = conn.execute(text("select string_agg(version_num, ',') from alembic_version")).scalar()
     return {"revision": rev, "tables": len(tables), "rows": sum(counts.values()), "counts": counts, "hashes": hashes}
 
@@ -75,32 +82,78 @@ def _sha256(p: Path) -> str:
     return h.hexdigest()
 
 
+class LowSpaceError(RuntimeError):
+    """덤프를 쓸 여유 공간이 없다 — 쓰지 않고 실패로 기록한다(가득 찬 볼륨에 부분 파일을 만들지 않음)."""
+
+
+def _dumps() -> list[Path]:
+    return sorted(backup_dir().glob("db-*.dump"))
+
+
+def _drop(p: Path) -> None:
+    p.unlink(missing_ok=True)
+    p.with_suffix(".json").unlink(missing_ok=True)
+
+
+def _expected_dump_bytes(conn) -> int:
+    """다음 덤프 예상 크기: 직전 덤프 크기, 없으면 DB 크기의 1/3(압축 덤프는 보통 이보다 작다)."""
+    prev = [p.stat().st_size for p in _dumps()[-1:]]
+    if prev:
+        return prev[0]
+    return int(conn.execute(text("select pg_database_size(current_database())")).scalar() / 3)
+
+
+def ensure_space(expected: int) -> dict:
+    """쓰기 전 여유 공간 확인. 부족하면 가장 오래된 덤프부터 지워 확보하되 최신 1개는 항상 남긴다. 그래도 부족하면 LowSpaceError."""
+    need = int(expected * LOW_SPACE_FACTOR)
+    freed = []
+    while shutil.disk_usage(backup_dir()).free < need and len(_dumps()) > 1:
+        old = _dumps()[0]
+        freed.append(old.name)
+        _drop(old)
+    free = shutil.disk_usage(backup_dir()).free
+    if free < need:
+        raise LowSpaceError(f"백업 공간 부족: 필요 약 {need // 1_000_000}MB, 여유 {free // 1_000_000}MB — 저장 볼륨을 늘리거나 정리해야 합니다")
+    return {"need_bytes": need, "free_bytes": free, "freed": freed}
+
+
 def dump() -> dict:
-    """스냅샷 기준 덤프 + 같은 스냅샷의 지문. 반환: 덤프 경로·sha256·크기·지문."""
+    """스냅샷 기준 덤프 + 같은 스냅샷의 지문. 임시 파일에 쓰고 검증한 뒤 rename — 도중 실패해도 기존 덤프는 그대로.
+    반환: 덤프 경로·sha256·크기·지문."""
     s = get_settings()
     stamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
     out = backup_dir() / f"db-{stamp}.dump"
+    tmp = out.with_name(out.name + ".tmp")
+    for stale in backup_dir().glob("db-*.dump.tmp"):  # 이전 실행이 남긴 임시 파일
+        stale.unlink(missing_ok=True)
     eng = create_engine(s.database_url)
     t0 = time.time()
-    with eng.connect().execution_options(isolation_level="REPEATABLE READ") as conn:
-        conn.execute(text("SET TRANSACTION READ ONLY"))
-        snap = conn.execute(text("select pg_export_snapshot()")).scalar()
-        fp = _fingerprint(conn)
-        r = subprocess.run([pg_bin("pg_dump"), "-Fc", "--no-owner", "--no-privileges", f"--snapshot={snap}", "-f", str(out)],
-                           env=_libpq_env(s.database_url), capture_output=True, text=True, timeout=1800)
-        conn.rollback()
-    eng.dispose()
+    try:
+        with eng.connect().execution_options(isolation_level="REPEATABLE READ") as conn:
+            conn.execute(text("SET TRANSACTION READ ONLY"))
+            space = ensure_space(_expected_dump_bytes(conn))
+            snap = conn.execute(text("select pg_export_snapshot()")).scalar()
+            fp = _fingerprint(conn)
+            r = subprocess.run([pg_bin("pg_dump"), "-Fc", "--no-owner", "--no-privileges", f"--snapshot={snap}", "-f", str(tmp)],
+                               env=_libpq_env(s.database_url), capture_output=True, text=True, timeout=1800)
+            conn.rollback()
+    finally:
+        eng.dispose()
     if r.returncode:
-        out.unlink(missing_ok=True)
+        tmp.unlink(missing_ok=True)
         raise RuntimeError("pg_dump 실패: " + r.stderr.strip()[-300:])
-    lst = subprocess.run([pg_bin("pg_restore"), "--list", str(out)], capture_output=True, text=True, timeout=300)
-    sha = _sha256(out)
-    man = {"file": out.name, "sha256": sha, "bytes": out.stat().st_size, "dump_sec": round(time.time() - t0, 1), "list_ok": lst.returncode == 0,
+    lst = subprocess.run([pg_bin("pg_restore"), "--list", str(tmp)], capture_output=True, text=True, timeout=300)
+    if lst.returncode:
+        tmp.unlink(missing_ok=True)
+        raise RuntimeError("pg_restore --list 실패: 덤프를 읽을 수 없음 — 이전 덤프 유지")
+    sha = _sha256(tmp)
+    size = tmp.stat().st_size
+    os.replace(tmp, out)   # 검증된 파일만 정식 이름으로
+    man = {"file": out.name, "sha256": sha, "bytes": size, "dump_sec": round(time.time() - t0, 1), "list_ok": True, "space": space,
            "toc_entries": len([ln for ln in lst.stdout.splitlines() if ln and not ln.startswith(";")]), "fingerprint": fp}
     (out.with_suffix(".json")).write_text(json.dumps(man, ensure_ascii=False))
-    for old in sorted(backup_dir().glob("db-*.dump"))[:-KEEP]:  # 최근 KEEP 개만 보관
-        old.unlink(missing_ok=True)
-        old.with_suffix(".json").unlink(missing_ok=True)
+    for old in _dumps()[:-KEEP]:  # 최근 KEEP 개만 보관(새 덤프가 확정된 뒤에만 회전)
+        _drop(old)
     return man
 
 
@@ -221,13 +274,40 @@ def run(*, restore: bool | None = None, actor_id=None, reason: str = "daily") ->
         _run_lock.release()
 
 
-def due(db) -> bool:
-    """매일 KST 03시 이후 1회."""
-    now = datetime.now(ZoneInfo("Asia/Seoul"))
-    if now.hour < 3:
+def due_decision(last_created_at, last_ok: bool | None, now_kst: datetime, now_utc: datetime | None = None) -> bool:
+    """순수 판정: KST 03시 이전이면 아니오. 기록이 없으면 예. 성공했다면 그 성공이 오늘 이전일 때만 예.
+    실패했다면 마지막 시도로부터 RETRY_AFTER 가 지나면 예(실패한 날도 다시 시도)."""
+    if now_kst.hour < 3:
         return False
+    if last_created_at is None:
+        return True
+    if last_ok:
+        return last_created_at.astimezone(ZoneInfo("Asia/Seoul")).date() < now_kst.date()
+    return (now_utc or datetime.now(timezone.utc)) - last_created_at >= RETRY_AFTER
+
+
+def due(db) -> bool:
+    """매일 KST 03시 이후 1회. 그날 성공이 없으면(실패 포함) RETRY_AFTER 간격으로 재시도."""
     last = last_check(db)
-    return last is None or last.created_at.astimezone(ZoneInfo("Asia/Seoul")).date() < now.date()
+    return due_decision(last.created_at if last else None, bool((last.detail or {}).get("ok")) if last else None,
+                        datetime.now(ZoneInfo("Asia/Seoul")))
+
+
+def alert(db) -> dict | None:
+    """관리자에게 보일 경고: 최근 백업이 실패했거나 성공한 지 36시간이 지났으면 반환(없으면 None)."""
+    from .models import AuditLog
+    last = last_check(db)
+    if last is None:
+        return {"level": "WARN", "code": "BACKUP_NEVER", "message": "아직 백업이 한 번도 실행되지 않았습니다"}
+    q = select(AuditLog).where(AuditLog.action == "backup.check").order_by(AuditLog.created_at.desc()).limit(60)
+    ok_row = next((a for a in db.scalars(q) if (a.detail or {}).get("ok")), None)
+    age = (datetime.now(timezone.utc) - ok_row.created_at) if ok_row else None
+    if not (last.detail or {}).get("ok"):
+        return {"level": "CRIT", "code": "BACKUP_FAILED", "message": "최근 백업 실패: " + str((last.detail or {}).get("error") or "검증 불일치")[:200],
+                "last_ok_at": ok_row.created_at.isoformat() if ok_row else None}
+    if age and age > timedelta(hours=36):
+        return {"level": "WARN", "code": "BACKUP_STALE", "message": "마지막 성공 백업이 36시간 이상 지났습니다", "last_ok_at": ok_row.created_at.isoformat()}
+    return None
 
 
 def summary(db) -> dict | None:
@@ -236,7 +316,7 @@ def summary(db) -> dict | None:
     if not last:
         return None
     d = last.detail or {}
-    out = {"last_at": last.created_at.isoformat(), "ok": d.get("ok"), "error": d.get("error"),
+    out = {"alert": alert(db), "last_at": last.created_at.isoformat(), "ok": d.get("ok"), "error": d.get("error"),
            "dump": {k: (d.get("dump") or {}).get(k) for k in ("bytes", "sha256", "revision", "rows", "list_ok")}}
     if lr:
         r = (lr.detail or {}).get("restore") or {}

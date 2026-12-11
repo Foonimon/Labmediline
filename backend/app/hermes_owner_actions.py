@@ -223,12 +223,45 @@ def describe():
             "rule": "Owner 가 Hermes 화면에서 요청한 일만 실행. 스스로 판단한 변경은 propose_task. 실행 전 대상 건수를 조회로 확인하고, 실행 후 결과(성공·건너뜀 사유)를 그대로 보고."}
 
 
+def action_key(name: str, args) -> str:
+    """같은 지시(작업) 안에서 같은 도구·같은 인자를 가리키는 멱등 키."""
+    import hashlib
+    import json
+    return hashlib.sha256((name + "|" + json.dumps(args or {}, sort_keys=True, ensure_ascii=False, default=str)).encode()).hexdigest()[:20]
+
+
+def _replayed(job, key):
+    """같은 지시의 다른 시도(재시도·중복 점유)가 이미 끝낸 같은 호출이면 그 결과를 돌려준다. 같은 시도 안의 반복 호출은 정상 실행."""
+    rec = ((job.checkpoint or {}).get("owner_actions") or {}).get(key)
+    if rec and rec.get("attempt") != job.attempts:
+        return rec
+    return None
+
+
+def _record(db, job, key, name, out):
+    """완료 결과를 지시 작업 checkpoint 에 원자적으로 병합(지시 스레드의 최종 기록과 충돌하지 않게 jsonb 병합)."""
+    import json
+    from sqlalchemy import text
+    rec = {key: {"tool": name, "attempt": job.attempts, "result": out, "at": datetime.now(timezone.utc).isoformat()}}
+    db.execute(text("UPDATE work_jobs SET checkpoint = jsonb_set(coalesce(checkpoint, '{}'::jsonb), '{owner_actions}', "
+                    "coalesce(checkpoint->'owner_actions', '{}'::jsonb) || cast(:p as jsonb)) WHERE job_id = :j"),
+               {"p": json.dumps(rec, ensure_ascii=False, default=str), "j": job.job_id})
+
+
 def call(db, agent, name, args):
     if name == "describe":
         return describe()
     if name not in ACTIONS:
         raise ValueError(f"알 수 없는 도구: {name}")
     job, owner = gate(db, agent.org_id)
+    key = action_key(name, args)
+    prev = _replayed(job, key)
+    if prev:   # 재시도·중복 점유 시 같은 일을 다시 실행하지 않는다(승인·반려·정리 이중 실행 방지)
+        audit(db, org_id=owner.org_id, actor_id=owner.user_id, action="hermes.owner_action", status="REPLAYED",
+              detail={"tool": name, "instruct_job": job.job_no, "first_attempt": prev.get("attempt"), "this_attempt": job.attempts})
+        db.commit()
+        return {**(prev.get("result") if isinstance(prev.get("result"), dict) else {"result": prev.get("result")}), "replayed": True,
+                "note": "같은 지시의 이전 시도에서 이미 실행된 결과입니다(다시 실행하지 않음)"}
     fn = ACTIONS[name][0]
     try:
         out = fn(db, owner, args or {})
@@ -243,5 +276,6 @@ def call(db, agent, name, args):
     audit(db, org_id=owner.org_id, actor_id=owner.user_id, action="hermes.owner_action",
           detail={"tool": name, "instruct_job": job.job_no, "via": "hermes", "summary": {k: (v if isinstance(v, (int, str)) else len(v) if isinstance(v, list) else None)
                                                                                          for k, v in (out.items() if isinstance(out, dict) else [])}})
+    _record(db, job, key, name, out)
     db.commit()
     return out

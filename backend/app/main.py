@@ -2,6 +2,7 @@
 from contextlib import asynccontextmanager
 
 from fastapi import Depends, FastAPI
+from fastapi.responses import JSONResponse
 from sqlalchemy import func, select, text
 from sqlalchemy.orm import Session
 
@@ -27,12 +28,26 @@ async def lifespan(app: FastAPI):
     if get_settings().job_loop_in_api:
         jobs.start_background_loop()  # 재시작 시 죽은 worker 의 업무를 즉시 회수하고 대기 업무를 처리
         print("[startup] job loop 시작 (영속 업무 큐 재개)", flush=True)
+    try:  # 이전 실행이 남긴 임시·중간 파일 정리(실패해도 기동은 계속)
+        res = storage.cleanup_stale(get_settings().storage_dir)
+        if res["removed"]:
+            print(f"[startup] 저장소 임시 파일 {res['removed']}개({res['freed_bytes'] // 1000}KB) 정리", flush=True)
+    except Exception as e:  # noqa: BLE001
+        print(f"[startup] 저장소 정리 건너뜀: {type(e).__name__}", flush=True)
     yield
     jobs._stop.set()
+    from . import job_executor
+    job_executor.shutdown()
 
 
 app = FastAPI(title="통합 AI 업무지원 시스템 API (MVP 1~4단계)", version=APP_VERSION, lifespan=lifespan,
               description="모든 모델 응답은 Fixture(DEMO)/Manual 입니다. 실제 Claude API·웹 검색은 5단계 후속이며 비활성.")
+@app.exception_handler(storage.StorageFullError)
+async def _storage_full(_request, exc):
+    """업로드·저장 중 공간 부족 → 500 대신 507(요청은 롤백되고 부분 파일은 남지 않는다)."""
+    return JSONResponse(status_code=507, content={"detail": {"code": "STORAGE_FULL", "message": "저장 공간이 부족해 저장하지 못했습니다. 관리자에게 문의하세요(저장 볼륨 확장 필요)"}})
+
+
 for r in (comparisons, knowledge, report_edit, report_pdf, asset_reconcile, direct_records, attachments, auth, imports, integration, candidates, quality, records, sessions, cbr, monitor, master_changes, ops, ops_readonly, hermes, sr_transcript, sr_diagnostics, users, team, practical, personal, schedule_opt, practice):
     app.include_router(r.router)
 app.include_router(monitor.hrouter)

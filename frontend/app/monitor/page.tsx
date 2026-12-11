@@ -10,6 +10,7 @@ export default function Monitor() {
   const [tab, setTab] = useState("ops");
   const [ver, setVer] = useState(0);
   const ov = useApi<any>("/api/monitor/overview", [ver]);
+  const sh = useApi<any>("/api/monitor/storage", [ver]);
   const cks = useApi<any>(tab === "ctx" ? "/api/monitor/checkpoints" : null, [tab, ver]);
   const hv = useApi<any>(tab === "harness" ? "/api/harness/versions" : null, [tab, ver]);
   const [reg, setReg] = useState<any>(null);
@@ -22,6 +23,12 @@ export default function Monitor() {
         <div><h1>운영 모니터링</h1><p>업무 큐·체크포인트·인계·재시도는 실제 실행 상태입니다. 컨텍스트 사용량은 모의 모델의 추정치입니다.</p></div>
         <button className="btn" onClick={() => setVer((v) => v + 1)}>새로고침</button>
       </div>
+      {sh.data && (sh.data.storage.level !== "OK" || sh.data.backup_alert) && (
+        <div className="panel" role="alert" style={{ boxShadow: "0 0 0 1px var(--bad)", padding: "10px 14px", marginBottom: 12 }}>
+          {sh.data.storage.level !== "OK" && <div>저장 볼륨 {sh.data.storage.used_percent}% 사용 (남은 {sh.data.storage.free_mb}MB) — {sh.data.storage.level === "CRIT" ? "위험: 업로드·백업이 곧 실패합니다" : "주의: 볼륨 확장 또는 정리가 필요합니다"}</div>}
+          {sh.data.backup_alert && <div>백업 {sh.data.backup_alert.level === "CRIT" ? "실패" : "경고"}: {sh.data.backup_alert.message}</div>}
+        </div>
+      )}
       <Guard q={ov}>{(d) => (
         <>
           <div className="grid g4">

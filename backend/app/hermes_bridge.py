@@ -153,8 +153,11 @@ def execute_instruct(db: Session, j) -> None:
     except HermesUnavailable as e:
         if e.code in ("CALL_FAILED", "CIRCUIT_OPEN") and (j.attempts or 0) < (j.max_attempts or 1):
             raise   # 일시 장애·재시작 → 작업 큐가 한 번 더 시도
-        j.checkpoint = {**ck, "error": str(e), "error_code": e.code}
+        db.refresh(j)
+        j.checkpoint = {**(j.checkpoint or ck), "error": str(e), "error_code": e.code}
         jobs.complete_in_tx(db); db.commit(); return
+    db.refresh(j)   # 지시 처리 중 owner_action 이 checkpoint(owner_actions)에 기록했을 수 있다 — 덮어쓰지 않고 합친다
+    ck = j.checkpoint or ck
     j.checkpoint = {**ck, "answer": res["answer"], "usage": res.get("usage") or {}, "masked": (ck.get("masked") or 0) + (res.get("masked") or 0)}
     jobs.complete_in_tx(db)
     db.commit()
@@ -180,8 +183,10 @@ def instruct(db: Session, user: User, text: str, history: list[dict] | None = No
     body = {"model": "hermes-agent", "messages": msgs + [{"role": "user", "content": clean}]}
     headers = {"Authorization": f"Bearer {key}", "X-Hermes-Session-Key": f"labmediline-admin:{user.user_id}"}
     started = time.monotonic()
+    from . import jobs
     try:
-        r = httpx.post(base + "/v1/chat/completions", json=body, headers=headers, timeout=max(t, 280))   # 화면 대기 300초 안쪽(도구 여러 번 쓰는 지시)
+        with jobs.heartbeat():   # 호출이 lease(60초)보다 길어도 다른 시도가 같은 지시를 다시 잡지 않게 연장(중복 실행 방지)
+            r = httpx.post(base + "/v1/chat/completions", json=body, headers=headers, timeout=max(t, 280))   # 화면 대기 300초 안쪽(도구 여러 번 쓰는 지시)
         r.raise_for_status()
         data = r.json()
         BREAKER.ok()
@@ -202,9 +207,11 @@ def _call(db: Session, org_id, actor_id, prompt: str, session_key: str, action: 
     _, base, key, t = _cfg()
     t = max(t, min_timeout)   # 긴 변환 작업(비교검사 판독 등)은 기본 대기 시간보다 길게
     started = time.monotonic()
+    from . import jobs
     try:
-        r = httpx.post(base + "/v1/chat/completions", json={"model": "hermes-agent", "messages": [{"role": "user", "content": prompt}]},
-                       headers={"Authorization": f"Bearer {key}", "X-Hermes-Session-Key": session_key}, timeout=t)
+        with jobs.heartbeat():   # 판독·검수 같은 긴 호출 동안 lease 연장(업무 밖 호출이면 무동작)
+            r = httpx.post(base + "/v1/chat/completions", json={"model": "hermes-agent", "messages": [{"role": "user", "content": prompt}]},
+                           headers={"Authorization": f"Bearer {key}", "X-Hermes-Session-Key": session_key}, timeout=t)
         r.raise_for_status()
         data = r.json()
         BREAKER.ok()

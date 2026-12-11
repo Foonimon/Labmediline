@@ -7,6 +7,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 os.environ.setdefault("OMP_THREAD_LIMIT", "1")
+os.environ.setdefault("CHAT_EXECUTOR_WORKERS", "0")  # 기존 시험은 TestClient 가 요청 후처리(BackgroundTasks)를 동기 실행하는 것에 의존. 전용 실행기는 test_hardening_* 가 직접 시험
 # 기존 JSON 계획(planner) 경로 시험을 유지한다. 운영 기본값은 direct(직접 대화형 에이전트) — test_direct_agent 가 별도 검증.
 os.environ.setdefault("CHAT_AI_ALL_STAFF", "false")  # 기존 시험은 허용 목록 기준을 그대로 검증
 
