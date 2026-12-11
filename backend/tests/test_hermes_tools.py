@@ -19,7 +19,7 @@ def test_groups_load_selectively_and_tools_list_stays_small(cfg):
     tools = rpc(cfg, "tools/list").json()["result"]["tools"]
     assert len(tools) == 8 and not any("cbr" in t["name"] for t in tools)          # 묶음 도구 정의는 tools/list 에 없음(8번째 = owner_action, Owner 2026-12-09)
     g = json.loads(rpc(cfg, "tools/call", {"name": "load_tool_group", "arguments": {}}).json()["result"]["content"][0]["text"])
-    assert {x["group"] for x in g["groups"]} == {"review", "registration", "independent_review", "cbr", "chat_review", "verify", "web", "ops"}
+    assert {x["group"] for x in g["groups"]} == {"review", "registration", "independent_review", "cbr", "chat_review", "verify", "web", "ops", "report_split"}
     cb = json.loads(rpc(cfg, "tools/call", {"name": "load_tool_group", "arguments": {"group": "cbr"}}).json()["result"]["content"][0]["text"])
     names = {t["name"] for t in cb["tools"]}
     assert len(names) == 8 and "publish_session_context" not in names and "request_orchestrator_analysis" not in names

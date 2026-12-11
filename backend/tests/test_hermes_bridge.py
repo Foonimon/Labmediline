@@ -92,7 +92,7 @@ def test_instruct_redacts_and_kill_switch_and_breaker(cfg, monkeypatch):
         _t.sleep(0.1)
     assert res["status"] == "SUCCEEDED" and res["answer"] == "합성 응답", res
     assert any(x["job_id"] == r.json()["job_id"] for x in c.get("/api/admin/hermes/conversation").json()["items"])   # 서버 대화 보관
-    assert "010-1234-5678" not in sent["json"]["messages"][0]["content"] and sent["headers"]["X-Hermes-Session-Key"].startswith("labmediline-admin:")
+    assert "010-1234-5678" not in sent["json"]["messages"][-1]["content"] and sent["json"]["messages"][0]["role"] == "system" and "owner_action" in sent["json"]["messages"][0]["content"] and sent["headers"]["X-Hermes-Session-Key"].startswith("labmediline-admin:")
     # 비상 중지 → 지시·MCP 모두 차단, 재시작 후에도 유지(감사 기록 기반)
     assert c.post("/api/admin/hermes/kill", json={"on": True, "reason": "합성"}).json()["killed"] is True
     assert c.post("/api/admin/hermes/instruct", json={"text": "x"}).json()["detail"]["code"] == "KILLED"

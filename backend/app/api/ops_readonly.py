@@ -197,6 +197,19 @@ def _storage_usage(_conn):
             except OSError:
                 pass
     out["derived_kinds"] = {k: {"mb": round(v[0] / 1e6, 1), "files": v[1]} for k, v in kinds.items()}   # raster(중간 이미지)·view(열람 이미지) 등
+    try:   # 문서 상태별 파생 이미지 용량(반려·실패 문서 열람 이미지는 원본에서 다시 만들 수 있음 — 정리 판단용, 이름 없음)
+        st = {str(d): s_ for d, s_ in _rows(_conn, "SELECT document_id::text, status FROM documents")}
+        by: dict = {}
+        base = root / "derived"
+        for d in base.iterdir() if base.exists() else []:
+            if not d.is_dir():
+                continue
+            size = sum(os.path.getsize(os.path.join(dp, f)) for dp, _, fs in os.walk(d) for f in fs)
+            k = st.get(d.name, "NO_DOCUMENT")
+            by.setdefault(k, [0, 0]); by[k][0] += size; by[k][1] += 1
+        out["derived_by_document_status"] = {k: {"mb": round(v[0] / 1e6, 1), "documents": v[1]} for k, v in by.items()}
+    except Exception as e:   # noqa: BLE001
+        out["derived_by_document_status"] = {"error": type(e).__name__}
     import tempfile
     try:
         tu = shutil.disk_usage(tempfile.gettempdir())

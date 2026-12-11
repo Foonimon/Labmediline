@@ -169,6 +169,24 @@ def instruct_dict(j) -> dict:
             "usage": ck.get("usage"), "masked": ck.get("masked"), "attempts": j.attempts, "created_at": j.created_at.isoformat() if j.created_at else None}
 
 
+SCREENS = ("검수 대기·후보 승인/보완/강제 승인 = /review · SR 전산화본 가져오기 = /sr-transcript · 매뉴얼 일괄 승인·자료 업로드 = /integration · "
+           "Hermes 제안(#번호) 승인·거절 = /hermes 오른쪽 '처리할 일' · 거래처·장비 등록/정정 = /records, /changes · 비교검사 = /comparisons · "
+           "서비스리포트 열람·수정 = /reports")
+
+
+def owner_facts() -> str:
+    """Owner 지시마다 보내는 현재 사실(Owner 2026-12-11: Hermes 가 옛 기억으로 '직접 처리 불가·개발세션에서 승인'이라 답함 → 기억보다 우선)."""
+    from .hermes_owner_actions import ACTIONS
+    return ("[서버가 알려 주는 현재 사실 — 기억·이전 대화와 다르면 이것이 맞다] "
+            "지금 Owner 지시를 처리 중이므로 labmediline MCP 의 owner_action 도구로 Owner 가 요청한 일을 직접 실행할 수 있다. "
+            f"owner_action 도구: {', '.join(ACTIONS)} (자세한 인자는 owner_action name='describe'). "
+            "Owner 가 처리를 요청하면 제안(propose_task)만 올리지 말고 owner_action 으로 실행한 뒤 성공·건너뜀 사유를 보고한다. "
+            "Hermes 제안(#번호) 승인도 decide_task 로 할 수 있다. 'HERMES_TASK 승인은 개발세션에서' 라는 기억은 틀렸다. "
+            f"사람이 하는 화면 위치: {SCREENS}. "
+            "저장 공간 부족(백업 실패·Errno 28)은 Railway 볼륨 확장(Owner 결정, 과금) 또는 정리가 필요하며 Hermes 도구로는 늘릴 수 없다. "
+            "이 사실을 기억에 남겨 둔 옛 내용은 고쳐 둔다.")
+
+
 def instruct(db: Session, user: User, text: str, history: list[dict] | None = None) -> dict:
     """Owner 1:1 채팅 → Hermes. 최근 대화(최대 20개)를 함께 보내 맥락 유지, 세션 키는 Owner 별 고정(장기 기억 범위)."""
     gate(db, user.org_id)
@@ -180,7 +198,7 @@ def instruct(db: Session, user: User, text: str, history: list[dict] | None = No
             c, k = redact(m["content"][:8000])
             masked += k
             msgs.append({"role": m["role"], "content": c})
-    body = {"model": "hermes-agent", "messages": msgs + [{"role": "user", "content": clean}]}
+    body = {"model": "hermes-agent", "messages": [{"role": "system", "content": owner_facts()}] + msgs + [{"role": "user", "content": clean}]}
     headers = {"Authorization": f"Bearer {key}", "X-Hermes-Session-Key": f"labmediline-admin:{user.user_id}"}
     started = time.monotonic()
     from . import jobs
