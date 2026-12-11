@@ -129,7 +129,9 @@ def test_guess_customer_name_forms():
         assert cid == one.customer_id and how
         assert guess_customer(db, org.org_id, f"합성{tag}내과", None) == (None, None)   # 동명 2곳·장비 없음 → 정하지 않음
         db.add(Device(org_id=org.org_id, customer_id=twin_b.customer_id, model="BS-360E", serial_no=f"SYN{tag}")); db.flush()
-        assert guess_customer(db, org.org_id, f"합성{tag}내과", "bs360")[0] == twin_b.customer_id   # 모델 표기 차이(하이픈·대소문자) 무시
-        assert guess_customer(db, org.org_id, f"합성{tag}내과", None)[0] == twin_b.customer_id      # 장비 있는 등록 1곳
+        db.add(Device(org_id=org.org_id, customer_id=twin_a.customer_id, model="BS-360S", serial_no=f"SYS{tag}")); db.flush()
+        assert guess_customer(db, org.org_id, f"합성{tag}내과", "bs360") == (None, None)                  # 부분 일치(360S/360E)는 연결 안 함
+        assert guess_customer(db, org.org_id, f"합성{tag}내과", "bs 360e")[0] == twin_b.customer_id     # 표기 차이만 무시한 완전 일치
+        assert guess_customer(db, org.org_id, f"합성{tag}내과", None) == (None, None)                    # 장비 있는 등록이 2곳이면 정하지 않음
         assert guess_customer(db, org.org_id, "", None) == (None, None)
         db.rollback()

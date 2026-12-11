@@ -267,7 +267,10 @@ async def mcp(request: Request, authorization: str | None = Header(None), db: Se
                                                          "④ Owner 가 변경 내용을 물으면 recent_db_changes(ops 묶음)로 직원 DB 변경을 보고한다. "
                                                          "⑤ Owner 가 대화창에서 실행을 요청하면(일괄 승인·반려·재시도·실패·격리 정리·제안 결정·비교검사 처리) owner_action 으로 바로 실행하고, "
                                                          "실행 전 대상 건수를 조회로 확인한 뒤 실행 결과(성공·건너뜀 사유)를 그대로 보고한다. Owner 요청이 없는 변경은 실행하지 말고 propose_task 로 제안한다. "
-                                                         "owner_action 에 없는 일(스키마·영구 삭제·계정·권한·과금·배포)은 할 수 없다고 말한다.")}))
+                                                         "owner_action 에 없는 일(스키마·영구 삭제·계정·권한·과금·배포)은 할 수 없다고 말한다. "
+                                                         "⑥ (Owner 2026-12-11) 직원이 건별(예: CRP건·CRE건) 따로 작성을 요청했는데 한 리포트로 뭉친 채팅 등록 SR 은 report_split 묶음"
+                                                         "(find_merged_reports → read_report_source)으로 원문을 읽어 판독하고, Owner 지시 중이면 owner_action split_report 로 분리한 뒤 "
+                                                         "분리 전·후 리포트 번호와 건별 내용을 Owner 에게 보고한다. 대화에 없는 내용은 만들지 않는다.")}))
     if method == "ping":
         return JSONResponse(_rpc(id_, {}))
     if method == "tools/list":

@@ -205,7 +205,22 @@ def confirm_hermes_values(db, owner, a):
     return hr.confirm(db, owner, ids)
 
 
+def split_report(db, owner, a):
+    """한 건으로 뭉친 SR 분리 {report: 'SR-0002'|report_id, parts: [{symptom, suspected_cause, confirmed_cause, action, outcome, follow_up}, ...], reason}."""
+    from . import candidates as svc
+    from .hermes_tools import _report_by_ref
+    r = _report_by_ref(db, owner.org_id, str(a.get("report") or a.get("report_id") or ""))
+    try:
+        out = svc.split_report(db, r.report_id, user=owner, parts=a.get("parts") or [], reason=str(a.get("reason") or "Hermes 판독: 직원 요청 건별 분리"))
+        db.commit()
+        return out
+    except svc.CandidateError as e:
+        db.rollback()
+        return {"error": e.code, "message": e.message}
+
+
 ACTIONS = {
+    "split_report": (split_report, "한 건으로 뭉친 서비스리포트 분리 {report: 'SR-0002', parts: [건별 {symptom, suspected_cause, confirmed_cause, action, outcome, follow_up}], reason} — 첫 건은 기존 리포트 개정, 나머지는 새 리포트. 대화 원문(read_report_source)에 있는 내용만"),
     "hermes_read": (hermes_read, "업로드 자료(손글씨 포함) Hermes 판독 {document_ids? | candidate_ids? | all_pending: true, record_types?}"),
     "confirm_hermes_values": (confirm_hermes_values, "Owner 가 원본 대조 후 Hermes 판독값 확인 {candidate_ids | all: true} → 승인 가능"),
     "approve_verified": (approve_verified, "검수 통과(VERIFIED) 후보 일괄 승인 {record_types?: [MANUAL, SERVICE_REPORT, QC, CAL, CONSULTATION…], limit?}"),

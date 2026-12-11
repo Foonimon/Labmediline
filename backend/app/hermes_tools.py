@@ -286,6 +286,79 @@ def read_work_chat(db, org, user, a: ChatReadIn) -> dict:
             "rule": "웹 내용은 검수 판정에만 사용. Hermes 기억·스킬 저장 금지(Google 약관)."}
 
 
+# ------------------------------------------------------------------ SR 분리 판독(Owner 2026-12-11: 직원이 'CRP건·CRE건 따로' 요청했는데 한 건으로 뭉친 리포트)
+_SPLIT_HINT = re.compile(r"따로|각각|별도|분리|나눠|나누어|두\s*건|2\s*건|건\s*별|건씩")
+
+
+class ReportSourceIn(BaseModel):
+    report: str = Field(description="리포트 번호(SR-0002) 또는 report_id")
+    limit: int = Field(default=80, ge=1, le=200)
+
+
+class MergeScanIn(BaseModel):
+    days: int = Field(default=60, ge=1, le=365)
+    limit: int = Field(default=30, ge=1, le=100)
+
+
+def _report_by_ref(db, org, ref: str):
+    from .models import ServiceReport
+    ref = (ref or "").strip()
+    m = re.match(r"(?i)^SR-?0*(\d+)$", ref)
+    if m:
+        r = db.scalar(select(ServiceReport).where(ServiceReport.org_id == org, ServiceReport.report_no == int(m.group(1))))
+    else:
+        try:
+            r = db.get(ServiceReport, uuid.UUID(ref))
+        except ValueError:
+            r = None
+    if not r or r.org_id != org:
+        raise ValueError("리포트를 찾을 수 없습니다")
+    return r
+
+
+def read_report_source(db, org, user, a: ReportSourceIn) -> dict:
+    """채팅으로 등록된 SR 의 정본 값 + 원본 업무 대화(가림 처리·접근 감사). 분리 판단용."""
+    from .audit import audit
+    from .hermes_bridge import redact
+    from .models import Customer, Device, Message
+    r = _report_by_ref(db, org, a.report)
+    c, d = db.get(Customer, r.customer_id), (db.get(Device, r.device_id) if r.device_id else None)
+    rep = {"code": f"SR-{r.report_no:04d}", "report_id": str(r.report_id), "revision": r.revision, "occurred_at": r.occurred_at.isoformat(),
+           "customer": c.canonical_name, "device": f"{d.model} {d.serial_no}" if d else None, "technician": r.technician,
+           **{k: getattr(r, k) for k in ("symptom", "suspected_cause", "confirmed_cause", "action", "outcome", "follow_up")},
+           "source_type": r.source_type}
+    msgs, masked = [], 0
+    if r.source_session_id:
+        for m in db.scalars(select(Message).where(Message.session_id == r.source_session_id).order_by(Message.seq.desc()).limit(a.limit)).all()[::-1]:
+            txt, n = redact(m.content or "")
+            txt, k = _CRED.subn(lambda mm: mm.group(1) + " [인증정보]", txt)
+            masked += n + k
+            msgs.append({"seq": m.seq, "role": m.role, "content": txt})
+    audit(db, org_id=org, actor_id=user.user_id, action="hermes.report_source.read", target_type="service_report", target_id=r.report_id,
+          detail={"messages": len(msgs), "masked": masked})
+    return {"report": rep, "messages": msgs, "masked": masked,
+            "how_to_split": "직원이 건별(예: CRP건·CRE건) 따로 작성을 요청했는데 한 리포트에 섞였으면 owner_action split_report 로 "
+                            "parts(건마다 symptom·suspected_cause·confirmed_cause·action·outcome·follow_up, 대화에 있는 내용만)를 보낸다. "
+                            "첫 번째 건은 기존 리포트 개정, 나머지는 새 리포트. Owner 지시 중에만 실행된다."}
+
+
+def find_merged_reports(db, org, user, a: MergeScanIn) -> dict:
+    """채팅 등록 SR 중 원본 대화에 '따로·각각·별도·분리·두 건' 요청이 있는 것(분리 판독 후보). 판정은 Hermes 가 원문을 읽고 한다."""
+    from .models import Message, ServiceReport
+    since = _now() - timedelta(days=a.days)
+    reps = db.scalars(select(ServiceReport).where(ServiceReport.org_id == org, ServiceReport.source_session_id.is_not(None),
+                                                  or_(ServiceReport.approved_at >= since, ServiceReport.approved_at.is_(None))).order_by(ServiceReport.report_no.desc()).limit(500)).all()
+    out = []
+    for r in reps:
+        hits = [m.seq for m in db.scalars(select(Message).where(Message.session_id == r.source_session_id, Message.role == "user"))
+                if _SPLIT_HINT.search(m.content or "")]
+        if hits:
+            out.append({"code": f"SR-{r.report_no:04d}", "report_id": str(r.report_id), "split_request_message_seqs": hits[:10]})
+        if len(out) >= a.limit:
+            break
+    return {"candidates": out, "checked": len(reps), "next": "read_report_source 로 원문을 읽고, 실제로 섞였으면 split_report 로 분리 후 Owner 에게 보고"}
+
+
 # ------------------------------------------------------------------ 직원 DB 변경 보고(Owner 2026-12-07: 거래처 DB 권한 전 직원 허용 → 변경 내용은 Hermes 가 Owner 에게 전달)
 DB_CHANGE_ACTIONS = ("master_change.submit", "master_change.direct_create", "master_change.apply", "customer_note.create", "customer_note.deactivate",
                      "candidate.approve", "candidate.revise", "candidate.reject", "candidate.force_approve", "candidate.discard", "record.direct_register",
@@ -363,6 +436,9 @@ GROUPS: dict[str, dict] = {
         "get_answer_evidence": (AnswerEvidenceIn, "답변 본문과 그 답변이 받은 회사 DB 조회 결과(대조용)", get_answer_evidence)}},
     "web": {"title": "외부 웹 재확인(웹 자료 사내 DB 반영 전 검수 전용)", "tools": {
         "web_check": (WebCheckIn, "공개 웹을 독립 재검색해 주장 확인(회사 내부 정보 넣지 말 것)", web_check)}},
+    "report_split": {"title": "SR 분리 판독(한 건으로 뭉친 채팅 등록 리포트)", "tools": {
+        "find_merged_reports": (MergeScanIn, "원본 대화에 건별 분리 요청(따로·각각·두 건)이 있는 채팅 등록 SR 후보", find_merged_reports),
+        "read_report_source": (ReportSourceIn, "SR 정본 값 + 원본 업무 대화(가림·접근 감사) — 분리 판단용", read_report_source)}},
     "ops": {"title": "운영 보고", "tools": {
         "daily_report": (NoArgs, "최근 24시간 실패 작업·문서·신규 후보·등록·백업 상태와 중대 항목(CRITICAL) 판정", daily_report),
         "recent_db_changes": (ChangesIn, "직원이 바꾼 DB 변경 목록(거래처·장비·특이사항·정본·일정·업무·권한) — Owner 에게 변경 내용 보고용", recent_db_changes)}},

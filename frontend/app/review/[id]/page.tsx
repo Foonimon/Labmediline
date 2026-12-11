@@ -163,7 +163,14 @@ export default function ReviewDetail({ params }: { params: Promise<{ id: string 
                   const k = custQ.replace(/\s+/g, "").toLowerCase();
                   const hit = opts.data.items.filter((o: any) => (o.name + (o.region || "")).replace(/\s+/g, "").toLowerCase().includes(k));
                   return <div className="row" style={{ flexWrap: "wrap", width: "100%" }}>
-                    {hit.length === 0 ? <span className="note">'{custQ}' 와 맞는 등록 거래처가 없습니다(거래처를 먼저 등록해야 합니다)</span>
+                    {hit.length === 0 ? <><span className="note">'{custQ}' 와 맞는 등록 거래처가 없습니다 — 새로 등록한 뒤 여기서 고르세요.
+                        대리점(에이엔바이오·지티바이오 등)을 거친 병원은 <b>대리점명(병원명)</b> 형식으로 등록합니다.</span>
+                      <button type="button" className="btn sm pri" onClick={async () => {
+                        try {
+                          const r = await api.post<any>("/api/master-changes", { kind: "CREATE", target_type: "CUSTOMER", changes: { canonical_name: custQ.trim() } });
+                          window.open(`/changes?id=${r.request_id}`, "_blank");
+                        } catch (e) { toast(errMsg(e), true); }
+                      }}>＋ '{custQ.trim()}' 새 거래처 등록</button></>
                       : <><span className="note">{hit.length}곳 — 골라 주세요:</span>{hit.slice(0, 12).map((o: any) => <button key={o.customer_id} type="button" className="btn sm"
                         onClick={() => { setCust(o.customer_id); setDev(""); }}>{o.name} ({o.region}) · 장비 {o.devices.length}대</button>)}</>}
                   </div>;

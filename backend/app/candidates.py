@@ -722,11 +722,12 @@ def guess_customer(db: Session, org_id, hospital: str | None, model: str | None)
     if len(pool) == 1:
         return uuid.UUID(next(iter(pool))), method
     if len(pool) > 1:
-        key = lambda v: re.sub(r"[^0-9A-Z가-힣]", "", (v or "").upper())   # noqa: E731  'BS-360E' ~ 'bs360'
+        key = lambda v: re.sub(r"[^0-9A-Z가-힣]", "", (v or "").upper())   # noqa: E731  'BS-360E' == 'bs 360e'
         devs = {cid: devices_for(db, uuid.UUID(cid)) for cid in pool}
         mk = key(model)
         if mk:
-            hit = [cid for cid, ds in devs.items() if any(key(d.model) and (mk in key(d.model) or key(d.model) in mk) for d in ds)]
+            # Owner 12-11: 'bs360' 처럼 BS-360S·BS-360E 어느 쪽인지 모르는 부분 일치로는 연결하지 않는다(표기 차이만 무시한 완전 일치만)
+            hit = [cid for cid, ds in devs.items() if any(key(d.model) == mk for d in ds)]
             if len(hit) == 1:
                 return uuid.UUID(hit[0]), method + "+MODEL"
         has = [cid for cid, ds in devs.items() if ds]   # 같은 병원의 '_시약'·'_장비' 등록 중 장비가 있는 곳이 1곳이면 그곳
@@ -764,7 +765,7 @@ def force_approve(db: Session, candidate_id, *, user, reason: str) -> dict:
         if not customer_id and norm.get("hospital") and raw.get("hospital"):
             customer_id, customer_method = guess_customer(db, user.org_id, lenient(raw.get("hospital")), pick("model"))
     if not customer_id:
-        raise CandidateError("NO_CUSTOMER", "거래처를 정할 수 없습니다 — 검토 화면에서 거래처를 고른 뒤 다시 승인하세요", 422)
+        raise CandidateError("NO_CUSTOMER", "거래처를 정할 수 없습니다 — 검토 화면 거래처 검색에서 고르거나, 없으면 '새 거래처 등록'(대리점은 대리점명(병원명) 형식) 후 다시 승인하세요", 422)
     if not occurred:
         raise CandidateError("NO_DATE", "방문일을 날짜로 읽을 수 없습니다 — 검토 화면에서 방문일을 입력한 뒤 다시 승인하세요", 422)
     if not device_id:
@@ -824,3 +825,78 @@ def discard(db: Session, cand: RecordCandidate, *, user, reason: str | None = No
         refresh_document_status(db, cand.document_id)
     audit(db, org_id=cand.org_id, actor_id=user.user_id, action="candidate.discard", target_type="candidate", target_id=cand.candidate_id,
           detail={"reason": text, "previous_status": prev, "lineage_id": str(cand.lineage_id), "version": cand.version})
+
+
+# ------------------------------------------------------------------ SR 분리 (Owner 2026-12-11)
+# "crp건, cre건 서비스리포트 따로 작성해달라고 직원이 요청했는데 gemini가 한건으로 뭉쳐버린거 같아 이런걸 헤르메스가 판독하고 분리작업"
+# 첫 건 = 기존 정본 개정(번호 유지), 나머지 = 같은 원본 대화·거래처·장비·방문일의 새 정본. 원본 대화·이전 값은 감사·기억 버전으로 보존.
+SPLIT_FIELDS = ("symptom", "suspected_cause", "confirmed_cause", "action", "outcome", "follow_up")
+SPLIT_EXTRACTOR = "hermes-split-1.0"
+
+
+def split_report(db: Session, report_id, *, user, parts: list[dict], reason: str) -> dict:
+    from .ingest.extract import norm_text
+    from .models import MemoryVersion
+    from . import cbr
+
+    if not reason or len(reason.strip()) < 2:
+        raise CandidateError("REASON_REQUIRED", "분리 사유를 적어 주세요", 422)
+    if not isinstance(parts, list) or not (2 <= len(parts) <= 5):
+        raise CandidateError("BAD_PARTS", "분리할 건은 2~5개여야 합니다", 422)
+    clean = []
+    for p in parts:
+        if not isinstance(p, dict):
+            raise CandidateError("BAD_PARTS", "건마다 항목(dict)이어야 합니다", 422)
+        unknown = set(p) - set(SPLIT_FIELDS) - {"title"}
+        if unknown:
+            raise CandidateError("BAD_PARTS", f"알 수 없는 항목: {sorted(unknown)}", 422)
+        v = {k: (norm_text(str(p[k]))[:4000] if p.get(k) not in (None, "") else None) for k in SPLIT_FIELDS}
+        if not (v["symptom"] or v["action"]):
+            raise CandidateError("BAD_PARTS", "건마다 증상 또는 조치가 있어야 합니다", 422)
+        clean.append(v)
+    rep = db.get(ServiceReport, report_id, with_for_update=True, populate_existing=True)
+    if rep is None or rep.org_id != user.org_id:
+        raise CandidateError("NOT_FOUND", "리포트 없음", 404)
+    code = f"SR-{rep.report_no:04d}"
+    done = db.scalar(select(RecordCandidate.candidate_id).where(RecordCandidate.org_id == user.org_id,
+                                                              RecordCandidate.identification["split_from"].astext == str(rep.report_id)).limit(1))
+    if done:
+        raise CandidateError("ALREADY_SPLIT", f"{code} 은 이미 분리되었습니다", 409)
+    # 1) 첫 건: 기존 정본 개정
+    before = {k: getattr(rep, k) for k in SPLIT_FIELDS}
+    for k in SPLIT_FIELDS:
+        setattr(rep, k, clean[0][k])
+    rep.revision += 1
+    cust = db.get(Customer, rep.customer_id)
+    last = db.scalar(select(func.max(MemoryVersion.version)).where(MemoryVersion.subject_type == "SERVICE_REPORT",
+                                                                   MemoryVersion.subject_id == rep.report_id)) or 0
+    db.add(MemoryVersion(org_id=rep.org_id, subject_type="SERVICE_REPORT", subject_id=rep.report_id, version=last + 1, approved_by=user.user_id,
+                         summary=f"{cust.canonical_name} {rep.occurred_at.isoformat()} 증상:{rep.symptom or '-'} 조치:{rep.action or '-'} "
+                                 f"결과:{rep.outcome or '-'} (분리 개정 {rep.revision})"))
+    db.flush()
+    # 2) 나머지: 새 정본
+    created = []
+    for v in clean[1:]:
+        cand = RecordCandidate(org_id=rep.org_id, lineage_id=uuid.uuid4(), version=1, source_type=rep.source_type, record_type="SERVICE_REPORT",
+                               document_id=rep.source_document_id, session_id=rep.source_session_id, customer_id=rep.customer_id, device_id=rep.device_id,
+                               identification={"split_from": str(rep.report_id), "split_from_code": code}, status="VALIDATING",
+                               schema_version=SCHEMA_VERSION, extractor_version=SPLIT_EXTRACTOR, created_by=user.user_id,
+                               change_reason=f"{code} 분리: {reason.strip()}"[:500])
+        db.add(cand)
+        db.flush()
+        flds = dict(v, visit_date=rep.occurred_at.isoformat(), technician=rep.technician)
+        for name, val in flds.items():
+            if val:
+                db.add(ExtractedField(candidate_id=cand.candidate_id, field_name=name, raw_value=val, normalized_value=val, origin="EXTRACTED",
+                                      source_text=f"{code} 분리", page_no=rep.source_page))
+        db.flush()
+        new = _create_report(db, cand, user, flds, rep.occurred_at, action="report.split_create",
+                             extra={"split_from": code, "reason": reason.strip()})
+        created.append(f"SR-{new.report_no:04d}")
+    if rep.device_id:
+        cbr.rebuild_device(db, rep.device_id)
+    audit(db, org_id=rep.org_id, actor_id=user.user_id, action="report.split", target_type="service_report", target_id=rep.report_id,
+          detail={"code": code, "revision": rep.revision, "created": created, "reason": reason.strip(),
+                  "before": {k: v for k, v in before.items() if v}})
+    db.flush()
+    return {"original": code, "revision": rep.revision, "created": created}

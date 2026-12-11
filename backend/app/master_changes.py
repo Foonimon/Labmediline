@@ -267,6 +267,28 @@ def jsonish(v):
     return v
 
 
+def dealers() -> list[str]:
+    from .config import get_settings
+    return [x.strip() for x in (get_settings().dealer_names or "").split(",") if x.strip()]
+
+
+def dealer_parts(name: str) -> tuple[str, str] | None:
+    """'에이엔바이오(○○병원)' → ('에이엔바이오', '○○병원'). 대리점 거래처가 아니면 None."""
+    m = re.match(r"^\s*([^()（）]+?)\s*[(（]\s*([^()（）]+?)\s*[)）]\s*$", name or "")
+    if m and any(norm_key(d) == norm_key(m.group(1)) for d in dealers()):
+        return m.group(1).strip(), m.group(2).strip()
+    return None
+
+
+def dealer_name_error(name: str) -> str | None:
+    """Owner 2026-12-11: 대리점(에이엔바이오·지티바이오 등)은 병원명이 아니므로 '대리점명(병원명)' 형식으로만 등록."""
+    key = norm_key(name)
+    hit = next((d for d in dealers() if norm_key(d) and norm_key(d) in key), None)
+    if hit and not dealer_parts(name):
+        return f"대리점 거래처는 '대리점명(병원명)' 형식으로 입력하세요 — 예: {hit}(○○병원)"
+    return None
+
+
 def validate(db: Session, req: MasterChangeRequest, allowed: set) -> list[str]:
     errs = []
     if req.target_type not in FIELDS:
@@ -300,6 +322,10 @@ def validate(db: Session, req: MasterChangeRequest, allowed: set) -> list[str]:
             errs.append("사용 여부는 true/false")
         if f == "status" and nv and nv not in DEVICE_STATUS:
             errs.append("상태는 ACTIVE·INACTIVE·DISPOSED 중 하나")
+        if f == "canonical_name" and req.target_type == "CUSTOMER" and nv:
+            e = dealer_name_error(str(nv))
+            if e:
+                errs.append(e)
         if f == "serial_no" and nv:
             dup = db.scalar(select(Device).where(Device.org_id == req.org_id, Device.serial_no == str(nv).strip()))
             if dup and str(dup.device_id) != str(req.target_id):
@@ -391,6 +417,9 @@ def apply(db: Session, req: MasterChangeRequest, admin: User, note: str | None) 
             db.add(obj)
             db.flush()
             db.add(CustomerAlias(org_id=req.org_id, customer_id=obj.customer_id, alias=name, normalized=norm_key(name)))
+            dp = dealer_parts(name)
+            if dp and norm_key(dp[1]) != norm_key(name):   # 대리점(병원) → 병원명으로도 찾을 수 있게 별칭 추가(SR 병원명 식별)
+                db.add(CustomerAlias(org_id=req.org_id, customer_id=obj.customer_id, alias=dp[1], normalized=norm_key(dp[1])))
         else:
             em = _resolve_model(db, req.org_id, str(new["model"]))
             attrs = {f[5:]: v for f, v in new.items() if f.startswith("attr:") and v}

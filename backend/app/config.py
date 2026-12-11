@@ -30,6 +30,7 @@ class Settings(BaseSettings):
     hermes_api_key: str = ""           # Hermes API_SERVER_KEY
     hermes_mcp_token: str = ""         # Hermes → 사이트 MCP 호출 토큰(32자 이상)
     hermes_agent_email: str = ""       # Hermes 도구 호출을 기록할 서비스 계정
+    dealer_names: str = "에이엔바이오,지티바이오"   # Owner 2026-12-11: 대리점 거래처는 '대리점명(병원명)' 형식으로 등록(쉼표 구분, Railway 변수로 추가)
     hermes_owner_email: str = ""       # Hermes 지휘는 이 Owner 계정 1명만(비우면 지휘 API 전부 차단)
     hermes_timeout_seconds: int = 60  # 운영 DB 읽기 전용 조회 토큰(32자 이상, 비우면 기능 꺼짐)
     hermes_read_enabled: bool = False    # Owner 2026-12-09 보류(K3, 운영 볼륨 부족): 켜야 Hermes 판독(자동·요청 모두) 동작

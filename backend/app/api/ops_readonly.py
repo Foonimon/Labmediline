@@ -273,6 +273,21 @@ def _cmp_status(c):
             "audit": [dict(zip(("action", "status", "count", "last_at"), r)) for r in _rows(c, _CMP_AUDIT)]}
 
 
+_SR_FORCE = """
+SELECT 'SR-' || lpad(r.report_no::text, 4, '0'), r.source_page, coalesce(a.detail->>'customer_method', '-'), a.detail->>'device_linked',
+       a.created_at::text
+FROM audit_logs a JOIN service_reports r ON r.report_id::text = a.target_id
+WHERE a.action = 'candidate.owner_force_approve' ORDER BY a.created_at"""
+
+
+def _sr_force(c):
+    rows = [dict(zip(("code", "source_page", "customer_method", "device_linked", "at"), r)) for r in _rows(c, _SR_FORCE)]
+    methods: dict = {}
+    for r in rows:
+        methods[r["customer_method"]] = methods.get(r["customer_method"], 0) + 1
+    return {"total": len(rows), "by_customer_method": methods, "items": rows}
+
+
 QUERIES = {
     "revision": ("운영 DB migration revision", lambda c: {"alembic_version": [r[0] for r in _rows(c, "SELECT version_num FROM alembic_version")]}),
     "sr-inventory": ("서비스 리포트 출처 앵커·중복 분류 건수(SR-PIPE §13.1)", lambda c: {k: int(v) for k, v in _rows(c, _SR_ANCHOR)}),
@@ -286,6 +301,7 @@ QUERIES = {
     "storage-usage": ("운영 저장 공간 사용량(폴더별 합계·파일 수, 파일명 없음)", _storage_usage),
     "sr-breakdown": ("서비스 리포트 원본·후보·정본 출처별 건수(문서당 후보 수 분포, 이름·내용 없음)", _sr_breakdown),
     "hermes-activity": ("Hermes Owner 지시 작업 최근 2일 상태·소요 시간·응답/오류 건수(내용 없음)", _hermes_activity),
+    "sr-force-approve": ("SR Owner 강제 승인 내역(리포트 번호·원본 쪽·거래처 결정 방식, 이름·내용 없음)", _sr_force),
     "mail-status": ("메일 발송 설정 여부·최근 발송 결과(계정·비밀번호·주소 없음)", _mail_status),
     "raw-age": ("Raw 후보 중 달력 3개월 경과 건수(삭제 없음, RQ-02)", lambda c: {k: {"older_than_3_months": int(o), "total": int(t)} for k, o, t in _rows(c, _RAW_AGE)}),
 }
