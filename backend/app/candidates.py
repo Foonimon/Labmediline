@@ -701,6 +701,35 @@ def _lenient_date(raw: str | None):
     return d if d <= date.today() else None
 
 
+def guess_customer(db: Session, org_id, hospital: str | None, model: str | None):
+    """강제 승인용 거래처 추정(Owner 12-11). 등록명/별칭 정확 일치 → 직원이 부르는 이름(…병원_시약 → …병원 등) 언급 일치 →
+    유사도 1곳. 여러 곳이면 원문 장비 모델을 가진 거래처 1곳으로만 좁힌다. 끝내 1곳이 아니면 정하지 않는다(거래처 자동 생성 금지)."""
+    from .identify import devices_for, find_customer_mentions
+
+    if not hospital:
+        return None, None
+    name, region = split_hospital(hospital)
+    rc = resolve_customer(db, org_id, name, region)
+    if rc["status"] == "OK":
+        return uuid.UUID(rc["customer_id"]), rc.get("method") or "EXACT"
+    pool = {c["customer_id"]: c for c in rc.get("candidates") or []}
+    method = "AMBIGUOUS"
+    if not pool:
+        for m in find_customer_mentions(db, org_id, hospital):
+            for c in m["customers"]:
+                pool[str(c.customer_id)] = c
+        method = "NAME_FORM"
+    if len(pool) == 1:
+        return uuid.UUID(next(iter(pool))), method
+    if len(pool) > 1 and model:
+        mk = re.sub(r"\s+", "", model).upper()
+        hit = [cid for cid in pool if any(mk and (mk in re.sub(r"\s+", "", d.model).upper() or re.sub(r"\s+", "", d.model).upper() in mk)
+                                          for d in devices_for(db, uuid.UUID(cid)))]
+        if len(hit) == 1:
+            return uuid.UUID(hit[0]), method + "+MODEL"
+    return None, None
+
+
 def force_approve(db: Session, candidate_id, *, user, reason: str) -> dict:
     db.execute(text("select pg_advisory_xact_lock(hashtextextended(:key,0))"), {"key": "direct-registration:" + str(user.org_id)})
     cand = db.scalar(select(RecordCandidate).where(RecordCandidate.candidate_id == candidate_id).with_for_update().execution_options(populate_existing=True))
@@ -722,23 +751,26 @@ def force_approve(db: Session, candidate_id, *, user, reason: str) -> dict:
     flds = {f.field_name: (f.normalized_value if f.normalized_value not in (None, "") else (f.raw_value or None)) for f in fs}
     occurred = parse_date((next((f.normalized_value for f in fs if f.field_name == "visit_date"), None))) or _lenient_date(raw.get("visit_date"))
     customer_id, device_id = cand.customer_id, cand.device_id
+    customer_method = "LINKED" if customer_id else None
     if not customer_id:
-        name, region = split_hospital(lenient(raw.get("hospital")))
-        rc = resolve_customer(db, user.org_id, name, region)
-        if rc["status"] == "OK" and rc.get("method") == "EXACT":
-            customer_id = uuid.UUID(rc["customer_id"])
+        norm = {f.field_name: f.normalized_value for f in fs}
+        pick = lambda k: lenient(norm.get(k) or raw.get(k))   # noqa: E731  검토자가 입력한 값 우선, 없으면 원문
+        customer_id, customer_method = guess_customer(db, user.org_id, pick("hospital"), pick("model"))
+        if not customer_id and norm.get("hospital") and raw.get("hospital"):
+            customer_id, customer_method = guess_customer(db, user.org_id, lenient(raw.get("hospital")), pick("model"))
     if not customer_id:
         raise CandidateError("NO_CUSTOMER", "거래처를 정할 수 없습니다 — 검토 화면에서 거래처를 고른 뒤 다시 승인하세요", 422)
     if not occurred:
         raise CandidateError("NO_DATE", "방문일을 날짜로 읽을 수 없습니다 — 검토 화면에서 방문일을 입력한 뒤 다시 승인하세요", 422)
     if not device_id:
-        rd = resolve_device(db, user.org_id, customer_id, lenient(raw.get("model")), None, occurred)
+        rd = resolve_device(db, user.org_id, customer_id, lenient(flds.get("model")), None, occurred)
         if rd["status"] in ("OK", "NEEDS_CONFIRM") and len(rd.get("candidates") or []) == 1 and not rd.get("conflict"):
             device_id = uuid.UUID(rd["candidates"][0]["device_id"])
     cand.customer_id, cand.device_id = customer_id, device_id
     rep = _create_report(db, cand, user, flds, occurred, action="candidate.owner_force_approve",
-                         extra={"reason": reason, "bypassed": sorted({i.code for i in items}), "device_linked": bool(device_id)})
-    return {"report_id": str(rep.report_id), "code": f"SR-{rep.report_no:04d}", "device_linked": bool(device_id),
+                         extra={"reason": reason, "bypassed": sorted({i.code for i in items}), "device_linked": bool(device_id),
+                                "customer_method": customer_method})
+    return {"report_id": str(rep.report_id), "code": f"SR-{rep.report_no:04d}", "device_linked": bool(device_id), "customer_method": customer_method,
             "bypassed": sorted({i.code for i in items})}
 
 

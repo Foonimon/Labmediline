@@ -44,6 +44,7 @@ export default function ReviewDetail({ params }: { params: Promise<{ id: string 
   const dirty = Object.keys(fe).length > 0 || Object.keys(re).length > 0 || cust !== (c?.customer_id || "") || dev !== (c?.device_id || "") || !!decision;
   const go = (cid: string) => (location.href = `/review/${cid}`);
   const me = useMe();
+  const [custQ, setCustQ] = useState("");
   const force = async (all: boolean) => {
     const why = reason.trim() || "Owner 강제 승인(원본 대조 후 리포트 화면에서 수정)";
     if (!window.confirm(all ? "이 원본의 보완 필요·검증 통과 SR 후보를 모두 Owner 결정으로 승인할까요?\n거래처·방문일을 정할 수 없는 건은 건너뜁니다." : "이 후보를 Owner 결정으로 승인할까요?")) return;
@@ -148,8 +149,16 @@ export default function ReviewDetail({ params }: { params: Promise<{ id: string 
               </tbody></table></div><div className="note">원본 행: {c.rows.map((r: any) => r.source_text).filter(Boolean).slice(0, 2).join(" / ")}</div></>)}
             {editable && opts.data && (
               <div className="row">
-                <label className="note" htmlFor="cust">거래처</label>
-                <select id="cust" className="input" value={cust} onChange={(e) => { setCust(e.target.value); setDev(""); }}><option value="">(미식별)</option>{opts.data.items.map((o: any) => <option key={o.customer_id} value={o.customer_id}>{o.name} ({o.region})</option>)}</select>
+                <label className="note" htmlFor="custq">거래처</label>
+                <input id="custq" className="input" placeholder="거래처 이름 검색(일부만 입력)" value={custQ} onChange={(e) => {
+                  const v = e.target.value; setCustQ(v);
+                  const k = v.replace(/\s+/g, "").toLowerCase();
+                  const hit = k ? opts.data.items.filter((o: any) => (o.name + (o.region || "")).replace(/\s+/g, "").toLowerCase().includes(k)) : [];
+                  if (hit.length === 1 && hit[0].customer_id !== cust) { setCust(hit[0].customer_id); setDev(""); }
+                }} />
+                <select id="cust" className="input" value={cust} onChange={(e) => { setCust(e.target.value); setDev(""); }}><option value="">(미식별)</option>{opts.data.items
+                  .filter((o: any) => !custQ.trim() || o.customer_id === cust || (o.name + (o.region || "")).replace(/\s+/g, "").toLowerCase().includes(custQ.replace(/\s+/g, "").toLowerCase()))
+                  .map((o: any) => <option key={o.customer_id} value={o.customer_id}>{o.name} ({o.region})</option>)}</select>
                 <label className="note" htmlFor="dev">장비</label>
                 <select id="dev" className="input" value={dev} onChange={(e) => setDev(e.target.value)}><option value="">(미식별)</option>{opts.data.items.find((o: any) => o.customer_id === cust)?.devices.map((d: any) => <option key={d.device_id} value={d.device_id}>{d.model} {d.serial_no}</option>)}</select>
               </div>

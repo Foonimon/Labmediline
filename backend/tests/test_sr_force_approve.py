@@ -107,3 +107,26 @@ def test_non_owner_admin_cannot_force(monkeypatch):
     monkeypatch.setattr(get_settings(), "hermes_owner_email", "someone-else@demo.local")
     r = client_for("admin@demo.local").post("/api/admin/sr/force-approve", json={"candidate_ids": [str(uuid.uuid4())], "reason": "합성"})
     assert r.status_code == 403
+
+
+def test_guess_customer_name_forms():
+    """등록명이 '…병원_시약' 이어도 직원이 쓰는 '…병원' 으로 정하고, 동명 여러 곳이면 정하지 않는다(합성)."""
+    from app.candidates import guess_customer
+    from app.models import Org
+    tag = uuid.uuid4().hex[:6]
+    with SessionLocal() as db:
+        org = db.scalar(select(Org).limit(1))
+        one = Customer(org_id=org.org_id, canonical_name=f"합성{tag}요양병원_시약", region="합성시")
+        twin_a = Customer(org_id=org.org_id, canonical_name=f"합성{tag}내과_시약", region="합성시")
+        twin_b = Customer(org_id=org.org_id, canonical_name=f"합성{tag}내과_장비", region="합성군")
+        db.add_all([one, twin_a, twin_b]); db.flush()
+        from app.identify import norm_key
+        from app.models import CustomerAlias
+        for cu in (one, twin_a, twin_b):   # 거래처 등록 시 등록명이 별칭으로 들어가는 것과 같게
+            db.add(CustomerAlias(org_id=org.org_id, customer_id=cu.customer_id, alias=cu.canonical_name, normalized=norm_key(cu.canonical_name)))
+        db.flush()
+        cid, how = guess_customer(db, org.org_id, f"합성{tag}요양병원", None)
+        assert cid == one.customer_id and how
+        assert guess_customer(db, org.org_id, f"합성{tag}내과", None) == (None, None)
+        assert guess_customer(db, org.org_id, "", None) == (None, None)
+        db.rollback()
