@@ -721,12 +721,17 @@ def guess_customer(db: Session, org_id, hospital: str | None, model: str | None)
         method = "NAME_FORM"
     if len(pool) == 1:
         return uuid.UUID(next(iter(pool))), method
-    if len(pool) > 1 and model:
-        mk = re.sub(r"\s+", "", model).upper()
-        hit = [cid for cid in pool if any(mk and (mk in re.sub(r"\s+", "", d.model).upper() or re.sub(r"\s+", "", d.model).upper() in mk)
-                                          for d in devices_for(db, uuid.UUID(cid)))]
-        if len(hit) == 1:
-            return uuid.UUID(hit[0]), method + "+MODEL"
+    if len(pool) > 1:
+        key = lambda v: re.sub(r"[^0-9A-Z가-힣]", "", (v or "").upper())   # noqa: E731  'BS-360E' ~ 'bs360'
+        devs = {cid: devices_for(db, uuid.UUID(cid)) for cid in pool}
+        mk = key(model)
+        if mk:
+            hit = [cid for cid, ds in devs.items() if any(key(d.model) and (mk in key(d.model) or key(d.model) in mk) for d in ds)]
+            if len(hit) == 1:
+                return uuid.UUID(hit[0]), method + "+MODEL"
+        has = [cid for cid, ds in devs.items() if ds]   # 같은 병원의 '_시약'·'_장비' 등록 중 장비가 있는 곳이 1곳이면 그곳
+        if len(has) == 1:
+            return uuid.UUID(has[0]), method + "+HAS_DEVICE"
     return None, None
 
 

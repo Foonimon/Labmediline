@@ -159,6 +159,15 @@ export default function ReviewDetail({ params }: { params: Promise<{ id: string 
                 <select id="cust" className="input" value={cust} onChange={(e) => { setCust(e.target.value); setDev(""); }}><option value="">(미식별)</option>{opts.data.items
                   .filter((o: any) => !custQ.trim() || o.customer_id === cust || (o.name + (o.region || "")).replace(/\s+/g, "").toLowerCase().includes(custQ.replace(/\s+/g, "").toLowerCase()))
                   .map((o: any) => <option key={o.customer_id} value={o.customer_id}>{o.name} ({o.region})</option>)}</select>
+                {custQ.trim() && !cust && (() => {
+                  const k = custQ.replace(/\s+/g, "").toLowerCase();
+                  const hit = opts.data.items.filter((o: any) => (o.name + (o.region || "")).replace(/\s+/g, "").toLowerCase().includes(k));
+                  return <div className="row" style={{ flexWrap: "wrap", width: "100%" }}>
+                    {hit.length === 0 ? <span className="note">'{custQ}' 와 맞는 등록 거래처가 없습니다(거래처를 먼저 등록해야 합니다)</span>
+                      : <><span className="note">{hit.length}곳 — 골라 주세요:</span>{hit.slice(0, 12).map((o: any) => <button key={o.customer_id} type="button" className="btn sm"
+                        onClick={() => { setCust(o.customer_id); setDev(""); }}>{o.name} ({o.region}) · 장비 {o.devices.length}대</button>)}</>}
+                  </div>;
+                })()}
                 <label className="note" htmlFor="dev">장비</label>
                 <select id="dev" className="input" value={dev} onChange={(e) => setDev(e.target.value)}><option value="">(미식별)</option>{opts.data.items.find((o: any) => o.customer_id === cust)?.devices.map((d: any) => <option key={d.device_id} value={d.device_id}>{d.model} {d.serial_no}</option>)}</select>
               </div>
