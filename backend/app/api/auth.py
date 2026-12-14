@@ -2,7 +2,7 @@ import threading
 import time
 from collections import defaultdict, deque
 
-from fastapi import APIRouter, Depends, Request, Response
+from fastapi import APIRouter, Depends, Form, HTTPException, Request, Response
 from pydantic import BaseModel
 from sqlalchemy import select
 from sqlalchemy.orm import Session
@@ -77,29 +77,73 @@ def auth_config():
 
 @router.post("/login")
 def login(body: LoginIn, request: Request, response: Response, db: Session = Depends(get_db)):
+    u = _authenticate(db, request, body.email, body.password)
+    _set_session(response, u)
+    audit(db, org_id=u.org_id, actor_id=u.user_id, action="auth.login")
+    db.commit()
+    return me_dict(db, u)
+
+
+def _set_session(response: Response, u: User) -> None:
     s = get_settings()
-    email = body.email.strip().lower()
+    response.set_cookie(COOKIE, issue_token(u), httponly=True, samesite="lax", secure=s.cookie_secure, max_age=s.token_ttl_minutes * 60, path="/")
+
+
+def _same_origin(request: Request) -> bool:
+    """폼 로그인 CSRF(로그인 위조) 방어: 브라우저가 보낸 출처가 이 사이트일 때만."""
+    from urllib.parse import urlparse
+    site = request.headers.get("sec-fetch-site")
+    if site and site not in ("same-origin", "none"):
+        return False
+    origin = request.headers.get("origin") or request.headers.get("referer")
+    if not origin:
+        return bool(site)   # 출처 정보가 전혀 없으면 거부(최신 브라우저는 Sec-Fetch-Site 를 보냄)
+    host = urlparse(origin).netloc.lower()
+    allowed = {h.strip().lower() for h in (request.headers.get("x-forwarded-host") or "").split(",") if h.strip()} | {(request.headers.get("host") or "").lower()}
+    return host in allowed
+
+
+@router.post("/login-form")
+def login_form(request: Request, username: str = Form(""), password: str = Form(""), next: str = Form("/"), db: Session = Depends(get_db)):
+    """Owner 2026-12-09/12-14: 브라우저 비밀번호 관리자 저장 — 일반 폼 제출(페이지 이동)이라 모든 브라우저가 저장을 제안한다.
+    비밀번호는 브라우저가 보관하며 사이트는 저장하지 않는다. 실패는 /login?error=코드 로 돌려보낸다."""
+    from urllib.parse import quote
+    from fastapi.responses import RedirectResponse
+    dest = next if next.startswith("/") and not next.startswith("//") and not next.startswith("/login") else "/"
+    if not _same_origin(request):
+        return RedirectResponse("/login?error=ORIGIN", status_code=303)
+    try:
+        u = _authenticate(db, request, username, password)
+    except HTTPException as e:
+        code = (e.detail or {}).get("code", "ERROR") if isinstance(e.detail, dict) else "ERROR"
+        return RedirectResponse(f"/login?error={quote(code)}&next={quote(dest)}", status_code=303)
+    resp = RedirectResponse(dest, status_code=303)
+    _set_session(resp, u)
+    audit(db, org_id=u.org_id, actor_id=u.user_id, action="auth.login", detail={"via": "form"})
+    db.commit()
+    return resp
+
+
+def _authenticate(db: Session, request: Request, email_in: str, password: str) -> User:
+    s = get_settings()
+    email = (email_in or "").strip().lower()
     keys = [f"e:{email}", f"ip:{_client_ip(request)}"]
     window = s.login_lock_minutes * 60
     with _fails_lock:
         if any(len(_recent(k, window)) >= s.login_max_failures for k in keys):
             raise err(429, "TOO_MANY_ATTEMPTS", f"로그인 실패가 반복되어 {s.login_lock_minutes}분간 제한됩니다")
     u = db.scalar(select(User).where(User.email == email))
-    if not u or not u.active or not verify_password(body.password, u.password_hash):
+    if not u or not u.active or not verify_password(password or "", u.password_hash):
         with _fails_lock:
             for k in keys:
                 _fails[k].append(time.monotonic())
         audit(db, org_id=u.org_id if u else None, actor_id=u.user_id if u else None, action="auth.login", status="DENIED",
-              detail={"email": body.email[:100]})
+              detail={"email": (email_in or "")[:100]})
         db.commit()
         raise err(401, "INVALID_CREDENTIALS", "이메일 또는 비밀번호가 올바르지 않습니다")
     with _fails_lock:
         _fails.pop(keys[0], None)
-    token = issue_token(u)
-    response.set_cookie(COOKIE, token, httponly=True, samesite="lax", secure=s.cookie_secure, max_age=s.token_ttl_minutes * 60, path="/")
-    audit(db, org_id=u.org_id, actor_id=u.user_id, action="auth.login")
-    db.commit()
-    return me_dict(db, u)
+    return u
 
 
 @router.post("/logout")

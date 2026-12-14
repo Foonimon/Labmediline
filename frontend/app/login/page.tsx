@@ -1,8 +1,13 @@
 "use client";
-import { useEffect, useState, type FormEvent } from "react";
+import { useEffect, useState } from "react";
 import { api } from "@/lib/api";
-import { errMsg } from "@/components/ui";
 import { markLoginNotice } from "@/components/LoginNotice";
+
+const ERRORS: Record<string, string> = {
+  INVALID_CREDENTIALS: "이메일 또는 비밀번호가 올바르지 않습니다",
+  TOO_MANY_ATTEMPTS: "로그인 실패가 반복되어 잠시 제한됩니다. 몇 분 뒤 다시 시도하세요",
+  ORIGIN: "보안 확인에 실패했습니다. 이 페이지를 새로 고친 뒤 다시 로그인하세요",
+};
 
 export default function LoginPage() {
   const [email, setEmail] = useState("");
@@ -11,29 +16,20 @@ export default function LoginPage() {
   const [busy, setBusy] = useState(false);
   const [showDemo, setShowDemo] = useState(false);
   useEffect(() => { api.get<{ show_demo_accounts: boolean }>("/api/auth/config").then((c) => setShowDemo(c.show_demo_accounts)).catch(() => setShowDemo(false)); }, []);
-  const submit = async (e: FormEvent) => {
-    e.preventDefault();
-    setBusy(true);
-    setErr(null);
-    try {
-      await api.post("/api/auth/login", { email, password: pw });
-      // 브라우저 비밀번호 관리자에 저장 제안(Owner 2026-12-09). 비밀번호는 브라우저가 암호화 보관하며 사이트는 따로 저장하지 않는다.
-      try {
-        const PC = (window as any).PasswordCredential;
-        if (PC && navigator.credentials) await navigator.credentials.store(new PC({ id: email, password: pw, name: email }));
-      } catch { /* 지원하지 않는 브라우저(사파리 등)는 폼 제출로 저장 제안 */ }
-      markLoginNotice();
-      const next = new URLSearchParams(location.search).get("next") || "/";
-      location.href = next.startsWith("/") ? next : "/";
-    } catch (e) {
-      setErr(errMsg(e));
-    } finally {
-      setBusy(false);
-    }
-  };
+  const [next, setNext] = useState("/");
+  useEffect(() => {   // 폼 로그인 실패 시 서버가 /login?error=코드 로 돌려보낸다
+    const q = new URLSearchParams(location.search);
+    const n = q.get("next"); if (n && n.startsWith("/") && !n.startsWith("//")) setNext(n);
+    const code = q.get("error");
+    if (code) setErr(ERRORS[code] || "로그인하지 못했습니다. 다시 시도해 주세요.");
+  }, []);
+  // Owner 2026-12-09/12-14: 일반 폼 제출(페이지 이동) — 브라우저(크롬·엣지·사파리·삼성 인터넷) 비밀번호 관리자가 저장을 제안한다.
+  // 비밀번호는 브라우저가 암호화 보관하며 사이트는 따로 저장하지 않는다.
+  const submit = () => { setBusy(true); setErr(null); markLoginNotice(); };
   return (
     <div className="login-wrap">
-    <form className="login" onSubmit={submit} aria-label="로그인" method="post" action="/login" autoComplete="on">
+    <form className="login" onSubmit={submit} aria-label="로그인" method="post" action="/api/auth/login-form" autoComplete="on">
+      <input type="hidden" name="next" value={next} />
       <span className="mark" aria-hidden="true" />
       <h1>Labmediline</h1>
       <p className="note" style={{ textAlign: "center", margin: 0 }}>직원별 개인 업무 에이전트 · 다른 직원의 세션은 열람할 수 없습니다.</p>
