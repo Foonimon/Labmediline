@@ -137,8 +137,60 @@ AUTO_PROMPT = """[자동 점검 — Owner 가 사전 승인한 자율 처리(Own
    원문으로 확실하지 않으면 추측하지 말고 show_to_owner 로 해당 원본 쪽을 한 건씩 띄워 무엇을 확인해 달라는지 묻는다(같은 건을 매번 다시 묻지 않는다).
 4) 사후 검증: registration 묶음(direct_registrations)으로 최근 직원·채팅 직접 등록 리포트를 보고 read_report_source 로 원본 대화와 대조한다.
    명백한 오기는 site_api PUT /api/reports/{id}(expected_revision·reason 포함)로 고치고, 건별로 따로 요청했는데 뭉친 건은 split_report 로 나눈다.
-5) 하지 않는 것: 비교검사(K1 보류), 계정·권한·비밀번호, 삭제. 원문에 없는 값 만들기.
+5) 하지 않는 것: DOC-0020·DOC-0021 비교검사(K1 — 다른 직원 검수 대기), 계정·권한·비밀번호, 삭제. 원문에 없는 값 만들기.
 마지막에 한국어로 짧게: 승인 n건 · 정정 n건 · 분리 n건 · Owner 확인 요청 n건(무엇을) · 손대지 않은 것과 이유."""
+
+
+DOC_PROMPT = """[자료 판독 — Owner 사전 승인 자율 처리(Owner 2026-12-14, K3 해제: "올리는 즉시 Hermes 가 자가 판단 후 구조화해 DB 저장")]
+대상: DOC-{no:04d} · {filename} · {pages}쪽 · 자료 유형 {data_type} · 상태 {status} (document_id={document_id})
+1) owner_action view_page 로 모든 쪽(최대 15쪽)을 직접 보고 무엇인지 판단한다. 손글씨도 읽는다. 원문에 없는 값은 만들지 않는다.
+2) 판단에 따라 저장(여러 성격이 섞이면 나눠서 각각):
+   - 서비스리포트·QC/Cal·상담 기록·매뉴얼/SOP → retype_document(data_type) — 서버가 그 유형 후보를 만들고 검증한다(이후 자동 점검에서 승인·정정).
+   - 장비 비교검사 표(기준 vs 비교 장비, 검체별 값) → comparison_store(ref=기준/병원 원본 X, comp=비교 장비 Y, 항목·단위·측정일, approve=true).
+     병원은 hospital 이름으로, 안 맞으면 site_api GET /api/lookup/customers?q=… 로 찾아 customer_id 로. 값은 원본과 한 번 더 대조한 뒤 저장한다.
+   - 학술·원리·시약 비교 결론 등 지식 → save_knowledge(cards: 제목·내용·쪽) — 원문 근거 내용만, 나중에 직원 AI 가 찾아 쓸 수 있게 핵심 위주로.
+3) 읽기 불확실한 값·병원 미확정 등은 show_to_owner 로 해당 쪽을 띄워 무엇을 확인해 달라는지 묻는다(추측 금지).
+4) 마지막에 document_done(result: 무엇으로 저장했는지)을 남기고, 한국어로 짧게 보고: 판단한 유형 · 저장한 것(건수) · 확인 요청."""
+
+
+def doc_label(d) -> str:
+    return f"🤖 자료 판독 · DOC-{d.doc_no:04d} {d.filename}"[:200]
+
+
+def enqueue_doc_triage(db: Session, doc, owner: User | None = None) -> str:
+    """업로드 자료(주로 채팅 첨부)를 Hermes 가 바로 판독·구조화하도록 Owner 계정 자동 작업 접수(Owner 2026-12-14 '올리는 즉시 처리').
+    같은 자료는 한 번만(진행 중·완료된 판독 작업이 있으면 건너뜀, 실패한 것은 다시)."""
+    from sqlalchemy import func
+    s = get_settings()
+    if not (s.hermes_autonomous_enabled and s.hermes_read_enabled and s.hermes_enabled and (s.hermes_owner_email or "").strip()):
+        return "disabled"
+    owner = owner or db.scalar(select(User).where(User.email == s.hermes_owner_email.strip().lower(), User.role == "ADMIN", User.active.is_(True)))
+    if not owner or owner.org_id != doc.org_id:
+        return "no_owner"
+    if killed(db, owner.org_id):
+        return "killed"
+    done = db.scalar(select(func.count()).select_from(WorkJob).where(
+        WorkJob.org_id == owner.org_id, WorkJob.kind == INSTRUCT_KIND, WorkJob.checkpoint["document_id"].astext == str(doc.document_id),
+        WorkJob.status.in_(("QUEUED", "RUNNING", "SUCCEEDED"))))
+    if done:
+        return "already"
+    prompt = DOC_PROMPT.format(no=doc.doc_no, filename=doc.filename, pages=doc.page_count or "?", data_type=doc.data_type, status=doc.status,
+                               document_id=doc.document_id)
+    j = enqueue_instruct(db, owner, prompt, [], auto=True)
+    j.checkpoint = {**(j.checkpoint or {}), "question": doc_label(doc), "document_id": str(doc.document_id)}
+    audit(db, org_id=owner.org_id, actor_id=owner.user_id, action="hermes.doc_triage", target_type="document", target_id=doc.document_id)
+    return "enqueued"
+
+
+def pending_docs(db: Session, org_id, limit: int = 3) -> list:
+    """판독만 끝나고(OCR_DONE) 아직 Hermes 가 구조화하지 않은 채팅 첨부(판독 작업이 성공·진행 중이거나 처리 기록이 있으면 제외)."""
+    from sqlalchemy import String, cast, exists
+    doc_id = cast(Document.document_id, String)
+    jobs = select(WorkJob.job_id).where(WorkJob.org_id == org_id, WorkJob.kind == INSTRUCT_KIND, WorkJob.checkpoint["document_id"].astext == doc_id,
+                                        WorkJob.status.in_(("QUEUED", "RUNNING", "SUCCEEDED")))
+    marked = select(AuditLog.target_id).where(AuditLog.action == "hermes.doc_structured", AuditLog.target_id == doc_id)
+    return list(db.scalars(select(Document).where(Document.org_id == org_id, Document.data_type == "CHAT_FILE", Document.status == "OCR_DONE",
+                                                  ~exists(jobs), ~exists(marked)).order_by(Document.created_at).limit(limit)))
 
 
 def enqueue_instruct(db: Session, user: User, text: str, history: list[dict] | None = None, images: list[str] | None = None,
@@ -175,6 +227,12 @@ def maybe_auto(db: Session) -> str:
         return "killed"
     busy = db.scalar(select(func.count()).select_from(WorkJob).where(WorkJob.org_id == owner.org_id, WorkJob.kind == INSTRUCT_KIND,
                                                                      WorkJob.status.in_(("QUEUED", "RUNNING"))))
+    docs = pending_docs(db, owner.org_id) if s.hermes_read_enabled else []
+    if docs:   # 판독만 끝난 채팅 첨부가 있으면 자료 판독부터(올릴 때 놓친 것·이전 자료 포함)
+        for d in docs:
+            enqueue_doc_triage(db, d, owner)
+        db.commit()
+        return "doc_triage"
     if busy:
         return "busy"
     row = db.execute(_t("""SELECT (SELECT count(*) FROM record_candidates c WHERE c.org_id = :o AND c.status IN ('VERIFIED','NEEDS_INPUT')

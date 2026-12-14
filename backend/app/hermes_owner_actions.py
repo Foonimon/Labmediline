@@ -269,6 +269,130 @@ def site_api(db, owner, a):
     return out
 
 
+# ------------------------------------------------------------------ 업로드 자료 자가 판단·구조화(Owner 2026-12-14, K3 해제)
+# "매번 올리는 데이터가 구조화돼 있지 않고 손글씨도 있고 작업 내용·종류가 방대해서 헤르메스가 전체적으로 자가 판단 후 구조화"
+# DB 구조 변경 없이 기존 경로로만 저장: 유형 지정(retype_document → 서버가 후보 생성), 비교검사(comparison_store), 공용 지식(save_knowledge).
+RETYPE_OK = ("SERVICE_REPORT", "QC_CAL", "CONSULTATION", "MANUAL")
+
+
+def _doc(db, owner, document_id):
+    import uuid
+    from .models import Document
+    d = db.get(Document, uuid.UUID(str(document_id)))
+    if not d or d.org_id != owner.org_id:
+        raise ValueError("문서 없음")
+    return d
+
+
+def retype_document(db, owner, a):
+    """채팅 첨부·업로드 문서의 자료 유형 지정 {document_id, data_type: SERVICE_REPORT|QC_CAL|CONSULTATION|MANUAL, reason}
+    → 서버가 그 유형으로 다시 처리해 검수 후보를 만든다(이미 판독한 쪽은 재사용)."""
+    from .api.attachments import _retype
+    from .models import ChatSession, Message
+    from fastapi import HTTPException
+    dt = str(a.get("data_type") or "").upper()
+    if dt not in RETYPE_OK:
+        return {"error": "BAD_TYPE", "allowed": list(RETYPE_OK)}
+    d = _doc(db, owner, a.get("document_id"))
+    m = db.scalar(select(Message).where(Message.content_blocks["kind"].astext == "attachment",
+                                        Message.content_blocks["document_id"].astext == str(d.document_id)).limit(1))
+    s = db.get(ChatSession, m.session_id) if m else None
+    if not s:
+        return {"error": "NOT_CHAT_ATTACHMENT", "message": "채팅 첨부가 아닌 문서는 자료 통합 화면에서 유형을 지정하세요"}
+    try:
+        out = _retype(db, owner, s, d, dt, auto=True)
+    except HTTPException as e:
+        db.rollback()
+        return {"error": (e.detail or {}).get("code") if isinstance(e.detail, dict) else "ERROR",
+                "message": (e.detail or {}).get("message") if isinstance(e.detail, dict) else str(e.detail)}
+    _mark(db, owner, d, f"유형 지정 → {dt}: {str(a.get('reason') or '')[:200]}")
+    db.commit()
+    return {"document": f"DOC-{d.doc_no:04d}", "data_type": dt, "status": out.get("status")}
+
+
+def comparison_store(db, owner, a):
+    """문서(PDF·사진·손글씨 포함)에서 Hermes 가 읽은 장비 비교검사 표 저장 → 검증 후 확정(Owner 2026-12-14 'Hermes 검증 후 바로 확정').
+    {document_id, hospital | customer_id, title?, ref_label(기준 장비·기관), comp_label(비교 장비), study_date? YYYY-MM-DD,
+     samples: [{results: [{analyte, ref, comp, unit?, reference?, instrument?}]}], approve: true, note?}
+    ref = 기준(X, 병원 원본) → 외부값, comp = 비교 대상(Y) → 원내값. 차이·차이율은 서버가 계산(Y−X, %Bias)."""
+    import uuid
+    from datetime import date as _date, datetime, timezone
+    from . import comparison as cmp
+    from . import comparison_hermes as ch
+    from .ingest.extract import parse_date
+    from .models import ComparisonStudy
+    d = _doc(db, owner, a.get("document_id"))
+    samples = a.get("samples") or []
+    if not samples:
+        return {"error": "EMPTY", "message": "samples 가 비어 있습니다"}
+    sheet = "HERMES-DOC"
+    cmp.void_pending(db, d.document_id, sheet)
+    data = {"hospital": a.get("hospital"), "title": a.get("title") or f"{a.get('ref_label') or '기준'} vs {a.get('comp_label') or '비교'}",
+            "external_lab": a.get("ref_label"), "note": a.get("note"),
+            "samples": [{"instrument": a.get("comp_label"),
+                         "results": [{"analyte": r.get("analyte"), "external": r.get("ref"), "internal": r.get("comp"), "unit": r.get("unit"),
+                                      "reference": r.get("reference"), "instrument": r.get("instrument") or a.get("comp_label"), "source_row": None}
+                                     for r in (smp.get("results") or []) if isinstance(r, dict)]} for smp in samples if isinstance(smp, dict)]}
+    n = ch.store(db, d, sheet, data, set(), owner.user_id)
+    rows = list(db.scalars(select(ComparisonStudy).where(ComparisonStudy.document_id == d.document_id, ComparisonStudy.sheet_name == sheet,
+                                                         ComparisonStudy.status == "PROPOSED")))
+    cust = uuid.UUID(str(a["customer_id"])) if a.get("customer_id") else None
+    sd = parse_date(str(a.get("study_date") or "")) if a.get("study_date") else None
+    for st in rows:
+        if cust:
+            st.customer_id = cust
+        if sd and sd <= _date.today():
+            st.study_date = sd
+    approved = 0
+    linked = all(st.customer_id for st in rows) and rows
+    if a.get("approve", True) and linked:
+        now = datetime.now(timezone.utc)
+        for st in rows:
+            st.status, st.approved_by, st.approved_at = "ACTIVE", owner.user_id, now
+            st.review_note = "Hermes 원본 대조 검증 후 확정(Owner 2026-12-14 결정)"
+            approved += 1
+    db.flush()
+    audit(db, org_id=owner.org_id, actor_id=owner.user_id, action="comparison.hermes_store", target_type="document", target_id=d.document_id,
+          detail={"samples": len(rows), "results": n, "approved": approved})
+    _mark(db, owner, d, f"비교검사 {len(rows)}검체·{n}결과 저장, 확정 {approved}")
+    db.commit()
+    return {"document": f"DOC-{d.doc_no:04d}", "samples": len(rows), "results": n, "approved": approved,
+            "customer_linked": bool(linked), "next": None if linked else "병원(거래처)을 못 정했습니다 — customer_id 로 다시 저장하거나 Owner 에게 물어보세요"}
+
+
+def save_knowledge(db, owner, a):
+    """자료에서 읽은 학술·원리·결론을 사내 공용 지식으로 저장(Owner 2026-12-14 '사내 공용 지식으로 바로 저장').
+    {document_id?, cards: [{title, content, page?}]} 최대 20 — 원문 근거 내용만. Gemini(search_shared_knowledge)·Hermes 가 찾아 쓴다."""
+    from . import chat_knowledge
+    d = _doc(db, owner, a["document_id"]) if a.get("document_id") else None
+    saved = []
+    for i, c in enumerate(list(a.get("cards") or [])[:20], 1):
+        title, content = str(c.get("title") or "").strip()[:200], str(c.get("content") or "").strip()[:6000]
+        if not content:
+            continue
+        src = f"\n[출처] DOC-{d.doc_no:04d} {d.filename}" + (f" p.{c.get('page')}" if c.get("page") else "") if d else ""
+        mv = chat_knowledge.save(db, owner, f"[{title}] {content}{src}" if title else content + src,
+                                 source_message_id=f"doc:{d.document_id if d else 'none'}:{i}")
+        saved.append({"knowledge_id": str(mv.subject_id), "title": title})
+    if d:
+        _mark(db, owner, d, f"공용 지식 {len(saved)}건 저장")
+    db.commit()
+    return {"saved": len(saved), "items": saved}
+
+
+def document_done(db, owner, a):
+    """자료 판독 마무리 기록 {document_id, result} — 같은 자료를 자동 판독이 다시 잡지 않게."""
+    d = _doc(db, owner, a.get("document_id"))
+    _mark(db, owner, d, str(a.get("result") or "처리 완료")[:500])
+    db.commit()
+    return {"document": f"DOC-{d.doc_no:04d}", "done": True}
+
+
+def _mark(db, owner, d, result: str):
+    audit(db, org_id=owner.org_id, actor_id=owner.user_id, action="hermes.doc_structured", target_type="document", target_id=d.document_id,
+          detail={"result": result})
+
+
 def show_to_owner(db, owner, a):
     """Owner 에게 원본 쪽 이미지를 대화 응답에 첨부해 검수 요청(Owner 2026-12-14). {items: [{candidate_id? | document_id+page, caption}]} 최대 10.
     지금 처리 중인 Owner 지시의 응답 아래에 사진으로 보인다(새 파일 생성 없음, 기존 열람 이미지)."""
@@ -373,6 +497,10 @@ def split_report(db, owner, a):
 
 
 ACTIONS = {
+    "retype_document": (retype_document, "자료 유형 지정 {document_id, data_type: SERVICE_REPORT|QC_CAL|CONSULTATION|MANUAL, reason} — 서버가 그 유형 후보를 만든다"),
+    "comparison_store": (comparison_store, "문서에서 읽은 장비 비교검사 표 저장·확정 {document_id, hospital|customer_id, ref_label, comp_label, study_date, samples:[{results:[{analyte, ref, comp, unit}]}], approve}"),
+    "save_knowledge": (save_knowledge, "자료의 학술·원리·결론을 사내 공용 지식으로 저장 {document_id, cards:[{title, content, page}]} — 원문 근거만"),
+    "document_done": (document_done, "자료 판독 마무리 기록 {document_id, result}"),
     "view_page": (view_page, "원본 쪽 이미지를 Hermes 가 직접 보기(읽기) {candidate_id | document_id+page}"),
     "show_to_owner": (show_to_owner, "Owner 에게 원본 쪽 이미지를 대화에 첨부해 검수 요청 {items: [{candidate_id | document_id+page, caption: '무엇을 확인해 달라는지'}]} 최대 10, 한 건씩 권장"),
     "site_api": (site_api, "Owner 가 화면에서 할 수 있는 모든 일을 같은 사이트 API 로 실행 {method, path: '/api/...', body?, query?} — 먼저 GET 으로 조회해 대상·건수 확인 후 변경. 계정·권한·비밀번호·Hermes 제어 경로는 제외"),

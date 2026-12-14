@@ -184,10 +184,17 @@ def process(document_id: uuid.UUID) -> None:
         if pages is None:  # 실패 처리(_fail)가 끝난 경우
             return
         n = len(pages)
-        if doc.data_type == "CHAT_FILE":  # AI 대화 첨부: OCR 원문만 보존, 후보·검수 대기 없음
+        if doc.data_type == "CHAT_FILE":  # AI 대화 첨부: OCR 원문 보존 → Hermes 가 바로 판독·구조화(Owner 2026-12-14, K3 해제)
             doc.status, doc.locked_by, doc.lease_until, doc.last_error = "OCR_DONE", None, None, None
             _log(db, doc, "OCR_DONE", f"pages={n}")
             db.commit()
+            try:
+                from .. import hermes_bridge
+                if hermes_bridge.enqueue_doc_triage(db, doc) == "enqueued":
+                    db.commit()
+            except Exception as e:  # noqa: BLE001 — 판독 접수 실패가 업로드 처리를 막지 않게(자동 점검이 다시 잡음)
+                db.rollback()
+                print(f"[worker] hermes triage skip — {type(e).__name__}", flush=True)
             return
         if doc.data_type == "SERVICE_REPORT":
             detail = candidates.create_from_pages(db, doc, [(p.page_no, p.ocr_text, p.words) for p in pages])  # D-6 쪽 분할(P1-T8)

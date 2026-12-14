@@ -666,6 +666,7 @@ class ComparisonSearchIn(BaseModel):
     query: str | None = Field(default=None, max_length=100, description="검사명(예: Albumin)·검사장비 일부")
     customer_id: uuid.UUID | None = None
     limit: int = Field(default=10, ge=1, le=50)
+    chart: bool = Field(default=False, description="상관성 그래프(항목별 X=기준·Y=비교 장비 산점 + 회귀선 y=ax+b, R²)를 답변에 함께 표시")
 
 
 def search_comparisons(ctx, a: ComparisonSearchIn):
@@ -689,7 +690,12 @@ def search_comparisons(ctx, a: ComparisonSearchIn):
     if a.query:
         for r in recs:
             r["results"] = [x for x in r["results"] if a.query.lower() in x["analyte"].lower()] or r["results"]
-    return _out("OK" if recs else "EMPTY", ctx, records=recs, total=total, source_ids=[r["study_id"] for r in recs])
+    extra = {}
+    if a.chart and recs:   # Owner 2026-12-14: 그래프는 채팅 화면이 그린다(값·회귀는 서버 계산) — 답변에는 회귀식·R² 를 그대로 인용
+        charts = cmp.correlation_charts(recs)
+        extra["charts"] = charts
+        extra["chart_summary"] = [{"analyte": c["analyte"], "n": len(c["points"]), **(c.get("fit") or {})} for c in charts]
+    return _out("OK" if recs else "EMPTY", ctx, records=recs, total=total, source_ids=[r["study_id"] for r in recs], **extra)
 
 
 

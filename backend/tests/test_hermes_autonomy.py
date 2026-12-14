@@ -41,7 +41,9 @@ def test_ai_saves_chat_service_report_directly(scenario):
         assert db.scalar(select(ServiceReport).where(ServiceReport.candidate_id == cid)) is not None   # 사내 DB 정식 리포트
 
 
-def test_hermes_auto_check_trigger(cfg):
+def test_hermes_auto_check_trigger(cfg, monkeypatch):
+    from app.config import get_settings as _gs
+    monkeypatch.setattr(_gs(), "hermes_read_enabled", False)   # 자료 판독(채팅 첨부) 경로는 test_hermes_doc_structuring 에서 — 여기선 후보 점검만
     with SessionLocal() as db:
         from datetime import datetime, timezone
         for j in db.scalars(select(WorkJob).where(WorkJob.kind == hb.INSTRUCT_KIND)):

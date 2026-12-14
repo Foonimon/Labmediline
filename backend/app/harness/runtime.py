@@ -202,6 +202,9 @@ def _direct_agent(db, run, sess, user, umsg, text, task, allowed, findings, t0):
     rg = [x for t in ok if t["tool"] == "propose_record_registration" for x in t["result"].get("records") or []]
     if rg:
         blocks["registration_proposals"] = [{k: x.get(k) for k in ("candidate_id", "record_type", "status", "eligible", "reason", "document_id")} for x in rg]
+    charts = [c for t in ok if t["tool"] == "search_comparisons" for c in (t["result"].get("charts") or [])]
+    if charts:   # Owner 2026-12-14: 비교검사 상관성 그래프(채팅 화면이 그림, 거래처 범위는 도구가 이미 확인)
+        blocks["comparison_charts"] = charts[:30]
     pend = [x for t in out["trace"] if t["tool"] == "apply_schedule" and (t.get("result") or {}).get("status") == "AWAITING_CONFIRMATION"
             for x in t["result"].get("records") or []]
     if pend:

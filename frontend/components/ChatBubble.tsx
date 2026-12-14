@@ -1,5 +1,6 @@
 "use client";
 // 채팅 메시지 말풍선 — AI 업무 채팅(/chat)과 에이전트(/personal-agent)가 같이 쓴다.
+import { CorrelationCharts } from "@/components/ComparisonChart";
 import { useEffect, useState } from "react";
 import { api, kst } from "@/lib/api";
 import { DirectSourcePanel } from "@/components/DirectSourcePanel";
@@ -39,6 +40,7 @@ export function Bubble({ m, selected, onSelect, onOpen, onChoice, sessionId }: {
       {b.calendar_proposal && <div className="acts">
         <button className="btn sm pri" onClick={e => { e.stopPropagation(); onChoice({schedule_confirm_id:b.calendar_proposal.proposal_id}, "일정 제안 확정"); }}>이 일정 변경 확정</button>
         <span className="note">완료·휴가 일정 변경이라 아직 반영되지 않았습니다.</span></div>}
+      {Array.isArray(b.comparison_charts) && b.comparison_charts.length > 0 && <CorrelationCharts charts={b.comparison_charts} />}
       {Array.isArray(b.master_change_ids) && b.master_change_ids.map((id: string) => <MasterChangeCard key={id} id={id} />)}
       {Array.isArray(b.activity_ids) && b.activity_ids.map((id: string) => <ActivityCard key={id} id={id} />)}
       {b.kind === "master_change" && (b.request_ids || (b.request_id ? [b.request_id] : [])).map((id: string) => <MasterChangeCard key={id} id={id} />)}

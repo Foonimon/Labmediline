@@ -215,7 +215,41 @@ def study_dict(db, s: ComparisonStudy, with_results=False) -> dict:
         rows = db.scalars(select(ComparisonResult).where(ComparisonResult.study_id == s.study_id).order_by(ComparisonResult.seq)).all()
         f = lambda v: str(v.normalize()) if v is not None else None  # noqa: E731
         out["results"] = [{"seq": r.seq, "analyte": r.analyte, "hl": r.hl_flag, "dp": r.dp_flag, "external": r.external_raw, "internal": r.internal_raw,
+                           "external_value": float(r.external_value) if r.external_value is not None else None,
+                           "internal_value": float(r.internal_value) if r.internal_value is not None else None,
                            "unit": r.unit, "reference": r.reference_raw, "diff": f(r.diff), "diff_pct": f(r.diff_pct),
                            "external_in_range": r.external_in_range, "internal_in_range": r.internal_in_range, "source_row": r.source_row}
                           for r in rows]
+    return out
+
+
+
+def correlation_charts(studies: list[dict], max_charts: int = 30) -> list[dict]:
+    """비교검사 상관성 그래프 자료(Owner 2026-12-14, 장비업체 'Reagent analysis performance' 형식):
+    항목별 X=기준(외부/병원 원본) · Y=비교 장비(원내) 산점, 최소제곱 회귀 y=ax+b, R². 값은 저장된 숫자만(지어내지 않음)."""
+    groups: dict = {}
+    for st in studies:
+        for r in st.get("results") or []:
+            x, y = r.get("external_value"), r.get("internal_value")
+            if x is None or y is None or not r.get("analyte"):
+                continue
+            key = (st.get("customer_id") or (st.get("document") or {}).get("document_id"), r["analyte"].strip())
+            g = groups.setdefault(key, {"customer": st.get("customer"), "customer_id": st.get("customer_id"), "analyte": r["analyte"].strip(),
+                                        "unit": r.get("unit"), "ref_label": st.get("external_lab") or "기준(외부)",
+                                        "comp_label": st.get("instrument") or "비교(원내)", "study_date": st.get("study_date"), "points": []})
+            g["points"].append({"x": x, "y": y, "sample": st.get("sample_label")})
+    out = []
+    for g in list(groups.values())[:max_charts]:
+        pts = g["points"]
+        n = len(pts)
+        if n >= 2:
+            mx, my = sum(p["x"] for p in pts) / n, sum(p["y"] for p in pts) / n
+            sxx = sum((p["x"] - mx) ** 2 for p in pts)
+            syy = sum((p["y"] - my) ** 2 for p in pts)
+            sxy = sum((p["x"] - mx) * (p["y"] - my) for p in pts)
+            if sxx > 0:
+                a = sxy / sxx
+                b = my - a * mx
+                g["fit"] = {"slope": round(a, 4), "intercept": round(b, 4), "r2": round((sxy * sxy) / (sxx * syy), 4) if syy > 0 else None, "n": n}
+        out.append(g)
     return out

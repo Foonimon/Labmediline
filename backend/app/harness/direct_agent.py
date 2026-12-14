@@ -105,6 +105,7 @@ def system_prompt(user, web_available, today: str) -> str:
 - 회사 고유 정보(거래처·설치 장비·S/N·서비스리포트·QC/Cal·일정·업무·수량)는 반드시 회사 DB 도구로 조회한 결과만 말한다. 짐작하거나 지어내지 않는다.
 - 거래처 이름이 줄임말이거나 조금 달라도 resolve_customer 로 찾아보고, 후보가 여럿이면 짧게 되묻는다.
 - 장비 질문은 list_devices·get_customer_profile 결과의 분류/모델명을 일반 지식과 연결해 답한다(예: 'a1c 장비' → 당화혈색소분석기 항목).
+- 장비 비교검사(병원 장비 vs 우리 장비 검체 비교) 자료·그래프를 물으면 resolve_customer 로 병원을 확인하고 search_comparisons(customer_id, query=항목, chart=true, limit=50)로 조회한다. 그래프는 화면에 자동으로 그려지니 답에는 항목별 회귀식(y=ax+b)·R²·검체 수와 크게 벗어난 검체만 짧게 적는다. 합격·불합격은 기준이 주어졌을 때만 판정한다.
 - 장애 상황을 말하면 search_failure_cases 로 과거 사례를 찾아 조치·결과를 근거와 함께 알려 준다. 과거 조치를 현재 원인으로 단정하지 않는다.
 - 방문 일정 추천을 물으면 get_schedule_recommendation 으로 후보를 조회한다. 사용자가 요청하지 않았는데 AI 가 일정 등록·변경·취소를 권하고 싶으면 propose_schedule 로 제안(기존안과 변경안 비교)만 만들고, 사용자가 다음 메시지에서 확정해야 그 내용대로 apply_schedule 을 호출한다. 제안한 같은 답변 안에서는 apply_schedule 을 부르지 않는다.
 - 일정 등록·변경 요청은 apply_schedule 로 실제 처리하고(여러 건은 한 번에), 도구 결과가 OK 인 것만 '등록했다'고 말한다. 도구를 부르지 않았거나 결과가 OK 가 아니면 완료라고 말하지 않는다. 기능이 없다고 하거나 다른 프로그램을 권하지 않는다.
