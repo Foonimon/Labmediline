@@ -36,7 +36,8 @@ export default function HermesConsole() {
     ...(x.status === "SUCCEEDED" && !x.answer && !x.error ? [{ role: "assistant" as const, content: "(빈 응답 — 다시 물어봐 주세요)", atts: x.attachments || [] }]
       : x.answer ? [{ role: "assistant" as const, content: x.answer, atts: x.attachments || [], meta: `${x.masked ? `가린 항목 ${x.masked}개 · ` : ""}토큰 ${x.usage?.total_tokens ?? "?"}` }]
       : x.error ? [{ role: "assistant" as const, content: "⚠ " + x.error }]
-      : ["QUEUED", "RUNNING"].includes(x.status) ? [] : [{ role: "assistant" as const, content: `⚠ 처리 실패(${x.status}) — 다시 보내 주세요` }])]);
+      : ["QUEUED", "RUNNING"].includes(x.status) ? ((x.attachments || []).length ? [{ role: "assistant" as const, content: "같이 확인해 주세요 — 원본 사진을 띄웠습니다(답변 작성 중).", atts: x.attachments }] : [])
+      : [{ role: "assistant" as const, content: `⚠ 처리 실패(${x.status}) — 다시 보내 주세요` }])]);
   const refreshSide = () => { st.reload(); tasks.reload(); ov.reload(); };
   const load = async () => {
     try {
