@@ -83,3 +83,25 @@ def test_dealer_customer_create_via_change_request(scenario):
         assert cust is not None
         rc = resolve_customer(db, cust.org_id, mc.dealer_parts(name)[1])
         assert rc["status"] == "OK" and rc["customer_id"] == str(cust.customer_id)      # 병원명만으로도 찾힘(별칭)
+
+
+def test_hermes_force_approve_sr_action(cfg):
+    """Owner 2026-12-14: '검수 대기 문서들 헤르메스가 일괄 처리' — Owner 지시 중에만 강제 승인, 거래처 없는 건은 사유와 함께 건너뜀."""
+    from tests.conftest import client_for
+    from tests.test_hermes_owner_actions import _running_instruct
+    from tests.test_sr_force_approve import _import, _pick
+    from tests.test_sr_transcript import slide
+    admin = client_for("admin@demo.local")
+    d, c, _ = _pick()
+    res = _import(admin, [slide({"hospital": f"[{c.canonical_name} 추정]", "repair": "합성 조치", "date": "2026년 1월 9일"}),
+                          slide({"hospital": "[판독불명]", "repair": "합성 조치", "date": "2026년 1월 9일"})])
+    err, msg = _call(cfg, "force_approve_sr", {"document_id": res["document_id"]})
+    assert err and "스스로 실행 불가" in msg                                   # Owner 지시 처리 중이 아니면 거부
+    jid = _running_instruct()
+    try:
+        err, out = _call(cfg, "force_approve_sr", {"document_id": res["document_id"], "reason": "합성 일괄"})
+        assert not err and out["approved"] == 1 and [x["code"] for x in out["skipped"]] == ["NO_CUSTOMER"], out
+    finally:
+        from app.models import WorkJob
+        with SessionLocal() as db:
+            db.get(WorkJob, jid).status = "SUCCEEDED"; db.commit()

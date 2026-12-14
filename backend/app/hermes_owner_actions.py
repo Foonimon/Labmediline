@@ -205,6 +205,31 @@ def confirm_hermes_values(db, owner, a):
     return hr.confirm(db, owner, ids)
 
 
+def force_approve_sr(db, owner, a):
+    """보완 필요(NEEDS_INPUT)·검증 통과 서비스리포트 후보 Owner 강제 승인(Owner 2026-12-11 결정과 같은 규칙: 거래처·방문일 필수, 치명 소견 제외).
+    {candidate_ids? | document_id? | all_pending: true, reason}"""
+    import uuid
+    from . import candidates as svc
+    ids = [uuid.UUID(x) for x in _ids(a.get("candidate_ids"))]
+    q = select(RecordCandidate.candidate_id).where(RecordCandidate.org_id == owner.org_id, RecordCandidate.record_type == "SERVICE_REPORT",
+                                                   RecordCandidate.status.in_(svc.FORCEABLE))
+    if a.get("document_id"):
+        ids += list(db.scalars(q.where(RecordCandidate.document_id == uuid.UUID(str(a["document_id"]))).order_by(RecordCandidate.created_at)))
+    elif a.get("all_pending"):
+        ids += list(db.scalars(q.order_by(RecordCandidate.created_at).limit(500)))
+    reason = str(a.get("reason") or "Owner 지시 — Hermes 일괄 강제 승인")
+    done, skipped = [], []
+    for cid in dict.fromkeys(ids):
+        try:
+            res = svc.force_approve(db, cid, user=owner, reason=reason)
+            db.commit()
+            done.append({"candidate_id": str(cid), "code": res.get("code"), "device_linked": res.get("device_linked")})
+        except svc.CandidateError as e:
+            db.rollback()
+            skipped.append({"candidate_id": str(cid), "code": e.code, "message": e.message})
+    return {"approved": len(done), "skipped": skipped, "items": done}
+
+
 def split_report(db, owner, a):
     """한 건으로 뭉친 SR 분리 {report: 'SR-0002'|report_id, parts: [{symptom, suspected_cause, confirmed_cause, action, outcome, follow_up}, ...], reason}."""
     from . import candidates as svc
@@ -220,6 +245,7 @@ def split_report(db, owner, a):
 
 
 ACTIONS = {
+    "force_approve_sr": (force_approve_sr, "보완 필요 서비스리포트 Owner 강제 승인 {candidate_ids? | document_id? | all_pending: true, reason} — 거래처·방문일을 정할 수 없거나 치명 소견이면 건너뛰고 사유 보고(거래처 자동 생성 없음)"),
     "split_report": (split_report, "한 건으로 뭉친 서비스리포트 분리 {report: 'SR-0002', parts: [건별 {symptom, suspected_cause, confirmed_cause, action, outcome, follow_up}], reason} — 첫 건은 기존 리포트 개정, 나머지는 새 리포트. 대화 원문(read_report_source)에 있는 내용만"),
     "hermes_read": (hermes_read, "업로드 자료(손글씨 포함) Hermes 판독 {document_ids? | candidate_ids? | all_pending: true, record_types?}"),
     "confirm_hermes_values": (confirm_hermes_values, "Owner 가 원본 대조 후 Hermes 판독값 확인 {candidate_ids | all: true} → 승인 가능"),

@@ -301,6 +301,27 @@ def _sr_force(c):
     return {"total": len(rows), "by_customer_method": methods, "items": rows}
 
 
+_REVIEW_Q = """
+SELECT c.record_type, c.source_type, c.status, count(*), min(c.created_at)::date::text
+FROM record_candidates c WHERE c.status IN ('VALIDATING','VERIFIED','NEEDS_INPUT','FAILED')
+  AND NOT EXISTS (SELECT 1 FROM record_candidates n WHERE n.lineage_id = c.lineage_id AND n.version > c.version)
+GROUP BY 1, 2, 3 ORDER BY 1, 2, 3"""
+_REVIEW_CODES = """
+SELECT c.record_type, f.code, count(DISTINCT c.candidate_id)
+FROM record_candidates c JOIN validation_cases v ON v.candidate_id = c.candidate_id
+JOIN failure_items f ON f.case_id = v.case_id
+WHERE c.status IN ('NEEDS_INPUT','FAILED')
+  AND v.case_no = (SELECT max(v2.case_no) FROM validation_cases v2 WHERE v2.candidate_id = c.candidate_id)
+GROUP BY 1, 2 ORDER BY 1, 3 DESC"""
+_DOC_STATUS = "SELECT data_type, status, count(*) FROM documents GROUP BY 1, 2 ORDER BY 1, 2"
+
+
+def _review_queue(c):
+    return {"candidates": [dict(zip(("record_type", "source", "status", "count", "oldest"), r)) for r in _rows(c, _REVIEW_Q)],
+            "blocking_codes": [dict(zip(("record_type", "code", "candidates"), r)) for r in _rows(c, _REVIEW_CODES)],
+            "documents": [dict(zip(("data_type", "status", "count"), r)) for r in _rows(c, _DOC_STATUS)]}
+
+
 QUERIES = {
     "revision": ("운영 DB migration revision", lambda c: {"alembic_version": [r[0] for r in _rows(c, "SELECT version_num FROM alembic_version")]}),
     "sr-inventory": ("서비스 리포트 출처 앵커·중복 분류 건수(SR-PIPE §13.1)", lambda c: {k: int(v) for k, v in _rows(c, _SR_ANCHOR)}),
@@ -314,6 +335,7 @@ QUERIES = {
     "storage-usage": ("운영 저장 공간 사용량(폴더별 합계·파일 수, 파일명 없음)", _storage_usage),
     "sr-breakdown": ("서비스 리포트 원본·후보·정본 출처별 건수(문서당 후보 수 분포, 이름·내용 없음)", _sr_breakdown),
     "hermes-activity": ("Hermes Owner 지시 작업 최근 2일 상태·소요 시간·응답/오류 건수(내용 없음)", _hermes_activity),
+    "review-queue": ("검수 대기 후보 유형·출처·상태별 건수, 차단 소견 코드, 문서 상태(이름·내용 없음)", _review_queue),
     "sr-force-approve": ("SR Owner 강제 승인 내역(리포트 번호·원본 쪽·거래처 결정 방식, 이름·내용 없음)", _sr_force),
     "mail-status": ("메일 발송 설정 여부·최근 발송 결과(계정·비밀번호·주소 없음)", _mail_status),
     "raw-age": ("Raw 후보 중 달력 3개월 경과 건수(삭제 없음, RQ-02)", lambda c: {k: {"older_than_3_months": int(o), "total": int(t)} for k, o, t in _rows(c, _RAW_AGE)}),
