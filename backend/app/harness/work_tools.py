@@ -772,3 +772,50 @@ def register_record(ctx, a: RegisterRecordIn):
     except CandidateError as e:
         return _out("NEEDS_INPUT", ctx, error=e.code, detail=e.message)
     return _out("OK", ctx, records=[r], total=1, scope={"saved_to_company_db": True, "hermes_post_review": True})
+
+
+
+# ------------------------------------------------------------------ 직원 질문·협조 요청(Owner 2026-12-14)
+# 개인 에이전트가 먼저 묻고(답할 질문), 받은 답만 사내 DB(practical_tasks.result)에 남긴다. 대화 원문은 공유하지 않는다.
+class MyQuestionsIn(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+
+def get_my_questions(ctx, a: MyQuestionsIn):
+    from .tools import _out
+    from .. import staff_questions as sq
+    rows = [sq.as_dict(ctx.db, t) for t in sq.mine(ctx.db, ctx.user)]
+    return _out("OK" if rows else "EMPTY", ctx, records=rows, total=len(rows), source_ids=[r["task_id"] for r in rows])
+
+
+class AnswerQuestionIn(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    task_id: uuid.UUID
+    answer: str = Field(min_length=1, max_length=4000, description="질문에 대한 답만(대화의 다른 내용·개인 메모는 넣지 않음)")
+
+
+def answer_question(ctx, a: AnswerQuestionIn):
+    from .tools import _out
+    from .. import staff_questions as sq
+    try:
+        t = sq.answer(ctx.db, ctx.user, a.task_id, a.answer)
+    except sq.QuestionError as e:
+        return _out("ERROR", ctx, error="QUESTION", detail=str(e))
+    return _out("OK", ctx, records=[sq.as_dict(ctx.db, t)], total=1, scope={"saved_to_company_db": "answer_only"})
+
+
+class AskColleagueIn(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    to: str = Field(min_length=1, max_length=200, description="물을 직원 이름(예: 김태훈) 또는 이메일")
+    question: str = Field(min_length=2, max_length=1000)
+    context: str = Field(default="", max_length=2000, description="상대가 알아야 할 배경(대화 원문 복사 금지, 필요한 사실만)")
+
+
+def ask_colleague(ctx, a: AskColleagueIn):
+    from .tools import _out
+    from .. import staff_questions as sq
+    try:
+        t = sq.ask(ctx.db, ctx.user, sq.find_staff(ctx.db, ctx.user.org_id, a.to), a.question, a.context)
+    except sq.QuestionError as e:
+        return _out("NEEDS_INPUT", ctx, error="QUESTION", detail=str(e))
+    return _out("OK", ctx, records=[sq.as_dict(ctx.db, t)], total=1)

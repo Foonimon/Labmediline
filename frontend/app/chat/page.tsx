@@ -1,4 +1,5 @@
 "use client";
+import { QuestionsCard } from "@/components/QuestionsCard";
 import { ReportPopupProvider } from "@/components/ReportPopup";
 import { LayoutControls, Splitter } from "@/components/Layout";
 import { Bubble, type Msg } from "@/components/ChatBubble";
@@ -265,6 +266,7 @@ export default function ChatPage() {
             <LayoutControls />
             <Pill kind="p-info">{provider === "claude" ? "Claude" : "Gemini"}</Pill>
           </div>
+          <QuestionsCard />
           {!sid ? <div className="msgs"><div className="state">새 대화를 시작하세요.</div></div> : (
             <div className="msgs" ref={listRef} onScroll={onListScroll}>
               {loadErr && <div className="state err" role="alert">이 대화를 열 수 없습니다 — {loadErr}</div>}

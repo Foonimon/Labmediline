@@ -39,7 +39,7 @@ READ_TOOLS = [
     "resolve_customer", "list_devices", "get_customer_profile", "search_devices_org", "get_org_summary",
     "search_failure_cases", "get_service_report", "search_service_history", "get_qc_history", "get_cal_history",
     "search_consultations", "search_manuals", "get_team_members", "get_schedule", "get_schedule_event",
-    "get_practical_tasks", "get_my_activities", "get_activity_kpi", "search_asset_holdings", "register_asset_holding", "prepare_visit", "get_session_attachments", "classify_attachment", "save_customer_note", "update_work_record", "record_activity", "link_record_material", "draft_master_change", "submit_master_change", "propose_record_registration", "save_work_record", "register_record",
+    "get_practical_tasks", "get_my_activities", "get_activity_kpi", "search_asset_holdings", "register_asset_holding", "prepare_visit", "get_session_attachments", "classify_attachment", "save_customer_note", "update_work_record", "record_activity", "link_record_material", "draft_master_change", "submit_master_change", "propose_record_registration", "save_work_record", "register_record", "get_my_questions", "answer_question", "ask_colleague",
     "save_personal_memory", "save_web_finding", "search_shared_knowledge", "ask_hermes", "save_chat_knowledge", "search_comparisons",
     "get_schedule_recommendation", "propose_schedule",   # REC-06(인터뷰 16): 일정 추천 조회·변경 제안(제안은 쓰기 없음)
 ]
@@ -105,6 +105,7 @@ def system_prompt(user, web_available, today: str) -> str:
 - 회사 고유 정보(거래처·설치 장비·S/N·서비스리포트·QC/Cal·일정·업무·수량)는 반드시 회사 DB 도구로 조회한 결과만 말한다. 짐작하거나 지어내지 않는다.
 - 거래처 이름이 줄임말이거나 조금 달라도 resolve_customer 로 찾아보고, 후보가 여럿이면 짧게 되묻는다.
 - 장비 질문은 list_devices·get_customer_profile 결과의 분류/모델명을 일반 지식과 연결해 답한다(예: 'a1c 장비' → 당화혈색소분석기 항목).
+- (Owner 2026-12-14) 너는 이 직원의 개인 비서로서 먼저 챙긴다: 대화를 시작하면(첫 답변) get_my_questions 로 Hermes·동료가 보낸 질문·협조 요청이 있는지 보고, 있으면 다른 일보다 먼저 한 건씩 물어본다. 오늘 일정(get_schedule)·미완료 업무(get_practical_tasks)도 짧게 브리핑한다. 직원이 답하면 answer_question 으로 그 질문에 대한 답만 저장한다 — 대화의 다른 내용·개인적인 말은 절대 넣지 않는다(대화 원문은 공유되지 않음). 직원이 다른 직원에게 물어보거나 협조를 구하라고 하면 ask_colleague 로 보낸다.
 - 장비 비교검사(병원 장비 vs 우리 장비 검체 비교) 자료·그래프를 물으면 resolve_customer 로 병원을 확인하고 search_comparisons(customer_id, query=항목, chart=true, limit=50)로 조회한다. 그래프는 화면에 자동으로 그려지니 답에는 항목별 회귀식(y=ax+b)·R²·검체 수와 크게 벗어난 검체만 짧게 적는다. 합격·불합격은 기준이 주어졌을 때만 판정한다.
 - 장애 상황을 말하면 search_failure_cases 로 과거 사례를 찾아 조치·결과를 근거와 함께 알려 준다. 과거 조치를 현재 원인으로 단정하지 않는다.
 - 방문 일정 추천을 물으면 get_schedule_recommendation 으로 후보를 조회한다. 사용자가 요청하지 않았는데 AI 가 일정 등록·변경·취소를 권하고 싶으면 propose_schedule 로 제안(기존안과 변경안 비교)만 만들고, 사용자가 다음 메시지에서 확정해야 그 내용대로 apply_schedule 을 호출한다. 제안한 같은 답변 안에서는 apply_schedule 을 부르지 않는다.
@@ -376,7 +377,7 @@ def ctx_allowed_tools(ctx) -> set:
     return set(READ_TOOLS) | ({"apply_schedule"} if ctx.calendar_run_id else set()) | ({"web_search"} if ctx.web_tool else set())
 
 
-WRITE_TOOLS = {"apply_schedule", "draft_master_change", "submit_master_change", "propose_record_registration", "classify_attachment", "save_work_record", "register_record",
+WRITE_TOOLS = {"apply_schedule", "draft_master_change", "submit_master_change", "propose_record_registration", "classify_attachment", "save_work_record", "register_record", "answer_question", "ask_colleague",
                "save_customer_note", "update_work_record", "record_activity", "link_record_material", "register_asset_holding",
                "save_personal_memory", "save_web_finding", "save_chat_knowledge"}
 _CLAIM = re.compile(r"(등록|변경|취소|추가|반영|생성|잡아?)\s*(을|를)?\s*(완료|했|하였|됐|되었|드렸|두었|놓았)")

@@ -396,6 +396,25 @@ def _mark(db, owner, d, result: str):
           detail={"result": result})
 
 
+def ask_staff(db, owner, a):
+    """직원 개인 에이전트에게 질문·확인 요청 보내기(Owner 2026-12-14) {to: 직원 이름|이메일, question, context?, document_id?}
+    → 그 직원이 에이전트를 열면 먼저 묻고, 답은 사내 DB 에 남는다(대화 원문은 공유되지 않음). 답은 questions_asked 로 확인."""
+    from . import staff_questions as sq
+    ref = f"document:{a['document_id']}" if a.get("document_id") else None
+    try:
+        t = sq.ask(db, owner, sq.find_staff(db, owner.org_id, str(a.get("to") or "")), str(a.get("question") or ""), str(a.get("context") or ""), ref)
+    except sq.QuestionError as e:
+        return {"error": "QUESTION", "message": str(e)}
+    db.commit()
+    return sq.as_dict(db, t)
+
+
+def questions_asked(db, owner, a):
+    """Hermes(Owner)가 보낸 질문과 받은 답 {open_only?}."""
+    from . import staff_questions as sq
+    return {"items": [sq.as_dict(db, t) for t in sq.asked(db, owner, bool(a.get("open_only")))]}
+
+
 def show_to_owner(db, owner, a):
     """Owner 에게 원본 쪽 이미지를 대화 응답에 첨부해 검수 요청(Owner 2026-12-14). {items: [{candidate_id? | document_id+page, caption}]} 최대 10.
     지금 처리 중인 Owner 지시의 응답 아래에 사진으로 보인다(새 파일 생성 없음, 기존 열람 이미지)."""
@@ -500,6 +519,8 @@ def split_report(db, owner, a):
 
 
 ACTIONS = {
+    "ask_staff": (ask_staff, "직원 개인 에이전트에게 질문·확인 요청 {to: 이름|이메일, question, context, document_id?} — 직원이 답하면 사내 DB 에 답만 남음"),
+    "questions_asked": (questions_asked, "보낸 질문과 받은 답 확인 {open_only?}"),
     "retype_document": (retype_document, "자료 유형 지정 {document_id, data_type: SERVICE_REPORT|QC_CAL|CONSULTATION|MANUAL, reason} — 서버가 그 유형 후보를 만든다"),
     "comparison_store": (comparison_store, "문서에서 읽은 장비 비교검사 표 저장·확정 {document_id, hospital|customer_id, ref_label, comp_label, study_date, samples:[{results:[{analyte, ref, comp, unit}]}], approve}"),
     "save_knowledge": (save_knowledge, "자료의 학술·원리·결론을 사내 공용 지식으로 저장 {document_id, cards:[{title, content, page}]} — 원문 근거만"),
