@@ -43,8 +43,13 @@ def test_ai_saves_chat_service_report_directly(scenario):
 
 def test_hermes_auto_check_trigger(cfg):
     with SessionLocal() as db:
-        for j in db.scalars(select(WorkJob).where(WorkJob.kind == hb.INSTRUCT_KIND, WorkJob.status.in_(("QUEUED", "RUNNING")))):
-            j.status = "SUCCEEDED"
+        from datetime import datetime, timezone
+        for j in db.scalars(select(WorkJob).where(WorkJob.kind == hb.INSTRUCT_KIND)):
+            if j.status in ("QUEUED", "RUNNING"):
+                j.status = "SUCCEEDED"
+            if (j.checkpoint or {}).get("auto"):   # 이전 실행이 남긴 자동 점검은 오래된 것으로(간격 판정 영향 제거)
+                j.created_at = datetime.now(timezone.utc) - timedelta(hours=3)
+                j.checkpoint = {**j.checkpoint, "fingerprint": "old"}
         db.commit()
         first = hb.maybe_auto(db)
         assert first in ("enqueued", "nothing"), first
@@ -55,6 +60,8 @@ def test_hermes_auto_check_trigger(cfg):
             j.status = "SUCCEEDED"; db.commit()
             assert hb.maybe_auto(db) == "unchanged"                   # 대기 자료가 그대로면 다시 돌지 않음
             assert hb.instruct_dict(j)["auto"] is True
+            j.status = "FAILED"; db.commit()                          # 실패한 점검은 간격이 지나면 다시 시도(지금은 간격 전)
+            assert hb.maybe_auto(db) == "too_soon"
     from app.config import get_settings
     s = get_settings()
     old = s.hermes_autonomous_enabled

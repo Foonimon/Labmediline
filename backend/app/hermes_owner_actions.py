@@ -244,6 +244,11 @@ def site_api(db, owner, a):
     from .security import COOKIE, issue_token
     method = str(a.get("method") or "GET").upper()
     path = str(a.get("path") or "")
+    query = dict(a.get("query") or {})
+    if "?" in path:   # Hermes 가 경로에 조회 조건을 붙여 보내는 경우(/api/...?limit=5)
+        from urllib.parse import parse_qsl
+        path, qs = path.split("?", 1)
+        query = {**dict(parse_qsl(qs)), **query}
     if method not in ("GET", "POST", "PUT", "PATCH", "DELETE"):
         return {"error": "BAD_METHOD"}
     if not _re.match(r"^/api/[A-Za-z0-9_\-/.{}%]*$", path) or ".." in path:
@@ -252,7 +257,7 @@ def site_api(db, owner, a):
         return {"error": "BLOCKED_PATH", "message": "계정·권한·비밀번호·Hermes 제어·운영 조회 경로는 이 도구로 실행하지 않습니다(화면에서 Owner 가 직접)"}
     c = TestClient(app, base_url="http://hermes.internal")   # with 블록 없이: 앱 기동 훅(작업자·예약)을 다시 실행하지 않음
     c.cookies.set(COOKIE, issue_token(owner))
-    r = c.request(method, path, json=a.get("body") if method != "GET" else None, params=a.get("query") or None,
+    r = c.request(method, path, json=a.get("body") if method != "GET" else None, params=query or None,
                   headers={"X-Requested-With": "labmediline", "X-Hermes-Owner-Action": "site_api"})
     ctype = r.headers.get("content-type", "")
     out = {"status": r.status_code}

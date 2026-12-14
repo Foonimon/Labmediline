@@ -185,11 +185,13 @@ def maybe_auto(db: Session) -> str:
     fp = f"{pending}|{last_reg}|{last_cand}"
     last = db.scalar(select(WorkJob).where(WorkJob.org_id == owner.org_id, WorkJob.kind == INSTRUCT_KIND,
                                            WorkJob.checkpoint["auto"].astext == "true").order_by(WorkJob.created_at.desc()).limit(1))
-    if last and (last.checkpoint or {}).get("fingerprint") == fp:
-        return "unchanged"
+    last_ok = bool(last and last.status == "SUCCEEDED" and not (last.checkpoint or {}).get("error"))
+    if last and last_ok and (last.checkpoint or {}).get("fingerprint") == fp:
+        return "unchanged"   # 실패한 점검(배포 중 재시작 등)은 간격이 지나면 다시 시도
     if last and last.created_at and datetime.now(timezone.utc) - last.created_at < timedelta(minutes=max(5, s.hermes_auto_interval_minutes)):
         return "too_soon"
-    prev_reg = ((last.checkpoint or {}).get("fingerprint") or "||").split("|")[1] if last else None
+    parts = ((last.checkpoint or {}).get("fingerprint") or "").split("|") if last else []
+    prev_reg = parts[1] if len(parts) > 1 else None
     if pending == 0 and (not last_reg or last_reg == prev_reg):   # 대기 자료도 없고 새 직접 등록(사후 검증 대상)도 없음
         return "nothing"
     j = enqueue_instruct(db, owner, AUTO_PROMPT, [], auto=True)

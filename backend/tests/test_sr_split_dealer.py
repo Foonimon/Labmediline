@@ -123,6 +123,8 @@ def test_hermes_site_api_owner_only_and_blocks(cfg):
     try:
         err, out = _call(cfg, "site_api", {"method": "GET", "path": "/api/admin/sr/customer-suggestions"})
         assert not err and out["status"] == 200 and "items" in out["json"], out
+        err, out = _call(cfg, "site_api", {"method": "GET", "path": "/api/reports?page_size=1"})   # 경로에 조회 조건
+        assert not err and out["status"] == 200, out
         for p in ("/api/admin/users", "/api/auth/password", "/api/admin/practice-roles", "/api/admin/hermes/kill", "/api/hermes/mcp"):
             err, out = _call(cfg, "site_api", {"method": "POST", "path": p, "body": {}})
             assert not err and out.get("error") == "BLOCKED_PATH", (p, out)
