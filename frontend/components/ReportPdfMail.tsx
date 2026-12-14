@@ -13,14 +13,14 @@ import { SignaturePad } from "@/components/SignaturePad";
 const EMAIL_RE = /^[^\s@,;<>"]+@[^\s@,;<>"]+\.[^\s@,;<>"]+$/;
 
 export function ReportPdfButtons({ reportId, code }: { reportId: string; code: string }) {
-  const [open, setOpen] = useState(false);
+  const [open, setOpen] = useState<"view" | "send" | null>(null);
   const [tick, setTick] = useState(0);
   return (
     <>
-      <a className="btn" href={`/api/reports/${reportId}/pdf`} target="_blank" rel="noreferrer">PDF 보기</a>
-      <button className="btn" onClick={() => setOpen(true)}>PDF 보내기(서명·공유·메일)</button>
+      <button className="btn" onClick={() => setOpen("view")}>PDF 보기·고객 서명</button>
+      <button className="btn" onClick={() => setOpen("send")}>PDF 보내기(서명·공유·메일)</button>
       <SignedList reportId={reportId} tick={tick} />
-      {open && <MailModal reportId={reportId} code={code} onClose={() => { setOpen(false); setTick((t) => t + 1); }} />}
+      {open && <MailModal reportId={reportId} code={code} mode={open} onClose={() => { setOpen(null); setTick((t) => t + 1); }} />}
     </>
   );
 }
@@ -38,7 +38,7 @@ function SignedList({ reportId, tick }: { reportId: string; tick: number }) {
   );
 }
 
-function MailModal({ reportId, code, onClose }: { reportId: string; code: string; onClose: () => void }) {
+function MailModal({ reportId, code, onClose, mode = "send" }: { reportId: string; code: string; onClose: () => void; mode?: "view" | "send" }) {
   const me = useMe();
   const [from, setFrom] = useState<string>(me?.email || "");
   useEffect(() => { if (me?.email) setFrom((f) => f || me.email); }, [me?.email]);
@@ -49,7 +49,7 @@ function MailModal({ reportId, code, onClose }: { reportId: string; code: string
   const [busy, setBusy] = useState(false);
   const [msg, setMsg] = useState<{ ok: boolean; text: string } | null>(null);
   // Owner 2026-12-09: 메일 주소 입력 전, 휴대폰 화면에서 고객 터치 서명 → PDF '고객 확인' 칸에 들어감(서버 저장 안 함)
-  const [step, setStep] = useState<"sign" | "mail">("sign");
+  const [step, setStep] = useState<"sign" | "mail" | "done">("sign");
   const [sig, setSig] = useState<string | null>(null);
   const [signer, setSigner] = useState("");
   const [skipSig, setSkipSig] = useState(false);
@@ -60,7 +60,7 @@ function MailModal({ reportId, code, onClose }: { reportId: string; code: string
     setSaving(true); setMsg(null);
     try {
       const r = await api.post<{ signed_id: string }>(`/api/reports/${reportId}/signed`, { customer_signature: sig, customer_signer: signer.trim() || null });
-      setSignedId(r.signed_id); setSkipSig(false); setStep("mail");
+      setSignedId(r.signed_id); setSkipSig(false); setStep(mode === "view" ? "done" : "mail");
     } catch (e) {
       setMsg({ ok: false, text: errMsg(e) + " — 메일 첨부에는 서명이 들어갑니다." });
       setSignedId(null); setSkipSig(false); setStep("mail");
@@ -143,7 +143,7 @@ function MailModal({ reportId, code, onClose }: { reportId: string; code: string
   const lab = { display: "flex", flexDirection: "column", gap: 4, fontSize: ".8rem", color: "var(--muted)" } as const;
   const field = (v: string) => ({ "aria-invalid": !!v.trim() && !EMAIL_RE.test(v.trim()) });
   return (
-    <Modal title={`${code} PDF 보내기`} onClose={onClose}>
+    <Modal title={mode === "view" ? `${code} PDF 보기·고객 서명` : `${code} PDF 보내기`} onClose={onClose}>
       {step === "sign" ? (
       <div style={{ display: "flex", flexDirection: "column", gap: 10 }}>
         <div className="note"><b>1단계 · 고객 확인 서명</b> — 고객이 화면에 직접 서명하면 PDF 의 &lsquo;고객 확인&rsquo; 칸에 들어갑니다. 서명을 마치면 서명본 PDF 가 서버에 보관되고 리포트 화면 &lsquo;서명본&rsquo;에서 다시 볼 수 있습니다.</div>
@@ -152,10 +152,21 @@ function MailModal({ reportId, code, onClose }: { reportId: string; code: string
         <SignaturePad onChange={setSig} />
         <div className="row" style={{ flexWrap: "wrap", gap: 6 }}>
           <button className="btn" disabled={!sig} onClick={preview}>서명 넣은 PDF 미리보기</button>
-          <button className="btn pri" disabled={!sig || saving} onClick={saveSigned}>{saving ? "서명본 저장 중…" : "서명 완료(서명본 저장) → 보내기"}</button>
-          <button className="btn" onClick={() => { setSkipSig(true); setStep("mail"); }}>서명 없이 진행</button>
+          <button className="btn pri" disabled={!sig || saving} onClick={saveSigned}>{saving ? "서명본 저장 중…" : mode === "view" ? "서명 완료 → 서명본 저장" : "서명 완료(서명본 저장) → 보내기"}</button>
+          {mode === "view" ? <a className="btn" href={`/api/reports/${reportId}/pdf`} target="_blank" rel="noreferrer">서명 없이 PDF 보기</a>
+            : <button className="btn" onClick={() => { setSkipSig(true); setStep("mail"); }}>서명 없이 진행</button>}
         </div>
         {msg && <div className={msg.ok ? "state" : "state err"} role="status">{msg.text}</div>}
+      </div>
+      ) : step === "done" ? (
+      <div style={{ display: "flex", flexDirection: "column", gap: 10 }}>
+        <div className="state" role="status">고객 서명본이 저장되었습니다{signer.trim() ? ` (${signer.trim()})` : ""} — 리포트 화면 &lsquo;서명본&rsquo; 목록에 추가됩니다. 서명을 다시 받으면 새 서명본이 하나 더 저장됩니다(이전 서명본 보존).</div>
+        <div className="row" style={{ flexWrap: "wrap", gap: 6 }}>
+          {signedId && <a className="btn pri" href={`/api/reports/${reportId}/signed/${signedId}`} target="_blank" rel="noreferrer">서명본 PDF 열기</a>}
+          <button className="btn" onClick={() => setStep("mail")}>이 서명본 보내기(공유·메일)</button>
+          <button className="btn" onClick={() => { setSignedId(null); setSig(null); setStep("sign"); }}>서명 다시 받기</button>
+          <button className="btn" onClick={onClose}>닫기</button>
+        </div>
       </div>
       ) : (
       <div style={{ display: "flex", flexDirection: "column", gap: 10 }}>

@@ -6,6 +6,7 @@
 from __future__ import annotations
 
 import io
+import re
 from datetime import datetime, timezone, timedelta
 from pathlib import Path
 from xml.sax.saxutils import escape
@@ -75,12 +76,38 @@ def _service_types(r: dict) -> set[str]:
     return {ko for ko, _, rx in SERVICE_TYPES if re.search(rx, text, re.I)}
 
 
-def _lines(parts: list[str], n: int) -> list[str]:
+def _wrap(text: str, width: float, font: str, size: float) -> list[str]:
+    """측정 폭으로 줄 나눔(Owner 2026-12-14: 긴 줄이 두 칸에 걸쳐 줄선과 어긋남 → 나뉜 줄마다 한 칸). 공백에서 우선 끊고, 긴 낱말은 글자 단위."""
+    from reportlab.pdfbase.pdfmetrics import stringWidth
+    out, cur = [], ""
+    for tok in re.split(r"(\s+)", text):
+        if not tok:
+            continue
+        cand = cur + tok
+        if stringWidth(cand, font, size) <= width:
+            cur = cand
+            continue
+        if cur.strip():
+            out.append(cur.rstrip())
+            cur = tok.lstrip()
+        else:
+            cur = tok.lstrip()
+        while stringWidth(cur, font, size) > width:   # 한 낱말이 한 줄보다 길면 글자 단위
+            i = len(cur)
+            while i > 1 and stringWidth(cur[:i], font, size) > width:
+                i -= 1
+            out.append(cur[:i]); cur = cur[i:]
+    if cur.strip():
+        out.append(cur.rstrip())
+    return out or [""]
+
+
+def _lines(parts: list[str], n: int, width: float | None = None, font: str | None = None, size: float = 9.5) -> list[str]:
     out = []
     for p in parts:
         for ln in str(p).splitlines():
             if ln.strip():
-                out.append(ln.strip())
+                out.extend(_wrap(ln.strip(), width, font, size) if width and font else [ln.strip()])
     return (out + [""] * n)[:max(n, len(out))]
 
 
@@ -127,7 +154,7 @@ def render_service_report_pdf(r: dict, signature: dict | None = None) -> bytes:
     story.append(t)
 
     def ruled(title, lines, n):
-        rows = [[T(title, sec)]] + [[T(x)] for x in _lines(lines, n)]
+        rows = [[T(title, sec)]] + [[T(x)] for x in _lines(lines, n, W - 16 - 4, FONT, 9.5)]   # 좌우 여백 8pt·여유 4pt
         tt = Table(rows, colWidths=[W], rowHeights=[7 * mm] + [6.2 * mm] * (len(rows) - 1))
         tt.setStyle(TableStyle([("BOX", (0, 0), (-1, -1), 1.0, INK), ("LINEBELOW", (0, 0), (-1, -1), 0.4, LINE),
                                 ("VALIGN", (0, 0), (-1, -1), "MIDDLE"), ("LEFTPADDING", (0, 0), (-1, -1), 8)]))
