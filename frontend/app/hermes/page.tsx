@@ -61,7 +61,7 @@ export default function HermesConsole() {
   const send = async (q0?: string) => {
     const q = (q0 ?? text).trim();
     if (!q || busy) return;
-    const history = items.filter((x: any) => x.answer).flatMap((x: any) => [{ role: "user", content: x.question || "" }, { role: "assistant", content: x.answer }]);
+    const history = items.filter((x: any) => x.answer).flatMap((x: any) => [{ role: "user", content: x.question || "" }, { role: "assistant", content: x.answer }]).slice(-20);
     const imgs = pics;
     setMsgs(m => [...m, { role: "user", content: q, images: imgs }]); setText(""); setPics([]); setBusy(true);
     try { await api.post("/api/admin/hermes/instruct", { text: q, history, images: imgs }); await load(); }
@@ -98,13 +98,14 @@ export default function HermesConsole() {
             ? <div key={i} className="msg u">{m.content}
                 {!!m.images?.length && <div className="hermes-pics">{m.images.map((id) => <img key={id} src={`/api/admin/hermes/image/${id}`} alt="보낸 사진" onClick={() => setBig(`/api/admin/hermes/image/${id}`)} />)}</div>}</div>
             : <div key={i} className="msg a"><div className="meta">Hermes{m.meta ? ` · ${m.meta}` : ""}</div>{m.content}
-                {!!m.atts?.length && <div className="hermes-atts">{m.atts.map((a, k) => (
-                  <figure key={k} className="hermes-att">
-                    <img src={a.url} alt={`${a.doc ?? "원본"} ${a.page ?? ""}쪽`} loading="lazy" onClick={() => setBig(a.url)} />
-                    <figcaption><b>{a.doc} · {a.page}쪽</b>{a.caption ? ` — ${a.caption}` : ""}
-                      <div className="row" style={{ gap: 6, marginTop: 4 }}><button className="btn sm" onClick={() => setBig(a.url)}>크게 보기</button>
-                        {a.candidate_id && <a className="btn sm" href={`/review/${a.candidate_id}`} target="_blank" rel="noreferrer">검수 화면 열기</a>}</div></figcaption>
-                  </figure>))}</div>}</div>)}
+                {!!m.atts?.length && <div className="hermes-att-list">{m.atts.map((a, k) => (
+                  <div key={k} className="hermes-att-item">
+                    {/* 글자(확인 요청 내용)는 채팅 글자 그대로 위에, 사진은 아래 따로 — Owner 2026-12-14 "글자와 이미지를 같이 보기 쉽게" */}
+                    <div className="hermes-att-text"><b>📷 {k + 1}. {a.doc} · {a.page}쪽</b>{a.caption ? <div>{a.caption}</div> : null}</div>
+                    <img className="hermes-att-img" src={a.url} alt={`${a.doc ?? "원본"} ${a.page ?? ""}쪽`} loading="lazy" onClick={() => setBig(a.url)} />
+                    <div className="row" style={{ gap: 6, flexWrap: "wrap" }}><button className="btn sm" onClick={() => setBig(a.url)}>크게 보기</button>
+                      {a.candidate_id && <a className="btn sm" href={`/review/${a.candidate_id}`} target="_blank" rel="noreferrer">검수 화면 열기</a>}</div>
+                  </div>))}</div>}</div>)}
           {busy && <div className="msg a"><div className="meta">Hermes</div><span className="note">처리 중… 화면을 닫아도 서버에서 계속 처리됩니다.</span></div>}
           <div ref={end} />
         </div>

@@ -167,6 +167,18 @@ def submit(rid: str, body: SubmitIn | None = None, user: User = Depends(current_
         db.commit()
         return mc.to_dict(db, req)
     req.status = "PROPOSED"
+    if req.kind != "CREATE":
+        # Owner 2026-12-14: "거래처 등록이나 장비 등록은 모든 직원이 변경할 수 있어야" — 기존 거래처·장비 정정도 직원이 바로 반영.
+        # 이전 값·요청자·사유는 그대로 이력으로 남고, Hermes 가 직원 DB 변경을 Owner 에게 보고(recent_db_changes).
+        audit(db, org_id=user.org_id, actor_id=user.user_id, action="master_change.submit", target_type="master_change", target_id=req.request_id,
+              detail={"code": req.request_code, "changes": req.changes, "direct": True})
+        try:
+            mc.apply(db, req, user, "직원 직접 반영(Owner 2026-12-14, 관리자 사전 승인 없음)")
+        except mc.Stale as e:
+            db.rollback()
+            raise err(409, "STALE", str(e))
+        db.commit()
+        return mc.to_dict(db, req)
     audit(db, org_id=user.org_id, actor_id=user.user_id, action="master_change.submit", target_type="master_change", target_id=req.request_id,
           detail={"code": req.request_code, "changes": req.changes})
     db.commit()

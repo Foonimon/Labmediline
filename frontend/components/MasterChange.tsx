@@ -72,7 +72,7 @@ export function MasterChangeCard({ id, onChanged }: { id: string; onChanged?: ()
         return;
       }
       if (what !== "save") await api.post(`/api/master-changes/${id}/${what}`, what === "approve" || what === "reject" || what === "apply-now" ? { note } : {});
-      toast({ submit: "요청을 보냈습니다 — 관리자 승인 후 반영", cancel: "요청을 취소했습니다", approve: "승인 — 정본에 반영했습니다", reject: "반려했습니다", save: "저장했습니다", "apply-now": "정본에 바로 반영했습니다(이전 값은 이력에 보존)" }[what]);
+      toast({ submit: "정본에 반영했습니다(이전 값은 이력에 보존)", cancel: "요청을 취소했습니다", approve: "승인 — 정본에 반영했습니다", reject: "반려했습니다", save: "저장했습니다", "apply-now": "정본에 바로 반영했습니다(이전 값은 이력에 보존)" }[what]);
       await load();
       onChanged?.();
     } catch (e) { toast(errMsg(e), true); } finally { setBusy(false); }
@@ -112,7 +112,7 @@ export function MasterChangeCard({ id, onChanged }: { id: string; onChanged?: ()
           <textarea className="input" aria-label="사유" rows={2} placeholder="사유·근거 (예: 현장 명판 확인)" value={form.reason} onChange={(e) => setForm({ ...form, reason: e.target.value })} />
           <div className="row">
             {me?.role === "ADMIN" && <button className="btn primary" disabled={busy} onClick={() => act("apply-now")}>바로 반영(관리자)</button>}
-            <button className={me?.role === "ADMIN" ? "btn" : "btn primary"} disabled={busy} onClick={() => act("submit")}>{form.kind === "CREATE" ? "등록하기" : "요청 보내기"}</button>
+            <button className={me?.role === "ADMIN" ? "btn" : "btn primary"} disabled={busy} onClick={() => act("submit")}>{form.kind === "CREATE" ? "등록하기" : "저장(바로 반영)"}</button>
             <button className="btn" disabled={busy} onClick={() => act("save")}>임시 저장</button>
             <button className="btn" disabled={busy} onClick={() => act("cancel")}>취소</button>
           </div>

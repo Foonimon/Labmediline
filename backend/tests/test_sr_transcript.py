@@ -71,9 +71,10 @@ def make_pdf(n: int) -> bytes:
 @pytest.fixture
 def setup():
     with SessionLocal() as db:
-        d, c = db.execute(select(Device, Customer).join(Customer, Customer.customer_id == Device.customer_id)
-                          .where(Device.status == "ACTIVE").limit(1)).first()
         reviewer = db.scalar(select(User).where(User.email == "staff.a@demo.local"))
+        # 데모 조직의 장비만, 고정 순서로(이전: 정렬 없는 첫 행 — 행이 갱신되면 다른 합성 조직 장비가 뽑혀 순서 의존 실패)
+        d, c = db.execute(select(Device, Customer).join(Customer, Customer.customer_id == Device.customer_id)
+                          .where(Device.status == "ACTIVE", Device.org_id == reviewer.org_id).order_by(Device.device_code).limit(1)).first()
         return {"device": d, "customer": c, "reviewer_id": str(reviewer.user_id)}
 
 

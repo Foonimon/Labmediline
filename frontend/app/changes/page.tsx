@@ -17,7 +17,7 @@ export default function Changes() {
   return (
     <>
       <div className="head"><div><h1>거래처·장비 정보 정정 요청</h1>
-        <p>Master 는 초안입니다. 직원이 채팅·화면에서 올린 정정·추가 요청을 {admin ? "검토해 승인하면" : "관리자가 승인하면"} 정본에 반영됩니다. 이전 값·요청자·승인자는 이력으로 보존됩니다. 설치처 미연결 장비는 보류 상태로 두고 이 요청이나 원본 비교 검수에서 나중에 연결합니다.</p></div></div>
+        <p>Master 는 초안입니다. 모든 직원이 채팅·화면에서 거래처·장비를 바로 등록·정정할 수 있습니다(Owner 2026-12-14). 이전 값·변경자는 이력으로 보존되고 Hermes 가 Owner 에게 변경 내용을 보고합니다. 설치처 미연결 장비는 보류 상태로 두고 이 요청이나 원본 비교 검수에서 나중에 연결합니다.</p></div></div>
       <div className="split" style={{ gridTemplateColumns: "minmax(0,1fr) minmax(0,1.2fr)" }}>
         <section className="panel">
           <div className="row">

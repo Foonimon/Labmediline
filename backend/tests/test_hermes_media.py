@@ -74,3 +74,22 @@ def test_hermes_view_page_and_show_to_owner(cfg):
         from app.models import WorkJob
         with SessionLocal() as db:
             db.get(WorkJob, jid).status = "SUCCEEDED"; db.commit()
+
+
+def test_long_history_is_trimmed_not_rejected(cfg, monkeypatch):
+    """Owner 2026-12-14 '목록은 40개 이하여야 함(42개)' 오류: 긴 대화도 거부하지 않고 서버가 최근 20개만 사용."""
+    sent = {}
+
+    def fake_post(url, json=None, headers=None, timeout=None):
+        sent.update(json=json)
+        return httpx.Response(200, json={"choices": [{"message": {"content": "ok"}}], "usage": {}}, request=httpx.Request("POST", url))
+    monkeypatch.setattr(hb.httpx, "post", fake_post)
+    hist = [{"role": "user" if i % 2 == 0 else "assistant", "content": f"합성 {i}"} for i in range(42)]
+    r = cfg.post("/api/admin/hermes/instruct", json={"text": "이어서", "history": hist})
+    assert r.status_code == 200, r.text
+    for _ in range(100):
+        res = cfg.get(f"/api/admin/hermes/instruct/{r.json()['job_id']}").json()
+        if res["status"] in ("SUCCEEDED", "FAILED", "QUARANTINED"):
+            break
+        time.sleep(0.1)
+    assert res["status"] == "SUCCEEDED" and len(sent["json"]["messages"]) == 1 + 20 + 1   # system + 최근 20 + 이번 지시

@@ -61,6 +61,11 @@ def test_update_still_requires_admin_and_scope_enforced(staff_a, staff_b):
         mir = db.scalar(select(Customer.customer_id).where(Customer.canonical_name == "미르병원"))
     rid = _draft(staff_a, "DEVICE", {"serial_no": "C12-UPD-" + uuid.uuid4().hex[:6]}, kind="UPDATE", target_id=str(d.device_id))
     r = staff_a.post(f"/api/master-changes/{rid}/submit", json={})
-    assert r.status_code == 200 and r.json()["status"] == "PROPOSED"  # 기존 Master 정정은 승인 대기
+    # Owner 2026-12-14 결정 변경: 기존 거래처·장비 정정도 직원이 바로 반영(이전: 관리자 승인 대기). 권한 범위 검사는 그대로(아래).
+    try:
+        assert r.status_code == 200 and r.json()["status"] == "APPLIED", r.text
+    finally:   # 공용 합성 seed 장비를 다른 시험이 그대로 쓰므로 원래 S/N 으로 되돌림
+        with SessionLocal() as db:
+            db.get(Device, d.device_id).serial_no = d.serial_no; db.commit()
     rid2 = _draft(staff_b, "DEVICE", {"customer_id": str(mir), "model": "LX-7180", "serial_no": "C12-X-" + uuid.uuid4().hex[:6]})
     assert staff_b.post(f"/api/master-changes/{rid2}/submit", json={}).status_code == 422  # 권한 밖 거래처에 장비 등록 불가

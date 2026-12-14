@@ -43,7 +43,7 @@ class ChatMsg(BaseModel):
 
 class InstructIn(BaseModel):
     text: str = Field(min_length=1, max_length=4000)
-    history: list[ChatMsg] = Field(default_factory=list, max_length=40)
+    history: list[ChatMsg] = Field(default_factory=list, max_length=400)   # 긴 대화도 거부하지 않음 — 서버가 최근 20개만 사용(Owner 2026-12-14 '42개' 오류)
     images: list[str] = Field(default_factory=list, max_length=4)   # Owner 가 올린 사진 번호(Owner 2026-12-14)
 
 
