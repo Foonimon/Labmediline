@@ -18,7 +18,7 @@ export function ReportPdfButtons({ reportId, code }: { reportId: string; code: s
   return (
     <>
       <a className="btn" href={`/api/reports/${reportId}/pdf`} target="_blank" rel="noreferrer">PDF 보기</a>
-      <button className="btn" onClick={() => setOpen(true)}>PDF 메일 보내기</button>
+      <button className="btn" onClick={() => setOpen(true)}>PDF 보내기(서명·공유·메일)</button>
       <SignedList reportId={reportId} tick={tick} />
       {open && <MailModal reportId={reportId} code={code} onClose={() => { setOpen(false); setTick((t) => t + 1); }} />}
     </>
@@ -84,6 +84,43 @@ function MailModal({ reportId, code, onClose }: { reportId: string; code: string
   }
 
 
+  // Owner 2026-12-14: 휴대폰 공유로 보내기 — 서명본 PDF 를 메일플러그 앱·기본 메일·카카오톡 등으로 직원 본인 계정에서 전송(서버 메일 설정 불필요).
+  // 아이폰 사파리는 탭 직후에만 공유 창을 열 수 있어 PDF 를 미리 받아 둔다.
+  const [shareFile, setShareFile] = useState<File | null>(null);
+  const [shareErr, setShareErr] = useState<string | null>(null);
+  useEffect(() => {
+    if (step !== "mail") return;
+    let alive = true;
+    setShareFile(null); setShareErr(null);
+    (async () => {
+      try {
+        const res = signedId ? await fetch(`/api/reports/${reportId}/signed/${signedId}`, { credentials: "same-origin", cache: "no-store" })
+          : !skipSig && sig ? await fetch(`/api/reports/${reportId}/pdf`, { method: "POST", credentials: "same-origin", cache: "no-store",
+              headers: { "Content-Type": "application/json", "X-Requested-With": "labmediline" }, body: JSON.stringify({ customer_signature: sig, customer_signer: signer.trim() || null }) })
+          : await fetch(`/api/reports/${reportId}/pdf`, { credentials: "same-origin", cache: "no-store" });
+        if (!res.ok) throw new Error(`PDF 준비 실패 (${res.status})`);
+        const f = new File([await res.blob()], `${code}${!skipSig && sig ? "-서명본" : ""}.pdf`, { type: "application/pdf" });
+        if (alive) setShareFile(f);
+      } catch (e) { if (alive) setShareErr(errMsg(e)); }
+    })();
+    return () => { alive = false; };
+  }, [step, signedId, skipSig, sig, reportId, code, signer]);
+  const canShareFiles = typeof navigator !== "undefined" && !!navigator.share && (!shareFile || !navigator.canShare || navigator.canShare({ files: [shareFile] }));
+  function shareNow() {
+    if (!shareFile) return;
+    const body = (message.trim() ? message.trim() + "\n\n" : "") + `${code} 서비스 리포트 PDF 를 첨부합니다.`;
+    if (navigator.share && (!navigator.canShare || navigator.canShare({ files: [shareFile] }))) {
+      navigator.share({ files: [shareFile], title: subject.trim() || `[서비스 리포트] ${code}`, text: body })
+        .then(() => setMsg({ ok: true, text: "공유 창에서 보낼 앱을 골랐습니다 — 메일 앱에서 받는 사람을 넣고 전송하세요." }))
+        .catch((e) => { if (e?.name !== "AbortError") setMsg({ ok: false, text: "공유하지 못했습니다: " + (e?.message || e) }); });
+    } else {   // 공유 미지원(PC 브라우저 등): 파일로 내려받아 메일에 직접 첨부
+      const url = URL.createObjectURL(shareFile);
+      const a = document.createElement("a"); a.href = url; a.download = shareFile.name; document.body.appendChild(a); a.click(); a.remove();
+      setTimeout(() => URL.revokeObjectURL(url), 60_000);
+      setMsg({ ok: true, text: "이 브라우저는 공유를 지원하지 않아 PDF 를 내려받았습니다 — 메일에 직접 첨부해 보내세요." });
+    }
+  }
+
   const ccFilled = cc.map((x) => x.trim()).filter(Boolean);
   const bad = [from.trim(), to.trim(), ...ccFilled].filter((x) => x && !EMAIL_RE.test(x));
   const canSend = !busy && !!to.trim() && bad.length === 0;
@@ -106,7 +143,7 @@ function MailModal({ reportId, code, onClose }: { reportId: string; code: string
   const lab = { display: "flex", flexDirection: "column", gap: 4, fontSize: ".8rem", color: "var(--muted)" } as const;
   const field = (v: string) => ({ "aria-invalid": !!v.trim() && !EMAIL_RE.test(v.trim()) });
   return (
-    <Modal title={`${code} PDF 메일 보내기`} onClose={onClose}>
+    <Modal title={`${code} PDF 보내기`} onClose={onClose}>
       {step === "sign" ? (
       <div style={{ display: "flex", flexDirection: "column", gap: 10 }}>
         <div className="note"><b>1단계 · 고객 확인 서명</b> — 고객이 화면에 직접 서명하면 PDF 의 &lsquo;고객 확인&rsquo; 칸에 들어갑니다. 서명을 마치면 서명본 PDF 가 서버에 보관되고 리포트 화면 &lsquo;서명본&rsquo;에서 다시 볼 수 있습니다.</div>
@@ -115,14 +152,20 @@ function MailModal({ reportId, code, onClose }: { reportId: string; code: string
         <SignaturePad onChange={setSig} />
         <div className="row" style={{ flexWrap: "wrap", gap: 6 }}>
           <button className="btn" disabled={!sig} onClick={preview}>서명 넣은 PDF 미리보기</button>
-          <button className="btn pri" disabled={!sig || saving} onClick={saveSigned}>{saving ? "서명본 저장 중…" : "서명 완료(서명본 저장) → 메일 주소 입력"}</button>
+          <button className="btn pri" disabled={!sig || saving} onClick={saveSigned}>{saving ? "서명본 저장 중…" : "서명 완료(서명본 저장) → 보내기"}</button>
           <button className="btn" onClick={() => { setSkipSig(true); setStep("mail"); }}>서명 없이 진행</button>
         </div>
         {msg && <div className={msg.ok ? "state" : "state err"} role="status">{msg.text}</div>}
       </div>
       ) : (
       <div style={{ display: "flex", flexDirection: "column", gap: 10 }}>
-        <div className="note"><b>2단계 · 메일 보내기</b> — {skipSig || !sig ? "고객 서명 없음" : `고객 서명 포함${signer.trim() ? ` (${signer.trim()})` : ""}${signedId ? " · 서명본 서버 보관됨" : " · 서명본 보관 안 됨"}`} · <button className="btn sm" onClick={() => { setSignedId(null); setStep("sign"); }}>서명 다시 하기</button></div>
+        <div className="note"><b>2단계 · 보내기</b> — {skipSig || !sig ? "고객 서명 없음" : `고객 서명 포함${signer.trim() ? ` (${signer.trim()})` : ""}${signedId ? " · 서명본 서버 보관됨" : " · 서명본 보관 안 됨"}`} · <button className="btn sm" onClick={() => { setSignedId(null); setStep("sign"); }}>서명 다시 하기</button></div>
+        <div className="panel" style={{ padding: 10, display: "flex", flexDirection: "column", gap: 6 }}>
+          <button className="btn pri" disabled={!shareFile} onClick={shareNow}>
+            {shareFile ? (canShareFiles ? "공유로 보내기 (메일플러그·메일 앱·카카오톡)" : "PDF 내려받기 (메일에 직접 첨부)") : shareErr ? "PDF 준비 실패" : "PDF 준비 중…"}</button>
+          <span className="note">내 휴대폰의 메일 앱으로 보냅니다 — 보낸 메일함에 남고, 서버 메일 설정이 필요 없습니다.{shareErr ? ` (${shareErr})` : ""}</span>
+        </div>
+        <div className="note">또는 아래에서 사이트가 직접 발송(서버 메일 설정 필요)</div>
         <label style={lab}>보내는 메일 (답장 받을 주소)
           <input className="input" type="email" inputMode="email" value={from} placeholder="name@example.com" {...field(from)} onChange={(e) => setFrom(e.target.value)} /></label>
         <label style={lab}>받는 메일 (필수)
