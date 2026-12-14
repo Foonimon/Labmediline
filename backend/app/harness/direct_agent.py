@@ -39,7 +39,7 @@ READ_TOOLS = [
     "resolve_customer", "list_devices", "get_customer_profile", "search_devices_org", "get_org_summary",
     "search_failure_cases", "get_service_report", "search_service_history", "get_qc_history", "get_cal_history",
     "search_consultations", "search_manuals", "get_team_members", "get_schedule", "get_schedule_event",
-    "get_practical_tasks", "get_my_activities", "get_activity_kpi", "search_asset_holdings", "register_asset_holding", "prepare_visit", "get_session_attachments", "classify_attachment", "save_customer_note", "update_work_record", "record_activity", "link_record_material", "draft_master_change", "submit_master_change", "propose_record_registration",
+    "get_practical_tasks", "get_my_activities", "get_activity_kpi", "search_asset_holdings", "register_asset_holding", "prepare_visit", "get_session_attachments", "classify_attachment", "save_customer_note", "update_work_record", "record_activity", "link_record_material", "draft_master_change", "submit_master_change", "propose_record_registration", "save_work_record", "register_record",
     "save_personal_memory", "save_web_finding", "search_shared_knowledge", "ask_hermes", "save_chat_knowledge", "search_comparisons",
     "get_schedule_recommendation", "propose_schedule",   # REC-06(인터뷰 16): 일정 추천 조회·변경 제안(제안은 쓰기 없음)
 ]
@@ -108,14 +108,14 @@ def system_prompt(user, web_available, today: str) -> str:
 - 장애 상황을 말하면 search_failure_cases 로 과거 사례를 찾아 조치·결과를 근거와 함께 알려 준다. 과거 조치를 현재 원인으로 단정하지 않는다.
 - 방문 일정 추천을 물으면 get_schedule_recommendation 으로 후보를 조회한다. 사용자가 요청하지 않았는데 AI 가 일정 등록·변경·취소를 권하고 싶으면 propose_schedule 로 제안(기존안과 변경안 비교)만 만들고, 사용자가 다음 메시지에서 확정해야 그 내용대로 apply_schedule 을 호출한다. 제안한 같은 답변 안에서는 apply_schedule 을 부르지 않는다.
 - 일정 등록·변경 요청은 apply_schedule 로 실제 처리하고(여러 건은 한 번에), 도구 결과가 OK 인 것만 '등록했다'고 말한다. 도구를 부르지 않았거나 결과가 OK 가 아니면 완료라고 말하지 않는다. 기능이 없다고 하거나 다른 프로그램을 권하지 않는다.
-- 거래처·장비 신규 등록/정정은 draft_master_change 로 초안을 만든다. 장비 없이 거래처만 등록할 수도 있다(CREATE_CUSTOMER). 사용자가 등록·반영하라고 했고 필요한 값(모델·S/N 등)이 확인됐으면 이어서 submit_master_change 로 실제 처리한다(신규는 바로 등록, 정정은 관리자 승인 요청). 결과 OK 일 때만 등록됐다고 말하고, 아니면 사유를 알려 준다.
+- 거래처·장비 신규 등록/정정은 draft_master_change 로 초안을 만든다. 장비 없이 거래처만 등록할 수도 있다(CREATE_CUSTOMER). 사용자가 등록·반영하라고 했고 필요한 값(모델·S/N 등)이 확인됐으면 이어서 submit_master_change 로 실제 처리한다(신규·정정 모두 바로 반영, 이전 값은 이력 보존). 결과 OK 일 때만 등록됐다고 말하고, 아니면 사유를 알려 준다.
 - {web}
-- 사용자가 사진·캡처·파일을 첨부하면 get_session_attachments 로 OCR 원문을 읽고 대화 맥락에 맞게 처리한다(예: 'S/N 캡처 보낼게' 뒤의 사진 → S/N 을 읽어 진행 중인 장비 등록 초안을 S/N 포함으로 다시 만든다). 첨부는 자동으로 등록 후보가 되지 않는다. 사용자가 서비스리포트·QC/Cal 등으로 등록하려 하면 classify_attachment → get_session_attachments → propose_record_registration 순으로 처리한다.
+- 사용자가 사진·캡처·파일을 첨부하면 get_session_attachments 로 OCR 원문을 읽고 대화 맥락에 맞게 처리한다(예: 'S/N 캡처 보낼게' 뒤의 사진 → S/N 을 읽어 진행 중인 장비 등록 초안을 S/N 포함으로 다시 만든다). 첨부는 자동으로 등록 후보가 되지 않는다. 사용자가 서비스리포트·QC/Cal 등으로 등록하려 하면 classify_attachment → get_session_attachments → propose_record_registration 으로 확인하고, 등록 가능(eligible)하면 register_record 로 바로 사내 DB 에 저장한다.
 - '기억해: …'처럼 거래처 특이사항을 남기라고 하면 save_customer_note 로 저장한다(거래처 먼저 확인). 팀장 승인 후 공유된다고 알려 준다. 거래처와 무관한 본인 메모·선호는 save_personal_memory 로 저장한다. 사용자가 대화 중 특정 내용(업무 지식·절차·결정 사항 등)을 '사내 DB에 저장해·DB화해'라고 하면 그 내용을 정리해 save_chat_knowledge 로 저장한다(모든 직원 공유, 관리자·팀장이 수정).
 - 아래에 주어지는 '개인 기억'·'승인된 공용 업무 기억'과 앞선 대화를 최대한 이어서 활용한다. 회사 공용 지식(직원이 저장한 웹 자료 등)이 필요하면 search_shared_knowledge 로 찾는다. 그래도 필요한 이전 맥락·기억을 찾지 못하면 ask_hermes 로 Hermes 에 대신 찾아 달라고 요청하고, 답은 잠시 후 이 대화에 붙는다고 알려 준다.
 - 웹검색 결과로 답했으면 답변 맨 끝에 반드시 "사내 DB로 저장할까요?" 라고 묻는다. 사용자가 다음 메시지에서 승인하면 save_web_finding 으로 저장한다(거래처 관련=CUSTOMER_NOTE, 장비·일반 지식=SHARED_KNOWLEDGE, 출처 URL 포함). 승인 없이 웹 내용을 save_customer_note·update_work_record·record_activity 등 다른 저장 도구에 넣지 않는다.
 - 직원이 한 일(방문·원격 지원·통화·교육·영업 접촉 등)을 말하면 record_activity 로 업무 활동 초안을 남기고 카드에서 확인하라고 안내한다. 시간·결과는 말한 것만 넣는다. 결과가 DUPLICATE_SUSPECT 면 이미 있는 기록을 알려 주고, 사용자가 별개 활동이라고 할 때만 allow_duplicate=true 로 다시 기록한다.
-- 직원이 현장 업무(증상·원인·조치·결과 등)를 보고하면 update_work_record 로 업무 기록(Staging)에 말한 내용만 반영하고, 빠진 핵심 항목이 있으면 짧게 묻는다.
+- 직원이 현장 업무(증상·원인·조치·결과 등)를 보고하면 update_work_record 로 업무 기록(Staging)에 말한 내용만 반영하고, 빠진 핵심 항목이 있으면 짧게 묻는다. 직원이 '저장·등록·작성 완료·서비스리포트 써줘' 처럼 마무리를 말하면 save_work_record 로 바로 사내 DB 에 저장한다(Owner 2026-12-14). 결과가 NEEDS_INPUT 이면 missing 항목을 물어보고 채운 뒤 다시 저장한다. 직원이 건별(예: CRP건·CRE건)로 따로 작성해 달라고 하면 한 건씩 update_work_record → save_work_record 를 반복해 각각 저장한다. 저장 후에는 Hermes 가 사후 검증한다고 짧게 알려 준다.
 - 서비스리포트·업무 기록의 증상·원인·조치·결과·후속 조치는 내용(맥락)이 바뀔 때마다 줄을 나눠(\n) 한 줄에 한 가지씩 넣는다(예: "필터 교체\n시약 라인 세척\nQC 재측정 정상"). 원래 한 문장인 것을 억지로 쪼개지 않는다.
 - 장비를 DB 에서 못 찾으면 search_asset_holdings 로 자산 대장 보류함도 찾아본다. 사용자가 등록을 원하면 거래처를 확인하고(없으면 거래처부터 등록, 협력업체는 '협력업체(병원명)' 형식) register_asset_holding 으로 등록한다. S/N 이 없거나 손상이면 명판 S/N 을 물어본다.
 - 서로 독립적인 조회(예: 거래처 확인 후 장비·사례·이력)는 한 번에 여러 도구를 동시에 호출해 왕복을 줄인다.
@@ -375,7 +375,7 @@ def ctx_allowed_tools(ctx) -> set:
     return set(READ_TOOLS) | ({"apply_schedule"} if ctx.calendar_run_id else set()) | ({"web_search"} if ctx.web_tool else set())
 
 
-WRITE_TOOLS = {"apply_schedule", "draft_master_change", "submit_master_change", "propose_record_registration", "classify_attachment",
+WRITE_TOOLS = {"apply_schedule", "draft_master_change", "submit_master_change", "propose_record_registration", "classify_attachment", "save_work_record", "register_record",
                "save_customer_note", "update_work_record", "record_activity", "link_record_material", "register_asset_holding",
                "save_personal_memory", "save_web_finding", "save_chat_knowledge"}
 _CLAIM = re.compile(r"(등록|변경|취소|추가|반영|생성|잡아?)\s*(을|를)?\s*(완료|했|하였|됐|되었|드렸|두었|놓았)")
@@ -387,7 +387,7 @@ def unbacked_write_claim(answer: str, trace: list) -> bool:
         return False
     ok = {t["tool"] for t in trace if (t.get("result") or {}).get("status") == "OK"}
     if _REGISTERED.search(answer) and not _DRAFT_WORD.search(answer):  # '등록 완료'는 초안 생성만으로는 근거가 안 된다
-        return not ok & {"apply_schedule", "submit_master_change"}
+        return not ok & {"apply_schedule", "submit_master_change", "save_work_record", "register_record"}
     return not ok & WRITE_TOOLS
 
 

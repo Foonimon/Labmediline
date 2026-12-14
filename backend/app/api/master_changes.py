@@ -167,7 +167,7 @@ def submit(rid: str, body: SubmitIn | None = None, user: User = Depends(current_
         db.commit()
         return mc.to_dict(db, req)
     req.status = "PROPOSED"
-    if req.kind != "CREATE":
+    if req.kind != "CREATE" and not mc.is_replace_pair(db, req):   # 장비 교체 짝은 두 요청을 함께 승인(아래 기존 흐름)
         # Owner 2026-12-14: "거래처 등록이나 장비 등록은 모든 직원이 변경할 수 있어야" — 기존 거래처·장비 정정도 직원이 바로 반영.
         # 이전 값·요청자·사유는 그대로 이력으로 남고, Hermes 가 직원 DB 변경을 Owner 에게 보고(recent_db_changes).
         audit(db, org_id=user.org_id, actor_id=user.user_id, action="master_change.submit", target_type="master_change", target_id=req.request_id,

@@ -140,4 +140,4 @@ def test_write_tools_inventory_reviewed_for_rec01():
     assert direct_agent.WRITE_TOOLS == {"apply_schedule", "draft_master_change", "submit_master_change", "propose_record_registration",
                                         "classify_attachment", "save_customer_note", "update_work_record", "record_activity",
                                         "link_record_material", "register_asset_holding", "save_personal_memory", "save_web_finding",
-                                        "save_chat_knowledge"}
+                                        "save_chat_knowledge", "save_work_record", "register_record"}

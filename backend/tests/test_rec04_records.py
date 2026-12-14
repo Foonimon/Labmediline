@@ -142,12 +142,14 @@ def test_af21_master_change_stale_and_permission():
         assert wt.submit_master_change(ctx, wt.SubmitMasterChangeIn(request_id=rid))["status"] == "OK"
         dev_id = dev.device_id
         db.commit()
+        # Owner 2026-12-14 결정 변경: AI 채팅의 기존 정보 정정도 바로 반영(이전: 관리자 승인 대기)
+        assert db.get(Device, dev_id).serial_no == orig + "-FIX"
     assert client_for("staff.b@demo.local").post(f"/api/master-changes/{rid}/approve", json={}).status_code == 403
     with SessionLocal() as db:   # 다른 경로로 정본이 먼저 바뀜
         db.get(Device, dev_id).serial_no = orig + "-CHANGED"
         db.commit()
     admin = client_for("admin@demo.local")
-    assert admin.post(f"/api/master-changes/{rid}/approve", json={}).status_code == 409   # STALE
+    assert admin.post(f"/api/master-changes/{rid}/approve", json={}).status_code == 409   # 이미 반영된 요청은 다시 승인 불가
     with SessionLocal() as db:
-        assert db.get(Device, dev_id).serial_no == orig + "-CHANGED" and db.get(MasterChangeRequest, uuid.UUID(rid)).status == "PROPOSED"
-    assert admin.post(f"/api/master-changes/{rid}/reject", json={"note": "합성 시험 정리"}).status_code == 200
+        assert db.get(Device, dev_id).serial_no == orig + "-CHANGED" and db.get(MasterChangeRequest, uuid.UUID(rid)).status == "APPLIED"
+    # (정리) 요청은 이미 반영됨(Owner 2026-12-14) — 시험 전용 합성 거래처·장비라 반려 정리 불필요

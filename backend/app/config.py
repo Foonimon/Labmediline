@@ -30,6 +30,8 @@ class Settings(BaseSettings):
     hermes_api_key: str = ""           # Hermes API_SERVER_KEY
     hermes_mcp_token: str = ""         # Hermes → 사이트 MCP 호출 토큰(32자 이상)
     hermes_agent_email: str = ""       # Hermes 도구 호출을 기록할 서비스 계정
+    hermes_autonomous_enabled: bool = True     # Owner 2026-12-14: Hermes 가 지시 없이 스스로 판단·검증해 DB 적재(자동 점검)
+    hermes_auto_interval_minutes: int = 30     # 자동 점검 최소 간격(대기 자료가 바뀌었을 때만 실행)
     dealer_names: str = "에이엔바이오,지티바이오"   # Owner 2026-12-11: 대리점 거래처는 '대리점명(병원명)' 형식으로 등록(쉼표 구분, Railway 변수로 추가)
     hermes_owner_email: str = ""       # Hermes 지휘는 이 Owner 계정 1명만(비우면 지휘 API 전부 차단)
     hermes_timeout_seconds: int = 60  # 운영 DB 읽기 전용 조회 토큰(32자 이상, 비우면 기능 꺼짐)

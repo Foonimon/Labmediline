@@ -343,6 +343,13 @@ def replace_partner(db: Session, req: MasterChangeRequest) -> MasterChangeReques
                      MasterChangeRequest.parse_notes.contains([{"pair_request_id": str(req.request_id)}])))
 
 
+def is_replace_pair(db: Session, req: MasterChangeRequest) -> bool:
+    """장비 교체 짝(기존 장비 상태 변경 UPDATE 또는 신규 장비 CREATE)인지 — 두 요청은 함께 승인·반영(한쪽만 반영되면 장비 현황이 어긋남)."""
+    if req.kind == "UPDATE" and any((n or {}).get("pair_request_id") for n in (req.parse_notes or []) if isinstance(n, dict)):
+        return True
+    return replace_partner(db, req) is not None
+
+
 def duplicate_suspects(db: Session, req: MasterChangeRequest) -> list[dict]:
     """A33 §12: 신규 등록 전 중복 의심. 동일 이름이라는 이유로 자동 병합하지 않고, 직원에게 보여 주고 판단을 받는다."""
     new = {f: (v or {}).get("new") for f, v in (req.changes or {}).items()}

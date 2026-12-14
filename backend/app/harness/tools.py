@@ -662,7 +662,11 @@ LIVE_REGISTRY = {
     "classify_attachment": (_wt.ClassifyAttachmentIn, _wt.classify_attachment,
         "채팅 첨부(사진·PDF)를 서비스리포트·QC/Cal·상담·매뉴얼로 처리해 등록 후보를 만든다. 사용자가 그 자료를 업무 기록으로 등록하려 할 때만."),
     "submit_master_change": (_wt.SubmitMasterChangeIn, _wt.submit_master_change,
-        "본인 초안(draft_master_change 결과 request_id)을 실제 처리. 신규 거래처·장비는 중복 검사 후 바로 등록, 기존 정보 정정은 관리자 승인 요청. 사용자가 등록·반영을 원할 때만."),
+        "본인 초안(draft_master_change 결과 request_id)을 실제 처리. 신규 거래처·장비는 중복 검사 후 바로 등록, 기존 정보 정정도 바로 반영(이전 값 이력 보존). 사용자가 등록·반영을 원할 때만."),
+    "save_work_record": (_wt.SaveWorkRecordIn, _wt.save_work_record,
+        "이 대화의 업무 기록(서비스리포트)을 제출하고 검증을 통과하면 바로 사내 DB 정식 리포트로 저장(Hermes 사후 검증). 사용자가 저장·등록·작성 완료를 말할 때."),
+    "register_record": (_wt.RegisterRecordIn, _wt.register_record,
+        "첨부에서 만든 QC·Cal·서비스리포트 후보(검증 통과)를 사내 DB 에 바로 등록(Hermes 사후 검증). 사용자가 등록을 원할 때."),
     "apply_schedule": (
         schedule_mutations.ApplyScheduleIn, schedule_mutations.apply_tool,
         "일정 직접 등록·변경·취소. 월요일 시작 KST, 다음주 월~일. 방문은 당일·거래처 필수. "

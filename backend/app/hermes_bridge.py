@@ -127,7 +127,22 @@ def health() -> dict:
 INSTRUCT_KIND = "HERMES_INSTRUCT"
 
 
-def enqueue_instruct(db: Session, user: User, text: str, history: list[dict] | None = None, images: list[str] | None = None):
+AUTO_LABEL = "🤖 자동 점검"
+AUTO_PROMPT = """[자동 점검 — Owner 가 사전 승인한 자율 처리(Owner 2026-12-14: "헤르메스가 지시 없이도 자료를 스스로 판단 검증해 db에 넣도록")]
+지금은 Owner 지시가 아니라 서버가 주기적으로 시작한 점검이다. owner_action 도구를 그대로 쓸 수 있다. 순서:
+1) review 묶음(review_queue_summary·blocked_codes)으로 대기 현황 확인.
+2) 검증 통과(VERIFIED) 후보는 approve_verified 로 승인.
+3) 보완 필요(NEEDS_INPUT) 후보: view_page 로 원본을 직접 보고, 원문으로 확실한 값(방문일 YYYY-MM-DD·병원명·거래처 연결)은 revise_candidate 로 고친 뒤
+   서비스리포트는 force_approve_sr, 그 밖은 approve_candidates. 거래처 후보는 site_api GET /api/admin/sr/customer-suggestions 로 확인한다.
+   원문으로 확실하지 않으면 추측하지 말고 show_to_owner 로 해당 원본 쪽을 한 건씩 띄워 무엇을 확인해 달라는지 묻는다(같은 건을 매번 다시 묻지 않는다).
+4) 사후 검증: registration 묶음(direct_registrations)으로 최근 직원·채팅 직접 등록 리포트를 보고 read_report_source 로 원본 대화와 대조한다.
+   명백한 오기는 site_api PUT /api/reports/{id}(expected_revision·reason 포함)로 고치고, 건별로 따로 요청했는데 뭉친 건은 split_report 로 나눈다.
+5) 하지 않는 것: 비교검사(K1 보류), 계정·권한·비밀번호, 삭제. 원문에 없는 값 만들기.
+마지막에 한국어로 짧게: 승인 n건 · 정정 n건 · 분리 n건 · Owner 확인 요청 n건(무엇을) · 손대지 않은 것과 이유."""
+
+
+def enqueue_instruct(db: Session, user: User, text: str, history: list[dict] | None = None, images: list[str] | None = None,
+                     auto: bool = False):
     """Owner 1:1 지시를 서버 작업으로(Owner 2026-12-09): 화면 연결이 끊기거나(30초 프록시·배포 재시작) 브라우저를 닫아도 처리·보관된다.
     저장은 가린 문장만(전화·주민번호·이메일·키 형태 가림 후). 응답은 작업 checkpoint 에 남아 다른 기기에서도 대화를 이어 볼 수 있다."""
     import uuid as _uuid
@@ -140,8 +155,48 @@ def enqueue_instruct(db: Session, user: User, text: str, history: list[dict] | N
             hist.append({"role": m["role"], "content": redact(m["content"][:8000])[0]})
     j = jobs.enqueue(db, org_id=user.org_id, kind=INSTRUCT_KIND, ref_id=user.user_id, key=f"hermes-instruct:{_uuid.uuid4().hex}", user_id=user.user_id,
                      max_attempts=2, timeout_seconds=900)
-    j.checkpoint = {**(j.checkpoint or {}), "question": clean, "history": hist, "masked": masked, "images": list(images or [])[:4]}
+    j.checkpoint = {**(j.checkpoint or {}), "question": AUTO_LABEL if auto else clean, "history": hist, "masked": masked,
+                    "images": list(images or [])[:4], **({"auto": True, "prompt": clean} if auto else {})}
     return j
+
+
+def maybe_auto(db: Session) -> str:
+    """서버 주기 점검(작업 루프 30초마다 호출): 대기 자료나 직접 등록이 바뀌었고 간격이 지났으면 Hermes 자동 점검 1건 접수.
+    돌려주는 값은 사유(시험·운영 확인용). 비상 중지·꺼짐·Owner 미설정·처리 중 지시 있음이면 건너뜀."""
+    from datetime import datetime, timedelta, timezone
+    from sqlalchemy import func, text as _t
+    s = get_settings()
+    if not (s.hermes_autonomous_enabled and s.hermes_enabled and (s.hermes_owner_email or "").strip()):
+        return "disabled"
+    owner = db.scalar(select(User).where(User.email == s.hermes_owner_email.strip().lower(), User.role == "ADMIN", User.active.is_(True)))
+    if not owner:
+        return "no_owner"
+    if killed(db, owner.org_id):
+        return "killed"
+    busy = db.scalar(select(func.count()).select_from(WorkJob).where(WorkJob.org_id == owner.org_id, WorkJob.kind == INSTRUCT_KIND,
+                                                                     WorkJob.status.in_(("QUEUED", "RUNNING"))))
+    if busy:
+        return "busy"
+    row = db.execute(_t("""SELECT (SELECT count(*) FROM record_candidates c WHERE c.org_id = :o AND c.status IN ('VERIFIED','NEEDS_INPUT')
+                              AND NOT EXISTS (SELECT 1 FROM record_candidates n WHERE n.lineage_id = c.lineage_id AND n.version > c.version)),
+                             (SELECT coalesce(max(registered_at)::text, '') FROM record_registrations WHERE org_id = :o),
+                             (SELECT coalesce(max(created_at)::text, '') FROM record_candidates WHERE org_id = :o)"""), {"o": owner.org_id}).first()
+    pending, last_reg, last_cand = int(row[0]), row[1], row[2]
+    fp = f"{pending}|{last_reg}|{last_cand}"
+    last = db.scalar(select(WorkJob).where(WorkJob.org_id == owner.org_id, WorkJob.kind == INSTRUCT_KIND,
+                                           WorkJob.checkpoint["auto"].astext == "true").order_by(WorkJob.created_at.desc()).limit(1))
+    if last and (last.checkpoint or {}).get("fingerprint") == fp:
+        return "unchanged"
+    if last and last.created_at and datetime.now(timezone.utc) - last.created_at < timedelta(minutes=max(5, s.hermes_auto_interval_minutes)):
+        return "too_soon"
+    prev_reg = ((last.checkpoint or {}).get("fingerprint") or "||").split("|")[1] if last else None
+    if pending == 0 and (not last_reg or last_reg == prev_reg):   # 대기 자료도 없고 새 직접 등록(사후 검증 대상)도 없음
+        return "nothing"
+    j = enqueue_instruct(db, owner, AUTO_PROMPT, [], auto=True)
+    j.checkpoint = {**(j.checkpoint or {}), "fingerprint": fp}
+    audit(db, org_id=owner.org_id, actor_id=owner.user_id, action="hermes.auto_check", detail={"pending": pending})
+    db.commit()
+    return "enqueued"
 
 
 def execute_instruct(db: Session, j) -> None:
@@ -149,7 +204,7 @@ def execute_instruct(db: Session, j) -> None:
     ck = j.checkpoint or {}
     user = db.get(User, j.user_id)
     try:
-        res = instruct(db, user, ck.get("question") or "", ck.get("history") or [], images=ck.get("images") or [])
+        res = instruct(db, user, ck.get("prompt") or ck.get("question") or "", ck.get("history") or [], images=ck.get("images") or [])
     except HermesUnavailable as e:
         if e.code in ("CALL_FAILED", "CIRCUIT_OPEN") and (j.attempts or 0) < (j.max_attempts or 1):
             raise   # 일시 장애·재시작 → 작업 큐가 한 번 더 시도
@@ -167,7 +222,7 @@ def instruct_dict(j) -> dict:
     ck = j.checkpoint or {}
     return {"job_id": str(j.job_id), "status": j.status, "question": ck.get("question"), "answer": ck.get("answer"), "error": ck.get("error"),
             "usage": ck.get("usage"), "masked": ck.get("masked"), "attempts": j.attempts, "created_at": j.created_at.isoformat() if j.created_at else None,
-            "images": ck.get("images") or [], "attachments": ck.get("attachments") or []}
+            "images": ck.get("images") or [], "attachments": ck.get("attachments") or [], "auto": bool(ck.get("auto"))}
 
 
 SCREENS = ("검수 대기·후보 승인/보완/강제 승인 = /review · SR 전산화본 가져오기 = /sr-transcript · 매뉴얼 일괄 승인·자료 업로드 = /integration · "

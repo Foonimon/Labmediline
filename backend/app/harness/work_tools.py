@@ -186,7 +186,17 @@ def submit_master_change(ctx, a: SubmitMasterChangeIn):
     errs = mc.validate(db, req, ctx.allowed)
     if errs:
         return _out("NEEDS_INPUT", ctx, error="INVALID", detail=" · ".join(errs))
-    if req.kind != "CREATE" or mc.replace_partner(db, req):   # 정정·교체 짝 신규 장비는 관리자 승인 대기(REC-02)
+    if req.kind != "CREATE" and not mc.is_replace_pair(db, req):   # Owner 2026-12-14: 기존 정보 정정도 직원 요청이면 바로 반영(이전 값 이력 보존) — 장비 교체 짝은 함께 승인
+        req.status = "PROPOSED"
+        try:
+            mc.apply(db, req, user, "AI 채팅 — 직원 요청 바로 반영(Owner 2026-12-14)")
+        except mc.Stale as e:
+            return _out("ERROR", ctx, error="STALE", detail=str(e))
+        audit(db, org_id=user.org_id, actor_id=user.user_id, action="master_change.submit", target_type="master_change",
+              target_id=req.request_id, trace_id=ctx.trace_id, detail={"code": req.request_code, "by": "AI", "direct": True})
+        db.flush()
+        return _out("OK", ctx, records=[_summary(db, req) | {"result": "바로 반영됨(이전 값 이력 보존)"}], total=1)
+    if mc.is_replace_pair(db, req):   # 장비 교체 짝(기존 장비 처리·신규 장비)은 관리자 승인 대기(REC-02) — 두 요청을 함께 반영
         req.status = "PROPOSED"
         audit(db, org_id=user.org_id, actor_id=user.user_id, action="master_change.submit", target_type="master_change",
               target_id=req.request_id, trace_id=ctx.trace_id, detail={"code": req.request_code, "by": "AI"})
@@ -680,3 +690,79 @@ def search_comparisons(ctx, a: ComparisonSearchIn):
         for r in recs:
             r["results"] = [x for x in r["results"] if a.query.lower() in x["analyte"].lower()] or r["results"]
     return _out("OK" if recs else "EMPTY", ctx, records=recs, total=total, source_ids=[r["study_id"] for r in recs])
+
+
+
+# ------------------------------------------------------------------ 채팅에서 사내 DB 바로 저장(Owner 2026-12-14)
+# "원래는 gemini 채팅에서도 사내 db에 저장이 되어야 하고 헤르메스가 사후 검증을 한번 더 하는거야"
+# 카드의 '제출·DB 직접 등록' 버튼과 같은 서버 경로(재검증·중복 차단·권한·감사). 저장 후 Hermes 가 독립 사후 검증.
+def _session_of(ctx):
+    from ..models import AgentRun, ChatSession
+    run = ctx.db.scalar(select(AgentRun).where(AgentRun.trace_id == ctx.trace_id, AgentRun.user_id == ctx.user.user_id, AgentRun.org_id == ctx.user.org_id))
+    sess = ctx.db.get(ChatSession, run.session_id) if run else None
+    return sess if sess and not sess.archived and sess.user_id == ctx.user.user_id else None
+
+
+class SaveWorkRecordIn(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+
+def save_work_record(ctx, a: SaveWorkRecordIn):
+    """이 대화의 업무 기록(서비스리포트)을 제출하고, 검증을 통과하면 바로 사내 DB 정식 리포트로 등록."""
+    from .tools import _out
+    from ..audit import audit
+    from ..candidates import CandidateError, latest_case
+    from ..direct_records import register, serialize
+    from ..models import FailureItem
+    from . import work_records
+    db, user = ctx.db, ctx.user
+    sess = _session_of(ctx)
+    if not sess:
+        return _out("DENIED", ctx, error="SESSION_NOT_BOUND")
+    rec = work_records.current(db, sess.session_id)
+    if not rec:
+        return _out("NEEDS_INPUT", ctx, error="NO_WORK_RECORD", detail="먼저 update_work_record 로 업무 내용을 기록")
+    try:
+        cid = work_records.submit(db, rec, user)
+    except ValueError as e:
+        return _out("ERROR", ctx, error="INVALID_STATE", detail=str(e))
+    cand = db.get(RecordCandidate, cid)
+    reg, reg_err = None, None
+    if cand.status == "VERIFIED" and (rec.data or {}).get("record_type") == "SERVICE_EVENT":
+        try:
+            with db.begin_nested():
+                reg = serialize(db, register(db, user, cid, cand.version, sess.session_id))
+        except CandidateError as exc:
+            reg_err = exc.code
+    lc = latest_case(db, cand)
+    missing = [i.message for i in db.scalars(select(FailureItem).where(FailureItem.case_id == lc.case_id))] if lc and cand.status != "VERIFIED" else []
+    audit(db, org_id=user.org_id, actor_id=user.user_id, action="work_record.submit", target_type="work_record", target_id=rec.work_record_id,
+          trace_id=ctx.trace_id, detail={"candidate_id": str(cid), "by": "AI", "registered": bool(reg)})
+    db.flush()
+    status = "OK" if reg else "NEEDS_INPUT"
+    return _out(status, ctx, records=[{"candidate_id": str(cid), "candidate_status": cand.status, "registered": bool(reg), "registration": reg,
+                                       "registration_error": reg_err, "missing": missing[:8]}], total=1,
+                scope={"saved_to_company_db": bool(reg), "hermes_post_review": bool(reg)})
+
+
+class RegisterRecordIn(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    candidate_id: uuid.UUID
+
+
+def register_record(ctx, a: RegisterRecordIn):
+    """첨부에서 만든 QC·Cal·서비스리포트 후보(검증 통과)를 사내 DB 에 바로 등록(카드의 'DB 직접 등록'과 같은 처리)."""
+    from .tools import _out
+    from ..candidates import CandidateError
+    from .. import direct_records as svc
+    db, user = ctx.db, ctx.user
+    c = db.get(RecordCandidate, a.candidate_id)
+    if not c or c.org_id != user.org_id or c.record_type not in svc.TYPES:
+        return _out("DENIED", ctx, error="CANDIDATE_NOT_ACCESSIBLE")
+    sess = _session_of(ctx)
+    try:
+        with db.begin_nested():
+            r = svc.serialize(db, svc.register(db, user, c.candidate_id, c.version, sess.session_id if sess else None))
+    except CandidateError as e:
+        return _out("NEEDS_INPUT", ctx, error=e.code, detail=e.message)
+    return _out("OK", ctx, records=[r], total=1, scope={"saved_to_company_db": True, "hermes_post_review": True})

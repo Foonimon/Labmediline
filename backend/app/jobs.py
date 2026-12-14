@@ -367,6 +367,7 @@ def loop(poll: float | None = None, stop: threading.Event | None = None) -> None
             if time.time() - last_sweep > 30:
                 _enqueue_sweep()
                 _maybe_backup()
+                _maybe_hermes_auto()
                 if get_settings().personal_agent_scheduler_enabled:
                     from .harness.personal import enqueue_due
                     with SessionLocal() as db:
@@ -379,6 +380,16 @@ def loop(poll: float | None = None, stop: threading.Event | None = None) -> None
         except Exception as e:  # noqa: BLE001 — DB 일시 장애 시 종료하지 않고 대기
             print(f"[jobs] 오류 — {type(e).__name__}: {str(e)[:150]} · 5초 후 재시도", flush=True)
             stop.wait(5)
+
+
+def _maybe_hermes_auto() -> None:
+    """Owner 2026-12-14: Hermes 자율 점검 — 대기 자료가 바뀌었으면 주기적으로 Hermes 가 스스로 검증·적재."""
+    try:
+        from . import hermes_bridge as hb
+        with SessionLocal() as db:
+            hb.maybe_auto(db)
+    except Exception as e:  # noqa: BLE001 — 점검 실패가 작업 루프를 멈추지 않게
+        print(f"[jobs] hermes auto skip — {type(e).__name__}: {str(e)[:120]}", flush=True)
 
 
 def _maybe_backup() -> None:
