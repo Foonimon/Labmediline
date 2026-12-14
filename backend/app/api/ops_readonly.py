@@ -322,6 +322,24 @@ def _review_queue(c):
             "documents": [dict(zip(("data_type", "status", "count"), r)) for r in _rows(c, _DOC_STATUS)]}
 
 
+_HERMES_OA = """
+SELECT a.created_at::text, a.status, a.detail->>'tool', coalesce(a.detail->>'instruct_job', ''), left(coalesce(a.detail->>'error', ''), 160),
+       coalesce((a.detail->'summary')::text, '')
+FROM audit_logs a WHERE a.action = 'hermes.owner_action' AND a.created_at > now() - interval '2 days' ORDER BY a.created_at DESC LIMIT 60"""
+_HERMES_MCP = """
+SELECT t.caller || ':' || t.tool, t.status, count(*), max(t.created_at)::text FROM tool_calls t
+WHERE t.created_at > now() - interval '2 days' GROUP BY 1, 2 ORDER BY 4 DESC LIMIT 40"""
+
+
+def _hermes_owner_actions(c):
+    out = {"actions": [dict(zip(("at", "status", "tool", "instruct_job", "error", "summary"), r)) for r in _rows(c, _HERMES_OA)]}
+    try:
+        out["read_tool_calls"] = [dict(zip(("tool", "status", "count", "last"), r)) for r in _rows(c, _HERMES_MCP)]
+    except Exception as e:   # noqa: BLE001
+        out["read_tool_calls"] = {"error": type(e).__name__}
+    return out
+
+
 QUERIES = {
     "revision": ("운영 DB migration revision", lambda c: {"alembic_version": [r[0] for r in _rows(c, "SELECT version_num FROM alembic_version")]}),
     "sr-inventory": ("서비스 리포트 출처 앵커·중복 분류 건수(SR-PIPE §13.1)", lambda c: {k: int(v) for k, v in _rows(c, _SR_ANCHOR)}),
@@ -335,6 +353,7 @@ QUERIES = {
     "storage-usage": ("운영 저장 공간 사용량(폴더별 합계·파일 수, 파일명 없음)", _storage_usage),
     "sr-breakdown": ("서비스 리포트 원본·후보·정본 출처별 건수(문서당 후보 수 분포, 이름·내용 없음)", _sr_breakdown),
     "hermes-activity": ("Hermes Owner 지시 작업 최근 2일 상태·소요 시간·응답/오류 건수(내용 없음)", _hermes_activity),
+    "hermes-owner-actions": ("Hermes Owner 지시 실행 기록 최근 2일(도구·결과·건수 요약·오류, 내용 없음)", _hermes_owner_actions),
     "review-queue": ("검수 대기 후보 유형·출처·상태별 건수, 차단 소견 코드, 문서 상태(이름·내용 없음)", _review_queue),
     "sr-force-approve": ("SR Owner 강제 승인 내역(리포트 번호·원본 쪽·거래처 결정 방식, 이름·내용 없음)", _sr_force),
     "mail-status": ("메일 발송 설정 여부·최근 발송 결과(계정·비밀번호·주소 없음)", _mail_status),
