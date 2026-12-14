@@ -339,6 +339,17 @@ def failed_documents(db: Session, org_id, limit: int = 20) -> list[dict]:
              "updated_at": d.updated_at.isoformat()} for d in rows]
 
 
+def _owner_action_names() -> list[str]:
+    """MCP 도구 정의의 허용 이름을 실제 도구 목록에서 만든다(Owner 2026-12-14: 새 도구가 enum 에 빠져 Hermes 쪽 검증에서 전부 거부됐던 문제)."""
+    from .hermes_owner_actions import ACTIONS
+    return ["describe", *ACTIONS]
+
+
+def _read_groups() -> list[str]:
+    from .hermes_tools import GROUPS
+    return list(GROUPS)
+
+
 MCP_TOOLS = {
     "get_system_status": ({"type": "object", "properties": {}, "additionalProperties": False},
                           "작업 큐·문서 처리·검수 후보·총괄 분석 요청의 상태별 건수(읽기 전용, 업무 내용 없음)"),
@@ -346,7 +357,7 @@ MCP_TOOLS = {
                          "최근 7일 실패·격리된 작업(종류·시도·오류 요약). 읽기 전용"),
     "list_failed_documents": ({"type": "object", "properties": {"limit": {"type": "integer", "minimum": 1, "maximum": 50}}, "additionalProperties": False},
                               "처리 실패한 업로드 문서(유형·오류 요약). 읽기 전용"),
-    "load_tool_group": ({"type": "object", "properties": {"group": {"type": "string", "enum": ["review", "registration", "independent_review", "cbr", "chat_review", "verify", "web", "ops"]}},
+    "load_tool_group": ({"type": "object", "properties": {"group": {"type": "string", "enum": _read_groups()}},
                          "additionalProperties": False},
                         "작업별 읽기 도구 묶음 정의 불러오기(group 생략 = 묶음 목록). 필요한 묶음만 불러와 call_read_tool 로 실행"),
     "call_read_tool": ({"type": "object", "required": ["name"], "additionalProperties": False,
@@ -357,11 +368,9 @@ MCP_TOOLS = {
                                          "arguments": {"type": "object"}}},
                          "제한된 데이터 정정(기본 꺼짐, OD-09 게이트). name=describe 로 도구·조건 확인. 변경마다 변경 ID·전후 값 감사, rollback_change 로 되돌림. 게이트가 닫혀 있으면 propose_task 사용"),
     "owner_action": ({"type": "object", "required": ["name"], "additionalProperties": False,
-                      "properties": {"name": {"type": "string", "enum": ["describe", "approve_verified", "approve_candidates", "reject_candidates",
-                                                                         "retry_failed_documents", "cleanup_failed", "decide_task", "comparison_document",
-                                                                         "hermes_read", "confirm_hermes_values"]},
+                      "properties": {"name": {"type": "string", "enum": _owner_action_names()},
                                      "arguments": {"type": "object"}}},
-                     "Owner 지시 실행(Owner 가 Hermes 화면에서 요청한 일을 지금 처리 중일 때만 동작, 스스로 실행 불가). 일괄 승인·반려·재시도·실패 정리(보존형)·제안 결정·비교검사 처리·업로드 자료 판독(hermes_read)·판독값 확인(confirm_hermes_values, Owner 가 원본 대조했다고 말할 때만). name=describe 로 도구·인자 확인. 실행 전 대상 건수를 조회로 확인하고 결과를 그대로 보고"),
+                     "Owner 지시 실행(Owner 가 Hermes 화면에서 요청한 일을 지금 처리 중일 때만 동작, 스스로 실행 불가). 사이트 API 범용 실행(site_api)·후보 정정(revise_candidate)·서비스리포트 강제 승인(force_approve_sr)·리포트 분리(split_report)·일괄 승인·반려·재시도·실패 정리(보존형)·제안 결정·비교검사 처리·업로드 자료 판독(hermes_read)·판독값 확인(confirm_hermes_values, Owner 가 원본 대조했다고 말할 때만). name=describe 로 도구·인자 확인. 실행 전 대상 건수를 조회로 확인하고 결과를 그대로 보고"),
     "propose_task": ({"type": "object", "required": ["title", "description", "action_type", "risk"], "additionalProperties": False, "properties": {
         "title": {"type": "string", "maxLength": 200}, "description": {"type": "string", "maxLength": 4000},
         "action_type": {"type": "string", "enum": list(GATED_ACTIONS)}, "risk": {"type": "string", "enum": list(RISKS)}}},

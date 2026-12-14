@@ -349,7 +349,13 @@ def call(db, agent, name, args):
         return describe()
     if name not in ACTIONS:
         raise ValueError(f"알 수 없는 도구: {name}")
-    job, owner = gate(db, agent.org_id)
+    try:
+        job, owner = gate(db, agent.org_id)
+    except NotAllowed as e:   # 거부도 기록(Owner 2026-12-14 진단: Hermes 가 실행을 시도했는지 확인)
+        audit(db, org_id=agent.org_id, actor_id=agent.user_id, action="hermes.owner_action", status="DENIED",
+              detail={"tool": name, "error": str(e)[:200]})
+        db.commit()
+        raise
     key = action_key(name, args)
     prev = _replayed(job, key)
     if prev:   # 재시도·중복 점유 시 같은 일을 다시 실행하지 않는다(승인·반려·정리 이중 실행 방지)

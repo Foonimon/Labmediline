@@ -132,3 +132,14 @@ def test_hermes_site_api_owner_only_and_blocks(cfg):
         from app.models import WorkJob
         with SessionLocal() as db:
             db.get(WorkJob, jid).status = "SUCCEEDED"; db.commit()
+
+
+def test_mcp_schema_lists_every_owner_action_and_group(cfg):
+    """Owner 2026-12-14 회귀: MCP tools/list 의 owner_action·load_tool_group 허용 이름이 실제 도구와 같아야 한다
+    (새 도구가 enum 에 빠지면 Hermes 쪽 인자 검증에서 호출이 전부 거부되고 사이트에는 기록도 남지 않는다)."""
+    from app.hermes_owner_actions import ACTIONS
+    from tests.test_hermes_bridge import rpc
+    tools = {t["name"]: t for t in rpc(cfg, "tools/list").json()["result"]["tools"]}
+    names = tools["owner_action"]["inputSchema"]["properties"]["name"]["enum"]
+    assert set(ACTIONS) | {"describe"} == set(names)
+    assert set(ht.GROUPS) == set(tools["load_tool_group"]["inputSchema"]["properties"]["group"]["enum"])
