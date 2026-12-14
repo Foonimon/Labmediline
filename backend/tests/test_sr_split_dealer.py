@@ -112,3 +112,23 @@ def test_hermes_force_approve_sr_action(cfg):
         from app.models import WorkJob
         with SessionLocal() as db:
             db.get(WorkJob, jid).status = "SUCCEEDED"; db.commit()
+
+
+def test_hermes_site_api_owner_only_and_blocks(cfg):
+    """Owner 2026-12-14: Owner 지시 중에는 화면과 같은 사이트 API 를 Owner 로 실행, 스스로는 불가, 계정·권한·Hermes 제어 경로는 막힘."""
+    from tests.test_hermes_owner_actions import _running_instruct
+    err, msg = _call(cfg, "site_api", {"method": "GET", "path": "/api/admin/sr/customer-suggestions"})
+    assert err and "스스로 실행 불가" in msg
+    jid = _running_instruct()
+    try:
+        err, out = _call(cfg, "site_api", {"method": "GET", "path": "/api/admin/sr/customer-suggestions"})
+        assert not err and out["status"] == 200 and "items" in out["json"], out
+        for p in ("/api/admin/users", "/api/auth/password", "/api/admin/practice-roles", "/api/admin/hermes/kill", "/api/hermes/mcp"):
+            err, out = _call(cfg, "site_api", {"method": "POST", "path": p, "body": {}})
+            assert not err and out.get("error") == "BLOCKED_PATH", (p, out)
+        err, out = _call(cfg, "site_api", {"method": "GET", "path": "https://evil.example/x"})
+        assert out.get("error") == "BAD_PATH"
+    finally:
+        from app.models import WorkJob
+        with SessionLocal() as db:
+            db.get(WorkJob, jid).status = "SUCCEEDED"; db.commit()

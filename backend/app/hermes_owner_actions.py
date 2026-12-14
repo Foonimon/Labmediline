@@ -230,6 +230,40 @@ def force_approve_sr(db, owner, a):
     return {"approved": len(done), "skipped": skipped, "items": done}
 
 
+# Owner 2026-12-14: "헤르메스가 모든 오너의 요청사항을 전부 수행할 수 있는 도구를 허용 — 막은 건 자체적으로 하려 할 때"
+# → Owner 지시 처리 중에만, Owner 계정으로 사이트 API(화면 버튼과 같은 경로·권한·검증·감사)를 호출. 계정·권한·비밀번호·Hermes 제어·운영 조회 경로는 제외.
+SITE_API_BLOCK = ("/api/auth", "/api/admin/users", "/api/admin/practice-roles", "/api/hermes", "/api/admin/hermes/kill",
+                  "/api/admin/hermes/instruct", "/api/ops", "/api/admin/ops-readonly")
+
+
+def site_api(db, owner, a):
+    """{method: GET|POST|PUT|PATCH|DELETE, path: '/api/...', body?: {...}, query?: {...}} — Owner 가 화면에서 할 수 있는 일을 같은 API 로 실행."""
+    import re as _re
+    from fastapi.testclient import TestClient
+    from .main import app
+    from .security import COOKIE, issue_token
+    method = str(a.get("method") or "GET").upper()
+    path = str(a.get("path") or "")
+    if method not in ("GET", "POST", "PUT", "PATCH", "DELETE"):
+        return {"error": "BAD_METHOD"}
+    if not _re.match(r"^/api/[A-Za-z0-9_\-/.{}%]*$", path) or ".." in path:
+        return {"error": "BAD_PATH", "message": "/api/ 로 시작하는 사이트 경로만"}
+    if any(path == b or path.startswith(b + "/") for b in SITE_API_BLOCK):
+        return {"error": "BLOCKED_PATH", "message": "계정·권한·비밀번호·Hermes 제어·운영 조회 경로는 이 도구로 실행하지 않습니다(화면에서 Owner 가 직접)"}
+    c = TestClient(app, base_url="http://hermes.internal")   # with 블록 없이: 앱 기동 훅(작업자·예약)을 다시 실행하지 않음
+    c.cookies.set(COOKIE, issue_token(owner))
+    r = c.request(method, path, json=a.get("body") if method != "GET" else None, params=a.get("query") or None,
+                  headers={"X-Requested-With": "labmediline", "X-Hermes-Owner-Action": "site_api"})
+    ctype = r.headers.get("content-type", "")
+    out = {"status": r.status_code}
+    if "json" in ctype:
+        txt = r.text
+        out["json"] = r.json() if len(txt) <= 60000 else {"truncated": True, "chars": len(txt), "head": txt[:60000]}
+    else:
+        out["content_type"] = ctype; out["bytes"] = len(r.content)
+    return out
+
+
 def revise_candidate(db, owner, a):
     """검수 후보 값 정정(Owner 2026-12-14: 날짜 형식·병원명 등을 Hermes 가 고쳐 넣기). 기존 정정 경로(새 후보 버전·변경 전후 기록·재검증) 그대로.
     {candidate_id, fields: {visit_date: '2026-12-12', hospital: '...'}, customer_id?, device_id?, reason}"""
@@ -264,6 +298,7 @@ def split_report(db, owner, a):
 
 
 ACTIONS = {
+    "site_api": (site_api, "Owner 가 화면에서 할 수 있는 모든 일을 같은 사이트 API 로 실행 {method, path: '/api/...', body?, query?} — 먼저 GET 으로 조회해 대상·건수 확인 후 변경. 계정·권한·비밀번호·Hermes 제어 경로는 제외"),
     "revise_candidate": (revise_candidate, "검수 후보 값 정정 {candidate_id, fields: {visit_date: 'YYYY-MM-DD', hospital, model, ...}, customer_id?, device_id?, reason} — 새 버전·재검증. 원문에 근거한 값만(추측 금지)"),
     "force_approve_sr": (force_approve_sr, "보완 필요 서비스리포트 Owner 강제 승인 {candidate_ids? | document_id? | all_pending: true, reason} — 거래처·방문일을 정할 수 없거나 치명 소견이면 건너뛰고 사유 보고(거래처 자동 생성 없음)"),
     "split_report": (split_report, "한 건으로 뭉친 서비스리포트 분리 {report: 'SR-0002', parts: [건별 {symptom, suspected_cause, confirmed_cause, action, outcome, follow_up}], reason} — 첫 건은 기존 리포트 개정, 나머지는 새 리포트. 대화 원문(read_report_source)에 있는 내용만"),
