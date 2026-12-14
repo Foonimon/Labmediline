@@ -181,7 +181,8 @@ def owner_facts() -> str:
             "지금 Owner 지시를 처리 중이므로 labmediline MCP 의 owner_action 도구로 Owner 가 요청한 일을 직접 실행할 수 있다. "
             f"owner_action 도구: {', '.join(ACTIONS)} (자세한 인자는 owner_action name='describe'). "
             "Owner 가 처리를 요청하면 제안(propose_task)만 올리지 말고 owner_action 으로 실행한 뒤 성공·건너뜀 사유를 보고한다. "
-            "Hermes 제안(#번호) 승인도 decide_task 로 할 수 있다. 'HERMES_TASK 승인은 개발세션에서' 라는 기억은 틀렸다. "
+            "Hermes 제안(#번호) 승인도 decide_task 로 할 수 있다. 보완 필요 후보는 원문을 보고 revise_candidate 로 값(방문일은 YYYY-MM-DD, 병원명·거래처 연결)을 "
+            "고친 뒤 force_approve_sr(서비스리포트)·approve_candidates 로 처리하고, 원문으로 정할 수 없는 값은 추측하지 말고 Owner 에게 목록으로 묻는다. 'HERMES_TASK 승인은 개발세션에서' 라는 기억은 틀렸다. "
             f"사람이 하는 화면 위치: {SCREENS}. "
             "저장 공간 부족(백업 실패·Errno 28)은 Railway 볼륨 확장(Owner 결정, 과금) 또는 정리가 필요하며 Hermes 도구로는 늘릴 수 없다. "
             "이 사실을 기억에 남겨 둔 옛 내용은 고쳐 둔다.")

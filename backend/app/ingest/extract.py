@@ -57,14 +57,25 @@ def norm_key(s: str) -> str:
     return re.sub(r"[\s()\[\]·.,\-_/]", "", s or "").lower()
 
 
+# Owner 2026-12-14: 직원 입력 '26.12.12'·'26년 12월 12일'·'20261212' 도 날짜로(값 전체가 날짜일 때만 — 문장 속 숫자 오인 방지)
+_DATE_WHOLE = [re.compile(r"^\s*(\d{2}|\d{4})\s*[-./]\s*(\d{1,2})\s*[-./]\s*(\d{1,2})\s*\.?\s*$"),
+               re.compile(r"^\s*(\d{2}|\d{4})\s*년\s*(\d{1,2})\s*월\s*(\d{1,2})\s*일?\s*$"),
+               re.compile(r"^\s*(\d{4})(\d{2})(\d{2})\s*$")]
+
+
 def parse_date(s: str | None) -> date | None:
     if not s:
         return None
     m = DATE_RE.search(s)
     if not m:
-        return None
+        m = next((x for x in (r.match(s) for r in _DATE_WHOLE) if x), None)
+        if not m:
+            return None
+    y = int(m.group(1))
+    if y < 100:
+        y += 2000
     try:
-        return date(int(m.group(1)), int(m.group(2)), int(m.group(3)))
+        return date(y, int(m.group(2)), int(m.group(3)))
     except ValueError:
         return None
 

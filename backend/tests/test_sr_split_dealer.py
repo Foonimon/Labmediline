@@ -101,6 +101,13 @@ def test_hermes_force_approve_sr_action(cfg):
     try:
         err, out = _call(cfg, "force_approve_sr", {"document_id": res["document_id"], "reason": "합성 일괄"})
         assert not err and out["approved"] == 1 and [x["code"] for x in out["skipped"]] == ["NO_CUSTOMER"], out
+        # Hermes 가 값을 고쳐 넣고(revise_candidate, 방문일 '26.01.09' 형식 포함) 다시 강제 승인
+        skipped = out["skipped"][0]["candidate_id"]
+        err, rv = _call(cfg, "revise_candidate", {"candidate_id": skipped, "customer_id": str(c.customer_id),
+                                                  "fields": {"visit_date": "26.01.09"}, "reason": "합성 원문 대조"})
+        assert not err and rv.get("candidate_id") and rv["candidate_id"] != skipped, rv
+        err, out2 = _call(cfg, "force_approve_sr", {"candidate_ids": [rv["candidate_id"]], "reason": "합성 재승인"})
+        assert not err and out2["approved"] == 1, out2
     finally:
         from app.models import WorkJob
         with SessionLocal() as db:

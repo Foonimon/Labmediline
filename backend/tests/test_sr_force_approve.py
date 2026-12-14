@@ -135,3 +135,28 @@ def test_guess_customer_name_forms():
         assert guess_customer(db, org.org_id, f"합성{tag}내과", None) == (None, None)                    # 장비 있는 등록이 2곳이면 정하지 않음
         assert guess_customer(db, org.org_id, "", None) == (None, None)
         db.rollback()
+
+
+def test_customer_suggestions_lists_unlinked_sr(owner):
+    """Owner 2026-12-14: 거래처 미정 SR 후보마다 원문 병원명과 거래처 후보(점수순) — 관리자만, 연결은 사람이 고름."""
+    admin, staff_a = client_for("admin@demo.local"), client_for("staff.a@demo.local")
+    d, c, _ = _pick()
+    res = _import(admin, [slide({"hospital": f"[{c.canonical_name}x 추정]", "device_name": d.model, "repair": "합성 조치", "date": "2026년 1월 10일"})])
+    cid = res["candidates"][0]
+    assert staff_a.get("/api/admin/sr/customer-suggestions").status_code == 403
+    r = admin.get("/api/admin/sr/customer-suggestions")
+    assert r.status_code == 200, r.text
+    it = next(x for x in r.json()["items"] if x["candidate_id"] == cid)
+    assert it["hospital_raw"].startswith("[") and it["suggestions"], it
+    top = it["suggestions"][0]
+    assert top["customer_id"] == str(c.customer_id) and top["score"] >= 0.8 and top["model_match"] is True
+
+
+def test_parse_date_short_year_forms():
+    """Owner 2026-12-14: 직원 입력 방문일 '26.12.12' 등도 날짜로(값 전체가 날짜일 때만)."""
+    from datetime import date
+    from app.ingest.extract import parse_date
+    for s in ("26.12.12", "26-12-12", "2026.12.12", "26년 12월 12일", "2026년 12월 12일", "20261212"):
+        assert parse_date(s) == date(2026, 12, 12), s
+    for s in ("12.12", "교체 1.2.3 버전", "26.13.40", ""):
+        assert parse_date(s) is None, s

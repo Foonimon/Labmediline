@@ -305,3 +305,67 @@ def sr_diagnostics(status: str | None = Query(None, description="후보 상태(�
     return {"summary": summary, "documents": out_docs, "candidates_without_document": [cand_out(c) for c in loose],
             "filters": {"status": status, "date_from": date_from, "date_to": date_to, "batch_id": batch_id, "include_superseded": include_superseded},
             "reason_labels": REASON_KO, "read_only": True}
+
+
+# ------------------------------------------------------------------ 보완 필요 SR 거래처 후보(Owner 2026-12-14 "남은 12건 거래처 후보 목록 정리")
+@router.get("/sr/customer-suggestions")
+def customer_suggestions(admin: User = Depends(require_admin), db: Session = Depends(get_db)):
+    """거래처 미정 SR 후보(각 계보 최신)마다 원문 병원명·모델·방문일과 거래처 후보 상위 5곳(점수·장비 수·모델 일치).
+    추정만 보여 주며 연결은 사람이 고른다(거래처 자동 생성 없음)."""
+    import difflib
+    import re as _re
+    from sqlalchemy import func as _f
+    from ..candidates import fields_of, lenient
+    from ..identify import devices_for, find_customer_mentions
+    from ..ingest.extract import norm_key
+    from ..models import Customer, CustomerAlias, Document, RecordCandidate
+    from ..names import display_forms
+
+    latest = select(RecordCandidate).where(
+        RecordCandidate.org_id == admin.org_id, RecordCandidate.record_type == "SERVICE_REPORT",
+        RecordCandidate.status.in_(("NEEDS_INPUT", "VERIFIED", "FAILED")), RecordCandidate.customer_id.is_(None))
+    cands = [c for c in db.scalars(latest.order_by(RecordCandidate.created_at))
+             if not db.scalar(select(_f.count()).select_from(RecordCandidate).where(RecordCandidate.lineage_id == c.lineage_id,
+                                                                                    RecordCandidate.version > c.version))]
+    custs = list(db.scalars(select(Customer).where(Customer.org_id == admin.org_id, Customer.active.is_(True))))
+    keys: dict = {}
+    for c in custs:
+        for f in [c.canonical_name, *display_forms(c.canonical_name)]:
+            keys.setdefault(norm_key(f), set()).add(c.customer_id)
+    for a in db.scalars(select(CustomerAlias).where(CustomerAlias.org_id == admin.org_id)):
+        keys.setdefault(a.normalized, set()).add(a.customer_id)
+    by_id = {c.customer_id: c for c in custs}
+    mk = lambda v: _re.sub(r"[^0-9A-Z가-힣]", "", (v or "").upper())   # noqa: E731
+    items = []
+    for c in cands:
+        fs = {f.field_name: f for f in fields_of(db, c.candidate_id)}
+        val = lambda k: (fs[k].normalized_value or fs[k].raw_value) if k in fs else None   # noqa: E731
+        hosp, model = val("hospital"), val("model")
+        q = norm_key(lenient(hosp) or "")
+        score: dict = {}
+        if q:
+            for k, ids in keys.items():
+                if not k:
+                    continue
+                r = difflib.SequenceMatcher(None, q, k).ratio()
+                if q in k or k in q:
+                    r = max(r, 0.85)
+                if r >= 0.5:
+                    for i in ids:
+                        score[i] = max(score.get(i, 0), r)
+            for m in find_customer_mentions(db, admin.org_id, lenient(hosp) or ""):
+                for cu in m["customers"]:
+                    score[cu.customer_id] = max(score.get(cu.customer_id, 0), 0.9)
+        top = sorted(score.items(), key=lambda x: -x[1])[:5]
+        sugg = []
+        for cid, sc in top:
+            devs = devices_for(db, cid)
+            sugg.append({"customer_id": str(cid), "name": by_id[cid].canonical_name if cid in by_id else "?", "region": by_id[cid].region if cid in by_id else "",
+                         "score": round(sc, 2), "devices": len(devs),
+                         "model_match": bool(mk(lenient(model)) and any(mk(d.model) == mk(lenient(model)) for d in devs))})
+        doc = db.get(Document, c.document_id) if c.document_id else None
+        items.append({"candidate_id": str(c.candidate_id), "status": c.status, "source": c.source_type,
+                      "document": f"DOC-{doc.doc_no:04d}" if doc else None, "page": (c.identification or {}).get("source_page"),
+                      "hospital_raw": fs["hospital"].raw_value if "hospital" in fs else None, "hospital": hosp, "model": model,
+                      "visit_date": val("visit_date"), "suggestions": sugg})
+    return {"items": items, "count": len(items)}

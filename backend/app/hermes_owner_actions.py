@@ -230,6 +230,25 @@ def force_approve_sr(db, owner, a):
     return {"approved": len(done), "skipped": skipped, "items": done}
 
 
+def revise_candidate(db, owner, a):
+    """검수 후보 값 정정(Owner 2026-12-14: 날짜 형식·병원명 등을 Hermes 가 고쳐 넣기). 기존 정정 경로(새 후보 버전·변경 전후 기록·재검증) 그대로.
+    {candidate_id, fields: {visit_date: '2026-12-12', hospital: '...'}, customer_id?, device_id?, reason}"""
+    import uuid
+    from . import candidates as svc
+    cand = db.get(RecordCandidate, uuid.UUID(str(a.get("candidate_id"))))
+    if cand is None or cand.org_id != owner.org_id:
+        return {"error": "NOT_FOUND"}
+    fields = {str(k): {"value": None if v is None else str(v), "verified_against_original": False} for k, v in (a.get("fields") or {}).items()}
+    try:
+        new = svc.revise(db, cand, user=owner, field_edits=fields, row_edits=[], reason=str(a.get("reason") or "Hermes 정정(Owner 지시)"),
+                         customer_id=a.get("customer_id"), device_id=a.get("device_id"), decision=None)
+        db.commit()
+    except svc.CandidateError as e:
+        db.rollback()
+        return {"error": e.code, "message": e.message}
+    return {"candidate_id": str(new.candidate_id), "version": new.version, "status": new.status}
+
+
 def split_report(db, owner, a):
     """한 건으로 뭉친 SR 분리 {report: 'SR-0002'|report_id, parts: [{symptom, suspected_cause, confirmed_cause, action, outcome, follow_up}, ...], reason}."""
     from . import candidates as svc
@@ -245,6 +264,7 @@ def split_report(db, owner, a):
 
 
 ACTIONS = {
+    "revise_candidate": (revise_candidate, "검수 후보 값 정정 {candidate_id, fields: {visit_date: 'YYYY-MM-DD', hospital, model, ...}, customer_id?, device_id?, reason} — 새 버전·재검증. 원문에 근거한 값만(추측 금지)"),
     "force_approve_sr": (force_approve_sr, "보완 필요 서비스리포트 Owner 강제 승인 {candidate_ids? | document_id? | all_pending: true, reason} — 거래처·방문일을 정할 수 없거나 치명 소견이면 건너뛰고 사유 보고(거래처 자동 생성 없음)"),
     "split_report": (split_report, "한 건으로 뭉친 서비스리포트 분리 {report: 'SR-0002', parts: [건별 {symptom, suspected_cause, confirmed_cause, action, outcome, follow_up}], reason} — 첫 건은 기존 리포트 개정, 나머지는 새 리포트. 대화 원문(read_report_source)에 있는 내용만"),
     "hermes_read": (hermes_read, "업로드 자료(손글씨 포함) Hermes 판독 {document_ids? | candidate_ids? | all_pending: true, record_types?}"),
