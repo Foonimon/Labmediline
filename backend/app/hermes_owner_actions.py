@@ -337,6 +337,9 @@ def comparison_store(db, owner, a):
     rows = list(db.scalars(select(ComparisonStudy).where(ComparisonStudy.document_id == d.document_id, ComparisonStudy.sheet_name == sheet,
                                                          ComparisonStudy.status == "PROPOSED")))
     cust = uuid.UUID(str(a["customer_id"])) if a.get("customer_id") else None
+    if not cust and a.get("hospital") and not any(st.customer_id for st in rows):
+        from .candidates import guess_customer   # 정확 일치가 없으면 부르는 이름(…_시약 등)·유사 1곳까지(서비스리포트 강제 승인과 같은 규칙)
+        cust, _how = guess_customer(db, owner.org_id, str(a["hospital"]), str(a.get("comp_label") or "") or None)
     sd = parse_date(str(a.get("study_date") or "")) if a.get("study_date") else None
     for st in rows:
         if cust:

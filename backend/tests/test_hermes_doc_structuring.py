@@ -89,3 +89,26 @@ def test_doc_triage_enqueued_once_and_picked_by_auto(cfg):
         j.status = "FAILED"; db.commit()                                      # 실패하면 다시 대상
         assert d in hb.pending_docs(db, d.org_id, limit=500)
         j.status = "SUCCEEDED"; db.commit()
+
+
+
+def test_comparison_store_matches_customer_by_name_form(cfg):
+    """병원 이름이 등록명과 표시만 다를 때(…_시약) 부르는 이름으로 연결해 확정."""
+    from app.identify import norm_key
+    from app.models import CustomerAlias
+    tag = uuid.uuid4().hex[:5]
+    with SessionLocal() as db:
+        u = db.scalar(select(User).where(User.email == "admin@demo.local"))
+        c = Customer(org_id=u.org_id, canonical_name=f"합성{tag}우리병원_시약", region="합성시"); db.add(c); db.flush()
+        db.add(CustomerAlias(org_id=u.org_id, customer_id=c.customer_id, alias=c.canonical_name, normalized=norm_key(c.canonical_name)))
+        db.commit(); cid = c.customer_id
+    did = _chat_doc(f"syn-{tag}.pdf")
+    jid = _running_instruct()
+    try:
+        err, out = _call(cfg, "comparison_store", {"document_id": str(did), "hospital": f"합성{tag}우리병원", "ref_label": "기준", "comp_label": "HITACHI 7180",
+                                                    "samples": [{"results": [{"analyte": "TP", "ref": "6.1", "comp": "6.2"}]}], "approve": True})
+        assert not err and out["approved"] == 1 and out["customer_linked"], out
+        with SessionLocal() as db:
+            assert db.scalar(select(ComparisonStudy.customer_id).where(ComparisonStudy.document_id == did)) == cid
+    finally:
+        _done(jid)
