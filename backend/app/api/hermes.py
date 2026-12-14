@@ -2,7 +2,7 @@
 import hmac
 import json
 
-from fastapi import APIRouter, Depends, Header, Request
+from fastapi import APIRouter, Depends, File, Header, Request, UploadFile
 from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import JSONResponse, Response
 from pydantic import BaseModel, Field
@@ -44,6 +44,7 @@ class ChatMsg(BaseModel):
 class InstructIn(BaseModel):
     text: str = Field(min_length=1, max_length=4000)
     history: list[ChatMsg] = Field(default_factory=list, max_length=40)
+    images: list[str] = Field(default_factory=list, max_length=4)   # Owner 가 올린 사진 번호(Owner 2026-12-14)
 
 
 @router.post("/api/admin/hermes/instruct")
@@ -52,13 +53,42 @@ def instruct(body: InstructIn, admin: User = Depends(require_owner), db: Session
     import threading
     from .. import jobs
     try:
-        j = hb.enqueue_instruct(db, admin, body.text, [m.model_dump() for m in body.history])
+        from .. import hermes_media
+        for i in body.images:
+            try:
+                hermes_media.path(i)
+            except hermes_media.MediaError as e:
+                raise err(422, "IMAGE", str(e))
+        j = hb.enqueue_instruct(db, admin, body.text, [m.model_dump() for m in body.history], images=body.images)
         db.commit()
     except hb.HermesUnavailable as e:
         db.commit()
         raise err(503, e.code, str(e))
     threading.Thread(target=jobs.claim_and_process, args=(j.job_id,), name="hermes-instruct", daemon=True).start()
     return hb.instruct_dict(j)
+
+
+@router.post("/api/admin/hermes/upload")
+async def upload_image(file: UploadFile = File(...), admin: User = Depends(require_owner)):
+    """Owner → Hermes 사진 올리기(Owner 2026-12-14). JPEG 로 줄여 보관, 번호를 돌려준다."""
+    from .. import hermes_media
+    data = await file.read(hermes_media.MAX_BYTES + 1)
+    try:
+        return {"image_id": hermes_media.save(data)}
+    except hermes_media.MediaError as e:
+        raise err(422, "IMAGE", str(e))
+    except OSError:
+        raise err(507, "STORAGE_FULL", "저장 공간 부족")
+
+
+@router.get("/api/admin/hermes/image/{image_id}")
+def get_image(image_id: str, admin: User = Depends(require_owner)):
+    from fastapi.responses import FileResponse
+    from .. import hermes_media
+    try:
+        return FileResponse(hermes_media.path(image_id), media_type="image/jpeg")
+    except hermes_media.MediaError:
+        raise err(404, "NOT_FOUND", "사진 없음")
 
 
 @router.get("/api/admin/hermes/instruct/{job_id}")
@@ -230,7 +260,12 @@ def _tools_call(db: Session, id_, name, args):
     try:
         out = hb.mcp_call(db, agent, name, args)
         db.commit()
-        return JSONResponse(_rpc(id_, {"content": [{"type": "text", "text": json.dumps(out, ensure_ascii=False, default=str)}], "isError": False}))
+        content = []
+        imgs = out.pop("_images", None) if isinstance(out, dict) else None   # view_page: Hermes 가 원본 쪽을 직접 보기(MCP 이미지 결과)
+        content.append({"type": "text", "text": json.dumps(out, ensure_ascii=False, default=str)})
+        for im in imgs or []:
+            content.append({"type": "image", "data": im, "mimeType": "image/jpeg"})
+        return JSONResponse(_rpc(id_, {"content": content, "isError": False}))
     except KeyError:
         return JSONResponse(_rpc(id_, error={"code": -32602, "message": f"unknown tool: {name}"}))
     except PermissionError:

@@ -127,7 +127,7 @@ def health() -> dict:
 INSTRUCT_KIND = "HERMES_INSTRUCT"
 
 
-def enqueue_instruct(db: Session, user: User, text: str, history: list[dict] | None = None):
+def enqueue_instruct(db: Session, user: User, text: str, history: list[dict] | None = None, images: list[str] | None = None):
     """Owner 1:1 지시를 서버 작업으로(Owner 2026-12-09): 화면 연결이 끊기거나(30초 프록시·배포 재시작) 브라우저를 닫아도 처리·보관된다.
     저장은 가린 문장만(전화·주민번호·이메일·키 형태 가림 후). 응답은 작업 checkpoint 에 남아 다른 기기에서도 대화를 이어 볼 수 있다."""
     import uuid as _uuid
@@ -140,7 +140,7 @@ def enqueue_instruct(db: Session, user: User, text: str, history: list[dict] | N
             hist.append({"role": m["role"], "content": redact(m["content"][:8000])[0]})
     j = jobs.enqueue(db, org_id=user.org_id, kind=INSTRUCT_KIND, ref_id=user.user_id, key=f"hermes-instruct:{_uuid.uuid4().hex}", user_id=user.user_id,
                      max_attempts=2, timeout_seconds=900)
-    j.checkpoint = {**(j.checkpoint or {}), "question": clean, "history": hist, "masked": masked}
+    j.checkpoint = {**(j.checkpoint or {}), "question": clean, "history": hist, "masked": masked, "images": list(images or [])[:4]}
     return j
 
 
@@ -149,7 +149,7 @@ def execute_instruct(db: Session, j) -> None:
     ck = j.checkpoint or {}
     user = db.get(User, j.user_id)
     try:
-        res = instruct(db, user, ck.get("question") or "", ck.get("history") or [])
+        res = instruct(db, user, ck.get("question") or "", ck.get("history") or [], images=ck.get("images") or [])
     except HermesUnavailable as e:
         if e.code in ("CALL_FAILED", "CIRCUIT_OPEN") and (j.attempts or 0) < (j.max_attempts or 1):
             raise   # 일시 장애·재시작 → 작업 큐가 한 번 더 시도
@@ -166,7 +166,8 @@ def execute_instruct(db: Session, j) -> None:
 def instruct_dict(j) -> dict:
     ck = j.checkpoint or {}
     return {"job_id": str(j.job_id), "status": j.status, "question": ck.get("question"), "answer": ck.get("answer"), "error": ck.get("error"),
-            "usage": ck.get("usage"), "masked": ck.get("masked"), "attempts": j.attempts, "created_at": j.created_at.isoformat() if j.created_at else None}
+            "usage": ck.get("usage"), "masked": ck.get("masked"), "attempts": j.attempts, "created_at": j.created_at.isoformat() if j.created_at else None,
+            "images": ck.get("images") or [], "attachments": ck.get("attachments") or []}
 
 
 SCREENS = ("검수 대기·후보 승인/보완/강제 승인 = /review · SR 전산화본 가져오기 = /sr-transcript · 매뉴얼 일괄 승인·자료 업로드 = /integration · "
@@ -184,6 +185,8 @@ def owner_facts() -> str:
             "전용 도구가 없는 일도 owner_action site_api(method, path, body)로 Owner 가 화면에서 하는 것과 같은 사이트 API 를 호출해 처리한다 "
             "(예: GET /api/admin/sr/customer-suggestions 로 거래처 후보 확인 → PATCH /api/candidates/{id} {customer_id, fields, reason} → POST /api/admin/sr/force-approve). "
             "Owner 요청 없이 스스로 변경하지 않는다. "
+            "Owner 가 원본을 눈으로 봐야 하는 판단(병원명·날짜·손글씨 등)은 추측하지 말고 owner_action show_to_owner 로 해당 원본 쪽 이미지를 "
+            "한 건씩 첨부해 무엇을 확인해 달라는지 적어 검수를 요청한다(Owner 가 답하면 그 답대로 정정·승인). Owner 가 보낸 사진은 함께 받은 이미지로 본다. "
             "Hermes 제안(#번호) 승인도 decide_task 로 할 수 있다. 보완 필요 후보는 원문을 보고 revise_candidate 로 값(방문일은 YYYY-MM-DD, 병원명·거래처 연결)을 "
             "고친 뒤 force_approve_sr(서비스리포트)·approve_candidates 로 처리하고, 원문으로 정할 수 없는 값은 추측하지 말고 Owner 에게 목록으로 묻는다. 'HERMES_TASK 승인은 개발세션에서' 라는 기억은 틀렸다. "
             f"사람이 하는 화면 위치: {SCREENS}. "
@@ -191,7 +194,7 @@ def owner_facts() -> str:
             "이 사실을 기억에 남겨 둔 옛 내용은 고쳐 둔다.")
 
 
-def instruct(db: Session, user: User, text: str, history: list[dict] | None = None) -> dict:
+def instruct(db: Session, user: User, text: str, history: list[dict] | None = None, images: list[str] | None = None) -> dict:
     """Owner 1:1 채팅 → Hermes. 최근 대화(최대 20개)를 함께 보내 맥락 유지, 세션 키는 Owner 별 고정(장기 기억 범위)."""
     gate(db, user.org_id)
     _, base, key, t = _cfg()
@@ -202,7 +205,17 @@ def instruct(db: Session, user: User, text: str, history: list[dict] | None = No
             c, k = redact(m["content"][:8000])
             masked += k
             msgs.append({"role": m["role"], "content": c})
-    body = {"model": "hermes-agent", "messages": [{"role": "system", "content": owner_facts()}] + msgs + [{"role": "user", "content": clean}]}
+    last: object = clean
+    if images:   # Owner 가 올린 사진(Owner 2026-12-14) — 비전 입력으로 함께 보냄
+        from . import hermes_media
+        parts = [{"type": "text", "text": clean or "(사진)"}]
+        for i in images[:4]:
+            try:
+                parts.append({"type": "image_url", "image_url": {"url": hermes_media.data_url(i)}})
+            except hermes_media.MediaError:
+                pass
+        last = parts
+    body = {"model": "hermes-agent", "messages": [{"role": "system", "content": owner_facts()}] + msgs + [{"role": "user", "content": last}]}
     headers = {"Authorization": f"Bearer {key}", "X-Hermes-Session-Key": f"labmediline-admin:{user.user_id}"}
     started = time.monotonic()
     from . import jobs

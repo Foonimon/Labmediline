@@ -264,6 +264,76 @@ def site_api(db, owner, a):
     return out
 
 
+def show_to_owner(db, owner, a):
+    """Owner 에게 원본 쪽 이미지를 대화 응답에 첨부해 검수 요청(Owner 2026-12-14). {items: [{candidate_id? | document_id+page, caption}]} 최대 10.
+    지금 처리 중인 Owner 지시의 응답 아래에 사진으로 보인다(새 파일 생성 없음, 기존 열람 이미지)."""
+    import json
+    import uuid
+    from sqlalchemy import text as _t
+    from .ingest import storage
+    from .models import Document, ExtractedField
+    job = active_instruct(db, owner.org_id)
+    out, bad = [], []
+    for it in list(a.get("items") or [])[:10]:
+        cap = str(it.get("caption") or "")[:300]
+        cid, doc_id, page = it.get("candidate_id"), it.get("document_id"), it.get("page")
+        try:
+            if cid:
+                c = db.get(RecordCandidate, uuid.UUID(str(cid)))
+                if not c or c.org_id != owner.org_id:
+                    raise ValueError("후보 없음")
+                if not c.document_id:
+                    raise ValueError("채팅 등록 후보라 원본 이미지가 없습니다")
+                doc_id = str(c.document_id)
+                page = page or (c.identification or {}).get("source_page") or db.scalar(
+                    select(ExtractedField.page_no).where(ExtractedField.candidate_id == c.candidate_id, ExtractedField.page_no.is_not(None)).limit(1)) or 1
+            d = db.get(Document, uuid.UUID(str(doc_id)))
+            if not d or d.org_id != owner.org_id:
+                raise ValueError("문서 없음")
+            page = int(page or 1)
+            if not (storage.derived_dir(str(d.document_id)) / f"view-{page}.png").exists():
+                raise ValueError(f"{page}쪽 열람 이미지 없음")
+            out.append({"type": "page", "document_id": str(d.document_id), "doc": f"DOC-{d.doc_no:04d}", "page": page,
+                        "candidate_id": str(cid) if cid else None, "caption": cap,
+                        "url": f"/api/sources/documents/{d.document_id}/pages/{page}/image"})
+        except (ValueError, TypeError) as e:
+            bad.append({"item": {k: it.get(k) for k in ("candidate_id", "document_id", "page")}, "reason": str(e)})
+    if out:
+        db.execute(_t("UPDATE work_jobs SET checkpoint = jsonb_set(coalesce(checkpoint, '{}'::jsonb), '{attachments}', "
+                      "coalesce(checkpoint->'attachments', '[]'::jsonb) || cast(:p as jsonb)) WHERE job_id = :j"),
+                   {"p": json.dumps(out, ensure_ascii=False), "j": job.job_id})
+        db.commit()
+    return {"shown": len(out), "skipped": bad, "note": "Owner 화면 응답 아래에 사진으로 표시됩니다. 무엇을 확인해 달라는지 답변에도 적으세요."}
+
+
+def view_page(db, owner, a):
+    """Hermes 가 원본 쪽 이미지를 직접 본다(Owner 지시 중, 읽기 전용) {candidate_id | document_id+page} — 긴 변 1600px JPEG."""
+    import base64
+    import io
+    import uuid
+    from PIL import Image
+    from .ingest import storage
+    from .models import Document, ExtractedField
+    cid, doc_id, page = a.get("candidate_id"), a.get("document_id"), a.get("page")
+    if cid:
+        c = db.get(RecordCandidate, uuid.UUID(str(cid)))
+        if not c or c.org_id != owner.org_id or not c.document_id:
+            return {"error": "원본 이미지가 있는 후보가 아닙니다"}
+        doc_id = str(c.document_id)
+        page = page or (c.identification or {}).get("source_page") or db.scalar(
+            select(ExtractedField.page_no).where(ExtractedField.candidate_id == c.candidate_id, ExtractedField.page_no.is_not(None)).limit(1)) or 1
+    d = db.get(Document, uuid.UUID(str(doc_id))) if doc_id else None
+    if not d or d.org_id != owner.org_id:
+        return {"error": "문서 없음"}
+    p = storage.derived_dir(str(d.document_id)) / f"view-{int(page or 1)}.png"
+    if not p.exists():
+        return {"error": f"{page}쪽 열람 이미지 없음"}
+    im = Image.open(p).convert("RGB")
+    im.thumbnail((1600, 1600))
+    buf = io.BytesIO(); im.save(buf, "JPEG", quality=80)
+    return {"doc": f"DOC-{d.doc_no:04d}", "page": int(page or 1), "pages": d.page_count, "_images": [base64.b64encode(buf.getvalue()).decode()]}
+
+
 def revise_candidate(db, owner, a):
     """검수 후보 값 정정(Owner 2026-12-14: 날짜 형식·병원명 등을 Hermes 가 고쳐 넣기). 기존 정정 경로(새 후보 버전·변경 전후 기록·재검증) 그대로.
     {candidate_id, fields: {visit_date: '2026-12-12', hospital: '...'}, customer_id?, device_id?, reason}"""
@@ -298,6 +368,8 @@ def split_report(db, owner, a):
 
 
 ACTIONS = {
+    "view_page": (view_page, "원본 쪽 이미지를 Hermes 가 직접 보기(읽기) {candidate_id | document_id+page}"),
+    "show_to_owner": (show_to_owner, "Owner 에게 원본 쪽 이미지를 대화에 첨부해 검수 요청 {items: [{candidate_id | document_id+page, caption: '무엇을 확인해 달라는지'}]} 최대 10, 한 건씩 권장"),
     "site_api": (site_api, "Owner 가 화면에서 할 수 있는 모든 일을 같은 사이트 API 로 실행 {method, path: '/api/...', body?, query?} — 먼저 GET 으로 조회해 대상·건수 확인 후 변경. 계정·권한·비밀번호·Hermes 제어 경로는 제외"),
     "revise_candidate": (revise_candidate, "검수 후보 값 정정 {candidate_id, fields: {visit_date: 'YYYY-MM-DD', hospital, model, ...}, customer_id?, device_id?, reason} — 새 버전·재검증. 원문에 근거한 값만(추측 금지)"),
     "force_approve_sr": (force_approve_sr, "보완 필요 서비스리포트 Owner 강제 승인 {candidate_ids? | document_id? | all_pending: true, reason} — 거래처·방문일을 정할 수 없거나 치명 소견이면 건너뛰고 사유 보고(거래처 자동 생성 없음)"),
@@ -378,6 +450,6 @@ def call(db, agent, name, args):
     audit(db, org_id=owner.org_id, actor_id=owner.user_id, action="hermes.owner_action",
           detail={"tool": name, "instruct_job": job.job_no, "via": "hermes", "summary": {k: (v if isinstance(v, (int, str)) else len(v) if isinstance(v, list) else None)
                                                                                          for k, v in (out.items() if isinstance(out, dict) else [])}})
-    _record(db, job, key, name, out)
+    _record(db, job, key, name, {k: v for k, v in out.items() if k != "_images"} if isinstance(out, dict) else out)   # 이미지 본문은 기록하지 않음
     db.commit()
     return out

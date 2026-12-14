@@ -12,13 +12,29 @@ export default function HermesConsole() {
   const ov = useApi<any>("/api/admin/hermes/overview");
   const [text, setText] = useState("");
   const [busy, setBusy] = useState(false);
-  const [msgs, setMsgs] = useState<{ role: "user" | "assistant"; content: string; meta?: string }[]>([]);
+  type Att = { type: string; url: string; doc?: string; page?: number; candidate_id?: string | null; caption?: string };
+  const [msgs, setMsgs] = useState<{ role: "user" | "assistant"; content: string; meta?: string; images?: string[]; atts?: Att[] }[]>([]);
+  const [pics, setPics] = useState<string[]>([]);   // 보낼 사진(Owner 2026-12-14)
+  const [upl, setUpl] = useState(false);
+  const [big, setBig] = useState<string | null>(null);
+  const fileRef = useRef<HTMLInputElement>(null);
+  const addPics = async (files: FileList | null) => {
+    if (!files) return;
+    setUpl(true);
+    try {
+      for (const f of Array.from(files).slice(0, 4 - pics.length)) {
+        const fd = new FormData(); fd.append("file", f);
+        const r = await api.form<{ image_id: string }>("/api/admin/hermes/upload", fd);
+        setPics((p) => [...p, r.image_id].slice(0, 4));
+      }
+    } catch (e) { toast(errMsg(e)); } finally { setUpl(false); if (fileRef.current) fileRef.current.value = ""; }
+  };
   const end = useRef<HTMLDivElement>(null);
   const CUT = "lml-hermes-cut";   // '새 대화' 기준 시각(이 브라우저 표시용, 서버 기록은 유지)
   const [items, setItems] = useState<any[]>([]);
-  const toMsgs = (xs: any[]) => xs.filter((x: any) => (x.question || "").trim()).flatMap((x: any) => [{ role: "user" as const, content: x.question || "" },
-    ...(x.status === "SUCCEEDED" && !x.answer && !x.error ? [{ role: "assistant" as const, content: "(빈 응답 — 다시 물어봐 주세요)" }]
-      : x.answer ? [{ role: "assistant" as const, content: x.answer, meta: `${x.masked ? `가린 항목 ${x.masked}개 · ` : ""}토큰 ${x.usage?.total_tokens ?? "?"}` }]
+  const toMsgs = (xs: any[]) => xs.filter((x: any) => (x.question || "").trim()).flatMap((x: any) => [{ role: "user" as const, content: x.question || "", images: x.images || [] },
+    ...(x.status === "SUCCEEDED" && !x.answer && !x.error ? [{ role: "assistant" as const, content: "(빈 응답 — 다시 물어봐 주세요)", atts: x.attachments || [] }]
+      : x.answer ? [{ role: "assistant" as const, content: x.answer, atts: x.attachments || [], meta: `${x.masked ? `가린 항목 ${x.masked}개 · ` : ""}토큰 ${x.usage?.total_tokens ?? "?"}` }]
       : x.error ? [{ role: "assistant" as const, content: "⚠ " + x.error }]
       : ["QUEUED", "RUNNING"].includes(x.status) ? [] : [{ role: "assistant" as const, content: `⚠ 처리 실패(${x.status}) — 다시 보내 주세요` }])]);
   const refreshSide = () => { st.reload(); tasks.reload(); ov.reload(); };
@@ -45,8 +61,9 @@ export default function HermesConsole() {
     const q = (q0 ?? text).trim();
     if (!q || busy) return;
     const history = items.filter((x: any) => x.answer).flatMap((x: any) => [{ role: "user", content: x.question || "" }, { role: "assistant", content: x.answer }]);
-    setMsgs(m => [...m, { role: "user", content: q }]); setText(""); setBusy(true);
-    try { await api.post("/api/admin/hermes/instruct", { text: q, history }); await load(); }
+    const imgs = pics;
+    setMsgs(m => [...m, { role: "user", content: q, images: imgs }]); setText(""); setPics([]); setBusy(true);
+    try { await api.post("/api/admin/hermes/instruct", { text: q, history, images: imgs }); await load(); }
     catch (e) { setMsgs(m => [...m, { role: "assistant", content: "⚠ " + errMsg(e) }]); setBusy(false); }
   };
   const decide = async (id: string, decision: string) => {
@@ -77,8 +94,16 @@ export default function HermesConsole() {
           {!msgs.length && <div className="state">무엇이든 요청하세요. 예: &ldquo;검수 통과된 매뉴얼 전부 승인해줘&rdquo; · &ldquo;실패 문서 정리해줘&rdquo;. Hermes 는 Owner 가 요청한 일만 실행하고, 스스로 판단한 변경은 오른쪽 &lsquo;제안&rsquo;으로만 올립니다.
             <div style={{ display: "flex", gap: 6, flexWrap: "wrap", marginTop: 10, justifyContent: "center" }}>{QUICK.map((q) => <button key={q} className="btn sm" onClick={() => send(q)}>{q}</button>)}</div></div>}
           {msgs.map((m, i) => m.role === "user"
-            ? <div key={i} className="msg u">{m.content}</div>
-            : <div key={i} className="msg a"><div className="meta">Hermes{m.meta ? ` · ${m.meta}` : ""}</div>{m.content}</div>)}
+            ? <div key={i} className="msg u">{m.content}
+                {!!m.images?.length && <div className="hermes-pics">{m.images.map((id) => <img key={id} src={`/api/admin/hermes/image/${id}`} alt="보낸 사진" onClick={() => setBig(`/api/admin/hermes/image/${id}`)} />)}</div>}</div>
+            : <div key={i} className="msg a"><div className="meta">Hermes{m.meta ? ` · ${m.meta}` : ""}</div>{m.content}
+                {!!m.atts?.length && <div className="hermes-atts">{m.atts.map((a, k) => (
+                  <figure key={k} className="hermes-att">
+                    <img src={a.url} alt={`${a.doc ?? "원본"} ${a.page ?? ""}쪽`} loading="lazy" onClick={() => setBig(a.url)} />
+                    <figcaption><b>{a.doc} · {a.page}쪽</b>{a.caption ? ` — ${a.caption}` : ""}
+                      <div className="row" style={{ gap: 6, marginTop: 4 }}><button className="btn sm" onClick={() => setBig(a.url)}>크게 보기</button>
+                        {a.candidate_id && <a className="btn sm" href={`/review/${a.candidate_id}`} target="_blank" rel="noreferrer">검수 화면 열기</a>}</div></figcaption>
+                  </figure>))}</div>}</div>)}
           {busy && <div className="msg a"><div className="meta">Hermes</div><span className="note">처리 중… 화면을 닫아도 서버에서 계속 처리됩니다.</span></div>}
           <div ref={end} />
         </div>
@@ -87,8 +112,13 @@ export default function HermesConsole() {
             <textarea rows={2} value={text} onChange={e => setText(e.target.value)} aria-label="Hermes 에게 요청"
               onKeyDown={e => { if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) { e.preventDefault(); send(); } }}
               placeholder="요청 입력 (Enter 전송 · Shift+Enter 줄바꿈) — 승인·반려·재시도·정리 등은 말하면 바로 처리합니다" />
-            <div className="bar"><span className="note">대화는 서버 보관(Owner 전용) · 개인정보 형태는 가림</span>
-              <button className="send" disabled={busy || !s?.enabled || s?.killed || !text.trim()} aria-label="보내기">↑</button></div>
+            {!!pics.length && <div className="hermes-pics">{pics.map((id) => <span key={id} className="hermes-pic">
+              <img src={`/api/admin/hermes/image/${id}`} alt="보낼 사진" /><button type="button" aria-label="사진 빼기" onClick={() => setPics((p) => p.filter((x) => x !== id))}>×</button></span>)}</div>}
+            <div className="bar">
+              <input ref={fileRef} type="file" accept="image/*" multiple hidden onChange={(e) => addPics(e.target.files)} />
+              <button type="button" className="btn sm" disabled={upl || pics.length >= 4} onClick={() => fileRef.current?.click()} title="사진 첨부(최대 4장)">{upl ? "올리는 중…" : "📎 사진"}</button>
+              <span className="note">대화는 서버 보관(Owner 전용) · 개인정보 형태는 가림</span>
+              <button className="send" disabled={busy || upl || !s?.enabled || s?.killed || !text.trim()} aria-label="보내기">↑</button></div>
           </form>
         </div>
       </section>
@@ -116,6 +146,8 @@ export default function HermesConsole() {
     </div>
     <ProcessRing data={ov.data} />
     <Cleanup onDone={refreshSide} />
+    {big && <div className="hermes-lightbox" role="dialog" aria-label="사진 크게 보기" onClick={() => setBig(null)}>
+      <img src={big} alt="크게 보기" /><span className="note">아무 곳이나 누르면 닫힘 · <a href={big} target="_blank" rel="noreferrer" onClick={(e) => e.stopPropagation()}>새 창</a></span></div>}
   </div>;
 }
 

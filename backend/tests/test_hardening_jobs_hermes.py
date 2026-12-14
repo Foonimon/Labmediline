@@ -149,7 +149,7 @@ def test_instruct_completion_merges_owner_action_records_instead_of_overwriting(
     with SessionLocal() as db:
         j = db.get(WorkJob, jid); j.checkpoint = {"question": "q", "history": [], "masked": 0}; db.commit()
 
-    def fake_instruct(db, user, text_, history):             # 지시 처리 중 MCP 스레드가 owner_action 결과를 기록한 상황
+    def fake_instruct(db, user, text_, history, images=None):             # 지시 처리 중 MCP 스레드가 owner_action 결과를 기록한 상황
         with SessionLocal() as other:
             oa._record(other, other.get(WorkJob, jid), "k1", "hardening_probe", {"n": 1}); other.commit()
         return {"answer": "완료", "usage": {}, "masked": 0}
