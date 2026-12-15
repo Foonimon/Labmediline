@@ -29,7 +29,19 @@ def summary(user: User = Depends(require_admin), db: Session = Depends(get_db)):
         RecordCandidate.org_id == user.org_id, RecordCandidate.status.in_(["VERIFIED", "NEEDS_INPUT", "FAILED"])))
     return {"total_cases": total, "by_outcome": by_outcome, "failed": by_outcome.get("FAIL", 0) + by_outcome.get("NEEDS_INPUT", 0),
             "admin_reviewed": reviewed, "revalidated": revalidated, "codes": codes, "candidates_pending": pending_review,
-            "ai_evaluation": "NOT_RUN (6단계 총괄 자동화 후속)", "by_type": by_type}
+            "ai_evaluation": _ai_eval(db, user.org_id), "by_type": by_type}
+
+
+def _ai_eval(db, org_id) -> dict:
+    """지시서 §26: 실제로 돌고 있는 AI 검수를 고정 문구('미실행') 대신 실제 상태로 — Hermes 서비스리포트·QC/Cal 사후 검수, 직원 답변 피드백 평가."""
+    from ..hermes_learning import repeats
+    from ..models import RecordRegistration
+    pr = {k: n for k, n in db.execute(select(RecordRegistration.review_status, func.count()).where(RecordRegistration.org_id == org_id)
+                                      .group_by(RecordRegistration.review_status))}
+    fb = repeats(db, org_id, 30)
+    return {"post_review": pr, "post_review_done": pr.get("AI_REVIEWED", 0), "post_review_pending": pr.get("PENDING_AI", 0),
+            "post_review_flagged": pr.get("REVIEW_REQUIRED", 0), "feedback_open": fb["open"], "feedback_30d": sum(fb["feedback_by_kind"].values()),
+            "regression_cases": fb["regression"]["total"]}
 
 
 # A3-12: 관리자 평가에서 검색 누락·잘못된 출처·모순·환각 사례를 유형별로 검토 (오류 코드 묶음)

@@ -486,3 +486,23 @@ T01 검증 ID T01-01~12는 A33-AI-01/03/04/05, R-AI31-02/03 및 F06/F07/F08/F10 
 | FX-P2-SKILL | §15 | 스킬 버전·이유·오류 사례·격리 평가·Owner 승인·복구 | LOCAL_PASS — 평가는 Hermes 기록(자동 하네스 아님) | `skill_*` · `test_hermes_learning.py` |
 | FX-P2-FB | §16 | 피드백 7종 → 원인 10종 분류 → 조치·회귀 사례·반복 평가 | LOCAL_PASS | `give_feedback`·`classify`·`repeats` |
 
+## 통합 지시서 PHASE 3 (2026-12-16) — 채팅 경험, migration 없음
+| ID | 지시서 | 요구 | 상태 | 근거·시험 |
+|---|---|---|---|---|
+| FX-P3-MD | §17.1 | Markdown·GFM 표·코드·목차·접기·복사·다운로드, 위험 HTML·링크 차단 | LOCAL_PASS(build·브라우저 확인은 QA 보고) | `Markdown.tsx` |
+| FX-P3-MODE | §17.2 | 빠른·상세·보고서 모드(검증 우회 없음) | LOCAL_PASS(MOCK 모델) | `test_chat_ux.py::test_answer_mode_*` |
+| FX-P3-STOP | §17.3 | 생성 중단·부분/완료/실패 구분·재실행 없음·이어쓰기·재시도 | LOCAL_PASS(MOCK 모델) | `test_chat_ux.py::test_cancel_*`·`test_late_cancel_*` |
+| FX-P3-CHART | §20 | DB 계산 그래프·조건·표본·근거·데이터 없으면 미생성 | LOCAL_PASS | `charts.py` · `test_chat_ux.py::test_make_chart_*` |
+| FX-P3-DOC | §21 | XLSX·DOCX·PPTX·PDF·MD 실제 파일·본인만·DB 미등록 표시 | LOCAL_PASS | `docgen.py` · `test_chat_ux.py::test_make_document_*` |
+| FX-P3-IMGIN | §18 | 원본 이미지 직접 판독 vs OCR 비교·정답셋 평가 | PENDING — 실자료 정답셋 필요(외부 전송 범위 Owner 확인) | — |
+| FX-P4-IMGGEN | §19 | 이미지 생성 | BLOCKED — 유료 이미지 모델 Owner 승인 전 미활성 | — |
+| FX-P4-G4 | §22 | Gemini 4 비교 | BLOCKED — 신규 유료 호출·모델 변경 Owner 승인 대상 | — |
+
+## 통합 지시서 PART D (2026-12-16) — 실무 화면, migration 없음
+| ID | 지시서 | 요구 | 상태 | 근거·시험 |
+|---|---|---|---|---|
+| FX-PD-NAV | §23 | 오늘·AI 채팅·거래처·기록·일정 메뉴, 기존 주소 호환 | LOCAL_PASS(tsc·build) | `components/Shell.tsx` |
+| FX-PD-CALL | §25 | 콜 접수→배정→처리→결과·해결→SR 연결→종결, 통계, 종결≠해결 | LOCAL_PASS | `calls.py`·`/calls` · `test_calls.py` |
+| FX-PD-ROLE | §24 | 역할별 첫 화면 | PARTIAL — 기존 화면 조합, 전용 화면 미구현 | — |
+| FX-PD-STATUS | §26 | 검수·등록·통계 상태 표시 정합성 | PARTIAL — Hermes 배지·품질 평가 고정 문구 수정, 나머지 화면 UAT 점검 | `ChatBubble.tsx`·`api/quality.py` |
+

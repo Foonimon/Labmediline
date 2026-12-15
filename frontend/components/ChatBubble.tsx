@@ -34,6 +34,7 @@ export function Bubble({ m, selected, onSelect, onOpen, onChoice, sessionId }: {
         {b.execution_route === "DIRECT_AGENT" && <Pill kind="p-info" title="AI가 필요한 회사 DB만 도구로 직접 조회(권한은 서버가 확인)">회사 DB 조회 {b.evidence?.direct_tools?.length || 0}회{b.web_available ? " · 웹 검색 가능" : ""}</Pill>}
         {b.execution_route === "DIRECT_AGENT" && <WebStatePill b={b} />}
         {b.execution_route === "DIRECT_AGENT" && <FactPill v={v} />}
+        {b.hermes_verification && <HermesPill v={b.hermes_verification} />}
         {b.execution_route === "DIRECT_AGENT_FAILED" && <Pill kind="p-bad">AI 응답 실패</Pill>}
         {(m.status === "PARTIAL" || b.cancelled || b.execution_route === "DIRECT_AGENT_CANCELLED") && <Pill kind="p-warn" title="직원이 생성 중단을 눌렀습니다 — 완료 답변이 아님">중단된 답변</Pill>}
         {b.truncated && <Pill kind="p-warn" title="AI 출력 길이 한도에 닿아 끝까지 쓰지 못했습니다">출력 한도 도달</Pill>}
@@ -68,11 +69,7 @@ export function Bubble({ m, selected, onSelect, onOpen, onChoice, sessionId }: {
       <div className="meta">
         {b.planner_transport === "MOCK_HTTP" ? <Pill kind="p-warn">Gemini 모의 HTTP · 실제 AI 아님</Pill> : b.planner_transport === "BLOCKED" ? <Pill kind="p-warn">Gemini 요청 차단 · 외부 미호출</Pill> : b.planner_transport === "LIVE_FREE_TRIAL" ? <Pill kind="p-warn">Gemini 무료 시험 · {b.model_id}</Pill> : b.provider === "fixture" ? <DemoBadge /> : b.provider === "manual" ? <Pill kind="p-warn">수동 Claude 응답 (본인 세션)</Pill> : b.provider?.startsWith("test_") ? <Pill kind="p-warn" title={b.execution_route === "DIRECT_AGENT" ? "임시 시험용 외부 AI — 테스트 계정 전용, 답변 검증기 없음(권한은 도구 실행 시 서버 강제)" : "임시 시험용 외부 AI — 테스트 계정 전용, 근거 검증 적용"}>외부 AI 시험 · {b.model_id}</Pill> : <RuleBadge />}
         {b.execution_route === "DIRECT_AGENT" && <Pill kind="p-info" title="AI가 대화·일반 지식으로 답하고 필요한 회사 DB만 도구로 직접 조회">AI 직접 응답 · 회사 DB 조회 {b.evidence?.direct_tools?.length || 0}회{b.web_available ? " · 웹 검색 가능" : ""}{b.agent_usage?.latency_ms ? ` · ${(b.agent_usage.latency_ms / 1000).toFixed(1)}초` : ""}</Pill>}
-        {b.hermes_verification && <Pill kind={b.hermes_verification.verdict === "OK" ? "p-ok" : b.hermes_verification.verdict === "MISMATCH" ? "p-bad" : "p-warn"}
-          title={[b.hermes_verification.notes || "", dcText(b.hermes_verification.double_check)].filter(Boolean).join("\n")}>{b.hermes_verification.scope === "WEB" ? "Hermes 웹 이중 검수" : "Hermes 검증"}: {(b.hermes_verification.scope === "WEB"
-            ? { OK: "웹 재확인 일치", MISMATCH: "웹 재확인 불일치", UNSURE: "판단 보류", NOT_RUN: "미실행" }
-            : { OK: "DB 와 일치", MISMATCH: "DB 와 불일치", UNSURE: "판단 보류", NOT_RUN: "미실행" } as Record<string, string>)[b.hermes_verification.verdict] || b.hermes_verification.verdict}
-          {b.hermes_verification.double_check && !b.hermes_verification.double_check.independent ? " · 독립 재검색 없음" : ""}</Pill>}
+        {b.hermes_verification && <HermesPill v={b.hermes_verification} />}
         {b.task_status?.state && <Pill kind={b.task_status.state === "COMPLETED" ? "p-ok" : ["FAILED", "NOT_EXECUTED"].includes(b.task_status.state) ? "p-bad" : "p-warn"}
           title={`실행 도구: ${(b.task_status.tools || []).join(", ") || "없음"}${b.task_status.note ? " · " + b.task_status.note : ""}`}>
           업무 상태: {({ COMPLETED: "완료", PARTIAL: "부분 완료", NEEDS_CONFIRMATION: "확인 필요", PENDING_APPROVAL: "승인 대기", NO_RESULTS: "검색 결과 없음", FAILED: "실행 실패", NOT_EXECUTED: "조회 미실행" } as Record<string, string>)[b.task_status.state] || b.task_status.state}
@@ -308,5 +305,15 @@ function FeedbackBar({ m, b, sessionId }: { m: any; b: any; sessionId: string })
     </select>
     {cur && <span className="note">피드백: {FB[cur]} — Hermes 가 원인을 확인합니다</span>}
   </div>;
+}
+
+
+/** Hermes 사후 검증(웹 이중 검수·DB 대조) 결과 — 직접 대화·기존 경로 공통(지시서 §26 상태 표시 정합성). */
+function HermesPill({ v }: { v: any }) {
+  return <Pill kind={v.verdict === "OK" ? "p-ok" : v.verdict === "MISMATCH" ? "p-bad" : "p-warn"}
+          title={[v.notes || "", dcText(v.double_check)].filter(Boolean).join("\n")}>{v.scope === "WEB" ? "Hermes 웹 이중 검수" : "Hermes 검증"}: {(v.scope === "WEB"
+            ? { OK: "웹 재확인 일치", MISMATCH: "웹 재확인 불일치", UNSURE: "판단 보류", NOT_RUN: "미실행" }
+            : { OK: "DB 와 일치", MISMATCH: "DB 와 불일치", UNSURE: "판단 보류", NOT_RUN: "미실행" } as Record<string, string>)[v.verdict] || v.verdict}
+          {v.double_check && !v.double_check.independent ? " · 독립 재검색 없음" : ""}</Pill>;
 }
 

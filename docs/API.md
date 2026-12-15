@@ -62,6 +62,9 @@
 | POST | `/api/auth/password` | Change Password | users |
 | GET | `/api/auth/session` | Session | auth |
 | GET | `/api/cal` | Cal | records |
+| GET | `/api/calls` | List Calls | calls |
+| POST | `/api/calls` | Create Call | calls |
+| PATCH | `/api/calls/{call_id}` | Patch Call | calls |
 | GET | `/api/candidates` | List Candidates | candidates |
 | POST | `/api/candidates/approve-verified` | Approve Verified | candidates |
 | POST | `/api/candidates/discard` | Discard Bulk | candidates |
@@ -113,6 +116,7 @@
 | GET | `/api/direct-records/eligible` | Eligible | direct-records |
 | GET | `/api/documents` | List Documents | imports |
 | GET | `/api/documents/{document_id}` | Document Detail | imports |
+| GET | `/api/files/generated/{file_id}` | Generated File | sessions |
 | GET | `/api/graph` | Graph | graph |
 | GET | `/api/graph/find` | Find | graph |
 | GET | `/api/graph/neighbors` | Neighbors | graph |

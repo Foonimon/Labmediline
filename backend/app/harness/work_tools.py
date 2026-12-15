@@ -949,3 +949,79 @@ def make_document(ctx, a: MakeDocumentIn):
     return _out("OK", ctx, records=[{k: f[k] for k in ("file_id", "filename", "format", "size", "url", "status", "download", "db_registered")}], total=1,
                 note=f["note"])
 
+
+# ------------------------------------------------------------------ 지시서 §25 콜 접수·처리
+class RegisterCallIn(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    customer_id: uuid.UUID = Field(description="resolve_customer 로 확정한 거래처")
+    device_id: uuid.UUID | None = Field(default=None, description="장비(알면)")
+    title: str = Field(min_length=2, max_length=200, description="콜 요지(예: BS-360S 전원 안 켜짐)")
+    detail: str = Field(default="", max_length=4000, description="문의·장애 내용 그대로")
+    channel: str = Field(default="PHONE", pattern="^(PHONE|SLACK|EMAIL|VISIT|MESSENGER|OTHER)$")
+    category: str = Field(default="FAILURE", pattern="^(FAILURE|QC|INQUIRY|SUPPLY|INSTALL|OTHER)$")
+    caller: str = Field(default="", max_length=100, description="연락한 사람(직함·부서 정도, 환자 정보 금지)")
+    priority: str = Field(default="NORMAL", pattern="^(LOW|NORMAL|HIGH|URGENT)$")
+
+
+def register_call(ctx, a: RegisterCallIn):
+    """콜 접수 등록(회사 DB). 배정·처리·해결 여부·리포트 연결은 콜 화면 또는 update_call."""
+    from .tools import _out
+    from .. import calls
+    try:
+        t = calls.create(ctx.db, ctx.user, ctx.allowed, customer_id=a.customer_id, device_id=a.device_id, title=a.title, detail=a.detail,
+                         channel=a.channel, category=a.category, caller=a.caller, priority=a.priority, request_key=f"{ctx.trace_id}:{a.title}"[:80])
+    except calls.CallError as e:
+        return _out("ERROR", ctx, error=str(e))
+    d = calls.as_dict(ctx.db, t, ctx.user)
+    return _out("OK", ctx, records=[{k: d[k] for k in ("call_id", "title", "customer", "device", "status_label", "resolution_label")}], total=1,
+                note="콜이 접수되었습니다(콜 접수·처리 화면 /calls). 담당 배정·처리 결과·해결 여부는 따로 기록합니다.")
+
+
+class UpdateCallIn(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    call_id: uuid.UUID
+    expected_revision: int = Field(description="콜 조회로 받은 현재 개정")
+    status: str | None = Field(default=None, pattern="^(ASSIGNED|IN_PROGRESS|WAITING|FOLLOW_UP|COMPLETED|CANCELLED)$")
+    assignee_email: str | None = Field(default=None, max_length=200)
+    resolution: str | None = Field(default=None, pattern="^(RESOLVED|WORKAROUND|UNRESOLVED|UNKNOWN)$")
+    result: str | None = Field(default=None, max_length=4000)
+    follow_up: str | None = Field(default=None, max_length=2000)
+    report_id: uuid.UUID | None = None
+
+
+def update_call(ctx, a: UpdateCallIn):
+    """콜 진행·종결·해결 여부·서비스리포트 연결(종결과 해결 여부는 별개)."""
+    from sqlalchemy import select as _sel
+    from .tools import _out
+    from .. import calls
+    from ..models import User as _U
+    try:
+        t = calls.get(ctx.db, ctx.user, a.call_id)
+        aid = None
+        if a.assignee_email:
+            u = ctx.db.scalar(_sel(_U).where(_U.org_id == ctx.user.org_id, _U.email == a.assignee_email.strip().lower()))
+            if not u:
+                return _out("ERROR", ctx, error="담당 직원 이메일을 찾을 수 없습니다")
+            aid = u.user_id
+        calls.update(ctx.db, ctx.user, t, a.expected_revision, status=a.status, assignee_id=aid, resolution=a.resolution, result=a.result,
+                     follow_up=a.follow_up, report_id=a.report_id)
+    except calls.CallError as e:
+        return _out("ERROR", ctx, error=str(e))
+    d = calls.as_dict(ctx.db, t, ctx.user)
+    return _out("OK", ctx, records=[{k: d[k] for k in ("call_id", "status_label", "resolution_label", "assignee", "reports", "revision")}], total=1)
+
+
+class ListCallsIn(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    status: str | None = Field(default="OPEN_ALL", pattern="^(OPEN_ALL|OPEN|ASSIGNED|IN_PROGRESS|WAITING|FOLLOW_UP|COMPLETED|CANCELLED)$")
+    mine: bool = False
+
+
+def list_calls(ctx, a: ListCallsIn):
+    """콜 목록(기본: 아직 끝나지 않은 콜) + 최근 30일 접수·종결·해결 통계."""
+    from .tools import _out
+    from .. import calls
+    rows = calls.listing(ctx.db, ctx.user, ctx.allowed, a.status, a.mine, 90, 50)
+    return _out("OK" if rows else "EMPTY", ctx, records=[calls.as_dict(ctx.db, t, ctx.user) for t in rows], total=len(rows),
+                stats=calls.stats(ctx.db, ctx.user, ctx.allowed, 30))
+

@@ -604,6 +604,9 @@ from . import visit_prep as _visit_prep  # noqa: E402
 from . import schedule_mutations  # noqa: E402
 
 REGISTRY = {
+    "register_call": (_wt.RegisterCallIn, _wt.register_call, "콜 접수 등록(거래처·장비·내용·접수 경로) — 콜 접수·처리 화면에 나옴"),
+    "update_call": (_wt.UpdateCallIn, _wt.update_call, "콜 배정·진행·종결·해결 여부·서비스리포트 연결(종결≠해결)"),
+    "list_calls": (_wt.ListCallsIn, _wt.list_calls, "콜 목록·접수/종결/해결 통계(읽기)"),
     "make_chart": (_wt.MakeChartIn, _wt.make_chart, "업무 그래프 — 실제 DB 를 서버가 계산(QC 추세·Cal 이력·업무 활동·모델별 장애·거래처별 방문·해결/재발·월별 리포트). 화면이 그린다(읽기)"),
     "make_document": (_wt.MakeDocumentIn, _wt.make_document, "업무 자료 파일 만들기(XLSX·DOCX·PPTX·PDF·MD) — 내려받기 링크, 회사 DB 등록 아님"),
     "search_asset_holdings": (_wt.SearchHoldingsIn, _wt.search_asset_holdings, "자산 대장 보류함 검색(병원명·S/N·모델) — DB 장비 목록에 없는 장비를 찾을 때. 정본 아님."),

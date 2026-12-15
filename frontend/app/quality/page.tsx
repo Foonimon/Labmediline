@@ -34,13 +34,14 @@ export default function Quality() {
   }
   return (
     <>
-      <div className="head"><div><h1>품질 평가</h1><p>규칙 점수 · AI 평가(미실행) · 관리자 평가를 각각 저장 · 배점·기준은 제안값(score-0.1.0-proposal)</p></div></div>
+      <div className="head"><div><h1>품질 평가</h1><p>규칙 점수 · Hermes AI 검수 · 관리자 평가를 각각 저장 · 배점·기준은 제안값(score-0.1.0-proposal)</p></div></div>
       <Guard q={sum}>{(s) => (
         <div className="grid g4">
           <div className="kpi"><span className="l">검증 사례</span><span className="v">{s.total_cases}</span><span className="s">후보 {s.by_type?.CANDIDATE || 0} · 에이전트 실행 {s.by_type?.AGENT_RUN || 0} · 사례 분석 {s.by_type?.CBR_ANALYSIS || 0}</span></div>
           <div className="kpi"><span className="l">실패·보완</span><span className="v">{s.failed}</span><span className="s">치명 실패 {s.by_outcome.FAIL || 0}</span></div>
           <div className="kpi"><span className="l">관리자 평가 완료</span><span className="v">{s.admin_reviewed}</span><span className="s">재검증 {s.revalidated}</span></div>
-          <div className="kpi"><span className="l">AI 자동 평가</span><span className="v" style={{ fontSize: "1rem" }}>미실행</span><span className="s">{s.ai_evaluation}</span></div>
+          <div className="kpi"><span className="l">Hermes AI 검수</span><span className="v" style={{ fontSize: "1rem" }}>사후 검수 완료 {s.ai_evaluation?.post_review_done ?? 0}건</span>
+            <span className="s">대기 {s.ai_evaluation?.post_review_pending ?? 0} · 직원 확인 필요 {s.ai_evaluation?.post_review_flagged ?? 0} · 답변 피드백 미분류 {s.ai_evaluation?.feedback_open ?? 0} · 회귀 사례 {s.ai_evaluation?.regression_cases ?? 0}</span></div>
         </div>
       )}</Guard>
       <section className="panel"><header><h2>사례 목록</h2><SqlBadge /></header>
