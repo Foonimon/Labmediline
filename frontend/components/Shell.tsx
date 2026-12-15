@@ -33,6 +33,7 @@ const NAV: { href: string; label: string; icon: string; admin?: boolean; group?:
   { href: "/comparisons", label: "장비 비교검사", icon: "M4 19h16M7 16V8m5 8V5m5 11v-6" },
   { href: "/knowledge", label: "사내 지식(대화 저장)", icon: "M4 4h12l4 4v12H4zM8 10h8M8 14h8M8 18h5" },
   { href: "/changes", label: "정보 정정 요청", icon: "M4 20h4L19 9l-4-4L4 16zM14 6l4 4" },
+  { href: "/graph", label: "지식 그래프", icon: "M5 6a2 2 0 1 0 0 .01M19 6a2 2 0 1 0 0 .01M12 18a2 2 0 1 0 0 .01M6.5 7.5 11 16.5M17.5 7.5 13 16.5M7 6h10" },
   { href: "/analytics", label: "장애 분석", icon: "M4 20V10m6 10V4m6 16v-7m4 7H3" },
   { href: "/integration", label: "데이터 통합 관리", icon: "M12 3v12m0 0-4-4m4 4 4-4M4 17v3h16v-3", admin: true, group: "데이터·품질 (관리자)" },
   { href: "/ops-load", label: "운영 자료 적재", icon: "M4 4h16v6H4zM4 14h16v6H4zM8 7h.01M8 17h.01", admin: true },

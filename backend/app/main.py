@@ -6,7 +6,7 @@ from fastapi.responses import JSONResponse
 from sqlalchemy import func, select, text
 from sqlalchemy.orm import Session
 
-from .api import questions, comparisons, knowledge, report_edit, report_pdf, direct_records, attachments, auth, candidates, cbr, imports, integration, master_changes, monitor, ops, ops_readonly, hermes, personal, sr_transcript, sr_diagnostics, practical, practice, asset_reconcile, quality, records, schedule_opt, sessions, team, users
+from .api import graph, questions, comparisons, knowledge, report_edit, report_pdf, direct_records, attachments, auth, candidates, cbr, imports, integration, master_changes, monitor, ops, ops_readonly, hermes, personal, sr_transcript, sr_diagnostics, practical, practice, asset_reconcile, quality, records, schedule_opt, sessions, team, users
 from .api.common import Paging, row
 from . import jobs
 from .config import get_settings
@@ -48,7 +48,7 @@ async def _storage_full(_request, exc):
     return JSONResponse(status_code=507, content={"detail": {"code": "STORAGE_FULL", "message": "저장 공간이 부족해 저장하지 못했습니다. 관리자에게 문의하세요(저장 볼륨 확장 필요)"}})
 
 
-for r in (questions, comparisons, knowledge, report_edit, report_pdf, asset_reconcile, direct_records, attachments, auth, imports, integration, candidates, quality, records, sessions, cbr, monitor, master_changes, ops, ops_readonly, hermes, sr_transcript, sr_diagnostics, users, team, practical, personal, schedule_opt, practice):
+for r in (graph, questions, comparisons, knowledge, report_edit, report_pdf, asset_reconcile, direct_records, attachments, auth, imports, integration, candidates, quality, records, sessions, cbr, monitor, master_changes, ops, ops_readonly, hermes, sr_transcript, sr_diagnostics, users, team, practical, personal, schedule_opt, practice):
     app.include_router(r.router)
 app.include_router(monitor.hrouter)
 app.include_router(ops_readonly.arouter)

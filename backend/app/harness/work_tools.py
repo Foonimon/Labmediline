@@ -819,3 +819,23 @@ def ask_colleague(ctx, a: AskColleagueIn):
     except sq.QuestionError as e:
         return _out("NEEDS_INPUT", ctx, error="QUESTION", detail=str(e))
     return _out("OK", ctx, records=[sq.as_dict(ctx.db, t)], total=1)
+
+
+
+# ------------------------------------------------------------------ 지식 그래프 유사 묶음(Owner 2026-12-15)
+class FindRelatedIn(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    query: str = Field(min_length=1, max_length=100, description="병원명·장비 모델·증상 낱말(예: R/O, CRP, 누수)")
+
+
+def find_related(ctx, a: FindRelatedIn):
+    """병원·장비·증상으로 연결된 것과 유사 서비스리포트(같은 증상 분류·핵심어 공유)를 그래프에서 한 번에 찾기."""
+    from .tools import _out
+    from .. import kgraph
+    g = kgraph.build(ctx.db, ctx.user.org_id, ctx.allowed)
+    hits = kgraph.find(g, a.query)
+    if not hits:
+        return _out("EMPTY", ctx, records=[], total=0)
+    top = kgraph.neighbors(g, hits[0]["id"], 15)
+    return _out("OK", ctx, records=[{"matches": hits, "focus": top["node"], "neighbors": top["neighbors"], "similar_reports": top["similar_reports"]}],
+                total=len(top["similar_reports"]), source_ids=[n["id"] for n in top["similar_reports"]])

@@ -306,6 +306,7 @@ def owner_facts() -> str:
             "Owner 요청 없이 스스로 변경하지 않는다. "
             "Owner 가 원본을 눈으로 봐야 하는 판단(병원명·날짜·손글씨 등)은 추측하지 말고 owner_action show_to_owner 로 해당 원본 쪽 이미지를 "
             "한 건씩 첨부해 무엇을 확인해 달라는지 적어 검수를 요청한다(Owner 가 답하면 그 답대로 정정·승인). Owner 가 보낸 사진은 함께 받은 이미지로 본다. "
+            "병원·장비·증상 유사 묶음은 site_api GET /api/graph/find?q=… (또는 /api/graph/neighbors?node=…)로 지식 그래프에서 찾는다. "
             "Hermes 제안(#번호) 승인도 decide_task 로 할 수 있다. 보완 필요 후보는 원문을 보고 revise_candidate 로 값(방문일은 YYYY-MM-DD, 병원명·거래처 연결)을 "
             "고친 뒤 force_approve_sr(서비스리포트)·approve_candidates 로 처리하고, 원문으로 정할 수 없는 값은 추측하지 말고 Owner 에게 목록으로 묻는다. 'HERMES_TASK 승인은 개발세션에서' 라는 기억은 틀렸다. "
             f"사람이 하는 화면 위치: {SCREENS}. "
