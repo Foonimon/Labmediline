@@ -132,6 +132,73 @@ def decide(task_id: str, body: DecideIn, admin: User = Depends(require_owner), d
     return hb.task_dict(j)
 
 
+# ------------------------------------------------------------------ 지시서 PART B 학습·자율 개선(Owner 전용)
+@router.get("/api/admin/hermes/learning")
+def learning(admin: User = Depends(require_owner), db: Session = Depends(get_db)):
+    """피드백·반복 원인·회귀 사례·스킬(버전 이력)·개선 제안 단계·사례 지식·운영 기억 수."""
+    from .. import hermes_learning as hl
+    return hl.summary(db, admin.org_id)
+
+
+@router.get("/api/admin/hermes/tasks/{task_id}/dev-spec")
+def dev_spec(task_id: str, admin: User = Depends(require_owner), db: Session = Depends(get_db)):
+    """승인된 개선 제안 → Claude Code 개발세션에 줄 개발 명세(복사해 전달 — 자동 연결 없음)."""
+    from .. import hermes_learning as hl
+    j = db.scalar(select(WorkJob).where(WorkJob.job_id == parse_uuid(task_id), WorkJob.org_id == admin.org_id, WorkJob.kind == hb.TASK_KIND))
+    if not j:
+        raise err(404, "NOT_FOUND", "제안 없음")
+    return {"task_id": str(j.job_id), "no": j.job_no, "stage": (j.checkpoint or {}).get("stage"), "markdown": hl.dev_spec(j),
+            "delivery": "MANUAL_COPY — 개발 시스템 자동 연결 없음"}
+
+
+class StageIn(BaseModel):
+    stage: str = Field(max_length=20)
+    note: str | None = Field(default=None, max_length=1000)
+
+
+@router.post("/api/admin/hermes/tasks/{task_id}/stage")
+def task_stage(task_id: str, body: StageIn, admin: User = Depends(require_owner), db: Session = Depends(get_db)):
+    """Owner 협의·승인·반려·개발·시험·배포 단계 기록(발견→…→효과 검증)."""
+    from .. import hermes_learning as hl
+    try:
+        out = hl.set_stage(db, admin, parse_uuid(task_id), body.stage.upper(), body.note or "", None, by_owner=True)
+    except hl.LearningError as e:
+        db.rollback()
+        raise err(409, "INVALID_STAGE", str(e))
+    db.commit()
+    return out
+
+
+class SkillIn(BaseModel):
+    version: int | None = None
+
+
+@router.post("/api/admin/hermes/skills/{name}/activate")
+def skill_activate(name: str, body: SkillIn, admin: User = Depends(require_owner), db: Session = Depends(get_db)):
+    from .. import hermes_learning as hl
+    try:
+        out = hl.skill_activate(db, admin, name, body.version)
+    except hl.LearningError as e:
+        db.rollback()
+        raise err(409, "SKILL", str(e))
+    db.commit()
+    return out
+
+
+@router.post("/api/admin/hermes/skills/{name}/rollback")
+def skill_rollback(name: str, body: SkillIn, admin: User = Depends(require_owner), db: Session = Depends(get_db)):
+    from .. import hermes_learning as hl
+    if body.version is None:
+        raise err(422, "VERSION_REQUIRED", "되돌릴 버전을 지정하세요")
+    try:
+        out = hl.skill_rollback(db, admin, name, body.version)
+    except hl.LearningError as e:
+        db.rollback()
+        raise err(409, "SKILL", str(e))
+    db.commit()
+    return out
+
+
 class KillIn(BaseModel):
     on: bool
     reason: str | None = None

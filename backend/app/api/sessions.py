@@ -392,3 +392,29 @@ def decide_save_proposal(session_id: str, proposal_id: str, body: SaveDecisionIn
         raise err(409, "EXPIRED", "저장 제안 시간이 지났습니다(30분). AI 에게 다시 저장을 요청하세요.")
     db.commit()
     return r
+
+
+class FeedbackIn(BaseModel):
+    kind: str = Field(pattern="^(CORRECT|WRONG|INSUFFICIENT|WRONG_DEVICE|STALE|NOT_EXECUTED|SOURCE_MISMATCH)$")
+    note: str | None = Field(default=None, max_length=1000)
+
+
+@router.post("/api/sessions/{session_id}/messages/{message_id}/feedback")
+def answer_feedback(session_id: str, message_id: str, body: FeedbackIn, user: User = Depends(current_user), db: Session = Depends(get_db)):
+    """지시서 §16: 본인 대화의 AI 답변 피드백(정확함·잘못됨·부족함·다른 장비·지난 정보·실행 안 됨·원본과 다름). Hermes 가 원인을 분류한다."""
+    from .. import hermes_learning as hl
+    from ..models import Message
+    sess = db.get(ChatSession, parse_uuid(session_id))
+    if not sess or sess.user_id != user.user_id:
+        raise err(404, "NOT_FOUND", "대화 없음")
+    msg = db.get(Message, parse_uuid(message_id))
+    if not msg or msg.session_id != sess.session_id:
+        raise err(404, "NOT_FOUND", "메시지 없음")
+    try:
+        out = hl.give_feedback(db, user, sess, msg, body.kind, body.note or "")
+    except hl.LearningError as e:
+        db.rollback()
+        raise err(409, "FEEDBACK", str(e))
+    db.commit()
+    return out
+

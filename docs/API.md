@@ -16,6 +16,8 @@
 | POST | `/api/admin/asset-reconcile/preview` | Preview | asset-reconcile |
 | POST | `/api/admin/asset-reconcile/refresh` | Refresh | asset-reconcile |
 | GET | `/api/admin/audit` | Audit Log |  |
+| GET | `/api/admin/hermes/changes` | Hermes Changes | hermes |
+| POST | `/api/admin/hermes/changes/{audit_id}/undo` | Hermes Change Undo | hermes |
 | GET | `/api/admin/hermes/cleanup` | Cleanup List | hermes |
 | POST | `/api/admin/hermes/cleanup` | Cleanup | hermes |
 | GET | `/api/admin/hermes/conversation` | Conversation | hermes |
@@ -23,10 +25,15 @@
 | POST | `/api/admin/hermes/instruct` | Instruct | hermes |
 | GET | `/api/admin/hermes/instruct/{job_id}` | Instruct Result | hermes |
 | POST | `/api/admin/hermes/kill` | Kill | hermes |
+| GET | `/api/admin/hermes/learning` | Learning | hermes |
 | GET | `/api/admin/hermes/overview` | Overview | hermes |
+| POST | `/api/admin/hermes/skills/{name}/activate` | Skill Activate | hermes |
+| POST | `/api/admin/hermes/skills/{name}/rollback` | Skill Rollback | hermes |
 | GET | `/api/admin/hermes/status` | Status | hermes |
 | GET | `/api/admin/hermes/tasks` | Tasks | hermes |
 | POST | `/api/admin/hermes/tasks/{task_id}/decide` | Decide | hermes |
+| GET | `/api/admin/hermes/tasks/{task_id}/dev-spec` | Dev Spec | hermes |
+| POST | `/api/admin/hermes/tasks/{task_id}/stage` | Task Stage | hermes |
 | POST | `/api/admin/hermes/upload` | Upload Image | hermes |
 | GET | `/api/admin/ops-readonly` | Admin List Queries | ops-readonly |
 | GET | `/api/admin/ops-readonly/{name}` | Admin Query | ops-readonly |
@@ -221,6 +228,8 @@
 | POST | `/api/sessions/{session_id}/attachments/{document_id}/retype` | Retype | attachments |
 | GET | `/api/sessions/{session_id}/inbox` | Inbox | sessions |
 | GET | `/api/sessions/{session_id}/messages` | Messages | sessions |
+| POST | `/api/sessions/{session_id}/messages/{message_id}/feedback` | Answer Feedback | sessions |
+| POST | `/api/sessions/{session_id}/save-proposals/{proposal_id}` | Decide Save Proposal | sessions |
 | GET | `/api/sessions/{session_id}/work-record` | Get Work Record | sessions |
 | PATCH | `/api/sessions/{session_id}/work-record` | Edit Work Record | sessions |
 | POST | `/api/sessions/{session_id}/work-record/submit` | Submit Work Record | sessions |

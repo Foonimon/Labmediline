@@ -432,6 +432,50 @@ def read_registration_source(db, org, user, a: RegRefIn) -> dict:
     return pr.source(db, org, user, a.candidate_id)
 
 
+class FeedbackListIn(BaseModel):
+    status: str = Field(default="OPEN", pattern="^(OPEN|CLASSIFIED|RESOLVED|CONFIRMED_OK|ALL)$")
+    limit: int = Field(default=20, ge=1, le=50)
+
+
+class OpsSearchIn(BaseModel):
+    query: str = Field(default="", max_length=200)
+    kind: str | None = Field(default=None, max_length=30)
+
+
+def answer_feedback(db, org, user, a: FeedbackListIn) -> dict:
+    from . import hermes_learning as hl
+    items = hl.feedback_items(db, org, user, a.status, a.limit)
+    return {"items": items, "total_count": len(items), "causes": hl.CAUSES, "remedies": hl.REMEDIES,
+            "rule": "직원이 피드백으로 제출한 답변 한 쌍만. 웹 근거 답변 본문은 받지 않으며 기억·스킬에 저장 금지. 평가 데이터는 인사 평가에 쓰지 않음."}
+
+
+def feedback_repeats(db, org, _user, a: DaysIn) -> dict:
+    from . import hermes_learning as hl
+    return hl.repeats(db, org, a.days)
+
+
+def tool_gap_signals(db, org, _user, a: DaysIn) -> dict:
+    from . import hermes_learning as hl
+    return hl.tool_gap_signals(db, org, a.days)
+
+
+def skills_list(db, org, _user, _a: NoArgs) -> dict:
+    from . import hermes_learning as hl
+    return {"items": hl.skills(db, org, include_history=True),
+            "rule": "활성(ACTIVE) 버전 절차를 따른다. 새 절차는 owner_action skill_propose → 격리 평가 skill_evaluate → Owner 승인(화면)으로 활성."}
+
+
+def ops_memory_search(db, org, _user, a: OpsSearchIn) -> dict:
+    from . import hermes_learning as hl
+    return {"items": hl.ops_search(db, org, a.query, a.kind)}
+
+
+def proposals(db, org, _user, a: LimitIn) -> dict:
+    from .hermes_bridge import TASK_KIND, task_dict
+    rows = db.scalars(select(WorkJob).where(WorkJob.org_id == org, WorkJob.kind == TASK_KIND).order_by(WorkJob.created_at.desc()).limit(a.limit))
+    return {"items": [task_dict(j) | {"stage": (j.checkpoint or {}).get("stage"), "proposal": (j.checkpoint or {}).get("proposal")} for j in rows]}
+
+
 # ------------------------------------------------------------------ 묶음 정의
 GROUPS: dict[str, dict] = {
     "review": {"title": "검수 대기·차단 코드", "tools": {
@@ -460,6 +504,13 @@ GROUPS: dict[str, dict] = {
         "get_answer_evidence": (AnswerEvidenceIn, "답변 본문과 그 답변이 받은 회사 DB 조회 결과(대조용)", get_answer_evidence)}},
     "web": {"title": "외부 웹 재확인(웹 자료 사내 DB 반영 전 검수 전용)", "tools": {
         "web_check": (WebCheckIn, "공개 웹을 독립 재검색해 주장 확인(회사 내부 정보 넣지 말 것)", web_check)}},
+    "learning": {"title": "학습·자율 개선(지시서 §12~§16) — 답변 피드백·반복 오류·도구 공백 신호·스킬·운영 기억·개선 제안", "tools": {
+        "answer_feedback": (FeedbackListIn, "직원이 AI 답변에 남긴 피드백(그 답변·바로 앞 질문·도구 상태·사실 대조, 웹 근거 본문 제외). 판정은 owner_action classify_feedback", answer_feedback),
+        "feedback_repeats": (DaysIn, "피드백 종류·원인별 건수, 반복 원인, 회귀 평가 사례 현황", feedback_repeats),
+        "tool_gap_signals": (DaysIn, "직원 AI 실행 기록 집계: 도구별 성공·빈 결과·오류, 반복 조회, 반복 호출, 사실 대조 실패, 피드백 반복 → 개선 힌트", tool_gap_signals),
+        "skills_list": (NoArgs, "Hermes 업무 스킬(활성 절차·후보·평가·버전 이력) — 작업 전 활성 스킬 절차 확인", skills_list),
+        "ops_memory_search": (OpsSearchIn, "Hermes 운영 기억 검색(과거 검수 오류·품질 문제·실패 원인·정책·절차·결정·결과)", ops_memory_search),
+        "proposals": (LimitIn, "개선 제안(HERMES_TASK) 목록 — 단계·구조화 제안·결정 이력", proposals)}},
     "report_split": {"title": "SR 분리 판독(한 건으로 뭉친 채팅 등록 리포트)", "tools": {
         "find_merged_reports": (MergeScanIn, "원본 대화에 건별 분리 요청(따로·각각·두 건)이 있는 채팅 등록 SR 후보", find_merged_reports),
         "read_report_source": (ReportSourceIn, "SR 정본 값 + 원본 업무 대화(가림·접근 감사) — 분리 판단용", read_report_source)}},

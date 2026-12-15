@@ -27,7 +27,7 @@ TASK_KIND = "HERMES_TASK"
 RISKS = ("LOW", "MEDIUM", "HIGH")
 # Human Gate 대상(사이트 정책): 제안은 가능하지만 실행은 항상 관리자 승인 후 기존 결정론 코드가 수행.
 GATED_ACTIONS = ("DB_CHANGE", "MANUAL_CHANGE", "REPROCESS", "BULK_LOAD", "DEPLOY", "PERMISSION_CHANGE", "EXTERNAL_CONNECT",
-                 "COST", "SENSITIVE_EXPORT", "NEW_AUTOMATION", "REPORT", "INVESTIGATE", "OTHER")
+                 "COST", "SENSITIVE_EXPORT", "NEW_AUTOMATION", "NEW_TOOL", "SKILL_CHANGE", "REPORT", "INVESTIGATE", "OTHER")
 
 
 class HermesUnavailable(RuntimeError):
@@ -142,8 +142,13 @@ AUTO_PROMPT = """[자동 점검 — Owner 가 사전 승인한 자율 처리(Own
    건별로 따로 작성 요청했는데 한 건으로 뭉친 리포트는 split_report 로 나눈다.
 4-0) 배정 대기(담당자 없는 방문 일정)가 있으면 owner_action recommend_assignment {all_pending: true} 로 엔지니어 후보를 배정 담당 관리자에게 보낸다(배정은 하지 않음).
 4-1) 직원에게 보낸 질문에 답이 왔으면(owner_action questions_asked) 그 답대로 처리한다(예: 병원 확인 → comparison_store 로 거래처 연결·확정). 답이 애매하면 다시 묻는다(ask_staff).
+4-2) 학습·개선(지시서 §12~§16, learning 묶음): 작업 전 skills_list 의 활성 스킬 절차를 따른다. answer_feedback 의 새 피드백은 질문·답·도구 상태를
+   보고 classify_feedback(원인·조치, 교정 답이 확실하면 register_regression=true)로 분류한다. 리포트 데이터 오류면 근거 확인 후 교정, 도구 부족이
+   반복되면(feedback_repeats·tool_gap_signals) propose_task(action_type NEW_TOOL, proposal{...})로 Owner 에게 제안한다(같은 제안 반복 금지).
+   사후 검수를 통과한 리포트에서 다른 직원에게 도움이 될 경험은 case_knowledge(사실/직원 경험 가설 구분, 같은 모델·적용 조건)로 남기고,
+   검수에서 배운 오류·품질 문제는 ops_memory_save 로 남긴다. 웹 자료는 기억·스킬·사례 지식에 넣지 않는다.
 5) 하지 않는 것: DOC-0020·DOC-0021 비교검사(K1 — 다른 직원 검수 대기), 계정·권한·비밀번호, 삭제. 원문에 없는 값 만들기.
-마지막에 한국어로 짧게: 승인 n건 · 정정 n건 · 사후 검수 n건(이상 n건, 확인 요청 보낸 직원) · 분리 n건 · Owner 확인 요청 n건(무엇을) · 손대지 않은 것과 이유."""
+마지막에 한국어로 짧게: 승인 n건 · 정정 n건 · 사후 검수 n건(이상 n건, 확인 요청 보낸 직원) · 분리 n건 · 피드백 분류 n건 · 개선 제안 n건 · Owner 확인 요청 n건(무엇을) · 손대지 않은 것과 이유."""
 
 
 DOC_PROMPT = """[자료 판독 — Owner 사전 승인 자율 처리(Owner 2026-12-14, K3 해제: "올리는 즉시 Hermes 가 자가 판단 후 구조화해 DB 저장")]
@@ -246,18 +251,20 @@ def maybe_auto(db: Session) -> str:
                              (SELECT coalesce(max(created_at)::text, '') FROM record_candidates WHERE org_id = :o),
                              (SELECT coalesce(max(completed_at)::text, '') FROM practical_tasks WHERE org_id = :o AND kind = 'QUESTION'
                                 AND created_by = :u),
-                             (SELECT count(*) FROM record_registrations WHERE org_id = :o AND review_status = 'PENDING_AI')"""),
+                             (SELECT count(*) FROM record_registrations WHERE org_id = :o AND review_status = 'PENDING_AI'),
+                             (SELECT count(*) FROM failure_items f JOIN validation_cases v ON v.case_id = f.case_id
+                                WHERE v.org_id = :o AND f.category = 'FB' AND f.status = 'OPEN')"""),
                      {"o": owner.org_id, "u": owner.user_id}).first()
-    pending, last_reg, last_cand, last_ans, to_review = int(row[0]), row[1], row[2], row[3], int(row[4])
+    pending, last_reg, last_cand, last_ans, to_review, feedback = int(row[0]), row[1], row[2], row[3], int(row[4]), int(row[5])
     from . import assignment
     to_assign = len(assignment.pending(db, owner.org_id))   # v2.4 배정 추천 대기
-    fp = f"{pending}|{last_reg}|{last_cand}|{last_ans}|{to_review}|{to_assign}"   # 사후 검수·배정 대기 수(v2.4)가 줄면 다음 묶음 계속
+    fp = f"{pending}|{last_reg}|{last_cand}|{last_ans}|{to_review}|{to_assign}|{feedback}"   # 사후 검수·배정·답변 피드백 대기(§16)가 줄면 다음 묶음 계속
     last = db.scalar(select(WorkJob).where(WorkJob.org_id == owner.org_id, WorkJob.kind == INSTRUCT_KIND,
                                            WorkJob.checkpoint["auto"].astext == "true").order_by(WorkJob.created_at.desc()).limit(1))
     last_ok = bool(last and last.status == "SUCCEEDED" and not (last.checkpoint or {}).get("error"))
     if last and last_ok and (last.checkpoint or {}).get("fingerprint") == fp:
         # 지시서 §4: 점검이 '성공'으로 끝났어도 사후 검수·배정 대기가 남아 있으면 간격의 2배가 지나면 다시 처리(놓친 건 재처리)
-        if not (to_review or to_assign) or (last.created_at and datetime.now(timezone.utc) - last.created_at
+        if not (to_review or to_assign or feedback) or (last.created_at and datetime.now(timezone.utc) - last.created_at
                                             < timedelta(minutes=2 * max(5, s.hermes_auto_interval_minutes))):
             return "unchanged"   # 실패한 점검(배포 중 재시작 등)은 간격이 지나면 다시 시도
     if last and last.created_at and datetime.now(timezone.utc) - last.created_at < timedelta(minutes=max(5, s.hermes_auto_interval_minutes)):
@@ -265,11 +272,12 @@ def maybe_auto(db: Session) -> str:
     parts = ((last.checkpoint or {}).get("fingerprint") or "").split("|") if last else []
     prev_reg = parts[1] if len(parts) > 1 else None
     prev_ans = parts[3] if len(parts) > 3 else None
-    if pending == 0 and to_review == 0 and to_assign == 0 and (not last_reg or last_reg == prev_reg) and (not last_ans or last_ans == prev_ans):   # 대기·검수·새 등록·새 답 모두 없음
+    if pending == 0 and to_review == 0 and to_assign == 0 and feedback == 0 and (not last_reg or last_reg == prev_reg) and (not last_ans or last_ans == prev_ans):   # 대기·검수·피드백·새 등록·새 답 모두 없음
         return "nothing"
     j = enqueue_instruct(db, owner, AUTO_PROMPT, [], auto=True)
     j.checkpoint = {**(j.checkpoint or {}), "fingerprint": fp}
-    audit(db, org_id=owner.org_id, actor_id=owner.user_id, action="hermes.auto_check", detail={"pending": pending, "post_review": to_review, "assign": to_assign})
+    audit(db, org_id=owner.org_id, actor_id=owner.user_id, action="hermes.auto_check", detail={"pending": pending, "post_review": to_review, "assign": to_assign,
+                                                                                             "feedback": feedback})
     db.commit()
     return "enqueued"
 
@@ -412,7 +420,8 @@ def delegate(db: Session, staff: User, question: str, session_id) -> dict:
 
 
 # ------------------------------------------------------------------ 제안(승인 대기 작업)
-def propose(db: Session, agent: User, *, title: str, description: str, action_type: str, risk: str) -> tuple[WorkJob, bool]:
+def propose(db: Session, agent: User, *, title: str, description: str, action_type: str, risk: str, proposal: dict | None = None,
+            stage: str | None = None) -> tuple[WorkJob, bool]:
     if action_type not in GATED_ACTIONS:
         action_type = "OTHER"
     risk = risk if risk in RISKS else "MEDIUM"
@@ -423,13 +432,20 @@ def propose(db: Session, agent: User, *, title: str, description: str, action_ty
         return existing, False                      # 같은 날 같은 제안 중복 방지(멱등)
     j = WorkJob(org_id=agent.org_id, kind=TASK_KIND, ref_id=uuid.uuid4(), idempotency_key=key, user_id=agent.user_id, status="AWAITING_APPROVAL",
                 attempts=0, max_attempts=1, needs_admin=True,
-                checkpoint={"title": title[:200], "description": description[:4000], "action_type": action_type, "risk": risk, "proposed_by": "hermes"},
+                checkpoint={"title": title[:200], "description": description[:4000], "action_type": action_type, "risk": risk, "proposed_by": "hermes",
+                            **({"proposal": _clean_proposal(proposal)} if proposal else {}),
+                            "stage": stage if stage in ("DISCOVERED", "ANALYZED", "PROPOSED") else "PROPOSED"},
                 history=[{"at": datetime.now(timezone.utc).isoformat(), "outcome": "PROPOSED", "by": "hermes"}])
     db.add(j)
     db.flush()
     audit(db, org_id=agent.org_id, actor_id=agent.user_id, action="hermes.propose", target_type="work_job", target_id=j.job_id,
           detail={"action_type": action_type, "risk": risk})
     return j, True
+
+
+def _clean_proposal(p):
+    from .hermes_learning import clean_proposal
+    return clean_proposal(p)
 
 
 def decide(db: Session, admin: User, job_id, decision: str, note: str | None) -> WorkJob:
@@ -441,6 +457,8 @@ def decide(db: Session, admin: User, job_id, decision: str, note: str | None) ->
         raise ValueError("INVALID_TRANSITION")
     j.status = {"APPROVE": "APPROVED", "REJECT": "REJECTED", "STOP": "CANCELLED"}[decision]
     j.needs_admin = False
+    if decision in ("APPROVE", "REJECT"):   # 지시서 §14 단계 흐름과 맞춤(승인·반려)
+        j.checkpoint = {**(j.checkpoint or {}), "stage": j.status}
     if decision != "APPROVE":
         j.finished_at = datetime.now(timezone.utc)
     j.history = (j.history or []) + [{"at": datetime.now(timezone.utc).isoformat(), "outcome": j.status, "by": str(admin.user_id), "note": note}]
@@ -453,6 +471,7 @@ def task_dict(j: WorkJob) -> dict:
     c = j.checkpoint or {}
     return {"task_id": str(j.job_id), "no": j.job_no, "status": j.status, "title": c.get("title"), "description": c.get("description"),
             "action_type": c.get("action_type"), "risk": c.get("risk"), "history": j.history or [],
+            "stage": c.get("stage"), "proposal": c.get("proposal"),
             "created_at": j.created_at.isoformat() if j.created_at else None}
 
 
@@ -519,8 +538,14 @@ MCP_TOOLS = {
                      "Owner 지시 실행(Owner 가 Hermes 화면에서 요청한 일을 지금 처리 중일 때만 동작, 스스로 실행 불가). 사이트 API 범용 실행(site_api)·후보 정정(revise_candidate)·서비스리포트 강제 승인(force_approve_sr)·리포트 분리(split_report)·일괄 승인·반려·재시도·실패 정리(보존형)·제안 결정·비교검사 처리·업로드 자료 판독(hermes_read)·판독값 확인(confirm_hermes_values, Owner 가 원본 대조했다고 말할 때만). name=describe 로 도구·인자 확인. 실행 전 대상 건수를 조회로 확인하고 결과를 그대로 보고"),
     "propose_task": ({"type": "object", "required": ["title", "description", "action_type", "risk"], "additionalProperties": False, "properties": {
         "title": {"type": "string", "maxLength": 200}, "description": {"type": "string", "maxLength": 4000},
-        "action_type": {"type": "string", "enum": list(GATED_ACTIONS)}, "risk": {"type": "string", "enum": list(RISKS)}}},
-        "관리자 승인 대기 작업 제안(실행하지 않음). DB 변경·재처리·배포·권한·외부 연결·비용·민감정보 전송·새 자동 실행은 반드시 이 도구로 제안만 한다."),
+        "action_type": {"type": "string", "enum": list(GATED_ACTIONS)}, "risk": {"type": "string", "enum": list(RISKS)},
+        "stage": {"type": "string", "enum": ["DISCOVERED", "ANALYZED", "PROPOSED"]},
+        "proposal": {"type": "object", "additionalProperties": False, "properties": {k: {"type": "string", "maxLength": 3000} for k in (
+            "problem", "frequency", "evidence", "why_not_existing", "needed", "reuse", "io", "effect", "permissions", "data_impact",
+            "implementation", "verification", "cost", "owner_questions")}}}},
+        "관리자 승인 대기 작업 제안(실행하지 않음). DB 변경·재처리·배포·권한·외부 연결·비용·민감정보 전송·새 자동 실행은 반드시 이 도구로 제안만 한다. "
+        "지시서 §14: 업무에 필요한 도구·기능이 없다고 판단하면(learning 묶음 tool_gap_signals 근거) action_type NEW_TOOL + proposal(문제·빈도·근거·기존 도구로 "
+        "어려운 이유·필요한 도구·재사용 가능성·입출력·효과·권한·데이터 영향·구현·검증·비용·Owner 확인 사항)으로 제안 → Owner 협의(proposal_update) → 승인 시 개발 명세."),
 }
 
 
@@ -564,8 +589,9 @@ def _mcp_call(db: Session, agent: User, name: str, args: dict) -> dict:
         missing = [k for k in ("title", "description", "action_type", "risk") if not str(args.get(k) or "").strip()]
         if missing:
             raise ValueError("missing: " + ",".join(missing))
-        j, new = propose(db, agent, title=str(args["title"]), description=str(args["description"]), action_type=str(args["action_type"]), risk=str(args["risk"]))
-        return {"task": task_dict(j), "created": new, "note": "관리자 승인 전에는 실행되지 않습니다"}
+        j, new = propose(db, agent, title=str(args["title"]), description=str(args["description"]), action_type=str(args["action_type"]), risk=str(args["risk"]),
+                         proposal=args.get("proposal"), stage=args.get("stage"))
+        return {"task": task_dict(j) | {"stage": (j.checkpoint or {}).get("stage")}, "created": new, "note": "관리자 승인 전에는 실행되지 않습니다"}
     raise KeyError(name)
 
 

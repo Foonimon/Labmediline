@@ -50,6 +50,7 @@ export function Bubble({ m, selected, onSelect, onOpen, onChoice, sessionId }: {
       {Array.isArray(b.registration_proposals) && [...new Set(b.registration_proposals.map((x: any) => x.document_id || ""))].map((doc: any) =>
         <DirectSourcePanel key={doc || "session"} sessionId={urlSid(sessionId)} documentId={doc || undefined} />)}
       {b.execution_route === "DIRECT_AGENT" && !(b.evidence?.web?.results?.length || b.evidence?.web_sources?.length) && <div className="row" style={{ marginTop: 6 }}><SaveKnowledgeChip m={m} /></div>}
+      {b.execution_route === "DIRECT_AGENT" && m.message_id && !String(m.message_id).startsWith("tmp") && <FeedbackBar m={m} b={b} sessionId={urlSid(sessionId)} />}
       {(b.evidence?.direct_tools?.length > 0 || b.evidence?.web) && <div className="row" style={{ marginTop: 6 }}>
         {b.evidence?.direct_tools?.length > 0 && <button className="chip" onClick={(e) => { e.stopPropagation(); onOpen("ev"); }}>근거·출처 보기</button>}
         {b.evidence?.web && <button className="chip" onClick={(e) => { e.stopPropagation(); onOpen("web"); }}>웹검색 출처 보기</button>}</div>}
@@ -277,3 +278,28 @@ function dcText(dc: any): string {
     `② web_check 재검색: ${wc.status === "RUN" ? `${wc.with_results}건(서버 기록${wc.mock ? " · MOCK" : ""})` : wc.status === "FAILED" ? "실패" : "미실행"}`,
     `③ Hermes 자체 검색: ${self}`, `④ 확인된 출처 ${dc.confirmed_sources?.length ?? 0}곳`].join("\n");
 }
+
+
+/** 지시서 §16: AI 답변 피드백 — 본인 대화에서만. Hermes 가 원인을 분류해 데이터·검색·스킬·도구 개선과 회귀 평가로 연결한다. */
+const FB: Record<string, string> = { CORRECT: "정확함", WRONG: "정보가 잘못됨", INSUFFICIENT: "정보가 부족함", WRONG_DEVICE: "다른 장비 정보",
+  STALE: "이미 수정된 과거 정보", NOT_EXECUTED: "요청한 일이 실행 안 됨", SOURCE_MISMATCH: "원본과 설명이 다름" };
+function FeedbackBar({ m, b, sessionId }: { m: any; b: any; sessionId: string }) {
+  const [cur, setCur] = useState<string | null>(b.feedback?.kind || null);
+  const [busy, setBusy] = useState(false);
+  const send = async (kind: string) => {
+    const note = kind === "CORRECT" ? "" : (prompt(`'${FB[kind]}' — 무엇이 문제였는지 짧게 적어 주세요(선택)`) ?? null);
+    if (note === null) return;
+    setBusy(true);
+    try { await api.post(`/api/sessions/${sessionId}/messages/${m.message_id}/feedback`, { kind, note }); setCur(kind); }
+    catch { /* 화면 유지 — 다시 누르면 됨 */ } finally { setBusy(false); }
+  };
+  return <div className="row fb-bar" style={{ marginTop: 6, gap: 6 }} onClick={(e) => e.stopPropagation()}>
+    <button className={`chip${cur === "CORRECT" ? " on" : ""}`} disabled={busy} onClick={() => send("CORRECT")} aria-pressed={cur === "CORRECT"}>👍 정확함</button>
+    <select aria-label="답변 문제 알리기" disabled={busy} value={cur && cur !== "CORRECT" ? cur : ""} onChange={(e) => e.target.value && send(e.target.value)}>
+      <option value="">문제 알리기…</option>
+      {Object.entries(FB).filter(([k]) => k !== "CORRECT").map(([k, v]) => <option key={k} value={k}>{v}</option>)}
+    </select>
+    {cur && <span className="note">피드백: {FB[cur]} — Hermes 가 원인을 확인합니다</span>}
+  </div>;
+}
+

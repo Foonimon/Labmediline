@@ -477,3 +477,12 @@ T01 검증 ID T01-01~12는 A33-AI-01/03/04/05, R-AI31-02/03 및 F06/F07/F08/F10 
 | FX-P1-CAL | §9.4 | 일정 화면 역할별 노출 점검 | CONFLICT — Owner 확인 필요(캘린더 상세 전 직원 공개 vs 12-15 업무 현황 '외근·휴가만') | `api/team.py` |
 | FX-P1-QC | §9.1 | 직접 등록 QC/Cal 검수 상태와 통계 반영 분리 표시 | LOCAL_PASS(기존 화면 확인, D5 Owner 결정 유지) | `direct-records/page.tsx` |
 
+## 통합 지시서 PHASE 2 (2026-12-16) — Hermes 학습·자율 개선, migration 없음
+| ID | 지시서 | 요구 | 상태 | 근거·시험 |
+|---|---|---|---|---|
+| FX-P2-CYCLE | §11·§13 | 사건 1건 전체 순환(등록→검수→질문→정정→재검수→사례 지식→다른 직원 검색→피드백→분류·교정→회귀→효과) | LOCAL_PASS(MOCK Hermes 호출) | `test_hermes_learning.py::test_one_case_through_the_whole_learning_cycle` |
+| FX-P2-MEM | §12 | 목적별 기억(개인·공용·운영·평가) 분리, 버전·근거·상태 | LOCAL_PASS — 개인·공용은 기존, 운영=HERMES_OPS, 평가=regression_cases | `hermes_learning.py` |
+| FX-P2-TOOLGAP | §14 | 도구 공백 탐지·구조화 제안·단계·개발 명세 | LOCAL_PASS — 개발 시스템 자동 연결 없음(명세 복사) | `tool_gap_signals`·`set_stage`·`dev_spec` |
+| FX-P2-SKILL | §15 | 스킬 버전·이유·오류 사례·격리 평가·Owner 승인·복구 | LOCAL_PASS — 평가는 Hermes 기록(자동 하네스 아님) | `skill_*` · `test_hermes_learning.py` |
+| FX-P2-FB | §16 | 피드백 7종 → 원인 10종 분류 → 조치·회귀 사례·반복 평가 | LOCAL_PASS | `give_feedback`·`classify`·`repeats` |
+

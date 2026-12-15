@@ -153,6 +153,7 @@ def _commit(db, user, sess, prop: dict, approval_message_id) -> dict:
     hermes_verify.enqueue_finding(db, user, sess.session_id, prop["target"], tid)   # 사내 DB 반영 전 Hermes 웹 검수(정책 유지)
     return out
 NOTE_PENDING = "Hermes 웹 검수 대기"
+_HIDDEN = ("HERMES_SKILL", "HERMES_OPS")   # Hermes 전용(스킬·운영 기억) — 직원 공용 지식 검색 제외(지시서 §12)
 PENDING_TYPE = "WEB_FINDING_PENDING"   # Hermes 웹 검수 전(검색 대상 아님) → 통과 시 WEB_FINDING, 불일치 시 WEB_FINDING_REJECTED
 
 
@@ -292,14 +293,15 @@ def search_shared_knowledge(ctx, a: SearchSharedKnowledgeIn):
         MemoryVersion.org_id == ctx.user.org_id).group_by(MemoryVersion.subject_type, MemoryVersion.subject_id).subquery()
     q = select(MemoryVersion).join(latest, and_(latest.c.subject_type == MemoryVersion.subject_type, latest.c.subject_id == MemoryVersion.subject_id,
                                                 latest.c.v == MemoryVersion.version)).where(   # REC-04: 같은 대상은 최신 버전만(개정 전 요약 제외)
-        MemoryVersion.org_id == ctx.user.org_id, MemoryVersion.subject_type.not_in((PENDING_TYPE, "WEB_FINDING_REJECTED")))
+        MemoryVersion.org_id == ctx.user.org_id, MemoryVersion.subject_type.not_in((PENDING_TYPE, "WEB_FINDING_REJECTED", *_HIDDEN)))
     if terms:
         q = q.where(or_(*[MemoryVersion.summary.ilike(f"%{t}%") for t in terms]))
     rows = ctx.db.scalars(q.order_by(MemoryVersion.created_at.desc()).limit(a.limit)).all()
     from ..chat_knowledge import DELETED
+    from ..hermes_learning import present
     recs = [{"kind": {"WEB_FINDING": "웹 출처 공용 지식(직원 승인 저장)", "SERVICE_REPORT": "서비스리포트 요약",
-                      "CHAT_KNOWLEDGE": "직원 대화 저장 지식"}.get(m.subject_type, m.subject_type),
-             "summary": m.summary, "saved_at": m.created_at.isoformat(),
+                      "CHAT_KNOWLEDGE": "직원 대화 저장 지식", "CASE_KNOWLEDGE": "사례 지식(Hermes 정리 — 사실/가설·적용 조건 확인)"}.get(m.subject_type, m.subject_type),
+             "summary": m.summary, **present(ctx.db, m), "saved_at": m.created_at.isoformat(),
              "knowledge_id": str(m.subject_id), "subject_type": m.subject_type, "version": m.version}   # 지시서 §8.2: 정본 버전 연결
             for m in rows if not m.summary.startswith(DELETED)]
     return _out("OK" if recs else "EMPTY", ctx, records=recs, total=len(recs))

@@ -569,6 +569,77 @@ def split_report(db, owner, a):
         return {"error": e.code, "message": e.message}
 
 
+# ------------------------------------------------------------------ 지시서 PART B 학습·자율 개선(§12~§16)
+def _learn(fn):
+    """학습 도구 공통: LearningError → 오류 응답(롤백), 성공 시 커밋."""
+    def run(db, owner, a):
+        from . import hermes_learning as hl
+        try:
+            out = fn(db, owner, a, hl)
+        except (hl.LearningError, ValueError, TypeError) as e:
+            db.rollback()
+            return {"error": "LEARNING", "message": str(e)}
+        db.commit()
+        return out
+    run.__doc__ = fn.__doc__
+    return run
+
+
+@_learn
+def classify_feedback(db, owner, a, hl):
+    """{item_id, cause, remedy, corrected?, note?, register_regression?}"""
+    return hl.classify(db, owner, a.get("item_id"), str(a.get("cause") or ""), str(a.get("remedy") or ""), str(a.get("corrected") or ""),
+                       str(a.get("note") or ""), bool(a.get("register_regression")))
+
+
+@_learn
+def regression_result(db, owner, a, hl):
+    """{results: [{regression_id, passed, evidence}]}"""
+    return hl.record_regression_run(db, owner, a.get("results") or [])
+
+
+@_learn
+def proposal_update(db, owner, a, hl):
+    """{task_id, stage: DISCOVERED|ANALYZED|PROPOSED|DISCUSSING|VERIFIED, proposal?, note?}"""
+    return hl.set_stage(db, owner, a.get("task_id"), str(a.get("stage") or ""), str(a.get("note") or ""), a.get("proposal"), by_owner=False)
+
+
+@_learn
+def skill_propose(db, owner, a, hl):
+    """{name, purpose, steps: [{step, tool, args_hint?}], reason, linked_cases?: [regression_id]}"""
+    return hl.skill_propose(db, owner, str(a.get("name") or ""), str(a.get("purpose") or ""), a.get("steps") or [], str(a.get("reason") or ""),
+                            a.get("linked_cases") or [])
+
+
+@_learn
+def skill_evaluate(db, owner, a, hl):
+    """{name, version, results: [{regression_id|'baseline', passed, note}], regression_ok, notes?}"""
+    return hl.skill_evaluate(db, owner, str(a.get("name") or ""), int(a.get("version") or 0), a.get("results") or [], bool(a.get("regression_ok")),
+                             str(a.get("notes") or ""))
+
+
+@_learn
+def ops_memory_save(db, owner, a, hl):
+    """{kind, subject, content, evidence?, valid_until?}"""
+    return hl.ops_save(db, owner, str(a.get("kind") or ""), str(a.get("subject") or ""), str(a.get("content") or ""), a.get("evidence") or [],
+                       a.get("valid_until"))
+
+
+@_learn
+def case_knowledge(db, owner, a, hl):
+    """{report_id, statement, kind: FACT|STAFF_HYPOTHESIS|MANUFACTURER, conditions?, same_model_only?, success?, recurrence?, manufacturer_prohibition?, evidence?}"""
+    return hl.case_from_report(db, owner, a.get("report_id"), str(a.get("statement") or ""), str(a.get("kind") or ""), str(a.get("conditions") or ""),
+                               a.get("same_model_only", True) is not False, a.get("success"), a.get("recurrence"),
+                               str(a.get("manufacturer_prohibition") or ""), a.get("evidence") or [])
+
+
+@_learn
+def case_knowledge_update(db, owner, a, hl):
+    """{knowledge_id, statement?, kind?, outcome?: SUCCESS|FAIL, add_report_id?, retire?, reason}"""
+    return hl.case_update(db, owner, a.get("knowledge_id"), a.get("statement"), str(a.get("reason") or ""), a.get("outcome"), a.get("add_report_id"),
+                          a.get("kind"), bool(a.get("retire")))
+
+
 ACTIONS = {
     "ask_staff": (ask_staff, "직원 개인 에이전트에게 질문·확인 요청 {to: 이름|이메일, question, context, document_id?} — 직원이 답하면 사내 DB 에 답만 남음"),
     "post_review": (post_review, "서비스리포트 사후 검수 판정 {candidate_id, report_revision(읽은 개정 그대로), verdict: OK|ISSUES, issues: [{field, problem, suggestion}], pages?, note} — 그 사이 수정됐으면 거절(다시 읽기). 문제는 등록 직원 에이전트 탭으로 확인 요청(승인·수정 아님). 재료는 post_review 묶음"),
@@ -593,6 +664,15 @@ ACTIONS = {
     "cleanup_failed": (cleanup_failed, "실패 문서·격리 작업 Owner 승인 삭제(보존형) {document_ids?, job_ids? | all_failed: true, keep_storage_full?: true}"),
     "decide_task": (decide_task, "제안 작업 결정 {task_id, decision: APPROVE|REJECT|STOP}"),
     "comparison_document": (comparison_document, "비교검사 원본 {document_id, op: link|approve|reject|reread, customer_id?, note?}"),
+    # 지시서 PART B(§12~§16) — 재료는 call_read_tool 'learning' 묶음
+    "classify_feedback": (classify_feedback, "직원 답변 피드백 원인 분류·조치 {item_id, cause: SEARCH_FAIL|DATA_ERROR|OCR_ERROR|STALE_MEMORY|DEVICE_ID_FAIL|TOOL_GAP|MODEL_REASONING|PERMISSION|INTENT|PROMPT_SKILL, remedy: DATA_FIX|SEARCH_IMPROVE|SKILL_IMPROVE|TOOL_PROPOSAL|DEV_REQUEST|NONE, corrected?(교정된 답), note?, register_regression?(검증된 오류면 true)}"),
+    "regression_result": (regression_result, "회귀 평가 사례 재확인 결과 기록 {results: [{regression_id, passed, evidence}]} — Hermes 재평가로 표시"),
+    "proposal_update": (proposal_update, "개선 제안 단계·내용 갱신 {task_id, stage: DISCOVERED|ANALYZED|PROPOSED|DISCUSSING|VERIFIED, proposal?: {problem, frequency, evidence, why_not_existing, needed, reuse, io, effect, permissions, data_impact, implementation, verification, cost, owner_questions}, note?} — 승인·개발·배포 단계는 Owner"),
+    "skill_propose": (skill_propose, "업무 스킬 새 버전(후보) {name, purpose, steps: [{step, tool(실제 도구 이름), args_hint?}], reason(개선 이유), linked_cases?: [회귀 사례 ID]} — 이전 버전 보존"),
+    "skill_evaluate": (skill_evaluate, "스킬 후보 격리 평가 결과 {name, version, results: [{regression_id|'baseline', passed, note}], regression_ok(기존 정상 동작 유지), notes?} — 통과 시 Owner 승인 대기"),
+    "ops_memory_save": (ops_memory_save, "Hermes 운영 기억 {kind: REVIEW_ERROR|DATA_QUALITY|FAILURE_CAUSE|POLICY|PROCEDURE|DECISION|OUTCOME, subject, content, evidence?: [회사 DB 근거 ID], valid_until?} — 웹 자료(URL) 저장 불가"),
+    "case_knowledge": (case_knowledge, "검수 끝난 서비스리포트 → 사례 지식 {report_id, statement, kind: FACT|STAFF_HYPOTHESIS|MANUFACTURER, conditions?, same_model_only?(기본 true), success?, recurrence?, manufacturer_prohibition?, evidence?} — 직원 AI 공용 지식 검색에 나옴"),
+    "case_knowledge_update": (case_knowledge_update, "사례 지식 교정·적용 결과·근거 추가·폐기 {knowledge_id, statement?, kind?, outcome?: SUCCESS|FAIL, add_report_id?, retire?, reason}"),
 }
 
 

@@ -2,6 +2,7 @@
 import { useEffect, useRef, useState } from "react";
 import { api } from "@/lib/api";
 import { errMsg, useApi, useToast } from "@/components/ui";
+import { HermesLearning } from "@/components/HermesLearning";
 
 /** Hermes 중앙 AI(Owner 전용). Owner 2026-12-09 화면 구성: 왼쪽 대화(일반 AI 채팅처럼) · 오른쪽 처리 목록 · 아래 서버 처리 흐름 원형 그래프.
  *  Owner 가 대화창에서 요청한 일은 Hermes 가 바로 실행(owner_action, 지시 처리 중에만) — 스스로는 실행하지 않고 제안만. */
@@ -148,6 +149,7 @@ export default function HermesConsole() {
     </div>
     <ProcessRing data={ov.data} />
     <HermesChanges />
+    <HermesLearning />
     <Cleanup onDone={refreshSide} />
     {big && <div className="hermes-lightbox" role="dialog" aria-label="사진 크게 보기" onClick={() => setBig(null)}>
       <img src={big} alt="크게 보기" /><span className="note">아무 곳이나 누르면 닫힘 · <a href={big} target="_blank" rel="noreferrer" onClick={(e) => e.stopPropagation()}>새 창</a></span></div>}
