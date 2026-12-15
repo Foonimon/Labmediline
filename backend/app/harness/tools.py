@@ -663,6 +663,7 @@ LIVE_REGISTRY = {
         "채팅 첨부(사진·PDF)를 서비스리포트·QC/Cal·상담·매뉴얼로 처리해 등록 후보를 만든다. 사용자가 그 자료를 업무 기록으로 등록하려 할 때만."),
     "submit_master_change": (_wt.SubmitMasterChangeIn, _wt.submit_master_change,
         "본인 초안(draft_master_change 결과 request_id)을 실제 처리. 신규 거래처·장비는 중복 검사 후 바로 등록, 기존 정보 정정도 바로 반영(이전 값 이력 보존). 사용자가 등록·반영을 원할 때만."),
+    "semantic_case_search": (_wt.SemanticCasesIn, _wt.semantic_case_search, "의미 기반 사례 검색 — 증상 표현이 달라도 비슷한 과거 서비스리포트(유사도·원본 리포트 근거)(읽기)"),
     "find_related": (_wt.FindRelatedIn, _wt.find_related, "병원·장비 모델·증상 낱말로 연결된 병원·장비·증상과 유사 서비스리포트를 그래프에서 한 번에 찾기(읽기)"),
     "get_my_questions": (_wt.MyQuestionsIn, _wt.get_my_questions, "나에게 온(아직 답 안 한) 질문·협조 요청 — Hermes·동료가 보낸 것"),
     "answer_question": (_wt.AnswerQuestionIn, _wt.answer_question, "받은 질문에 답 저장(사내 DB 에는 답만, 대화 원문 아님). 직원이 답을 말했을 때"),

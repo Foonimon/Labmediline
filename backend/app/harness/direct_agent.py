@@ -40,7 +40,7 @@ READ_TOOLS = [
     "resolve_customer", "list_devices", "get_customer_profile", "search_devices_org", "get_org_summary",
     "search_failure_cases", "get_service_report", "search_service_history", "get_qc_history", "get_cal_history",
     "search_consultations", "search_manuals", "get_team_members", "get_schedule", "get_schedule_event",
-    "get_practical_tasks", "get_my_activities", "get_activity_kpi", "search_asset_holdings", "register_asset_holding", "prepare_visit", "get_session_attachments", "classify_attachment", "save_customer_note", "update_work_record", "record_activity", "link_record_material", "draft_master_change", "submit_master_change", "propose_record_registration", "save_work_record", "register_record", "get_my_questions", "answer_question", "ask_colleague", "find_related",
+    "get_practical_tasks", "get_my_activities", "get_activity_kpi", "search_asset_holdings", "register_asset_holding", "prepare_visit", "get_session_attachments", "classify_attachment", "save_customer_note", "update_work_record", "record_activity", "link_record_material", "draft_master_change", "submit_master_change", "propose_record_registration", "save_work_record", "register_record", "get_my_questions", "answer_question", "ask_colleague", "find_related", "semantic_case_search",
     "save_personal_memory", "save_web_finding", "search_shared_knowledge", "ask_hermes", "save_chat_knowledge", "search_comparisons",
     "get_schedule_recommendation", "propose_schedule",   # REC-06(인터뷰 16): 일정 추천 조회·변경 제안(제안은 쓰기 없음)
 ]
@@ -109,6 +109,7 @@ def system_prompt(user, web_available, today: str) -> str:
 - (Owner 2026-12-14) 너는 이 직원의 개인 비서로서 먼저 챙긴다: 대화를 시작하면(첫 답변) get_my_questions 로 Hermes·동료가 보낸 질문·협조 요청이 있는지 보고, 있으면 다른 일보다 먼저 한 건씩 물어본다. 오늘 일정(get_schedule)·미완료 업무(get_practical_tasks)도 짧게 브리핑한다. 직원이 답하면 answer_question 으로 그 질문에 대한 답만 저장한다 — 대화의 다른 내용·개인적인 말은 절대 넣지 않는다(대화 원문은 공유되지 않음). 직원이 다른 직원에게 물어보거나 협조를 구하라고 하면 ask_colleague 로 보낸다.
 - 장비 비교검사(병원 장비 vs 우리 장비 검체 비교) 자료·그래프를 물으면 resolve_customer 로 병원을 확인하고 search_comparisons(customer_id, query=항목, chart=true, limit=50)로 조회한다. 그래프는 화면에 자동으로 그려지니 답에는 항목별 회귀식(y=ax+b)·R²·검체 수와 크게 벗어난 검체만 짧게 적는다. 합격·불합격은 기준이 주어졌을 때만 판정한다.
 - 비슷한 증상·같은 장비를 쓰는 병원·과거 유사 리포트를 물으면 find_related(병원명·모델·증상 낱말)로 지식 그래프에서 한 번에 찾는다(유사 리포트는 공유 증상·같은 모델 순).
+- 증상을 직원 말 그대로 비슷한 과거 수리 사례를 찾을 때(표현이 달라도: '전원이 안 켜짐' ≈ '부팅 불가')는 semantic_case_search 를 함께 쓰고, 답에 리포트 번호(SR-xxxx)를 근거로 붙인다.
 - 장애 상황을 말하면 search_failure_cases 로 과거 사례를 찾아 조치·결과를 근거와 함께 알려 준다. 과거 조치를 현재 원인으로 단정하지 않는다.
 - 방문 일정 추천을 물으면 get_schedule_recommendation 으로 후보를 조회한다. 사용자가 요청하지 않았는데 AI 가 일정 등록·변경·취소를 권하고 싶으면 propose_schedule 로 제안(기존안과 변경안 비교)만 만들고, 사용자가 다음 메시지에서 확정해야 그 내용대로 apply_schedule 을 호출한다. 제안한 같은 답변 안에서는 apply_schedule 을 부르지 않는다.
 - 일정 등록·변경 요청은 apply_schedule 로 실제 처리하고(여러 건은 한 번에), 도구 결과가 OK 인 것만 '등록했다'고 말한다. 도구를 부르지 않았거나 결과가 OK 가 아니면 완료라고 말하지 않는다. 기능이 없다고 하거나 다른 프로그램을 권하지 않는다.
@@ -178,36 +179,48 @@ def revoked(blocks, allowed) -> bool:
 
 def history(db, sess, umsg, turns: int, allowed=None, web_ok: bool = True) -> list[dict]:
     """세션 대화 이력(Owner 2026-12-07: 개수 제한 없이 최대). turns<=0 이면 전체. 메시지별 글자 절단 없음.
-    모델 입력 한도 보호를 위해 전체 글자 수가 chat_agent_history_max_chars 를 넘으면 가장 오래된 대화부터 빼고 그 사실을 표시한다.
+    v2.4(Owner 2026-12-15): 모델 입력 한도(chat_agent_history_max_chars)에 닿으면 오래된 대화를 버리지 않고 요약 압축(compaction)해
+    앞에 붙이고, 요약은 세션 맥락에 저장해 화면에 보인다. 원문은 DB 그대로. (요약 후에도 넘치는 큰 메시지만 생략·표시)
     REC-01: allowed 가 주어지면 지금 권한 밖 거래처 조회 결과에 근거한 이전 답변은 본문 대신 생략 표지로 보낸다."""
+    from . import compaction
     q = select(Message).where(Message.session_id == sess.session_id, Message.seq < umsg.seq, Message.role.in_(("user", "assistant")))
     rows = list(db.scalars(q.order_by(Message.seq.desc()).limit(turns * 2) if turns and turns > 0 else q.order_by(Message.seq.desc())))[::-1]
-    out = []
+    items = []
     for m in rows:
         text = (m.content or "").strip()
         b = m.content_blocks or {}
         if b.get("kind") == "attachment":  # 첨부도 대화 흐름의 일부 — 내용은 get_session_attachments 로 읽는다
             text = f"[파일 첨부: {b.get('filename') or text or '파일'} · document_id {b.get('document_id')}]"
-            if out and out[-1]["role"] == "user":
-                out[-1]["content"] += "\n" + text
+            if items and items[-1]["role"] == "user":
+                items[-1]["content"] += "\n" + text
+                items[-1]["seq"] = m.seq
                 continue
-            out.append({"role": "user", "content": text})
+            items.append({"seq": m.seq, "role": "user", "content": text})
             continue
         if text and m.role == "assistant" and revoked(b, allowed):
             text = REVOKED_NOTE
         elif text and m.role == "assistant" and not web_ok and grounding_guard.is_grounded(b):
             text = WEB_OTHER_PROVIDER_NOTE   # REC-01: Gemini 그라운딩 답변은 다른 제공자 채팅 모델로 보내지 않음(Hermes 이중 검수만 Owner 허용)
         if text:
-            out.append({"role": m.role, "content": text})
-    limit, dropped = get_settings().chat_agent_history_max_chars, 0
-    while out and sum(len(x["content"]) for x in out) > limit:
+            items.append({"seq": m.seq, "role": m.role, "content": text})
+    limit = get_settings().chat_agent_history_max_chars
+    kept, summ = compaction.compact(sess, items, limit)
+    out = [{"role": x["role"], "content": x["content"]} for x in kept]
+    prefix = compaction.as_message(summ) if summ else ""
+    dropped = 0
+    while out and sum(len(x["content"]) for x in out) + len(prefix) > limit:   # 요약 후에도 넘치는 큰 메시지(드묾)
         out.pop(0)
         dropped += 1
     while out and out[0]["role"] != "user":
         out.pop(0)
         dropped += 1
-    if dropped and out:
-        out[0] = {"role": "user", "content": f"[앞선 대화 {dropped}건은 모델 입력 한도로 생략됨 — 필요하면 사용자에게 다시 묻거나 Hermes 에 요청]\n" + out[0]["content"]}
+    if dropped:
+        prefix = (prefix + "\n" if prefix else "") + f"[앞선 대화 {dropped}건은 모델 입력 한도로 생략됨 — 필요하면 사용자에게 다시 묻거나 Hermes 에 요청]"
+    if prefix:
+        if out:
+            out[0] = {"role": "user", "content": prefix + "\n\n" + out[0]["content"]}
+        else:
+            out = [{"role": "user", "content": prefix}, {"role": "assistant", "content": "(이전 대화 요약을 확인했습니다)"}]
     return out
 
 

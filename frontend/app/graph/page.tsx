@@ -26,6 +26,9 @@ function Graph({ g }: { g: { nodes: N[]; edges: E[]; counts: Record<string, numb
   const [sel, setSel] = useState<string | null>(null);
   const [term, setTerm] = useState("");
   const [info, setInfo] = useState<any>(null);
+  const [sem, setSem] = useState<any>(null);   // v2.4 의미 기반 사례 검색 결과
+  const findSimilar = () => { const t = term.trim(); if (!t) return; setSem({ loading: true, q: t });
+    api.get<any>(`/api/graph/semantic?q=${encodeURIComponent(t)}`).then((r) => setSem({ ...r, q: t })).catch(() => setSem({ q: t, items: [], error: true })); };
   const cv = useRef<HTMLCanvasElement>(null);
   const view = useRef({ x: 0, y: 0, k: 1 });
   // 보이는 노드: 종류 필터 + (기본) 리포트·증상과 이어지지 않은 병원·모델은 숨김(1,800대 장비 그물 정리)
@@ -178,6 +181,7 @@ function Graph({ g }: { g: { nodes: N[]; edges: E[]; counts: Record<string, numb
       {Object.keys(NAME).map((k) => <label key={k} className="kg-chip"><input type="checkbox" checked={on[k]} onChange={(e) => setOn({ ...on, [k]: e.target.checked })} />
         <span className="kg-dot" style={{ background: COLOR[k] }} />{NAME[k]} {g.counts[k] ?? 0}</label>)}
       <label className="kg-chip"><input type="checkbox" checked={hideLonely} onChange={(e) => setHideLonely(e.target.checked)} />리포트 없는 병원·장비 숨기기</label>
+      <button className="btn sm pri" onClick={findSimilar} disabled={!term.trim()} title="표현이 달라도 비슷한 과거 수리 사례(의미 기반)">비슷한 사례 찾기</button>
       <button className="btn sm" onClick={() => { touched.current = false; fit(); }}>전체 보기</button>
     </div>
     <div className="kg-main">
@@ -185,6 +189,13 @@ function Graph({ g }: { g: { nodes: N[]; edges: E[]; counts: Record<string, numb
         onWheel={(e) => { touched.current = true; const m = local(e.clientX, e.clientY); zoomAt(m.x, m.y, e.deltaY < 0 ? 1.15 : 0.87); }}
         onPointerDown={onDown} onPointerMove={onMove} onPointerUp={onUp} onPointerCancel={onUp} />
       <aside className="kg-side">
+        {sem && <div className="kg-sem">
+          <div className="row" style={{ justifyContent: "space-between" }}><b>‘{sem.q}’ 비슷한 사례</b><button className="btn sm ghost" onClick={() => setSem(null)}>닫기</button></div>
+          {sem.loading ? <div className="note">찾는 중…</div> : sem.error ? <div className="note">찾지 못했습니다(잠시 후 다시)</div> : !sem.items?.length ? <div className="note">비슷한 사례가 없습니다.</div> : <>
+            <div className="note">{sem.method === "EMBEDDING" ? "의미 기반(AI 임베딩)" : "글자·증상 사전 유사도"} · 유사도는 계산값, 근거는 각 원본 리포트{sem.query_symptom_class?.length ? ` · 증상 분류: ${sem.query_symptom_class.join(", ")}` : ""}</div>
+            {sem.items.map((r: any) => <div key={r.report_id} className="kg-row"><Link href={r.link}>{r.code}</Link> <span className="note">{r.date || ""} · {r.customer || ""}{r.model ? ` · ${r.model}` : ""} · 유사도 {r.similarity}</span>
+              <div className="note">증상: {r.symptom}{r.action ? ` / 조치: ${r.action}` : ""}</div></div>)}</>}
+        </div>}
         {!info ? <div className="note">노드를 누르면 연결된 병원·장비·증상과 <b>유사 서비스리포트</b>가 여기에 나옵니다. 휠·두 손가락 벌리기=확대, 끌기=이동.</div> : <>
           <div><span className="kg-dot" style={{ background: COLOR[info.node?.type] }} /> <b>{info.node?.label}</b> <span className="note">{NAME[info.node?.type]}</span></div>
           {info.node?.symptom && <div className="note">{info.node.symptom}</div>}

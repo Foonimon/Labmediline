@@ -21,7 +21,7 @@ from .models import ContextUsage
 
 KIND = "gemini_cost"
 # USD / 1M tokens (input, output) — PROPOSED, 이름에 들어간 낱말로 찾는다(긴 것 먼저)
-DEFAULT_PRICES = {"flash-lite": (0.10, 0.40), "flash": (0.30, 2.50), "pro": (1.25, 10.0)}
+DEFAULT_PRICES = {"flash-lite": (0.10, 0.40), "flash": (0.30, 2.50), "pro": (1.25, 10.0), "embedding": (0.15, 0.0)}
 
 
 def prices() -> dict:

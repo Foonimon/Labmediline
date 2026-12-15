@@ -2,16 +2,16 @@
 import Link from "next/link";
 import { Guard, useApi } from "@/components/ui";
 import { MyTodoList } from "./MyTodoList";
-import { TeamDays } from "@/components/TeamDays";
+import { TeamWeek } from "@/components/TeamWeek";
 
-// 업무 현황(Owner 요청 2026-11-30): 팀원별 한 줄 D-1 / D-day / D+1 일정 + 아래에 본인 실무 업무
+// 업무 현황: 팀 전체 일정 한눈에(v2.4, 일반 팀원은 외근·휴가 상태만) + 아래에 본인 실무 업무
 export default function WorkOverview() {
   const q = useApi<any>("/api/practical/team");
   return (
     <>
-      <div className="head"><div><h1>업무 현황</h1><p>팀원별 어제·오늘·내일 일정 · 캘린더와 같은 PostgreSQL 일정 데이터</p></div>
+      <div className="head"><div><h1>업무 현황</h1><p>팀 전체 한 주 일정을 한눈에 · 캘린더와 같은 일정 데이터</p></div>
         <div className="row"><Link href="/personal-agent" className="btn pri">내 업무 관리</Link><Link href="/dashboard" className="btn">캘린더</Link></div></div>
-      <TeamDays />
+      <TeamWeek />
       <h2 className="t" style={{ marginTop: 12 }}>내 실무 업무</h2>
       <Guard q={q}>{(d: any) => <>{d.team && <section className="panel" style={{ marginBottom: 12 }}><header><h2>팀원 업무 상태 (실무 팀장 · {d.team_management?.department_scope})</h2></header>
           <p className="note">팀원별 미완료 실무 업무의 제목·상태·기한만 보입니다. 메모·대화는 보이지 않고, 권한 밖 거래처명은 숨깁니다.</p>

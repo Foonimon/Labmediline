@@ -251,9 +251,12 @@ def site_api(db, owner, a):
         query = {**dict(parse_qsl(qs)), **query}
     if method not in ("GET", "POST", "PUT", "PATCH", "DELETE"):
         return {"error": "BAD_METHOD"}
-    if not _re.match(r"^/api/[A-Za-z0-9_\-/.{}%]*$", path) or ".." in path:
-        return {"error": "BAD_PATH", "message": "/api/ 로 시작하는 사이트 경로만"}
-    if any(path == b or path.startswith(b + "/") for b in SITE_API_BLOCK):
+    # v2.4 §19-D3 보완: 인코딩(%61uth → auth)·겹 슬래시(//)·점 구간(/./, /..)으로 차단 경로를 우회하지 못하게
+    # 퍼센트 인코딩은 받지 않고, 정규화한 경로를 대소문자 무시로 검사한다.
+    if not _re.match(r"^/api/[A-Za-z0-9_\-/.{}]*$", path) or ".." in path or "//" in path or _re.search(r"/\.(/|$)", path):
+        return {"error": "BAD_PATH", "message": "/api/ 로 시작하는 사이트 경로만(인코딩·// · /./ 없이)"}
+    low = path.lower().rstrip("/")
+    if any(low == b or low.startswith(b + "/") for b in SITE_API_BLOCK):
         return {"error": "BLOCKED_PATH", "message": "계정·권한·비밀번호·Hermes 제어·운영 조회 경로는 이 도구로 실행하지 않습니다(화면에서 Owner 가 직접)"}
     c = TestClient(app, base_url="http://hermes.internal")   # with 블록 없이: 앱 기동 훅(작업자·예약)을 다시 실행하지 않음
     c.cookies.set(COOKIE, issue_token(owner))
@@ -422,6 +425,22 @@ def post_review(db, owner, a):
     return out
 
 
+def recommend_assignment(db, owner, a):
+    """엔지니어 배정 추천(v2.4 §18.6) {event_id? | all_pending: true} — 담당자 없는 방문 일정마다 전원을 가까운 순으로 정렬해
+    배정 담당 관리자 에이전트 탭으로 보낸다(Owner 에게는 보내지 않음). 일정·배정은 바꾸지 않는다."""
+    from . import assignment as asg
+    try:
+        evs = [asg.get_event(db, owner.org_id, a["event_id"])] if a.get("event_id") else (asg.pending(db, owner.org_id) if a.get("all_pending") else [])
+        if not evs:
+            return {"sent": [], "message": "추천할 일정이 없습니다(event_id 또는 all_pending: true)"}
+        out = [asg.deliver(db, owner, e) for e in evs]
+    except (asg.AssignError, ValueError) as e:
+        db.rollback()
+        return {"error": "ASSIGN", "message": str(e)}
+    db.commit()
+    return {"sent": out}
+
+
 def questions_asked(db, owner, a):
     """Hermes(Owner)가 보낸 질문과 받은 답 {open_only?}."""
     from . import staff_questions as sq
@@ -534,6 +553,7 @@ def split_report(db, owner, a):
 ACTIONS = {
     "ask_staff": (ask_staff, "직원 개인 에이전트에게 질문·확인 요청 {to: 이름|이메일, question, context, document_id?} — 직원이 답하면 사내 DB 에 답만 남음"),
     "post_review": (post_review, "서비스리포트 사후 검수 판정 {candidate_id, verdict: OK|ISSUES, issues: [{field, problem, suggestion}], note} — 문제는 등록 직원 에이전트 탭으로 확인 요청(승인·수정 아님). 재료는 post_review 묶음"),
+    "recommend_assignment": (recommend_assignment, "엔지니어 배정 추천 {event_id? | all_pending: true} — 담당자 없는 방문 일정의 후보 전원을 거리·이동 시간 가까운 순으로 배정 담당 관리자 에이전트 탭에 보냄(배정은 관리자가)"),
     "questions_asked": (questions_asked, "보낸 질문과 받은 답 확인 {open_only?}"),
     "retype_document": (retype_document, "자료 유형 지정 {document_id, data_type: SERVICE_REPORT|QC_CAL|CONSULTATION|MANUAL, reason} — 서버가 그 유형 후보를 만든다"),
     "comparison_store": (comparison_store, "문서에서 읽은 장비 비교검사 표 저장·확정 {document_id, hospital|customer_id, ref_label, comp_label, study_date, samples:[{results:[{analyte, ref, comp, unit}]}], approve}"),

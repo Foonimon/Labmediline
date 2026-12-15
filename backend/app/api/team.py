@@ -127,6 +127,72 @@ def events(start: date, end: date, user: User = Depends(current_user), db: Sessi
                                  "changed_by_other": changes.get(str(e.event_id))} for e, c in rows]}
 
 
+STATUS_OF = {"VISIT": "외근", "LEAVE": "휴가"}   # v2.4: 일반 팀원에게 보이는 상태는 이 둘뿐(Owner 12-15 '외근 휴가 정도만')
+
+
+@router.get("/api/team/week")
+def team_week(start: date | None = None, days: int = 7, user: User = Depends(current_user), db: Session = Depends(get_db)):
+    """업무 현황 '팀 전체 일정 한눈에'(기획서 v2.4 §2·C21, Owner 2026-12-15). 누구나 열람.
+    일반 팀원: 팀원·날짜별 '외근'·'휴가' 상태만(병원·사유·메모·시간 없음 — 서버에서 뺌).
+    관리자·실무 팀장(담당 부서 팀원): 상세(제목·거래처·시간)까지. 변경 권한은 기존 캘린더 규칙 그대로(여기는 읽기 전용)."""
+    from datetime import timedelta
+    from zoneinfo import ZoneInfo
+    from .. import practice as _pr
+    days = max(1, min(14, days))
+    if start is None:
+        t = datetime.now(ZoneInfo("Asia/Seoul")).date()
+        start = t - timedelta(days=t.weekday())   # 이번 주 월요일
+    end = start + timedelta(days=days - 1)
+    lead = _pr.team_lead_role(db, user)
+    dept_of = dict(db.execute(select(User.user_id, User.department).where(User.org_id == user.org_id)).all())
+    members = list(db.scalars(select(TeamMember).where(TeamMember.org_id == user.org_id, TeamMember.active.is_(True))
+                              .order_by(TeamMember.sort_order, TeamMember.name)))
+
+    def detail_ok(m) -> bool:
+        if user.role == "ADMIN":
+            return True
+        if lead:
+            scope = (lead.department_scope or "").strip()
+            return not scope or dept_of.get(m.user_id) == scope
+        return False
+    allowed = allowed_customer_ids(db, user)
+    rows = db.execute(select(TeamEvent, Customer.canonical_name).outerjoin(Customer, Customer.customer_id == TeamEvent.customer_id).where(
+        TeamEvent.org_id == user.org_id, TeamEvent.active.is_(True), TeamEvent.start_date.is_not(None), TeamEvent.start_date <= end,
+        or_(and_(TeamEvent.end_date.is_(None), TeamEvent.start_date >= start), TeamEvent.end_date >= start))
+        .order_by(TeamEvent.start_date, TeamEvent.start_time)).all()
+    dates = [(start + timedelta(days=i)) for i in range(days)]
+    out = []
+    for m in members:
+        full = detail_ok(m)
+        cells = []
+        for d in dates:
+            evs = [(e, c) for e, c in rows if str(m.member_id) in (e.assignee_ids or []) and e.start_date <= d <= (e.end_date or e.start_date)]
+            status = sorted({STATUS_OF[e.kind] for e, _ in evs if e.kind in STATUS_OF}, key=lambda x: 0 if x == "휴가" else 1)
+            cell = {"date": d.isoformat(), "status": status}
+            if full:
+                cell["events"] = [{"kind": e.kind, "title": e.title, "time": e.start_time or None, "done": e.status == "DONE",
+                                   "customer": (c if e.customer_id in allowed else "권한 밖 거래처") if e.customer_id else None} for e, c in evs]
+            cells.append(cell)
+        out.append({"member_id": str(m.member_id), "name": m.name, "title": m.title, "color": m.color,
+                    "department": dept_of.get(m.user_id), "detail": full, "days": cells})
+    return {"start": start.isoformat(), "days": [d.isoformat() for d in dates], "members": out,
+            "view": "ADMIN" if user.role == "ADMIN" else ("TEAM_LEAD" if lead else "STATUS_ONLY"),
+            "rule": "일반 팀원에게는 외근·휴가 상태만 보입니다(사유·병원·메모 비공개). 변경은 캘린더에서 기존 권한대로."}
+
+
+@router.get("/api/team/events/{event_id}/recommend")
+def recommend_engineers(event_id: str, user: User = Depends(current_user), db: Session = Depends(get_db)):
+    """엔지니어 배정 추천 보기(v2.4 §18.6) — 관리자·실무 팀장·배정 담당. 읽기 전용(배정은 캘린더에서)."""
+    from .. import assignment as asg
+    from .. import practice as _pr
+    if user.role != "ADMIN" and not _pr.team_lead_role(db, user) and user.user_id not in {u.user_id for u in asg.managers(db, user.org_id)}:
+        raise err(403, "FORBIDDEN", "배정 담당 관리자·팀장만 볼 수 있습니다")
+    try:
+        return asg.recommend(db, asg.get_event(db, user.org_id, event_id))
+    except asg.AssignError as e:
+        raise err(400, "ASSIGN", str(e))
+
+
 class EventIn(BaseModel):
     title: str | None = Field(default=None, max_length=200)
     note: str | None = Field(default=None, max_length=4000)

@@ -129,8 +129,26 @@ def customer_detail(customer_id: str, user: User = Depends(current_user), db: Se
     notes = [{"note_id": str(n.note_id), "content": n.content, "created_at": n.created_at.isoformat(), "author": (db.get(User, n.created_by).name if n.created_by else ""),
               "mine": n.created_by == user.user_id, "status": n.status, "status_label": _pr.note_label(n)}
              for n in db.scalars(select(CustomerNote).where(CustomerNote.customer_id == c.customer_id, _pr.visible_notes_clause(user)).order_by(CustomerNote.created_at.desc()))]
-    return {"customer": row(c, "customer_id", "canonical_name", "region") | {"aliases": aliases}, "devices": devs,
+    from ..assignment import location as _loc
+    loc = _loc(c)
+    return {"customer": row(c, "customer_id", "canonical_name", "region") | {"aliases": aliases, "location": {"lat": loc[0], "lng": loc[1]} if loc else None},
+            "devices": devs,
             "timeline": [_report_dict(db, r) for r in reports], "notes": notes}
+
+
+class LocationIn(BaseModel):
+    lat: float = Field(ge=-90, le=90)
+    lng: float = Field(ge=-180, le=180)
+
+
+@router.put("/api/customers/{customer_id}/location")
+def set_customer_location(customer_id: str, body: LocationIn, user: User = Depends(current_user), db: Session = Depends(get_db)):
+    """거래처 위치(지도에서 확인한 위도·경도) — 엔지니어 배정 추천 거리 계산용. 전 직원 거래처 수정 허용(Owner 12-13), 이력은 감사 기록."""
+    from ..assignment import set_location
+    c = _check_customer(db, user, parse_uuid(customer_id))
+    loc = set_location(db, user, c, body.lat, body.lng)
+    db.commit()
+    return {"customer_id": str(c.customer_id), "location": {"lat": loc["lat"], "lng": loc["lng"]}}
 
 
 class NoteIn(BaseModel):

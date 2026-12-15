@@ -175,6 +175,11 @@ class Settings(BaseSettings):
     gemini_free_api_key: str = ""                    # 비밀 — Railway 변수로만. 없으면 상한 후 유료 호출 차단(계속 과금하지 않음)
     gemini_free_models: str = "gemini-3.5-flash"     # 상한 후 쓸 무료 모델(쉼표로 여러 개, 순서대로)
     gemini_prices_json: str = ""                     # 단가 덮어쓰기 {"flash-lite": [in, out], ...} USD/1M tokens (기본값 PROPOSED)
+    # 엔지니어 배정 추천(v2.4 §18.6): 받는 사람 = 배정 담당 관리자(역할, 계정은 설정 — 실명 저장소 미기록). 비우면 실무 팀장 → Owner 외 관리자.
+    assignment_manager_emails: str = ""
+    assign_avg_speed_kmh: float = 40.0   # 이동 시간 추정 평균 속도(PROPOSED, §19-D12 유료 지도 API 미결정)
+    assign_detour_factor: float = 1.3    # 직선거리 → 도로 거리 우회계수(PROPOSED)
+    gemini_embedding_model: str = "gemini-embedding-001"   # v2.4 의미 기반 사례 검색(OpenAI 호환 /embeddings). 비우면 글자·사전 유사도만
     gemini_web_search_cost_usd: float = 0.035        # 웹 검색 1회 비용(PROPOSED, 보수적 — 공식 grounding 단가 확인 후 조정, §19-D9)
 
     def db_url(self) -> str:

@@ -31,7 +31,10 @@ export function QuestionsCard() {
         <div key={q.task_id} className="q-item">
           <div className="q-text"><b>{q.question}</b></div>
           {q.context && <div className="note" style={{ whiteSpace: "pre-wrap" }}>{q.context}</div>}
-          {q.link && <div className="row" style={{ gap: 6 }}>
+          {q.link && (q.ref || "").startsWith("assign:") ? <div className="row" style={{ gap: 6 }}>
+            <Link className="btn sm" href={q.link}>캘린더에서 배정</Link>
+            <button className="btn sm" disabled={busy === q.task_id} onClick={() => send(q.task_id, "확인했어요(배정은 캘린더에서)")}>확인했어요</button>
+          </div> : q.link && <div className="row" style={{ gap: 6 }}>
             <Link className="btn sm" href={q.link}>리포트 열어 고치기</Link>
             <button className="btn sm" disabled={busy === q.task_id} onClick={() => send(q.task_id, "수정했어요")}>수정했어요</button>
             <button className="btn sm" disabled={busy === q.task_id} onClick={() => send(q.task_id, "확인해 보니 맞게 적혀 있어요")}>맞게 적혀 있어요</button>

@@ -111,8 +111,10 @@ def as_dict(db, t: PracticalTask) -> dict:
 
 
 def _link(db, ref: str | None) -> str | None:
-    """검수 확인 요청(review:<candidate_id>)이면 고칠 리포트 화면 주소."""
+    """검수 확인 요청(review:<candidate_id>)이면 고칠 리포트 화면, 배정 추천(assign:)이면 캘린더."""
     from .models import RecordRegistration
+    if ref and ref.startswith("assign:"):
+        return "/dashboard"   # 배정 추천 → 캘린더에서 배정
     if not ref or not ref.startswith("review:"):
         return None
     try:

@@ -839,3 +839,21 @@ def find_related(ctx, a: FindRelatedIn):
     top = kgraph.neighbors(g, hits[0]["id"], 15)
     return _out("OK", ctx, records=[{"matches": hits, "focus": top["node"], "neighbors": top["neighbors"], "similar_reports": top["similar_reports"]}],
                 total=len(top["similar_reports"]), source_ids=[n["id"] for n in top["similar_reports"]])
+
+
+class SemanticCasesIn(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    query: str = Field(min_length=1, max_length=300, description="증상·상황을 직원이 말한 그대로(예: 전원이 안 켜짐, 결과가 늦게 나옴)")
+    model: str | None = Field(default=None, max_length=100, description="장비 모델로 좁히기(정확한 모델명, 선택)")
+    k: int = Field(default=8, ge=1, le=20)
+
+
+def semantic_case_search(ctx, a: SemanticCasesIn):
+    """의미 기반 사례 검색(v2.4): 표현이 달라도 비슷한 과거 수리 사례(원본 리포트 근거 포함)."""
+    from .tools import _out
+    from .. import semantic
+    r = semantic.search(ctx.db, ctx.user.org_id, ctx.allowed, a.query, a.k, a.model)
+    if not r["items"]:
+        return _out("EMPTY", ctx, records=[], total=0, method=r["method"])
+    return _out("OK", ctx, records=r["items"], total=len(r["items"]), source_ids=[x["report_id"] for x in r["items"]],
+                method=r["method"], query_symptom_class=r.get("query_symptom_class"), note=r.get("note"))

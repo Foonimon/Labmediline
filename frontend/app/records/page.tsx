@@ -59,6 +59,7 @@ export default function Records() {
               <>
                 <header><h2>{d.customer.canonical_name} <span className="muted" style={{ fontWeight: 400 }}>{d.customer.region} · {master.data?.customer.code}</span></h2>
                   <div className="row"><button className="btn sm" onClick={() => ask("CUSTOMER", d.customer.customer_id)}>거래처 편집</button><button className="btn sm" onClick={() => ask("DEVICE", null, "CREATE")}>새 장비 등록</button><a className="btn sm" href="/api/devices/source-check.csv" title="원본 장비구분·장비명 불일치 장비 전체 목록(엑셀)">원본 확인 목록</a><SqlBadge /></div></header>
+                <LocationRow c={d.customer} reload={det.reload} />
                 <div className="note">별칭: {d.customer.aliases.join(" · ") || "—"} {master.data?.name_history?.length > 0 && `· 명칭 변경: ${master.data.name_history.map((n: any) => `${n.old_name} → ${n.new_name}${n.changed_on ? ` (${n.changed_on})` : ""}`).join(", ")}`}</div>
                 <div className="tbl"><table><thead><tr><th>장비 ID</th><th>모델 (제조사)</th><th>시리얼</th><th>상태</th><th className="r">QC</th><th className="r">Cal</th><th></th></tr></thead><tbody>
                   {d.devices.map((v: any) => {
@@ -109,4 +110,24 @@ export default function Records() {
       </div>
     </>
   );
+}
+
+
+/** 거래처 위치(v2.4 엔지니어 배정 추천 거리 계산용) — 지도 앱에서 확인한 '위도, 경도'를 붙여 넣는다. 주소로 좌표를 추정하지 않는다. */
+function LocationRow({ c, reload }: { c: any; reload: () => void }) {
+  const toast = useToast();
+  const [edit, setEdit] = useState(false);
+  const [v, setV] = useState("");
+  const save = async () => {
+    const m = v.match(/(-?\d+(?:\.\d+)?)\s*[,\s]\s*(-?\d+(?:\.\d+)?)/);
+    if (!m) { toast("'37.5665, 126.9780' 형식으로 넣어 주세요"); return; }
+    try { await api.put(`/api/customers/${c.customer_id}/location`, { lat: Number(m[1]), lng: Number(m[2]) }); toast("위치를 저장했습니다"); setEdit(false); reload(); }
+    catch (e) { toast(errMsg(e)); }
+  };
+  return <div className="note row" style={{ gap: 6, alignItems: "center", flexWrap: "wrap" }}>
+    📍 위치: {c.location ? `${c.location.lat}, ${c.location.lng}` : "미입력(배정 추천 거리 계산에 필요)"}
+    {!edit ? <button className="btn sm ghost" onClick={() => { setV(c.location ? `${c.location.lat}, ${c.location.lng}` : ""); setEdit(true); }}>{c.location ? "수정" : "입력"}</button> : <>
+      <input className="input" style={{ maxWidth: 220 }} placeholder="위도, 경도 (지도 앱에서 복사)" value={v} onChange={(e) => setV(e.target.value)} />
+      <button className="btn sm pri" onClick={save}>저장</button><button className="btn sm ghost" onClick={() => setEdit(false)}>취소</button></>}
+  </div>;
 }

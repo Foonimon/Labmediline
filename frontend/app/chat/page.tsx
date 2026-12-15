@@ -270,6 +270,12 @@ export default function ChatPage() {
           {!sid ? <div className="msgs"><div className="state">새 대화를 시작하세요.</div></div> : (
             <div className="msgs" ref={listRef} onScroll={onListScroll}>
               {loadErr && <div className="state err" role="alert">이 대화를 열 수 없습니다 — {loadErr}</div>}
+              {(() => { const sm = sessions.find((x) => x.session_id === sid)?.context?.summary; return sm?.text ? (
+                <details className="ctx-summary">
+                  <summary>🗜 이전 대화 요약 — 앞선 대화 {sm.covered}건을 압축했습니다(원문은 그대로 보관, 아래 목록에서 볼 수 있음)</summary>
+                  <div className="note" style={{ whiteSpace: "pre-wrap" }}>{sm.text}</div>
+                  <div className="note">{sm.method === "MODEL" ? "AI 요약" : "핵심 발췌 요약"} · {String(sm.updated_at || "").slice(0, 16).replace("T", " ")}</div>
+                </details>) : null; })()}
               {!data && !loadErr && <div className="state">대화를 불러오는 중…</div>}
               {data && data.items.length === 0 && (
                 <div className="hello">

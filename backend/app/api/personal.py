@@ -88,6 +88,13 @@ def personal_chat(user:User=Depends(current_user),db:Session=Depends(get_db)):
     db.commit()
     return {"session_id":str(c.session_id)}
 
+@router.get("/api/personal-agent/guide")
+def proactive_guide(user: User = Depends(current_user), db: Session = Depends(get_db)):
+    """선제 안내(v2.4 C23): 에이전트 탭을 열면 오늘 먼저 챙길 일을 Gemini 가 먼저 알려 줌(키·상한 불가 시 규칙 정리). 읽기 전용."""
+    from ..harness import proactive
+    return proactive.guide(db, user)
+
+
 @router.get("/api/personal-agent/briefings")
 def briefings(user:User=Depends(current_user),db:Session=Depends(get_db)):
     a=agent_for(db,user)

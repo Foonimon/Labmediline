@@ -38,6 +38,7 @@ export default function AgentPage() {
       <div><h1>에이전트</h1><p>개인 업무·메모·일일/주간 보고를 돕는 내부 AI 업무 채팅입니다. 거래처 응대·장비 문의는 <Link href="/chat">AI 업무 채팅</Link>에서 하세요.</p></div>
       <button className="btn" onClick={reload}>새로고침</button>
     </div>
+    <ProactiveGuide />
     <TodoSummary />
     <QuestionsCard />
     <Guard q={q} what="에이전트 불러오는 중">{d => <>
@@ -372,5 +373,18 @@ function TodoSummary() {
     {x.questions > 0 && <span className="todo-chip">❓ 답해야 할 질문 {x.questions}</span>}
     {x.briefings_unread > 0 && <button className="todo-chip" onClick={() => go("briefings")}>📋 읽지 않은 브리핑 {x.briefings_unread}</button>}
     {x.tasks_open > 0 && <button className="todo-chip" onClick={() => go("tasks")}>📌 미처리 업무 {x.tasks_open}</button>}
+  </section>;
+}
+
+
+/** 선제 안내(v2.4 C23): 묻기 전에 오늘 먼저 챙길 일 — Gemini 가 서버 사실로 작성(불가 시 규칙 정리, 그렇게 표시). 기록은 바꾸지 않음. */
+function ProactiveGuide() {
+  const g = useApi<any>("/api/personal-agent/guide");
+  const d = g.data;
+  if (!d) return null;
+  return <section className="guide-card" aria-label="오늘 먼저 챙길 것">
+    <div className="row" style={{ justifyContent: "space-between" }}><b>🔔 오늘 먼저 챙길 것</b>
+      <span className="note">{d.mode === "GEMINI" ? "AI 개인 비서 안내" : "규칙 정리(AI 문장 아님)"} · {d.date}</span></div>
+    {d.text ? <div style={{ whiteSpace: "pre-wrap" }}>{d.text}</div> : <ul style={{ margin: "4px 0 0", paddingLeft: 18 }}>{d.items.map((x: string, i: number) => <li key={i}>{x}</li>)}</ul>}
   </section>;
 }

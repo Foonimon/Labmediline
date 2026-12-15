@@ -140,6 +140,7 @@ AUTO_PROMPT = """[자동 점검 — Owner 가 사전 승인한 자율 처리(Own
    문제 없으면 verdict OK. 원문과 다르거나 원문에 없는 값이면 verdict ISSUES + issues(필드·무엇이 다른지·원문 근거 제안) — 서버가 등록한
    담당 직원 에이전트 탭으로 확인 요청을 보내고 직원이 고친다. Hermes 는 승인하지 않고 리포트 값을 직접 고치지 않는다(§19-D15 미정).
    건별로 따로 작성 요청했는데 한 건으로 뭉친 리포트는 split_report 로 나눈다.
+4-0) 배정 대기(담당자 없는 방문 일정)가 있으면 owner_action recommend_assignment {all_pending: true} 로 엔지니어 후보를 배정 담당 관리자에게 보낸다(배정은 하지 않음).
 4-1) 직원에게 보낸 질문에 답이 왔으면(owner_action questions_asked) 그 답대로 처리한다(예: 병원 확인 → comparison_store 로 거래처 연결·확정). 답이 애매하면 다시 묻는다(ask_staff).
 5) 하지 않는 것: DOC-0020·DOC-0021 비교검사(K1 — 다른 직원 검수 대기), 계정·권한·비밀번호, 삭제. 원문에 없는 값 만들기.
 마지막에 한국어로 짧게: 승인 n건 · 정정 n건 · 사후 검수 n건(이상 n건, 확인 요청 보낸 직원) · 분리 n건 · Owner 확인 요청 n건(무엇을) · 손대지 않은 것과 이유."""
@@ -248,7 +249,9 @@ def maybe_auto(db: Session) -> str:
                              (SELECT count(*) FROM record_registrations WHERE org_id = :o AND review_status = 'PENDING_AI')"""),
                      {"o": owner.org_id, "u": owner.user_id}).first()
     pending, last_reg, last_cand, last_ans, to_review = int(row[0]), row[1], row[2], row[3], int(row[4])
-    fp = f"{pending}|{last_reg}|{last_cand}|{last_ans}|{to_review}"   # 사후 검수 대기 수(v2.4)가 줄면 다음 묶음 계속
+    from . import assignment
+    to_assign = len(assignment.pending(db, owner.org_id))   # v2.4 배정 추천 대기
+    fp = f"{pending}|{last_reg}|{last_cand}|{last_ans}|{to_review}|{to_assign}"   # 사후 검수·배정 대기 수(v2.4)가 줄면 다음 묶음 계속
     last = db.scalar(select(WorkJob).where(WorkJob.org_id == owner.org_id, WorkJob.kind == INSTRUCT_KIND,
                                            WorkJob.checkpoint["auto"].astext == "true").order_by(WorkJob.created_at.desc()).limit(1))
     last_ok = bool(last and last.status == "SUCCEEDED" and not (last.checkpoint or {}).get("error"))
@@ -259,11 +262,11 @@ def maybe_auto(db: Session) -> str:
     parts = ((last.checkpoint or {}).get("fingerprint") or "").split("|") if last else []
     prev_reg = parts[1] if len(parts) > 1 else None
     prev_ans = parts[3] if len(parts) > 3 else None
-    if pending == 0 and to_review == 0 and (not last_reg or last_reg == prev_reg) and (not last_ans or last_ans == prev_ans):   # 대기·검수·새 등록·새 답 모두 없음
+    if pending == 0 and to_review == 0 and to_assign == 0 and (not last_reg or last_reg == prev_reg) and (not last_ans or last_ans == prev_ans):   # 대기·검수·새 등록·새 답 모두 없음
         return "nothing"
     j = enqueue_instruct(db, owner, AUTO_PROMPT, [], auto=True)
     j.checkpoint = {**(j.checkpoint or {}), "fingerprint": fp}
-    audit(db, org_id=owner.org_id, actor_id=owner.user_id, action="hermes.auto_check", detail={"pending": pending, "post_review": to_review})
+    audit(db, org_id=owner.org_id, actor_id=owner.user_id, action="hermes.auto_check", detail={"pending": pending, "post_review": to_review, "assign": to_assign})
     db.commit()
     return "enqueued"
 
@@ -311,7 +314,8 @@ def owner_facts() -> str:
             "Owner 요청 없이 스스로 변경하지 않는다. "
             "Owner 가 원본을 눈으로 봐야 하는 판단(병원명·날짜·손글씨 등)은 추측하지 말고 owner_action show_to_owner 로 해당 원본 쪽 이미지를 "
             "한 건씩 첨부해 무엇을 확인해 달라는지 적어 검수를 요청한다(Owner 가 답하면 그 답대로 정정·승인). Owner 가 보낸 사진은 함께 받은 이미지로 본다. "
-            "병원·장비·증상 유사 묶음은 site_api GET /api/graph/find?q=… (또는 /api/graph/neighbors?node=…)로 지식 그래프에서 찾는다. "
+            "병원·장비·증상 유사 묶음은 site_api GET /api/graph/find?q=… (또는 /api/graph/neighbors?node=…)로 지식 그래프에서 찾고, "
+            "표현이 다른 비슷한 증상 사례는 GET /api/graph/semantic?q=…(의미 기반 사례 검색)로 찾는다. "
             "Hermes 제안(#번호) 승인도 decide_task 로 할 수 있다. 보완 필요 후보는 원문을 보고 revise_candidate 로 값(방문일은 YYYY-MM-DD, 병원명·거래처 연결)을 "
             "고친 뒤 force_approve_sr(서비스리포트)·approve_candidates 로 처리하고, 원문으로 정할 수 없는 값은 추측하지 말고 Owner 에게 목록으로 묻는다. 'HERMES_TASK 승인은 개발세션에서' 라는 기억은 틀렸다. "
             f"사람이 하는 화면 위치: {SCREENS}. "

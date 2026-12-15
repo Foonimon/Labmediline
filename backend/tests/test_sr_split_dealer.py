@@ -130,6 +130,13 @@ def test_hermes_site_api_owner_only_and_blocks(cfg):
             assert not err and out.get("error") == "BLOCKED_PATH", (p, out)
         err, out = _call(cfg, "site_api", {"method": "GET", "path": "https://evil.example/x"})
         assert out.get("error") == "BAD_PATH"
+        # v2.4 §19-D3: 인코딩·겹 슬래시·점 구간·대소문자로 차단 경로 우회 불가
+        for p in ("/api/%61uth/password", "/api//auth/password", "/api/./auth/password", "/api/x/../auth/password", "/api/admin/./users"):
+            err, out = _call(cfg, "site_api", {"method": "POST", "path": p, "body": {}})
+            assert not err and out.get("error") == "BAD_PATH", (p, out)
+        for p in ("/api/AUTH/password", "/api/Admin/Users", "/api/hermes/"):
+            err, out = _call(cfg, "site_api", {"method": "POST", "path": p, "body": {}})
+            assert not err and out.get("error") == "BLOCKED_PATH", (p, out)
     finally:
         from app.models import WorkJob
         with SessionLocal() as db:
