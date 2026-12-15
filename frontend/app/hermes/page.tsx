@@ -1,4 +1,5 @@
 "use client";
+import { Markdown } from "@/components/Markdown";
 import { useEffect, useRef, useState } from "react";
 import { api } from "@/lib/api";
 import { errMsg, useApi, useToast } from "@/components/ui";
@@ -98,7 +99,7 @@ export default function HermesConsole() {
           {msgs.map((m, i) => m.role === "user"
             ? <div key={i} className="msg u">{m.content}
                 {!!m.images?.length && <div className="hermes-pics">{m.images.map((id) => <img key={id} src={`/api/admin/hermes/image/${id}`} alt="보낸 사진" onClick={() => setBig(`/api/admin/hermes/image/${id}`)} />)}</div>}</div>
-            : <div key={i} className="msg a"><div className="meta">Hermes{m.meta ? ` · ${m.meta}` : ""}</div>{m.content}
+            : <div key={i} className="msg a"><div className="meta">Hermes{m.meta ? ` · ${m.meta}` : ""}</div><Markdown text={m.content} idPrefix={`h${i}`} actions filename="Hermes답변" />
                 {!!m.atts?.length && <div className="hermes-att-list">{m.atts.map((a, k) => (
                   <div key={k} className="hermes-att-item">
                     {/* 글자(확인 요청 내용)는 채팅 글자 그대로 위에, 사진은 아래 따로 — Owner 2026-12-14 "글자와 이미지를 같이 보기 쉽게" */}

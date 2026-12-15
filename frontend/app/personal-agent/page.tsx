@@ -1,6 +1,7 @@
 "use client";
 // C16 에이전트 — 거래처 응대가 아닌 직원 본인의 내부 업무(할 일·메모·일일/주간 보고)를 돕는 AI 업무 채팅.
 // 가운데 대화, 오른쪽에 내 캘린더·팀장 지시사항·TO DO. 에이전트는 제안만 하고 일정·업무를 스스로 바꾸지 않는다.
+import { Markdown } from "@/components/Markdown";
 import { QuestionsCard } from "@/components/QuestionsCard";
 import SrReviewQueue from "@/components/SrReviewQueue";
 import Link from "next/link";
@@ -153,7 +154,7 @@ function AgentChat({ initialId }: { initialId: string | null }) {
         onOpen={() => { if (sid) location.href = `/chat?s=${sid}`; }} onChoice={(c, label) => void send(label, c)} />)}
       {busy && <div className="msg a" aria-live="polite">
         <div className="meta"><Pill kind="p-info">{live ? "AI 답변 작성 중" : "응답 준비 중"}</Pill></div>
-        <div style={{ whiteSpace: "pre-wrap" }}>{live}<span className="thinking" aria-hidden="true"><i /><i /><i /></span></div>
+        <div><Markdown text={live} idPrefix="live" /><span className="thinking" aria-hidden="true"><i /><i /><i /></span></div>
       </div>}
       <div ref={endRef} />
     </div>

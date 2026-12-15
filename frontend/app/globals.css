@@ -564,3 +564,25 @@ a.rcard:active{background:var(--sunk)}
 /* 지시서 §16 답변 피드백 */
 .fb-bar select{font-size:12px;padding:2px 6px;border-radius:6px;border:1px solid var(--line,#ddd);background:transparent;color:inherit}
 .chip.on{background:var(--ok-soft);color:var(--ok)}
+/* 지시서 §17.1 Markdown 답변 */
+.md{line-height:1.65;overflow-wrap:anywhere}
+.md-body>*:first-child{margin-top:0}.md-body>*:last-child{margin-bottom:0}
+.md-body p{margin:.45em 0}.md-body ul,.md-body ol{margin:.4em 0;padding-left:1.4em}.md-body li{margin:.15em 0}
+.md-body h1,.md-body h2,.md-body h3{line-height:1.35;margin:1em 0 .4em;scroll-margin-top:12px}.md-body h1{font-size:1.2rem}.md-body h2{font-size:1.08rem}.md-body h3{font-size:1rem}
+.md-body blockquote{margin:.5em 0;padding:.3em .8em;border-left:3px solid var(--ink-soft,#ccc);color:var(--muted)}
+.md-body code{font-size:.88em;padding:.05em .3em;border-radius:4px;background:var(--ink-soft,rgba(127,127,127,.15))}
+.md-code{position:relative;margin:.5em 0}.md-code pre{overflow:auto;padding:10px 12px;border-radius:8px;background:var(--ink-soft,rgba(127,127,127,.12));font-size:.85rem}
+.md-code pre code{background:none;padding:0}
+.md-code .md-copy,.md-table .md-copy{position:absolute;top:4px;right:4px;z-index:1}
+.md-table{position:relative;margin:.5em 0;padding-top:26px}.md-table table{border-collapse:collapse;font-size:.88rem}.md-table th,.md-table td{border:1px solid var(--line,rgba(127,127,127,.3));padding:4px 8px;vertical-align:top}
+.md-copy{border:0;box-shadow:var(--ring);background:var(--surface);border-radius:6px;padding:2px 8px;font-size:.75rem;color:var(--muted);cursor:pointer}
+.md-actions{display:flex;gap:6px;margin-top:6px;flex-wrap:wrap}
+.md-toc{display:flex;flex-direction:column;gap:2px;padding:8px 10px;margin-bottom:8px;border-radius:8px;box-shadow:var(--ring);font-size:.85rem}
+.md-toc a{color:inherit;text-decoration:none}.md-toc a:hover{text-decoration:underline}
+.md-clamp{max-height:520px;overflow:hidden;-webkit-mask-image:linear-gradient(#000 80%,transparent)}
+.md-img{max-width:100%;border-radius:8px;cursor:zoom-in}
+/* 지시서 §20·§21 업무 그래프·생성 파일 */
+.dchart{margin:8px 0;padding:8px 10px;border-radius:10px;box-shadow:var(--ring)}.dchart figcaption{margin-bottom:4px}
+.dchart-legend{display:flex;flex-wrap:wrap;gap:10px;font-size:.8rem;margin:2px 0}.dchart-legend i{display:inline-block;width:10px;height:10px;border-radius:2px;margin-right:4px;vertical-align:middle}
+.file-card{display:flex;flex-direction:column;gap:2px;padding:8px 10px;border-radius:10px;box-shadow:var(--ring);text-decoration:none;color:inherit;max-width:100%}
+.file-card:hover{background:var(--ink-soft,rgba(127,127,127,.08))}

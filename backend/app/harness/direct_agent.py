@@ -43,6 +43,7 @@ READ_TOOLS = [
     "get_practical_tasks", "get_my_activities", "get_activity_kpi", "search_asset_holdings", "register_asset_holding", "prepare_visit", "get_session_attachments", "classify_attachment", "save_customer_note", "update_work_record", "record_activity", "link_record_material", "draft_master_change", "submit_master_change", "propose_record_registration", "save_work_record", "register_record", "get_my_questions", "answer_question", "ask_colleague", "find_related", "semantic_case_search", "nearby_same_model_customers",
     "save_personal_memory", "save_web_finding", "search_shared_knowledge", "ask_hermes", "save_chat_knowledge", "search_comparisons",
     "get_schedule_recommendation", "propose_schedule",   # REC-06(인터뷰 16): 일정 추천 조회·변경 제안(제안은 쓰기 없음)
+    "make_chart", "make_document",   # 지시서 §20·§21: DB 계산 그래프·업무 자료 파일(정본 등록 아님)
 ]
 
 # Tests inject MockTransport here (httpx for Gemini, httpx2 for Claude). Production uses the real network.
@@ -92,6 +93,19 @@ WEB_UNAVAILABLE = ("사용자가 이 대화에서 웹 검색을 켰지만, 이 �
                    "웹에서 찾았다고 말하지 않는다. 일반 지식으로 답할 때는 그렇다고 짧게 밝힌다.")
 WEB_OFF = ("사용자가 이 대화에서 웹 검색을 껐다(또는 내부 DB 전용). 외부 웹 검색을 하지 않는다. 웹 검색을 요청받으면 "
            "채팅창의 '웹 검색' 설정을 켜야 한다고 안내하고, 웹에서 찾았다고 말하지 않는다.")
+
+
+# 지시서 §17.2 답변 모드 — 형식만 바꾼다. 회사 DB 조회·사실 대조·저장 승인 규칙은 모드와 관계없이 그대로(우회 아님).
+_FMT = ("\n- 그래프는 make_chart(서버가 DB 로 계산 — 숫자를 지어내지 않음, 데이터 없으면 없다고 답함), 파일(엑셀·워드·PPT·PDF)은 make_document "
+        "(표·수치는 이번 대화에서 조회한 결과나 직원이 준 자료만, 만든 파일은 회사 DB 에 등록되지 않는다고 알린다)."
+        "\n- 답변 형식: Markdown 으로 쓴다(제목 ##, 굵게, 목록, 표는 GFM 표, 코드·명령은 코드 블록). 화면이 Markdown 을 그대로 보여 주므로 "
+        "별표·# 를 장식용으로 쓰지 않는다. 회사 DB 사실은 어느 모드에서도 도구로 조회한 것만 쓴다.")
+ANSWER_MODES = {
+    "AUTO": _FMT + " 일반 질문은 간결하게, 전문 업무 분석 요청은 충분히 길고 구조적으로 답한다(억지로 짧게 줄이지 않는다).",
+    "QUICK": _FMT + " [빠른 답변 모드] 핵심 결론을 먼저 1~5줄로. 근거는 한 줄 요약(필요하면 '자세히' 요청 안내).",
+    "DETAILED": _FMT + " [상세 답변 모드] 결론 → 근거(조회한 기록 번호·출처) → 판단 과정 → 남은 확인 사항 순으로 충분히 자세히.",
+    "REPORT": _FMT + " [보고서 모드] # 제목, ## 목차 순 섹션(요약·현황 표·분석·결론·권고·근거), 수치는 표로. 회사 DB 에 없는 수치는 만들지 않는다.",
+}
 
 
 def system_prompt(user, web_available, today: str) -> str:
@@ -323,6 +337,13 @@ def _compact(result: dict) -> str:
     REC-03: 결과 1건이 모델 입력 안전 한도(chat_agent_tool_result_max_chars)를 넘을 때만 앞 기록부터 담고,
     잘렸다는 사실·보낸 건수·전체 건수·다음 페이지 안내를 명시한다(데이터 손실을 숨기지 않음, 항상 유효한 JSON)."""
     slim = _slim(result)
+    if isinstance(slim, dict) and isinstance(slim.get("chart"), dict):   # 지시서 §20: 그래프 점 전체 대신 요약만(화면은 서버 데이터로 그림)
+        c = slim["chart"]
+        slim = {**slim, "chart": {"title": c.get("title"), "unit": c.get("unit"), "n": c.get("n"), "conditions": c.get("conditions"),
+                                  "series": [{"name": x["name"], "points": len(x["points"]),
+                                              "min": min((p[1] for p in x["points"]), default=None), "max": max((p[1] for p in x["points"]), default=None),
+                                              "first": x["points"][0] if x["points"] else None, "last": x["points"][-1] if x["points"] else None}
+                                             for x in c.get("series") or []]}}
     out = json.dumps(slim, ensure_ascii=False, default=str)
     cap = get_settings().chat_agent_tool_result_max_chars
     recs = slim.get("records") if isinstance(slim, dict) else None
@@ -456,8 +477,9 @@ def _gemini_post(client, url, body, key, wait, on_text):
             return r, {}, {}
         if "text/event-stream" not in r.headers.get("content-type", ""):
             doc = json.loads(r.read())
-            return r, ((doc.get("choices") or [{}])[0]).get("message") or {}, doc.get("usage") or {}
-        text, calls, extra, usage = "", {}, None, {}
+            ch0 = (doc.get("choices") or [{}])[0]
+            return r, {**(ch0.get("message") or {}), "_finish": ch0.get("finish_reason")}, doc.get("usage") or {}
+        text, calls, extra, usage, finish = "", {}, None, {}, None
         for line in r.iter_lines():
             if not line.startswith("data:"):
                 continue
@@ -467,6 +489,7 @@ def _gemini_post(client, url, body, key, wait, on_text):
             chunk = json.loads(data)
             usage = chunk.get("usage") or usage
             for ch in chunk.get("choices") or []:
+                finish = ch.get("finish_reason") or finish
                 d = ch.get("delta") or {}
                 if d.get("extra_content"):
                     extra = d["extra_content"]
@@ -482,12 +505,23 @@ def _gemini_post(client, url, body, key, wait, on_text):
                     cur["function"]["arguments"] += fn.get("arguments") or ""
                     if tc.get("extra_content"):  # Gemini thought signature — 다음 요청에 그대로 돌려줘야 한다
                         cur["extra_content"] = tc["extra_content"]
-        msg = {"role": "assistant", "content": text or None}
+        msg = {"role": "assistant", "content": text or None, "_finish": finish}
         if calls:
             msg["tool_calls"] = [calls[k] for k in sorted(calls)]
         if extra:
             msg["extra_content"] = extra
         return r, msg, usage
+
+
+def check_cancel(run_id) -> None:
+    """실행이 취소(CANCELLED)됐으면 중단. 실행 세션과 분리된 짧은 세션으로 현재 상태만 읽는다."""
+    if not run_id:
+        return
+    from ..db import SessionLocal
+    from ..models import AgentRun
+    with SessionLocal() as s2:
+        if s2.scalar(select(AgentRun.status).where(AgentRun.run_id == run_id)) == "CANCELLED":
+            raise AgentError("RUN_CANCELLED")
 
 
 REPEAT_NOTE = "같은 조회를 이미 실행했습니다 — 결과는 앞의 도구 결과와 같습니다. 다시 조회하지 말고 지금까지의 결과로 답하세요."
@@ -545,6 +579,7 @@ def _gemini(ctx, system, msgs, specs, max_rounds, trace, budget, on_text=None):
     limited = bool(max_rounds and max_rounds > 0)
     with client:
         for i in _rounds(max_rounds):
+            check_cancel(run_id)   # 지시서 §17.3: 직원이 생성 중단을 누르면 다음 왕복 전에 멈춘다(이미 실행된 쓰기는 다시 하지 않음)
             final = guard.force_answer or (limited and i >= max_rounds)   # 상한이 있으면 마지막 왕복은 답변만(실패로 끝내지 않음)
             if final and not usage.get("final_forced"):
                 usage["final_forced"] = True
@@ -609,6 +644,8 @@ def _gemini(ctx, system, msgs, specs, max_rounds, trace, budget, on_text=None):
             calls = msg.get("tool_calls") or []
             if not calls:
                 answer = (msg.get("content") or "").strip()
+                if msg.get("_finish") == "length":
+                    usage["truncated"] = True   # 출력 한도 도달 — 화면에 '이어서 쓰기'
                 if not usage.get("claim_checked") and unbacked_write_claim(answer, trace):
                     usage["claim_checked"] = True  # 한 번만 되돌려 보낸다
                     log.info("direct_agent claim_check trace=%s", ctx.trace_id)
@@ -655,6 +692,7 @@ def _claude(ctx, system, msgs, specs, max_rounds, trace, web_on, budget, on_text
     guard = RepeatGuard()
     limited = bool(max_rounds and max_rounds > 0)
     for i in _rounds(max_rounds):
+        check_cancel(getattr(ctx, "calendar_run_id", None))
         final = guard.force_answer or (limited and i >= max_rounds)
         if final and not usage.get("final_forced"):
             usage["final_forced"] = True
@@ -734,13 +772,14 @@ def run(db, user, sess, run_obj, umsg, text, allowed, *, provider: str, allow_sc
     if web_on and provider != "claude":
         web_tool = ctx.web_tool = gemini_web.WebSearchTool(ctx, run_obj, budget)
     today = datetime.now(ZoneInfo("Asia/Seoul")).strftime("%Y-%m-%d(%a)")
-    system = system_prompt(user, web, today)
+    system = system_prompt(user, web, today) + ANSWER_MODES.get((sess.settings or {}).get("answer_mode") or "AUTO", ANSWER_MODES["AUTO"])
     if (sess.settings or {}).get("purpose") == INTERNAL_PURPOSE:
         system += INTERNAL_GUIDE
     mem_text, inbox_ids = memory_context(db, user, sess)
     system += mem_text + confirmed_context(sess, allowed) + recent_work_context(db, user, sess, allowed)
     msgs = history(db, sess, umsg, s.chat_agent_history_turns, allowed, web_ok=provider != "claude") + [{"role": "user", "content": text}]
     trace: list = []
+    ctx.trace, ctx.context = trace, fact_check.context_text(msgs)
     t0 = time.time()
     if provider == "claude":
         from . import live

@@ -889,3 +889,63 @@ def nearby_same_model_customers(ctx, a: NearbySameModelIn):
         return _out("DENIED", ctx, scope={"customer_id": str(a.customer_id)})
     return _out("OK" if r["items"] else "EMPTY", ctx, records=r["items"], total=len(r["items"]), source_ids=[x["customer_id"] for x in r["items"]],
                 models=r["models"], without_location=r.get("without_location"), has_location=r.get("has_location"), note=r["note"])
+
+
+# ------------------------------------------------------------------ 지시서 §20 업무 그래프 · §21 업무 자료 파일
+class MakeChartIn(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    kind: str = Field(pattern="^(QC_TREND|CAL_HISTORY|ACTIVITY_TREND|FAILURES_BY_MODEL|VISITS_BY_CUSTOMER|REPORT_OUTCOME|MONTHLY_REPORTS)$",
+                      description="QC_TREND(항목별 QC 값 추세, analyte 필수)·CAL_HISTORY·ACTIVITY_TREND·FAILURES_BY_MODEL·VISITS_BY_CUSTOMER·REPORT_OUTCOME(해결·재발)·MONTHLY_REPORTS")
+    customer_id: uuid.UUID | None = Field(default=None, description="거래처로 좁히기(resolve_customer 로 확정한 ID)")
+    serial: str | None = Field(default=None, max_length=100, description="장비 S/N 로 좁히기")
+    analyte: str | None = Field(default=None, max_length=100, description="QC·Cal 검사 항목")
+    date_from: str | None = Field(default=None, max_length=10, description="YYYY-MM-DD(기본 1년 전)")
+    date_to: str | None = Field(default=None, max_length=10, description="YYYY-MM-DD(기본 오늘)")
+
+
+def make_chart(ctx, a: MakeChartIn):
+    """실제 DB 를 서버가 계산한 그래프 데이터(화면이 그림). 데이터가 없으면 만들지 않는다."""
+    from .tools import _out
+    from .. import charts
+    try:
+        r = charts.build(ctx.db, ctx.user, ctx.allowed, a.kind, a.customer_id, a.serial, a.analyte, a.date_from, a.date_to)
+    except ValueError as e:
+        return _out("ERROR", ctx, error=str(e))
+    if r["status"] != "OK":
+        return _out("EMPTY", ctx, records=[], total=0, reason=r["reason"], conditions=r["conditions"], note=r["note"])
+    c = r["chart"]
+    return _out("OK", ctx, records=[{"title": c["title"], "n": c["n"], "conditions": c["conditions"], "series": [s["name"] for s in c["series"]]}],
+                total=c["n"], source_ids=c["source_ids"][:50], chart=c,
+                note="그래프는 서버가 DB 값으로 계산했습니다 — 답변에는 조건·기간·표본 수를 함께 말하고 숫자를 바꿔 쓰지 마세요.")
+
+
+class DocSectionIn(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    heading: str = Field(default="", max_length=200)
+    paragraphs: list[str] = Field(default_factory=list, max_length=50)
+    bullets: list[str] = Field(default_factory=list, max_length=50)
+    table: dict | None = Field(default=None, description="{columns: [...], rows: [[...], ...]}")
+
+
+class MakeDocumentIn(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    format: str = Field(pattern="^(XLSX|DOCX|PPTX|PDF|MD)$", description="XLSX(엑셀)·DOCX(워드)·PPTX(발표)·PDF·MD")
+    title: str = Field(min_length=1, max_length=120)
+    sections: list[DocSectionIn] = Field(min_length=1, max_length=40)
+    source_note: str = Field(default="", max_length=500, description="근거(조회한 기록 번호·기간·직원 제공 자료 등)")
+
+
+def make_document(ctx, a: MakeDocumentIn):
+    """업무 자료 파일 생성 → 내려받기 링크. 회사 DB(정본)에 등록하지 않는다."""
+    from .tools import _out
+    from .. import docgen
+    try:
+        f = docgen.create(ctx.user, a.format, a.title, [x.model_dump() for x in a.sections], a.source_note, ctx.trace, ctx.context)
+    except docgen.DocError as e:
+        return _out("ERROR", ctx, error=str(e))
+    from ..audit import audit
+    audit(ctx.db, org_id=ctx.user.org_id, actor_id=ctx.user.user_id, action="document.generate", target_type="generated_file", target_id=f["file_id"],
+          trace_id=ctx.trace_id, detail={"format": f["format"], "size": f["size"], "db_registered": False})
+    return _out("OK", ctx, records=[{k: f[k] for k in ("file_id", "filename", "format", "size", "url", "status", "download", "db_registered")}], total=1,
+                note=f["note"])
+

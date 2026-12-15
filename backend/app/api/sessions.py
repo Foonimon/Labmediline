@@ -68,6 +68,7 @@ class SessionPatch(BaseModel):
     archived: bool | None = None
     search_mode: str | None = Field(default=None, pattern="^(AUTO|INTERNAL_ONLY)$")
     web_enabled: bool | None = None
+    answer_mode: str | None = Field(default=None, pattern="^(AUTO|QUICK|DETAILED|REPORT)$")   # 지시서 §17.2
 
 
 @router.patch("/api/sessions/{session_id}")
@@ -82,6 +83,8 @@ def patch_session(session_id: str, body: SessionPatch, user: User = Depends(curr
         st["search_mode"] = body.search_mode
     if body.web_enabled is not None:
         st["web_enabled"] = body.web_enabled
+    if body.answer_mode is not None:
+        st["answer_mode"] = body.answer_mode
     s.settings = st
     db.commit()
     return _session_dict(s)
@@ -418,3 +421,19 @@ def answer_feedback(session_id: str, message_id: str, body: FeedbackIn, user: Us
     db.commit()
     return out
 
+
+
+@router.get("/api/files/generated/{file_id}")
+def generated_file(file_id: str, user: User = Depends(current_user)):
+    """지시서 §21: AI 가 만든 업무 자료 파일 내려받기 — 만든 본인만(다른 직원·관리자도 남의 생성 파일은 받을 수 없음)."""
+    from urllib.parse import quote
+    from fastapi.responses import FileResponse
+    from .. import docgen
+    try:
+        path, meta = docgen.get(user, file_id)
+    except FileNotFoundError:
+        raise err(404, "NOT_FOUND", "파일 없음(만든 본인만 받을 수 있습니다)")
+    if not path.exists():
+        raise err(404, "NOT_FOUND", "파일이 정리되었습니다 — 다시 만들어 달라고 요청하세요")
+    return FileResponse(path, media_type=docgen.MIME[meta["ext"]],
+                        headers={"Content-Disposition": f"attachment; filename*=UTF-8''{quote(meta['filename'])}", "Cache-Control": "private, no-store"})

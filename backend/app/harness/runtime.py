@@ -169,6 +169,7 @@ def _direct_agent(db, run, sess, user, umsg, text, task, allowed, findings, t0):
         run.plan = {**(run.plan or {}), "execution_route": "DIRECT_AGENT", "ai_first_failed": {"reason": f"DIRECT_{code}", "mode": "DIRECT_AGENT"}}
         db.commit()
         return (code, trace)
+    cancelled = _cancelled(db, run)   # 지시서 §17.3: 답이 끝나기 전에 중단을 눌렀으면 부분 답변으로 남기고 실행은 CANCELLED 유지
     tools_used = [{k: v for k, v in t.items() if k != "result"} | {"result": _trim_result(t["result"])} for t in out["trace"]]
     evidence = {"direct_tools": [t for t in tools_used if t["tool"] != "web_search"]}  # 회사 DB 조회만(웹검색은 evidence.web)
     if out["web_sources"]:
@@ -205,6 +206,12 @@ def _direct_agent(db, run, sess, user, umsg, text, task, allowed, findings, t0):
     charts = [c for t in ok if t["tool"] == "search_comparisons" for c in (t["result"].get("charts") or [])]
     if charts:   # Owner 2026-12-14: 비교검사 상관성 그래프(채팅 화면이 그림, 거래처 범위는 도구가 이미 확인)
         blocks["comparison_charts"] = charts[:30]
+    dcharts = [t["result"]["chart"] for t in ok if t["tool"] == "make_chart" and t["result"].get("chart")]
+    if dcharts:   # 지시서 §20: 서버가 DB 로 계산한 업무 그래프(화면 코드가 그림)
+        blocks["charts"] = dcharts[:6]
+    files = [x for t in ok if t["tool"] == "make_document" for x in t["result"].get("records") or []]
+    if files:     # 지시서 §21: 생성 파일(내려받기) — 회사 DB 등록 아님
+        blocks["generated_files"] = files
     pend = [x for t in out["trace"] if t["tool"] == "apply_schedule" and (t.get("result") or {}).get("status") == "AWAITING_CONFIRMATION"
             for x in t["result"].get("records") or []]
     if pend:
@@ -212,8 +219,12 @@ def _direct_agent(db, run, sess, user, umsg, text, task, allowed, findings, t0):
     if any(t["tool"] == "apply_schedule" and (t["result"] or {}).get("status") == "OK" for t in tools_used):
         receipts = [r for t in tools_used if t["tool"] == "apply_schedule" for r in (t["result"] or {}).get("records") or []]
         blocks["calendar_changes"] = receipts
-    _assistant(db, run, sess, out["answer"], blocks)
-    _finish(db, run, sess, findings, t0)
+    if out["usage"].get("truncated"):
+        blocks["truncated"] = True   # 출력 한도 도달 — 화면 '이어서 쓰기'
+    if cancelled:
+        blocks["cancelled"] = True
+    _assistant(db, run, sess, out["answer"], blocks, status="PARTIAL" if cancelled else "COMPLETE")
+    _finish(db, run, sess, findings, t0, status="CANCELLED" if cancelled else "COMPLETED")
     return None
 
 
@@ -270,6 +281,14 @@ def _direct_failure_reply(db, run, sess, code, findings, t0, trace=None):
     else:
         why = DIRECT_FAILURE_TEXT.get(code, "AI 처리 중 오류가 발생했습니다")
     run = db.get(AgentRun, run.run_id)
+    if code == "RUN_CANCELLED" or run.status == "CANCELLED":   # 지시서 §17.3 직원 생성 중단 — 실패가 아님, 이미 저장된 쓰기는 다시 하지 않음
+        saved, said = _persisted_writes(db, trace)
+        note = f"\n중단 전에 이미 저장된 작업: {', '.join(said)} — 다시 실행되지 않습니다." if said else ""
+        _assistant(db, run, sess, f"[생성 중단] 요청하신 대로 답변 생성을 멈췄습니다.{note}",
+                   {"provider": "system", "is_demo": False, "execution_route": "DIRECT_AGENT_CANCELLED", **saved,
+                    **({"saved_before_cancel": said} if said else {})}, status="PARTIAL")
+        _finish(db, run, sess, findings, t0, status="CANCELLED")
+        return
     run.error_code = f"DIRECT_{code}"[:60]
     run.error = why
     run.verification = {"status": "NOT_VERIFIED", "task_status": "FAILED", "mode": "DIRECT_AGENT", "reason": run.error_code}
@@ -286,6 +305,7 @@ def _direct_failure_reply(db, run, sess, code, findings, t0, trace=None):
 def _trim_result(res: dict) -> dict:
     """메시지에 남기는 도구 결과는 목록 앞부분만(권한 회수 시 재노출 차단 검사를 위해 customer_id 는 보존)."""
     res = dict(res or {})
+    res.pop("chart", None)   # 그래프 데이터는 blocks.charts 에 한 번만 저장
     if res.get("status") in ("DENIED", "ERROR"):
         return {"status": res["status"], "error": res.get("error"), "records": []}  # 요청한 대상 ID 는 남기지 않음
     if isinstance(res.get("records"), list) and len(res["records"]) > 20:

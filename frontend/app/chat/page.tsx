@@ -1,4 +1,5 @@
 "use client";
+import { Markdown } from "@/components/Markdown";
 import { QuestionsCard } from "@/components/QuestionsCard";
 import { ReportPopupProvider } from "@/components/ReportPopup";
 import { LayoutControls, Splitter } from "@/components/Layout";
@@ -24,6 +25,8 @@ export default function ChatPage() {
   const [text, setText] = useState("");
   const [provider, setProvider] = useState("fixture");
   const [run, setRun] = useState<any>(null);
+  const [ended, setEnded] = useState<{ status: string; text: string } | null>(null);   // 지시서 §17.3 중단·실패 후 재시도·이어쓰기
+  const lastSent = useRef("");
   const [events, setEvents] = useState<{ type: string; data: any }[]>([]);
   const [tab, setTab] = useState("wr");
   const [wrVer, setWrVer] = useState(0);
@@ -131,6 +134,7 @@ export default function ChatPage() {
       if (sidRef.current !== runSid) return;  // 다른 세션을 보고 있으면 목록만 갱신(돌아오면 결과 표시)
       if (r.assistant_message_id && r.search_suggestions?.length) setChips((c) => ({ ...c, [r.assistant_message_id]: r.search_suggestions }));
       setRun(r.status === "WAITING_MANUAL" ? r : null);
+      setEnded(r.status === "FAILED" || r.status === "CANCELLED" ? { status: r.status, text: lastSent.current } : null);
       await loadMessages(runSid);
       setLiveText("");
       setWrVer((v) => v + 1);
@@ -194,6 +198,8 @@ export default function ChatPage() {
     if (taRef.current) taRef.current.style.height = "auto";
     scrollToEnd(true);
     try {
+      lastSent.current = msg;
+      setEnded(null);
       const r = await api.post("/api/v1/agent/runs", { session_id: sid, text: msg, request_id: newRequestId(), choice, provider });
       setData((d) => d && { ...d, items: d.items.map((m) => m.message_id === pendingId ? { ...m, status: "COMPLETE" } : m) });
       setRun(r);
@@ -290,8 +296,12 @@ export default function ChatPage() {
                 onSelect={() => setSelMsg(m.message_id)} onOpen={(k) => { setSelMsg(m.message_id); openTab(k); }} onChoice={(c, label) => send(label, c)} />)}
               {busy && (
                 <div className="msg a" aria-live="polite">
-                  <div className="meta">{liveText ? <Pill kind="p-info">AI 답변 작성 중</Pill> : <Pill kind="p-info">응답 준비 중</Pill>}</div>
-                  {liveText ? <div className="ai" style={{ whiteSpace: "pre-wrap" }}>{liveText}<span className="thinking" aria-hidden="true"><i /><i /><i /></span></div> : (
+                  <div className="meta">{liveText ? <Pill kind="p-info">AI 답변 작성 중</Pill> : <Pill kind="p-info">응답 준비 중</Pill>}
+                    {run?.run_id && <button type="button" className="btn sm" onClick={async () => {
+                      try { await api.post(`/api/v1/agent/runs/${run.run_id}/cancel`, {}); toast("생성을 중단했습니다(이미 실행된 등록·변경은 그대로 — 다시 실행되지 않음)"); }
+                      catch (e) { toast(errMsg(e), true); }
+                    }}>■ 생성 중단</button>}</div>
+                  {liveText ? <div className="ai"><Markdown text={liveText} idPrefix="live" /><span className="thinking" aria-hidden="true"><i /><i /><i /></span></div> : (
                   <div className="progress">
                     {events.filter((e) => e.type !== "status" || ["RETRIEVING", "MODEL", "VERIFYING"].includes(e.data.status)).map((e, i) => (
                       <div key={i}><i className={`dot ${e.data.status === "ERROR" || e.data.status === "DENIED" ? "b" : e.data.status === "EMPTY" ? "g" : ""}`} />
@@ -302,6 +312,11 @@ export default function ChatPage() {
                   </div>)}
                 </div>
               )}
+              {!busy && ended && <div className="row" style={{ gap: 6, margin: "6px 0" }} role="group" aria-label="이어서 하기">
+                <span className="note">{ended.status === "CANCELLED" ? "생성을 중단한 답변입니다(부분 답변)." : "답변 생성에 실패했습니다."}</span>
+                {ended.text && <button type="button" className="btn sm" onClick={() => send(ended.text)}>↻ 다시 시도</button>}
+                {ended.status === "CANCELLED" && <button type="button" className="btn sm" onClick={() => send("방금 중단된 답변을 이어서 계속 써줘")}>이어서 쓰기</button>}
+              </div>}
               <div ref={endRef} />
               {hasNew && <button className="jump-new" onClick={() => scrollToEnd(true)} aria-label="최신 메시지로 이동">↓ 새 메시지</button>}
             </div>
@@ -330,6 +345,9 @@ export default function ChatPage() {
                     <option value="AUTO">자동(내부+웹)</option><option value="INTERNAL_ONLY">내부 DB 전용</option>
                   </select>
                   <label className="tg" htmlFor="webon"><input id="webon" type="checkbox" checked={st.web_enabled ?? true} disabled={st.search_mode === "INTERNAL_ONLY"} onChange={(e) => patchSettings({ web_enabled: e.target.checked })} />웹 검색</label>
+                  <select aria-label="답변 모드" title="답변 형식만 바뀝니다 — 회사 DB 조회·사실 대조는 모드와 관계없이 같습니다" value={st.answer_mode || "AUTO"} onChange={(e) => patchSettings({ answer_mode: e.target.value })}>
+                    <option value="AUTO">답변: 자동</option><option value="QUICK">빠른 답변</option><option value="DETAILED">상세 답변</option><option value="REPORT">보고서</option>
+                  </select>
                   <select aria-label="응답 방식" value={provider} onChange={(e) => setProvider(e.target.value)}>
                     {/* Owner 2026-12-01: 전 직원 AI 대화 — Gemini·Claude 구분 선택(규칙 엔진·DEMO 없음). 미연결 모델은 사유와 함께 비활성 */}
                     {(me?.ai_models || []).map((x) => <option key={x.provider} value={x.provider} disabled={!x.available}>{x.family} · {x.model}{x.available ? "" : ` (미연결: ${x.reason})`}</option>)}

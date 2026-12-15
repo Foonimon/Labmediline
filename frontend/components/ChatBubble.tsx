@@ -1,5 +1,7 @@
 "use client";
 // 채팅 메시지 말풍선 — AI 업무 채팅(/chat)과 에이전트(/personal-agent)가 같이 쓴다.
+import { Markdown } from "@/components/Markdown";
+import { DataChart, FileCards } from "@/components/DataChart";
 import { CorrelationCharts } from "@/components/ComparisonChart";
 import { useEffect, useState } from "react";
 import { api, kst } from "@/lib/api";
@@ -24,7 +26,7 @@ export function Bubble({ m, selected, onSelect, onOpen, onChoice, sessionId }: {
     {m.status === "SEND_FAILED" && <div className="send-state err" role="alert">전송 실패 — 입력창의 문장을 다시 보내세요</div>}</div>;
   const v = b.verification;
   // Owner 2026-12-01: AI 직접 대화는 모델·DB 조회만 표시(제한 모드·AI-first·검색 경로·검증 표기 없음)
-  const direct = b.execution_route === "DIRECT_AGENT" || b.execution_route === "DIRECT_AGENT_FAILED";
+  const direct = b.execution_route === "DIRECT_AGENT" || b.execution_route === "DIRECT_AGENT_FAILED" || b.execution_route === "DIRECT_AGENT_CANCELLED";
   if (direct) return (
     <div className={`msg a${selected ? " sel" : ""}`} onClick={onSelect}>
       <div className="meta">
@@ -33,9 +35,11 @@ export function Bubble({ m, selected, onSelect, onOpen, onChoice, sessionId }: {
         {b.execution_route === "DIRECT_AGENT" && <WebStatePill b={b} />}
         {b.execution_route === "DIRECT_AGENT" && <FactPill v={v} />}
         {b.execution_route === "DIRECT_AGENT_FAILED" && <Pill kind="p-bad">AI 응답 실패</Pill>}
+        {(m.status === "PARTIAL" || b.cancelled || b.execution_route === "DIRECT_AGENT_CANCELLED") && <Pill kind="p-warn" title="직원이 생성 중단을 눌렀습니다 — 완료 답변이 아님">중단된 답변</Pill>}
+        {b.truncated && <Pill kind="p-warn" title="AI 출력 길이 한도에 닿아 끝까지 쓰지 못했습니다">출력 한도 도달</Pill>}
         <span>{kst(m.created_at)}</span>
       </div>
-      <div>{m.content}</div>
+      <Markdown text={m.content} idPrefix={`m${String(m.message_id).slice(0, 8)}`} actions={b.execution_route === "DIRECT_AGENT"} filename={`AI답변_${String(m.created_at || "").slice(0, 10)}`} />
       {(b.evidence?.direct_tools || []).filter((t: any) => t.result?.status === "NEEDS_CONFIRMATION").flatMap((t: any) => t.result.records || [])
         .filter((r: any) => r.proposal_id).map((r: any) => <SaveProposalCard key={r.proposal_id} p={r} sessionId={urlSid(sessionId)} />)}
       {b.calendar_changes?.length > 0 && <div className="note">캘린더 실제 반영 {b.calendar_changes.length}건</div>}
@@ -44,12 +48,15 @@ export function Bubble({ m, selected, onSelect, onOpen, onChoice, sessionId }: {
         <button className="btn sm pri" onClick={e => { e.stopPropagation(); onChoice({schedule_confirm_id:b.calendar_proposal.proposal_id}, "일정 제안 확정"); }}>이 일정 변경 확정</button>
         <span className="note">완료·휴가 일정 변경이라 아직 반영되지 않았습니다.</span></div>}
       {Array.isArray(b.comparison_charts) && b.comparison_charts.length > 0 && <CorrelationCharts charts={b.comparison_charts} />}
+      {Array.isArray(b.charts) && b.charts.map((c: any, i: number) => <DataChart key={i} c={c} />)}
+      {Array.isArray(b.generated_files) && b.generated_files.length > 0 && <FileCards files={b.generated_files} />}
       {Array.isArray(b.master_change_ids) && b.master_change_ids.map((id: string) => <MasterChangeCard key={id} id={id} />)}
       {Array.isArray(b.activity_ids) && b.activity_ids.map((id: string) => <ActivityCard key={id} id={id} />)}
       {b.kind === "master_change" && (b.request_ids || (b.request_id ? [b.request_id] : [])).map((id: string) => <MasterChangeCard key={id} id={id} />)}
       {Array.isArray(b.registration_proposals) && [...new Set(b.registration_proposals.map((x: any) => x.document_id || ""))].map((doc: any) =>
         <DirectSourcePanel key={doc || "session"} sessionId={urlSid(sessionId)} documentId={doc || undefined} />)}
       {b.execution_route === "DIRECT_AGENT" && !(b.evidence?.web?.results?.length || b.evidence?.web_sources?.length) && <div className="row" style={{ marginTop: 6 }}><SaveKnowledgeChip m={m} /></div>}
+      {b.truncated && <div className="row" style={{ marginTop: 6 }}><button type="button" className="chip" onClick={(e) => { e.stopPropagation(); onChoice(undefined, "앞 답변이 출력 한도에서 끊겼어. 끊긴 곳부터 이어서 계속 써줘"); }}>이어서 쓰기</button></div>}
       {b.execution_route === "DIRECT_AGENT" && m.message_id && !String(m.message_id).startsWith("tmp") && <FeedbackBar m={m} b={b} sessionId={urlSid(sessionId)} />}
       {(b.evidence?.direct_tools?.length > 0 || b.evidence?.web) && <div className="row" style={{ marginTop: 6 }}>
         {b.evidence?.direct_tools?.length > 0 && <button className="chip" onClick={(e) => { e.stopPropagation(); onOpen("ev"); }}>근거·출처 보기</button>}

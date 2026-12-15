@@ -29,6 +29,8 @@ class ToolContext:
     trace_id: str
     calendar_run_id: uuid.UUID | None = None
     web_tool: object | None = None  # 직접 에이전트 웹 검색(외부 공개 웹, 회사 DB 아님) — 켜진 실행에만
+    trace: list | None = None       # 지시서 §21: 이번 실행의 도구 결과(문서 생성 시 기록 번호 대조)
+    context: str = ""               # 이전 대화 문자열(대조용)
 
 
 def _out(status, ctx, records=None, scope=None, total=None, source_ids=None, next_cursor=None, **extra):
@@ -602,6 +604,8 @@ from . import visit_prep as _visit_prep  # noqa: E402
 from . import schedule_mutations  # noqa: E402
 
 REGISTRY = {
+    "make_chart": (_wt.MakeChartIn, _wt.make_chart, "업무 그래프 — 실제 DB 를 서버가 계산(QC 추세·Cal 이력·업무 활동·모델별 장애·거래처별 방문·해결/재발·월별 리포트). 화면이 그린다(읽기)"),
+    "make_document": (_wt.MakeDocumentIn, _wt.make_document, "업무 자료 파일 만들기(XLSX·DOCX·PPTX·PDF·MD) — 내려받기 링크, 회사 DB 등록 아님"),
     "search_asset_holdings": (_wt.SearchHoldingsIn, _wt.search_asset_holdings, "자산 대장 보류함 검색(병원명·S/N·모델) — DB 장비 목록에 없는 장비를 찾을 때. 정본 아님."),
     "get_activity_kpi": (_wt.ActivityKpiIn, _wt.get_activity_kpi, "확정 업무 활동 집계(기간·유형별 건수, 대면/비대면, 해결/미해결, 기록된 시간과 분모, 미확인·검수 대기 커버리지). 평가 점수·순위 없음. team=실무 팀장, org=관리자."),
     "get_session_attachments": (SessionAttachmentsIn,get_session_attachments,"현재 세션에 첨부된 파일(사진·캡처·PDF)의 OCR 원문·추출값·후보·검증 결과. 처리 중이면 잠시 기다린다."),
