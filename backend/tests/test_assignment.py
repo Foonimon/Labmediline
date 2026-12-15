@@ -143,3 +143,77 @@ def test_managers_by_name_with_title(monkeypatch):
         found, missing = asg.resolve_managers(db, org)
         assert [u.email for u in found] == ["staff.b@demo.local"] and len(missing) == 1
         assert [u.email for u in asg.managers(db, org)] == ["staff.b@demo.local"]
+
+
+def test_recommend_duty_conflict_route_unknown_location_and_refresh(monkeypatch):
+    """지시서 §9.3: 엔지니어와 다른 직무 구분(엔지니어 전원 후보), 같은 시간대 일정·휴가 충돌 표시, 방문 시각 직전 방문지에서 출발·직후
+    방문지까지 동선, 좌표 미확인 명확 표시, 보낸 뒤 일정·위치가 바뀌면 다시 추천(이전 미답 추천은 대체). 직선거리는 '추정' 표기. 합성."""
+    from datetime import datetime, timedelta, timezone
+    from app.harness import practical
+    day = practical.today() + timedelta(days=9)
+    tag = uuid.uuid4().hex[:6]
+    monkeypatch.setattr(get_settings(), "assign_engineer_keywords", f"엔지니어{tag}")
+    monkeypatch.setattr(get_settings(), "assignment_manager_emails", "staff.b@demo.local")
+    with SessionLocal() as db:
+        admin = db.scalar(select(User).where(User.email == "admin@demo.local"))
+        org = admin.org_id
+        cs = []
+        for i, loc in enumerate([(37.50, 127.00), (37.60, 127.10), None, (37.505, 127.005)]):
+            c = Customer(org_id=org, canonical_name=f"합성동선병원{i}-{tag}", region="합성동", attributes={"location": {"lat": loc[0], "lng": loc[1]}} if loc else {})
+            db.add(c); db.flush(); cs.append(c)
+        eng = TeamMember(org_id=org, name=f"합성엔지{tag}", title=f"엔지니어{tag}", sort_order=901)
+        eng2 = TeamMember(org_id=org, name=f"합성엔지둘{tag}", title=f"엔지니어{tag}", sort_order=902)
+        sales = TeamMember(org_id=org, name=f"합성영업{tag}", title="영업", sort_order=903)
+        db.add_all([eng, eng2, sales]); db.flush()
+        mk = lambda title, kind, cust, who, t: TeamEvent(org_id=org, title=f"{title}{tag}", kind=kind, start_date=day, start_time=t,   # noqa: E731
+                                                         assignee_ids=who, customer_id=cust.customer_id if cust else None, created_by=admin.user_id, status="TODO")
+        db.add(mk("합성오전", "VISIT", cs[0], [str(eng.member_id)], "09:00"))      # 직전 방문지(가까움)
+        db.add(mk("합성오후", "VISIT", cs[1], [str(eng.member_id)], "15:00"))      # 직후 방문지
+        db.add(mk("합성겹침", "VISIT", cs[2], [str(eng2.member_id)], "10:30"))     # 같은 시간대 + 좌표 없음
+        target = mk("합성대상", "VISIT", cs[3], [], "11:00")
+        db.add(target); db.commit()
+        tid, ids = target.event_id, [str(cs[i].customer_id) for i in range(4)]
+        mids = [str(eng.member_id), str(eng2.member_id), str(sales.member_id)]
+    try:
+        with SessionLocal() as db:
+            rec = asg.recommend(db, db.get(TeamEvent, tid))
+        by = {r["member_id"]: r for r in rec["candidates"]}
+        assert mids[2] not in by and mids[2] in [x["member_id"] for x in rec["other_duties"]]          # 다른 직무는 후보 밖(참고 표시)
+        e1, e2 = by[mids[0]], by[mids[1]]
+        assert e1["duty"] == "ENGINEER" and e1["from"].startswith("합성동선병원0") and e1["from_time"] == "09:00" and "직전" in e1["basis"]
+        assert e1["next_stop"]["to"].startswith("합성동선병원1") and e1["next_stop"]["km"] > 5 and e1["conflicts"] == []
+        assert e2["km"] is None and e2["location_status"] == "ORIGIN_UNKNOWN" and "미확인" in e2["basis"] and e2["conflicts"] == [f"10:30 합성겹침{tag}"]
+        assert "실제 도로 이동 시간 아님" in rec["distance_note"] and "추정" in e1["method"]
+        b = client_for("staff.b@demo.local")
+        with SessionLocal() as db:
+            out = asg.deliver(db, admin, db.get(TeamEvent, tid)); db.commit()
+        assert out["refresh"] is False
+        q = next(x for x in b.get("/api/questions/mine").json()["items"] if x["ref"] == f"assign:{tid}")
+        assert "직선" in q["context"] and "충돌: 10:30" in q["context"] and "다른 직무" in q["context"] and "다음 15:00" in q["context"]
+        with SessionLocal() as db:
+            assert tid not in [e.event_id for e in asg.pending(db, org, 500)]                                    # 보냈고 변화 없음
+            ev = db.get(TeamEvent, tid)
+            ev.start_time, ev.updated_at = "14:00", datetime.now(timezone.utc) + timedelta(seconds=1)              # 일정 시각 변경
+            db.commit()
+        with SessionLocal() as db:
+            assert tid in [e.event_id for e in asg.pending(db, org, 500)]                                        # 다시 추천 대상
+            out2 = asg.deliver(db, admin, db.get(TeamEvent, tid)); db.commit()
+        assert out2["refresh"] is True
+        items = [x for x in b.get("/api/questions/mine").json()["items"] if x["ref"] == f"assign:{tid}"]
+        assert any(x["question"].startswith("[배정 추천 갱신]") and "14:00" in x["question"] for x in items)
+        assert len(items) == 1                                                                                   # 받은 질문함에는 새 추천만
+        with SessionLocal() as db:                                                                               # 이전 미답 추천은 대체(삭제 아님)
+            olds = list(db.scalars(select(PracticalTask).where(PracticalTask.follow_up == f"assign:{tid}", PracticalTask.status == "CANCELLED")))
+            assert olds and all("대체" in t.result for t in olds)
+    finally:
+        with SessionLocal() as db:
+            for e in db.scalars(select(TeamEvent).where(TeamEvent.title.like(f"합성%{tag}"))):
+                db.delete(e)
+            for t in db.scalars(select(PracticalTask).where(PracticalTask.follow_up == f"assign:{tid}")):
+                t.status = "CANCELLED"
+            for m in mids:
+                db.delete(db.get(TeamMember, uuid.UUID(m)))
+            db.flush()
+            for c in ids:
+                db.delete(db.get(Customer, uuid.UUID(c)))
+            db.commit()

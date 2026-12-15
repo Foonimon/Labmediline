@@ -138,6 +138,20 @@ def _attach(db, s, r, tool="save_web_finding"):
     db.flush()
 
 
+def _fake_web_check(db, user, url):
+    """Hermes 가 web_check 를 실제로 실행했을 때 남는 서버 기록(합성) — 실행 시각은 지금(트랜잭션 시작 시각 아님)."""
+    from datetime import datetime, timezone
+    from app.harness.gemini_web import PROVIDER
+    from app.models import WebSearchRequest, WebSource
+    req = WebSearchRequest(org_id=user.org_id, user_id=user.user_id, provider=PROVIDER, is_mock=True, sanitized_query="합성 재검색", policy_version="test", status="OK",
+                           result_count=1, created_at=datetime.now(timezone.utc))
+    db.add(req)
+    db.flush()
+    db.add(WebSource(search_id=req.search_id, rank=1, url=url, domain="maker.example", title="합성", snippet="합성", tier="OTHER",
+                     verification_status="UNVERIFIED", is_mock=True))
+    db.flush()
+
+
 def test_web_finding_saved_only_after_prompt_and_approval_then_hermes_review(monkeypatch):
     """직원 승인 후 저장 → 'Hermes 검수 대기'(검색·공유 안 됨) → Hermes 웹 검수 통과 시에만 사내 DB 반영(Owner 2026-12-07).
     지시서 §2(2026-12-16): 저장은 '제안(내용·해시·만료)' → 명시적 승인(버튼 또는 짧은 승인 문장) 순서. 거절·질문은 승인 아님."""
@@ -183,7 +197,14 @@ def test_web_finding_saved_only_after_prompt_and_approval_then_hermes_review(mon
         assert note.status == "PROPOSED" and note.active is False and note.review_reason == mt.NOTE_PENDING
         jobs_ = {j.checkpoint["finding"]: j for j in db.scalars(select(WorkJob).where(WorkJob.kind == "HERMES_VERIFY", WorkJob.session_id == s.session_id))}
         assert set(jobs_) == {"SHARED_KNOWLEDGE", "CUSTOMER_NOTE"}
+        # 지시서 §9.2: web_check 재검색 기록 없이 OK → 판단 보류(반영 안 함). Gemini 결과 재열람만으로는 이중 검수 아님
         monkeypatch.setattr(hermes_bridge, "_call", lambda *a, **k: ('확인\n{"verdict": "OK", "notes": "제조사 자료 일치"}', {}))
+        hermes_verify.execute(db, jobs_["SHARED_KNOWLEDGE"])
+        assert db.get(MemoryVersion, mv.memory_version_id).subject_type == mt.PENDING_TYPE
+        assert any("판단 보류" in m.content and "재검색 기록 없음" in m.content for m in db.scalars(select(Message).where(Message.session_id == s.session_id)))
+        monkeypatch.setattr(hermes_bridge, "_call", lambda *a, **k: (_fake_web_check(db, u, "https://maker.example/manual"),
+                                                                     ('확인\n{"verdict": "OK", "notes": "제조사 자료 일치", "self_search": "NOT_AVAILABLE", '
+                                                                      '"sources": ["https://maker.example/manual"]}', {}))[1])
         hermes_verify.execute(db, jobs_["SHARED_KNOWLEDGE"])
         monkeypatch.setattr(hermes_bridge, "_call", lambda *a, **k: ('{"verdict": "MISMATCH", "notes": "공개 자료와 다름"}', {}))
         hermes_verify.execute(db, jobs_["CUSTOMER_NOTE"])
@@ -260,7 +281,11 @@ def test_only_web_answers_auto_verified_async_and_db_answers_opt_in(monkeypatch)
         assert j.status == "QUEUED"                                                # 답변은 이미 저장됨 — 검수는 비동기
         hermes_verify.execute(db, j)
         got = db.get(Message, m.message_id)
-        assert got.content_blocks["hermes_verification"] == {"verdict": "MISMATCH", "notes": "점검 주기 다름", "scope": "WEB"}
+        hv = got.content_blocks["hermes_verification"]
+        assert {k: hv[k] for k in ("verdict", "notes", "scope")} == {"verdict": "MISMATCH", "notes": "점검 주기 다름", "scope": "WEB"}
+        dc = hv["double_check"]                                                   # 지시서 §9.2 단계 구분
+        assert dc["gemini_initial"]["sources"] == 1 and dc["web_check"]["status"] == "NOT_RUN" and dc["independent"] is False
+        assert dc["hermes_self_search"] == {"status": "NOT_REPORTED", "evidence": "HERMES_REPORT_UNVERIFIED"}
         assert got.content == "점검 주기는 6개월(웹)"
         assert "이중 검수" in prompts[0] and "web_check" in prompts[0] and "자체 웹검색" in prompts[0] and "저장하지" in prompts[0]
 

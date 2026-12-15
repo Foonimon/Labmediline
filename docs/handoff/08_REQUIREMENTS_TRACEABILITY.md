@@ -461,3 +461,19 @@ T01 검증 ID T01-01~12는 A33-AI-01/03/04/05, R-AI31-02/03 및 F06/F07/F08/F10 
 | V24-A5 | 웹 검색 모순 표시(실제 경로) | LOCAL_PASS | `gemini_web._internal_units` · `test_gemini_web_search.py` |
 | V24-D3 | site_api 차단 경로 우회 보완 | DEPLOYED — 허용 목록 전환은 Owner 결정 | `test_sr_split_dealer.py` |
 | V24-C22 | Lot 비교 | 보류(Owner) | — |
+
+## 통합 지시서 PHASE 1 (2026-12-16 Owner 예약 지시) — 기존 v2.4 ID 연결, migration 없음
+| ID | 지시서 | 요구 | 상태 | 근거·시험 |
+|---|---|---|---|---|
+| FX-P1-SAVE | §2 | 저장 제안 → 명시 승인 후 정확한 내용만 저장, 웹 우회 차단 | LOCAL_PASS | `memory_tools.py` · `test_save_consent.py` · `test_owner_20261207/08.py` |
+| FX-P1-BUDGET | §3 | 예약→정산→해제, 동시 호출 상한 초과 없음 | LOCAL_PASS | `gemini_budget.py` · `test_budget_reservation.py` |
+| FX-P1-PR | §4·§5·§9.5 | 사후 검수 실행 보장·개정 일치·근거 메시지 범위 | LOCAL_PASS | `post_review.py` · `test_post_review.py` |
+| FX-P1-FACT | §6 | 회사 DB 주장 대조(번호·건수·완료), 출처 유형 구분 | LOCAL_PASS(MOCK 모델) | `harness/fact_check.py` · `test_direct_agent.py` |
+| FX-P1-SEC | §7 | Next.js 지원 패치·의존성 취약점 0 | LOCAL_PASS(npm audit 0, build) | `frontend/package.json` |
+| FX-P1-MEM | §8.1·§8.2 | 요약 근거 참조·무효화·재구성, 전달된 공용 기억 최신 연결 | LOCAL_PASS | `harness/freshness.py` · `test_compaction.py` |
+| FX-P1-SEM | §8.3 | 모델 키 통일, 캐시 메타·신선도, 큐 색인, 방식 표시, 복합 검색 | LOCAL_PASS(MOCK 임베딩) | `semantic.py`·`kgraph.py`·`names.py` · `test_semantic_search.py` |
+| FX-P1-WEB2 | §9.2 | 웹 이중 검수 단계 구분, 독립 재검색 없으면 OK 불가 | LOCAL_PASS | `hermes_verify.py` · `test_owner_20261207.py` |
+| FX-P1-ASSIGN | §9.3 | 직무 구분·충돌·동선·좌표 미확인·변경 시 재추천 | LOCAL_PASS | `assignment.py` · `test_assignment.py` |
+| FX-P1-CAL | §9.4 | 일정 화면 역할별 노출 점검 | CONFLICT — Owner 확인 필요(캘린더 상세 전 직원 공개 vs 12-15 업무 현황 '외근·휴가만') | `api/team.py` |
+| FX-P1-QC | §9.1 | 직접 등록 QC/Cal 검수 상태와 통계 반영 분리 표시 | LOCAL_PASS(기존 화면 확인, D5 Owner 결정 유지) | `direct-records/page.tsx` |
+

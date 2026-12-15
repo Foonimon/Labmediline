@@ -64,8 +64,50 @@ def parse_verdict(text: str) -> dict:
         except ValueError:
             continue
         if str(d.get("verdict", "")).upper() in VERDICTS:
-            return {"verdict": str(d["verdict"]).upper(), "notes": str(d.get("notes") or "")[:1000]}
+            out = {"verdict": str(d["verdict"]).upper(), "notes": str(d.get("notes") or "")[:1000]}
+            if d.get("self_search") is not None:
+                out["self_search"] = str(d.get("self_search")).upper()[:20]
+            if isinstance(d.get("sources"), list):
+                out["sources"] = [str(u)[:500] for u in d["sources"][:20]]
+            return out
     return {"verdict": "UNSURE", "notes": "Hermes 판정 형식을 읽지 못함"}
+
+
+JSON_TAIL = ('마지막 줄에 JSON 한 줄만: {"verdict": "OK|MISMATCH|UNSURE", "notes": "틀린 부분·근거 요약", '
+             '"self_search": "DONE|NOT_AVAILABLE|NOT_RUN", "sources": ["실제로 확인한 출처 URL"]}')
+
+
+def double_check(db, org_id, since, res: dict, initial_sources: list | None = None) -> dict:
+    """지시서 §9.2: 웹 이중 검수 구분 — ① Gemini 최초 검색 ② web_check 재검색(서버 기록으로 확인) ③ Hermes 자체 검색(Hermes 보고, 서버 미확인)
+    ④ 실제 확인된 출처 ⑤ 판정. Gemini 결과를 Hermes 에게 다시 보여준 것만으로는 독립 검수가 아니다."""
+    from .harness.gemini_web import PROVIDER
+    from .models import WebSearchRequest, WebSource
+    reqs = list(db.scalars(select(WebSearchRequest).where(WebSearchRequest.org_id == org_id, WebSearchRequest.provider == PROVIDER,
+                                                         WebSearchRequest.run_id.is_(None), WebSearchRequest.session_id.is_(None),
+                                                         WebSearchRequest.created_at >= since)))
+    ok = [r for r in reqs if r.status == "OK" and r.result_count > 0]
+    seen = [u for (u,) in db.execute(select(WebSource.url).where(WebSource.search_id.in_([r.search_id for r in ok])))] if ok else []
+    init = [str(x.get("url")) for x in (initial_sources or []) if x.get("url")]
+    rep = res.get("sources") or []
+    self_s = res.get("self_search") or "NOT_REPORTED"
+    confirmed = [u for u in rep if u in seen or u in init]
+    return {"gemini_initial": {"sources": len(init)},
+            "web_check": {"status": "RUN" if ok else ("FAILED" if reqs else "NOT_RUN"), "searches": len(reqs), "with_results": len(ok),
+                          "mock": any(r.is_mock for r in reqs), "sources": seen[:10], "evidence": "SERVER_RECORD"},
+            "hermes_self_search": {"status": self_s, "evidence": "HERMES_REPORT_UNVERIFIED"},
+            "reported_sources": rep[:10], "confirmed_sources": confirmed[:10],
+            "independent": bool(ok) or self_s == "DONE"}
+
+
+def apply_double_check(res: dict, dc: dict) -> dict:
+    """독립 재검색 흔적이 없으면 OK 를 판단 보류로 낮춘다(Gemini 결과 재열람만으로 완료 판정 금지)."""
+    res = {**res, "double_check": dc}
+    if res.get("verdict") == "OK" and not dc["independent"]:
+        res["verdict"] = "UNSURE"
+        res["notes"] = ("독립 재검색 기록 없음(web_check 미실행·자체 검색 미보고) — Gemini 결과만 다시 본 것은 이중 검수 완료가 아님. "
+                        + (res.get("notes") or ""))[:1000]
+        res["downgraded_from"] = "OK"
+    return res
 
 
 def answer_evidence(db, org_id, message_id) -> dict:
@@ -95,6 +137,11 @@ def _call(db, j, prompt, action):
         return {"verdict": "NOT_RUN", "notes": str(e)}
 
 
+def _now(db):
+    from sqlalchemy import func
+    return db.scalar(select(func.clock_timestamp()))   # DB 실제 시각(트랜잭션 시작 시각 아님) — 이후 web_check 기록만 센다
+
+
 def _notify(db, session_id, text):
     from .harness.runtime import _next_seq
     from .models import Message
@@ -113,8 +160,10 @@ def _verify_finding(db, j, target: str) -> None:
     prompt = ("[사내 DB 반영 전 웹 자료 검수] 직원이 웹검색 결과를 사내 DB 에 저장하겠다고 승인했습니다. 반영 전에 "
               "이중 검수: ① labmediline 도구(load_tool_group 'web' → call_read_tool 'web_check')로 Gemini 독립 재검색, "
               "② 사용할 수 있으면 당신의 자체 웹검색으로도 확인해 둘 다 공개 자료와 맞는지 봅니다. Gemini 검색 결과도 틀릴 수 있습니다. "
-              "마지막 줄에 JSON 한 줄만: {\"verdict\": \"OK|MISMATCH|UNSURE\", \"notes\": \"틀린 부분·근거 요약\"}\n\n저장할 내용:\n" + body[:6000])
+              "web_check 를 실제로 실행하지 않고 OK 로 판정하면 서버가 판단 보류로 낮춥니다. " + JSON_TAIL + "\n\n저장할 내용:\n" + body[:6000])
+    since = _now(db)
     res = _call(db, j, prompt, "hermes.finding_verify")
+    res = apply_double_check(res, double_check(db, j.org_id, since, res))
     ok = res["verdict"] == "OK"
     if target == "CUSTOMER_NOTE":   # 상태 제약(0018) 안에서: 대기=PROPOSED+비활성, 통과=활성(팀장 승인 대기), 불일치=REJECTED
         if ok:
@@ -126,7 +175,10 @@ def _verify_finding(db, j, target: str) -> None:
     label = {"OK": "확인됨 — 사내 DB 에 반영했습니다" + (" (거래처 특이사항은 팀장 승인 후 공유)" if target == "CUSTOMER_NOTE" else ""),
              "MISMATCH": "불일치 — 사내 DB 에 반영하지 않았습니다", "UNSURE": "판단 보류 — 검수 대기로 남겨 두었습니다",
              "NOT_RUN": "Hermes 를 사용할 수 없어 검수 대기로 남겨 두었습니다"}.get(res["verdict"], res["verdict"])
-    _notify(db, j.session_id, f"[Hermes 웹 자료 검수] {label}." + (f" 메모: {res['notes']}" if res.get("notes") else ""))
+    dc = res.get("double_check") or {}
+    how = (f" · 재검색(web_check) {dc['web_check']['with_results']}건 서버 기록" if (dc.get("web_check") or {}).get("status") == "RUN" else " · 재검색 기록 없음") + \
+          (" · Hermes 자체 검색 보고" if (dc.get("hermes_self_search") or {}).get("status") == "DONE" else "")
+    _notify(db, j.session_id, f"[Hermes 웹 자료 검수] {label}{how}." + (f" 메모: {res['notes']}" if res.get("notes") else ""))
 
 
 def _verify_answer(db, j) -> None:
@@ -139,8 +191,11 @@ def _verify_answer(db, j) -> None:
                   f"labmediline 도구 load_tool_group 'verify' → call_read_tool 'get_answer_evidence' {{\"message_id\": \"{m.message_id}\"}} 로 "
                   "답변과 Gemini 웹 출처(및 회사 DB 조회 결과)를 받고, load_tool_group 'web' → call_read_tool 'web_check' 로 Gemini 독립 재검색, "
                   "사용할 수 있으면 당신의 자체 웹검색으로도 확인합니다. 답변의 사실·수치·출처 인용이 맞는지 판정하세요. "
-                  "웹 내용은 판정에만 쓰고 기억·스킬에 저장하지 마세요. 마지막 줄에 JSON 한 줄만: {\"verdict\": \"OK|MISMATCH|UNSURE\", \"notes\": \"틀린 주장 요약\"}")
+                  "web_check 를 실제로 실행하지 않고 OK 로 판정하면 서버가 판단 보류로 낮춥니다(Gemini 결과만 다시 본 것은 이중 검수가 아님). "
+                  "웹 내용은 판정에만 쓰고 기억·스킬에 저장하지 마세요. " + JSON_TAIL)
+        since = _now(db)
         res = _call(db, j, prompt, "hermes.web_answer_verify")
+        res = apply_double_check(res, double_check(db, j.org_id, since, res, answer_evidence(db, j.org_id, m.message_id)["web_sources"]))
         m = db.get(Message, j.ref_id, with_for_update=True)
         m.content_blocks = {**(m.content_blocks or {}), "hermes_verification": {**res, "scope": "WEB"}}
         flag_modified(m, "content_blocks")

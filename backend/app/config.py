@@ -182,6 +182,8 @@ class Settings(BaseSettings):
     assignment_manager_emails: str = ""    # (이전 이름, 호환)
     assign_avg_speed_kmh: float = 40.0   # 이동 시간 추정 평균 속도(PROPOSED, §19-D12 유료 지도 API 미결정)
     assign_detour_factor: float = 1.3    # 직선거리 → 도로 거리 우회계수(PROPOSED)
+    assign_engineer_keywords: str = "엔지니어,기술,서비스,설치,engineer,field,CS,AS"   # 팀원 직함·직원 부서에 이 말이 있으면 엔지니어(지시서 §9.3)
+    assign_conflict_minutes: int = 90    # 같은 날 이 시간 안에 다른 일정이 있으면 '일정 충돌' 표시
     gemini_embedding_model: str = "gemini-embedding-001"   # v2.4 의미 기반 사례 검색(OpenAI 호환 /embeddings). 비우면 글자·사전 유사도만
     gemini_web_search_cost_usd: float = 0.035        # 웹 검색 무료 구간을 넘은 1회 비용(공식: 2.5 Flash-Lite 1,000건당 35달러)
     gemini_web_search_free_per_day: int = 1500       # 공식: 2.5 Flash-Lite 유료 등급 하루 1,500건 무료(Flash 와 공유) — 그 안은 0달러로 셈

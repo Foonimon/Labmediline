@@ -61,9 +61,10 @@ export function Bubble({ m, selected, onSelect, onOpen, onChoice, sessionId }: {
         {b.planner_transport === "MOCK_HTTP" ? <Pill kind="p-warn">Gemini 모의 HTTP · 실제 AI 아님</Pill> : b.planner_transport === "BLOCKED" ? <Pill kind="p-warn">Gemini 요청 차단 · 외부 미호출</Pill> : b.planner_transport === "LIVE_FREE_TRIAL" ? <Pill kind="p-warn">Gemini 무료 시험 · {b.model_id}</Pill> : b.provider === "fixture" ? <DemoBadge /> : b.provider === "manual" ? <Pill kind="p-warn">수동 Claude 응답 (본인 세션)</Pill> : b.provider?.startsWith("test_") ? <Pill kind="p-warn" title={b.execution_route === "DIRECT_AGENT" ? "임시 시험용 외부 AI — 테스트 계정 전용, 답변 검증기 없음(권한은 도구 실행 시 서버 강제)" : "임시 시험용 외부 AI — 테스트 계정 전용, 근거 검증 적용"}>외부 AI 시험 · {b.model_id}</Pill> : <RuleBadge />}
         {b.execution_route === "DIRECT_AGENT" && <Pill kind="p-info" title="AI가 대화·일반 지식으로 답하고 필요한 회사 DB만 도구로 직접 조회">AI 직접 응답 · 회사 DB 조회 {b.evidence?.direct_tools?.length || 0}회{b.web_available ? " · 웹 검색 가능" : ""}{b.agent_usage?.latency_ms ? ` · ${(b.agent_usage.latency_ms / 1000).toFixed(1)}초` : ""}</Pill>}
         {b.hermes_verification && <Pill kind={b.hermes_verification.verdict === "OK" ? "p-ok" : b.hermes_verification.verdict === "MISMATCH" ? "p-bad" : "p-warn"}
-          title={b.hermes_verification.notes || ""}>{b.hermes_verification.scope === "WEB" ? "Hermes 웹 이중 검수" : "Hermes 검증"}: {(b.hermes_verification.scope === "WEB"
+          title={[b.hermes_verification.notes || "", dcText(b.hermes_verification.double_check)].filter(Boolean).join("\n")}>{b.hermes_verification.scope === "WEB" ? "Hermes 웹 이중 검수" : "Hermes 검증"}: {(b.hermes_verification.scope === "WEB"
             ? { OK: "웹 재확인 일치", MISMATCH: "웹 재확인 불일치", UNSURE: "판단 보류", NOT_RUN: "미실행" }
-            : { OK: "DB 와 일치", MISMATCH: "DB 와 불일치", UNSURE: "판단 보류", NOT_RUN: "미실행" } as Record<string, string>)[b.hermes_verification.verdict] || b.hermes_verification.verdict}</Pill>}
+            : { OK: "DB 와 일치", MISMATCH: "DB 와 불일치", UNSURE: "판단 보류", NOT_RUN: "미실행" } as Record<string, string>)[b.hermes_verification.verdict] || b.hermes_verification.verdict}
+          {b.hermes_verification.double_check && !b.hermes_verification.double_check.independent ? " · 독립 재검색 없음" : ""}</Pill>}
         {b.task_status?.state && <Pill kind={b.task_status.state === "COMPLETED" ? "p-ok" : ["FAILED", "NOT_EXECUTED"].includes(b.task_status.state) ? "p-bad" : "p-warn"}
           title={`실행 도구: ${(b.task_status.tools || []).join(", ") || "없음"}${b.task_status.note ? " · " + b.task_status.note : ""}`}>
           업무 상태: {({ COMPLETED: "완료", PARTIAL: "부분 완료", NEEDS_CONFIRMATION: "확인 필요", PENDING_APPROVAL: "승인 대기", NO_RESULTS: "검색 결과 없음", FAILED: "실행 실패", NOT_EXECUTED: "조회 미실행" } as Record<string, string>)[b.task_status.state] || b.task_status.state}
@@ -264,4 +265,15 @@ function FactPill({ v }: { v: any }) {
   if (v.status === "WARN") return <Pill kind="p-warn" title={`조회 결과에 없는 건수: ${(v.unbacked_counts || []).join(", ")} · 출처: ${src}`}>건수 확인 필요</Pill>;
   if (v.status === "PASS") return <Pill kind="p-ok" title={`답의 기록 번호·건수가 이번 조회 결과와 일치 · 출처: ${src}`}>DB 대조 일치</Pill>;
   return null;
+}
+
+
+/** 지시서 §9.2: 웹 이중 검수 단계 구분(Gemini 최초 검색 · web_check 재검색(서버 기록) · Hermes 자체 검색(Hermes 보고) · 확인된 출처). */
+function dcText(dc: any): string {
+  if (!dc) return "";
+  const wc = dc.web_check || {};
+  const self = ({ DONE: "실행(Hermes 보고·서버 미확인)", NOT_AVAILABLE: "사용 불가", NOT_RUN: "안 함", NOT_REPORTED: "보고 없음" } as Record<string, string>)[dc.hermes_self_search?.status] || dc.hermes_self_search?.status;
+  return [`① Gemini 최초 검색 출처 ${dc.gemini_initial?.sources ?? 0}곳`,
+    `② web_check 재검색: ${wc.status === "RUN" ? `${wc.with_results}건(서버 기록${wc.mock ? " · MOCK" : ""})` : wc.status === "FAILED" ? "실패" : "미실행"}`,
+    `③ Hermes 자체 검색: ${self}`, `④ 확인된 출처 ${dc.confirmed_sources?.length ?? 0}곳`].join("\n");
 }
