@@ -13,6 +13,10 @@ from .. import jobs
 from ..api.common import jsonable
 from . import practical
 
+def briefing_on(s)->bool:
+    """회사 정책(모든 직원) 또는 개인 설정으로 브리핑이 켜져 있는지."""
+    return bool(get_settings().personal_briefing_all_staff or (s and s.briefing_enabled))
+
 def setting(db,agent_id,lock=False):
     q=select(PersonalAgentSetting).where(PersonalAgentSetting.agent_id==agent_id)
     if lock:q=q.with_for_update()
@@ -32,11 +36,15 @@ def enqueue_due(db,now=None):
     if not get_settings().personal_agent_scheduler_enabled:return 0
     now=(now or datetime.now(timezone.utc)).astimezone(practical.KST)
     count=0
-    pairs=db.execute(select(Agent,PersonalAgentSetting).join(PersonalAgentSetting,PersonalAgentSetting.agent_id==Agent.agent_id)
-        .join(User,User.user_id==Agent.user_id).where(User.active.is_(True),User.org_id==Agent.org_id,
-        PersonalAgentSetting.briefing_enabled.is_(True))).all()
+    st=get_settings()
+    if st.personal_briefing_weekdays_only and now.weekday()>=5:return 0   # 토·일 제외
+    q=(select(Agent,PersonalAgentSetting).outerjoin(PersonalAgentSetting,PersonalAgentSetting.agent_id==Agent.agent_id)
+        .join(User,User.user_id==Agent.user_id).where(User.active.is_(True),User.org_id==Agent.org_id))
+    if not st.personal_briefing_all_staff:   # 회사 정책이 꺼져 있으면 개인이 켠 사람만
+        q=q.where(PersonalAgentSetting.briefing_enabled.is_(True))
+    pairs=db.execute(q).all()
     for agent,s in pairs:
-        scheduled=slot(now.date(),s.briefing_time)
+        scheduled=slot(now.date(),s.briefing_time if s else "08:00")
         if now<scheduled:continue
         key=f"personal-briefing:{agent.agent_id}:{now.date().isoformat()}"
         # One job per agent/day. Store date and schedule in immutable key/metadata.
@@ -141,12 +149,12 @@ def execute(db,j):
     db.execute(text("SELECT set_config('statement_timeout','25000',true)"))
     a=db.get(Agent,locked.ref_id,populate_existing=True)
     u=db.scalar(select(User).where(User.user_id==locked.user_id).with_for_update().execution_options(populate_existing=True))
-    s=setting(db,a.agent_id,True) if a else None
+    s=(setting(db,a.agent_id,True) or ensure_setting(db,a.agent_id)) if a else None
     cp=locked.checkpoint or {}
     day=date.fromisoformat(cp["briefing_date"])
     scheduled=datetime.fromisoformat(cp["scheduled_at"])
     if (not a or not u or not u.active or a.user_id!=u.user_id or a.org_id!=locked.org_id or u.org_id!=locked.org_id
-        or not s or not s.briefing_enabled or not get_settings().personal_agent_scheduler_enabled):
+        or not s or not briefing_on(s) or not get_settings().personal_agent_scheduler_enabled):
         locked.checkpoint={**cp,"briefing_outcome":"SKIPPED_DISABLED_OR_REVOKED"}
         jobs.complete_in_tx(db)
         db.commit()

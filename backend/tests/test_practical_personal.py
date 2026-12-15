@@ -87,6 +87,9 @@ def enqueue_for(agent,day):
 def test_daily_briefing_scheduler_and_own_chat(scenario,monkeypatch):
     d,staff,admin=scenario
     monkeypatch.setattr(get_settings(),'personal_agent_scheduler_enabled',True)
+    # Owner 2026-12-14: 회사 정책(모든 직원 브리핑)을 끈 '개인 선택' 모드를 시험(개인 기본 OFF·개인이 켜야 예약) — 정책 켠 동작은 test_briefing_badges
+    monkeypatch.setattr(get_settings(), 'personal_briefing_all_staff', False)
+    monkeypatch.setattr(get_settings(), 'personal_briefing_weekdays_only', False)
     uid,aid,oid=users(d);day=practical.today()
     start=staff.get('/api/personal-agent').json()
     assert start['agent_id']==str(aid) and not start['settings']['briefing_enabled'] and start['settings']['briefing_time']=='08:00'

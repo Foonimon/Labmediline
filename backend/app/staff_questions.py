@@ -43,11 +43,14 @@ def ask(db, requester: User, assignee: User, question: str, context: str = "", r
         raise QuestionError("질문 내용이 비어 있습니다")
     if assignee.org_id != requester.org_id:
         raise QuestionError("다른 회사 직원에게는 물을 수 없습니다")
-    key = f"question:{requester.user_id}:{assignee.user_id}:{uuid.uuid5(uuid.NAMESPACE_URL, q + '|' + (ref or ''))}"[:100]
-    t = db.scalar(select(PracticalTask).where(PracticalTask.org_id == requester.org_id, PracticalTask.request_key == key,
-                                              PracticalTask.status.not_in(("COMPLETED", "CANCELLED"))))
+    import hashlib
+    base = "question:" + hashlib.sha256(f"{requester.user_id}|{assignee.user_id}|{q}|{ref or ''}".encode()).hexdigest()[:40]
+    same = list(db.scalars(select(PracticalTask).where(PracticalTask.org_id == requester.org_id, PracticalTask.created_by == requester.user_id,
+                                                       PracticalTask.request_key.like(base + "%"))))
+    t = next((x for x in same if x.status not in ("COMPLETED", "CANCELLED")), None)
     if t:   # 같은 질문을 아직 답 안 했으면 1건만
         return t
+    key = base if not same else f"{base}:{uuid.uuid4().hex[:12]}"   # 이미 답한 같은 질문을 다시 물으면 새 건
     t = PracticalTask(org_id=requester.org_id, created_by=requester.user_id, assignee_id=assignee.user_id, department=assignee.department or "",
                       title=q[:200], description=(context or "").strip()[:4000], kind=KIND, status="OPEN", priority="HIGH",
                       result="", follow_up=(ref or "")[:500], revision=1, request_key=key)

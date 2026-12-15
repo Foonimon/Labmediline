@@ -38,6 +38,7 @@ export default function AgentPage() {
       <div><h1>에이전트</h1><p>개인 업무·메모·일일/주간 보고를 돕는 내부 AI 업무 채팅입니다. 거래처 응대·장비 문의는 <Link href="/chat">AI 업무 채팅</Link>에서 하세요.</p></div>
       <button className="btn" onClick={reload}>새로고침</button>
     </div>
+    <TodoSummary />
     <QuestionsCard />
     <Guard q={q} what="에이전트 불러오는 중">{d => <>
       <div className={s.ws}>
@@ -52,7 +53,7 @@ export default function AgentPage() {
       </div>
       <More d={d} reload={q.reload} />
     </>}</Guard>
-    <details className={s.more}><summary>업무 브리핑 이력</summary>
+    <details className={s.more} id="briefings"><summary>업무 브리핑 이력</summary>
       <Guard q={h}>{d => d.items.length ? d.items.map((b: any) => <Brief key={b.briefing_id} b={b} reload={reload} />) : <div className="state">생성된 브리핑 없음</div>}</Guard>
     </details>
   </ReportPopupProvider>;
@@ -285,7 +286,9 @@ function More({ d, reload }: { d: any; reload: () => void }) {
 function Settings({ initial, reload }: { initial: any; reload: () => void }) {
   const [st, setSt] = useState(initial); const [busy, setBusy] = useState(false); const toast = useToast();
   return <form className="col" onSubmit={async e => { e.preventDefault(); setBusy(true); try { await api.patch("/api/personal-agent/settings", st); toast("설정 저장"); reload(); } catch (x) { toast(errMsg(x), true); } finally { setBusy(false); } }}>
-    <label><input type="checkbox" checked={st.briefing_enabled} onChange={e => setSt({ ...st, briefing_enabled: e.target.checked })} /> 일일 브리핑</label>
+    {st.briefing_policy === "ALL_STAFF"
+      ? <div className="note">일일 브리핑: <b>회사 설정으로 모든 직원 켜짐</b>{st.weekdays_only ? "(평일만)" : ""} — 시각만 바꿀 수 있습니다.</div>
+      : <label><input type="checkbox" checked={st.briefing_enabled} onChange={e => setSt({ ...st, briefing_enabled: e.target.checked })} /> 일일 브리핑</label>}
     <label>실행 시각 (한국시간)<input type="time" required value={st.briefing_time} onChange={e => setSt({ ...st, briefing_time: e.target.value })} /></label>
     <label><input type="checkbox" checked={st.reminder_enabled} onChange={e => setSt({ ...st, reminder_enabled: e.target.checked })} /> 기한 초과 알림</label>
     <label><input type="checkbox" checked={st.suggestion_enabled} onChange={e => setSt({ ...st, suggestion_enabled: e.target.checked })} /> 후속 조치 제안</label>
@@ -308,7 +311,7 @@ function Brief({ b, reload }: { b: any; reload: () => void }) {
     <ScheduleIssues items={p.schedule_issues || []} historical />
     <h3>제안 (미실행)</h3>{p.suggestions.map((x: any) => <div key={x.task_id}>{p.tasks.find((t: any) => t.task_id === x.task_id)?.title || "업무"} · {x.reason}</div>)}
     <div className="note">검증·승인 대기 {p.approval.length}건 · 현재 권한 기준 재확인된 원본만 표시</div>
-    {!b.read_at && <button className="btn" onClick={async () => { try { await api.post(`/api/personal-agent/briefings/${b.briefing_id}/read`); reload(); } catch (e) { toast(errMsg(e), true); } }}>읽음 처리</button>}
+    {!b.read_at && <button className="btn" onClick={async () => { try { await api.post(`/api/personal-agent/briefings/${b.briefing_id}/read`); reload(); window.dispatchEvent(new Event("lml:badges")); } catch (e) { toast(errMsg(e), true); } }}>읽음 처리</button>}
   </article>;
 }
 
@@ -355,4 +358,19 @@ function ScheduleNotifications({ items, reload }: { items: ScheduleNotice[]; rel
       </div>
     </article>)}
   </div>;
+}
+
+
+/** 확인할 것 요약(Owner 2026-12-14) — 빨간 점과 같은 건수, 누르면 해당 위치로 */
+function TodoSummary() {
+  const b = useApi<any>("/api/me/badges");
+  const x = b.data;
+  if (!x || !x.total) return null;
+  const go = (id: string) => { const el = document.getElementById(id); if (el) { if (el.tagName === "DETAILS") (el as HTMLDetailsElement).open = true; el.scrollIntoView({ behavior: "smooth" }); } };
+  return <section className="todo-sum" aria-label="확인할 것">
+    <span className="nav-badge static">{x.total}</span><b>확인할 것</b>
+    {x.questions > 0 && <span className="todo-chip">❓ 답해야 할 질문 {x.questions}</span>}
+    {x.briefings_unread > 0 && <button className="todo-chip" onClick={() => go("briefings")}>📋 읽지 않은 브리핑 {x.briefings_unread}</button>}
+    {x.tasks_open > 0 && <button className="todo-chip" onClick={() => go("tasks")}>📌 미처리 업무 {x.tasks_open}</button>}
+  </section>;
 }

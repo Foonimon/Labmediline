@@ -21,7 +21,8 @@ def agent_for(db,user):
     return a
 
 def setting_dict(s):
-    return {"briefing_enabled":s.briefing_enabled if s else False,"briefing_time":s.briefing_time if s else "08:00",
+    return {"briefing_enabled":personal.briefing_on(s),"briefing_policy":"ALL_STAFF" if get_settings().personal_briefing_all_staff else "PERSONAL",
+            "weekdays_only":get_settings().personal_briefing_weekdays_only,"briefing_time":s.briefing_time if s else "08:00",
             "reminder_enabled":s.reminder_enabled if s else False,"suggestion_enabled":s.suggestion_enabled if s else False}
 
 @router.get("/api/personal-agent")
@@ -116,3 +117,18 @@ def acknowledge_schedule_notification(notification_id: str, user: User = Depends
         raise err(404, str(exc), "일정 알림을 찾을 수 없습니다.") from exc
     db.commit()
     return {"acknowledged_at": at}
+
+
+
+@router.get("/api/me/badges")
+def badges(user:User=Depends(current_user),db:Session=Depends(get_db)):
+    """에이전트 탭 빨간 점(Owner 2026-12-14): 답해야 할 질문 + 읽지 않은 브리핑 + 미처리 업무(지시) 건수. 본인 것만."""
+    from sqlalchemy import func
+    from .. import staff_questions as sq
+    from ..models import PracticalTask
+    questions=len(sq.mine(db,user))
+    unread=db.scalar(select(func.count()).select_from(PersonalBriefing).where(PersonalBriefing.user_id==user.user_id,
+        PersonalBriefing.org_id==user.org_id,PersonalBriefing.read_at.is_(None),
+        PersonalBriefing.briefing_date>=datetime.now(practical.KST).date()-timedelta(days=7))) or 0
+    tasks=sum(1 for t in practical.own_tasks(db,user) if t.kind!=sq.KIND and t.status not in practical.TERMINAL)
+    return {"questions":questions,"briefings_unread":unread,"tasks_open":tasks,"total":questions+unread+tasks}

@@ -20,7 +20,7 @@ export function QuestionsCard() {
     const a = (draft[id] || "").trim();
     if (!a) return;
     setBusy(id);
-    try { await api.post(`/api/questions/${id}/answer`, { answer: a }); toast("답을 보냈습니다(사내 DB 에는 답만 저장)"); setDraft((d) => ({ ...d, [id]: "" })); load(); }
+    try { await api.post(`/api/questions/${id}/answer`, { answer: a }); toast("답을 보냈습니다(사내 DB 에는 답만 저장)"); setDraft((d) => ({ ...d, [id]: "" })); load(); window.dispatchEvent(new Event("lml:badges")); }
     catch (e) { toast(errMsg(e)); } finally { setBusy(null); }
   };
   return (

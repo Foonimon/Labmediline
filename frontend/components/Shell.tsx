@@ -72,6 +72,17 @@ export function Shell({ children }: { children: ReactNode }) {
     window.addEventListener("lml:wr-updated", on);
     return () => window.removeEventListener("lml:wr-updated", on);
   }, []);
+  // Owner 2026-12-14: 에이전트 탭 빨간 점 — 답해야 할 질문·읽지 않은 브리핑·미처리 업무 건수(1분마다, 화면 이동 때 갱신)
+  const [badge, setBadge] = useState<{ total: number; questions: number; briefings_unread: number; tasks_open: number } | null>(null);
+  useEffect(() => {
+    if (!me) return;
+    let alive = true;
+    const load = () => api.get<any>("/api/me/badges").then((b) => { if (alive) setBadge(b); }).catch(() => undefined);
+    load();
+    const t = setInterval(load, 60_000);
+    window.addEventListener("lml:badges", load);
+    return () => { alive = false; clearInterval(t); window.removeEventListener("lml:badges", load); };
+  }, [me, path]);
   if (path.startsWith("/login")) return <ToastProvider>{children}</ToastProvider>;
   if (!me) return <Loading what="로그인 확인 중" />;
   const logout = async () => {
@@ -104,7 +115,10 @@ export function Shell({ children }: { children: ReactNode }) {
             {NAV.filter((n) => !n.admin || me.role === "ADMIN").map((n) => (
                 <div key={n.href} style={{ display: "contents" }}>
                   {n.group && <div className="grp">{n.group}</div>}
-                  <Link href={n.href} className={isOn(n.href) ? "on" : ""}><Ico d={n.icon} />{n.label}</Link>
+                  <Link href={n.href} className={isOn(n.href) ? "on" : ""}><Ico d={n.icon} />{n.label}
+                    {n.href === "/personal-agent" && badge && badge.total > 0 && <span className="nav-badge" aria-label={`확인할 것 ${badge.total}건`}
+                      title={`답해야 할 질문 ${badge.questions} · 읽지 않은 브리핑 ${badge.briefings_unread} · 미처리 업무 ${badge.tasks_open}`}>{badge.total > 99 ? "99+" : badge.total}</span>}
+                    {n.href === "/chat" && badge && badge.questions > 0 && <span className="nav-badge" aria-label={`답해야 할 질문 ${badge.questions}건`} title="답해야 할 질문">{badge.questions}</span>}</Link>
                 </div>
               ))}
             </div>

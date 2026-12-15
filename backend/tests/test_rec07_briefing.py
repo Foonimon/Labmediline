@@ -27,6 +27,9 @@ def _jobs(aid, day):
 def test_kst_boundary_default_off_and_single_job(scenario, monkeypatch):
     d, staff, _ = scenario
     monkeypatch.setattr(get_settings(), "personal_agent_scheduler_enabled", True)
+    # Owner 2026-12-14: 회사 정책(모든 직원 브리핑)을 끈 '개인 선택' 모드를 시험(개인 기본 OFF·개인이 켜야 예약) — 정책 켠 동작은 test_briefing_badges
+    monkeypatch.setattr(get_settings(), 'personal_briefing_all_staff', False)
+    monkeypatch.setattr(get_settings(), 'personal_briefing_weekdays_only', False)
     uid, aid, _ = users(d)
     day = practical.today() + timedelta(days=30)                       # 다른 시험과 겹치지 않는 날
     before = datetime.combine(day, datetime.min.time(), tzinfo=practical.KST).replace(hour=7, minute=59).astimezone(timezone.utc)

@@ -128,7 +128,9 @@ class Settings(BaseSettings):
     llm_planner_live_enabled: bool = False
     llm_planner_live_model: str = "gemini-3.8-flash"  # FREE_MODELS 중 하나(정확한 이름)
     llm_planner_live_fallback: str = "gemini-3.6-flash,gemini-3.5-flash-lite"  # 503/429 거절 시 순서대로(운영 승인 경로만)
-    personal_agent_scheduler_enabled: bool = False  # code approved; activation separate
+    personal_agent_scheduler_enabled: bool = True   # Owner 2026-12-14: 아침 브리핑 자동 발송 켬(이전: 코드 승인·활성 별도)
+    personal_briefing_all_staff: bool = True        # Owner 2026-12-14: 회사 정책 — 모든 활성 직원에게 브리핑(개인 설정은 시각만)
+    personal_briefing_weekdays_only: bool = True    # 토·일은 보내지 않음
 
     # 하네스 정책 (제안값, policy_version 으로 버전 관리)
     policy_version: str = "harness-policy-0.1.0"
