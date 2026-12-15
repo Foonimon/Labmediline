@@ -129,7 +129,9 @@ def retry_failed_documents(db, owner, a):
 
 
 def cleanup_failed(db, owner, a):
-    """처리 실패 문서·격리 작업 'Owner 승인 삭제'(보존형). all_failed=true 면 전부(keep_storage_full 기본 true)."""
+    """처리 실패 문서·격리 작업 'Owner 승인 삭제'(보존형). all_failed=true 면 전부(keep_storage_full 기본 true). 자동 점검 중 불가(삭제는 지시 중에만)."""
+    if autonomous_job(db, owner.org_id):
+        return {"error": "OWNER_INSTRUCTION_ONLY", "message": "삭제는 사장님 지시 처리 중에만 합니다(Owner 2026-12-15)"}
     from .api.hermes import CleanupIn, cleanup
     from .models import Document
     dids, jids = _ids(a.get("document_ids")), _ids(a.get("job_ids"))
@@ -231,9 +233,18 @@ def force_approve_sr(db, owner, a):
 
 
 # Owner 2026-12-14: "헤르메스가 모든 오너의 요청사항을 전부 수행할 수 있는 도구를 허용 — 막은 건 자체적으로 하려 할 때"
-# → Owner 지시 처리 중에만, Owner 계정으로 사이트 API(화면 버튼과 같은 경로·권한·검증·감사)를 호출. 계정·권한·비밀번호·Hermes 제어·운영 조회 경로는 제외.
-SITE_API_BLOCK = ("/api/auth", "/api/admin/users", "/api/admin/practice-roles", "/api/hermes", "/api/admin/hermes/kill",
-                  "/api/admin/hermes/instruct", "/api/ops", "/api/admin/ops-readonly")
+# Owner 2026-12-15 D3: "헤르메스는 사실상 모든 권한을 갖고 나에게 보고만 — 웹페이지 안 모든 사항을 수정·등록·삭제" → 사이트 전체 허용.
+# 남기는 안전장치(Owner 확인): Hermes 자기 제어(비상 중지·자기 지시·MCP)와 사장님 본인 로그인·비밀번호.
+SITE_API_BLOCK = ("/api/auth", "/api/hermes", "/api/admin/hermes", "/api/ops")
+# D3 확인(Owner 2026-12-15 "사장님 지시 중에만 열기"): 직원 계정·역할은 Owner 지시 처리 중에만(자동 점검·자료 판독 중 불가)
+SITE_API_OWNER_ONLY = ("/api/admin/users", "/api/admin/practice-roles")
+
+
+def autonomous_job(db, org_id) -> bool:
+    """지금 실행 중인 Hermes 작업이 Owner 지시가 아닌 서버 자동 작업(30분 자동 점검·자료 판독)인가."""
+    j = active_instruct(db, org_id)
+    ck = (j.checkpoint or {}) if j else {}
+    return bool(ck.get("auto") or ck.get("document_id"))
 
 
 def site_api(db, owner, a):
@@ -256,12 +267,19 @@ def site_api(db, owner, a):
     if not _re.match(r"^/api/[A-Za-z0-9_\-/.{}]*$", path) or ".." in path or "//" in path or _re.search(r"/\.(/|$)", path):
         return {"error": "BAD_PATH", "message": "/api/ 로 시작하는 사이트 경로만(인코딩·// · /./ 없이)"}
     low = path.lower().rstrip("/")
+    auto = autonomous_job(db, owner.org_id)
+    if auto and any(low == b or low.startswith(b + "/") for b in SITE_API_OWNER_ONLY):
+        return {"error": "OWNER_INSTRUCTION_ONLY", "message": "직원 계정·역할 변경은 사장님 지시 처리 중에만 합니다(자동 점검 중 불가, Owner 2026-12-15)"}
+    if auto and method == "DELETE":
+        return {"error": "OWNER_INSTRUCTION_ONLY", "message": "삭제는 사장님 지시 처리 중에만 합니다(자동 점검 중 불가, Owner 2026-12-15)"}
     if any(low == b or low.startswith(b + "/") for b in SITE_API_BLOCK):
-        return {"error": "BLOCKED_PATH", "message": "계정·권한·비밀번호·Hermes 제어·운영 조회 경로는 이 도구로 실행하지 않습니다(화면에서 Owner 가 직접)"}
+        return {"error": "BLOCKED_PATH", "message": "Hermes 자기 제어(비상 중지·지시)·사장님 본인 로그인/비밀번호 경로는 안전장치로 막혀 있습니다(화면에서 Owner 가 직접)"}
     c = TestClient(app, base_url="http://hermes.internal")   # with 블록 없이: 앱 기동 훅(작업자·예약)을 다시 실행하지 않음
     c.cookies.set(COOKIE, issue_token(owner))
     r = c.request(method, path, json=a.get("body") if method != "GET" else None, params=query or None,
-                  headers={"X-Requested-With": "labmediline", "X-Hermes-Owner-Action": "site_api"})
+                  headers={"X-Requested-With": "labmediline", "X-Hermes-Owner-Action": "site_api",
+                           "X-Hermes-Internal": __import__("app.audit", fromlist=["INTERNAL_TOKEN"]).INTERNAL_TOKEN,
+                           "X-Hermes-Job": str((active_instruct(db, owner.org_id) or type("J", (), {"job_no": ""})).job_no)})
     ctype = r.headers.get("content-type", "")
     out = {"status": r.status_code}
     if "json" in ctype:
@@ -561,7 +579,7 @@ ACTIONS = {
     "document_done": (document_done, "자료 판독 마무리 기록 {document_id, result}"),
     "view_page": (view_page, "원본 쪽 이미지를 Hermes 가 직접 보기(읽기) {candidate_id | document_id+page}"),
     "show_to_owner": (show_to_owner, "Owner 에게 원본 쪽 이미지를 대화에 첨부해 검수 요청 {items: [{candidate_id | document_id+page, caption: '무엇을 확인해 달라는지'}]} 최대 10, 한 건씩 권장"),
-    "site_api": (site_api, "Owner 가 화면에서 할 수 있는 모든 일을 같은 사이트 API 로 실행 {method, path: '/api/...', body?, query?} — 먼저 GET 으로 조회해 대상·건수 확인 후 변경. 계정·권한·비밀번호·Hermes 제어 경로는 제외"),
+    "site_api": (site_api, "Owner 가 화면에서 할 수 있는 모든 일(등록·수정·삭제)을 같은 사이트 API 로 실행 {method, path: '/api/...', body?, query?} — 먼저 GET 으로 조회해 대상·건수 확인 후 변경, 한 일은 Owner 에게 보고. 직원 계정·역할은 Owner 지시 중에만, 삭제는 지시 중에만(자동 점검 중 불가). Hermes 자기 제어·사장님 비밀번호는 제외"),
     "revise_candidate": (revise_candidate, "검수 후보 값 정정 {candidate_id, fields: {visit_date: 'YYYY-MM-DD', hospital, model, ...}, customer_id?, device_id?, reason} — 새 버전·재검증. 원문에 근거한 값만(추측 금지)"),
     "force_approve_sr": (force_approve_sr, "보완 필요 서비스리포트 Owner 강제 승인 {candidate_ids? | document_id? | all_pending: true, reason} — 거래처·방문일을 정할 수 없거나 치명 소견이면 건너뛰고 사유 보고(거래처 자동 생성 없음)"),
     "split_report": (split_report, "한 건으로 뭉친 서비스리포트 분리 {report: 'SR-0002', parts: [건별 {symptom, suspected_cause, confirmed_cause, action, outcome, follow_up}], reason} — 첫 건은 기존 리포트 개정, 나머지는 새 리포트. 대화 원문(read_report_source)에 있는 내용만"),
@@ -628,14 +646,18 @@ def call(db, agent, name, args):
         return {**(prev.get("result") if isinstance(prev.get("result"), dict) else {"result": prev.get("result")}), "replayed": True,
                 "note": "같은 지시의 이전 시도에서 이미 실행된 결과입니다(다시 실행하지 않음)"}
     fn = ACTIONS[name][0]
+    from .audit import HERMES_VIA
+    via_tok = HERMES_VIA.set({"via": "hermes", "hermes_job": str(job.job_no), "through": name})   # D4: 이 실행 중 감사 기록에 Hermes 표시
     try:
         out = fn(db, owner, args or {})
     except Exception as e:
+        HERMES_VIA.reset(via_tok)
         db.rollback()
         audit(db, org_id=owner.org_id, actor_id=owner.user_id, action="hermes.owner_action", status="ERROR",
               detail={"tool": name, "instruct_job": job.job_no, "error": str(getattr(e, "detail", None) or e)[:300]})
         db.commit()
         raise
+    HERMES_VIA.reset(via_tok)
     from fastapi.encoders import jsonable_encoder
     out = jsonable_encoder(out)
     audit(db, org_id=owner.org_id, actor_id=owner.user_id, action="hermes.owner_action",

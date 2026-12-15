@@ -108,17 +108,38 @@ def recommend(db, ev: TeamEvent) -> dict:
             "distance_note": "거리·시간은 사람이 입력한 거래처 좌표 기준 직선거리 추정(PROPOSED, 유료 지도 API 미사용 — §19-D12)."}
 
 
+def _manager_entries() -> list[str]:
+    s = get_settings()
+    raw = ",".join(x for x in (s.assignment_managers or "", s.assignment_manager_emails or "") if x)
+    return [e.strip() for e in raw.split(",") if e.strip()]
+
+
+def resolve_managers(db, org_id) -> tuple[list[User], list[str]]:
+    """설정 ASSIGNMENT_MANAGERS(이름 또는 이메일, 쉼표) → (찾은 직원, 못 찾은 항목). 이름은 직함(부장·차장 등)을 떼고
+    활성 직원 중 정확히 1명일 때만 — 동명이인·없음은 못 찾음으로 남김(엉뚱한 사람에게 보내지 않음)."""
+    from . import staff_questions as sq
+    found, missing = [], []
+    for e in _manager_entries():
+        try:
+            u = sq.find_staff(db, org_id, e)
+        except sq.QuestionError:
+            missing.append(e)
+            continue
+        if u.user_id not in {x.user_id for x in found}:
+            found.append(u)
+    return found, missing
+
+
 def managers(db, org_id) -> list[User]:
-    """배정 담당 관리자(역할). 설정 ASSIGNMENT_MANAGER_EMAILS → 없으면 실무 팀장 역할. 둘 다 없으면 보내지 않음
-    (엉뚱한 관리자에게 가지 않게 — 지정은 Owner 몫). Owner 에게는 보내지 않는다."""
+    """배정 담당 관리자(역할). 설정 ASSIGNMENT_MANAGERS(이름·이메일 — 실명은 저장소가 아닌 운영 설정에만) → 없으면 실무 팀장 역할.
+    둘 다 없으면 보내지 않음(엉뚱한 관리자에게 가지 않게 — 지정은 Owner 몫). Owner 에게는 보내지 않는다."""
     from .models import UserPracticeRole
     s = get_settings()
     owner = (s.hermes_owner_email or "").strip().lower()
-    emails = [e.strip().lower() for e in (s.assignment_manager_emails or "").split(",") if e.strip()]
-    q = select(User).where(User.org_id == org_id, User.active.is_(True))
-    if emails:
-        rows = list(db.scalars(q.where(User.email.in_(emails))))
+    if _manager_entries():
+        rows, _missing = resolve_managers(db, org_id)
     else:
+        q = select(User).where(User.org_id == org_id, User.active.is_(True))
         lead_ids = list(db.scalars(select(UserPracticeRole.user_id).where(UserPracticeRole.org_id == org_id, UserPracticeRole.role == "TEAM_LEAD",
                                                                           UserPracticeRole.revoked_at.is_(None))))
         rows = list(db.scalars(q.where(User.user_id.in_(lead_ids)))) if lead_ids else []

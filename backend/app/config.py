@@ -146,7 +146,9 @@ class Settings(BaseSettings):
     chat_agent_max_rounds: int = 0           # 도구 왕복 상한(0=무제한, Owner 2026-12-08). 같은 조회 반복은 반복 감지로 답변 유도
     chat_agent_history_turns: int = 0        # 세션 대화 이력 전송 범위(0=전체, Owner 2026-12-07 최대화)
     chat_agent_tool_result_max_chars: int = 300_000  # REC-03: 도구 결과 1건의 모델 입력 안전 한도(넘으면 앞 기록만 보내고 잘림·전체 건수·다음 페이지를 명시)
-    chat_agent_history_max_chars: int = 400_000  # 모델 입력 한도 보호(넘으면 가장 오래된 대화부터 생략·표시)
+    # Owner 2026-12-15 D14 "더 길게(모델 최대치)": 3.5 Flash-Lite 공식 입력 1,048,576 토큰(2026-12-15 확인). 한국어는 글자≈토큰으로 보수 계산,
+    # 시스템 지침·도구·도구 결과 여유를 빼고 80만 자. 넘으면 오래된 대화를 요약 압축(compaction). 모델을 바꾸면 그 모델 공식 한도로 다시 정한다.
+    chat_agent_history_max_chars: int = 800_000
     chat_agent_deadline_seconds: int = 0     # 전체 응답 시간 상한(0=무제한, Owner 2026-12-08). 모델 1회 호출 상한·작업 lease 갱신은 유지
     chat_agent_job_timeout_seconds: int = 3600  # 무제한일 때 작업 큐 비정상 정지 감지용(죽은 작업 회수), 정상 진행 중에는 lease 갱신
     # 직접 에이전트 Gemini 모델 체인(Owner 2026-11-30: Sonnet 전환 전까지 flash-lite 고정). 앞에서부터 시도,
@@ -167,7 +169,7 @@ class Settings(BaseSettings):
     # 2.5 Flash-Lite 무료 등급 'Free of charge, up to 500 RPD'.
     gemini_web_search_enabled: bool = True
     gemini_web_search_model: str = "gemini-2.5-flash-lite"
-    gemini_web_search_daily_limit: int = 100  # 조직 일일 실제 검색 상한(무료 한도보다 작게)
+    gemini_web_search_daily_limit: int = 1500  # 조직 일일 실제 검색 상한 — Owner 2026-12-15 D9: 무료 한도(하루 1,500건)까지
     web_search_policy_version: str = "web-policy-0.1.0"
     # Gemini 하루 비용 상한(v2.4 §2, Owner 2026-12-15): 조직 전체 KST 하루 10달러. 앱이 호출마다 비용(웹 검색 포함)을 합산,
     # 상한에 닿으면 유료 호출을 막고 무료 API 키(별도 무료 등급 프로젝트 키)로 그날 남은 전체 Gemini 호출을 처리. 0 이하 = 상한 없음.
@@ -176,7 +178,8 @@ class Settings(BaseSettings):
     gemini_free_models: str = "gemini-3.5-flash-lite"   # 상한 후 쓸 무료 모델(쉼표, 순서대로). 공식 요금표에 'Gemini 3.5 Flash' 없음 → K4 에서 Owner 확정
     gemini_prices_json: str = ""                     # 단가 덮어쓰기 {"3.5-flash-lite": [in, out], ...} USD/1M tokens (기본값 = 공식 요금표 2026-12-15)
     # 엔지니어 배정 추천(v2.4 §18.6): 받는 사람 = 배정 담당 관리자(역할, 계정은 설정 — 실명 저장소 미기록). 비우면 실무 팀장, 그것도 없으면 보내지 않음.
-    assignment_manager_emails: str = ""
+    assignment_managers: str = ""          # 이름 또는 이메일(쉼표). 실명은 운영 변수에만 — 저장소에 적지 않음
+    assignment_manager_emails: str = ""    # (이전 이름, 호환)
     assign_avg_speed_kmh: float = 40.0   # 이동 시간 추정 평균 속도(PROPOSED, §19-D12 유료 지도 API 미결정)
     assign_detour_factor: float = 1.3    # 직선거리 → 도로 거리 우회계수(PROPOSED)
     gemini_embedding_model: str = "gemini-embedding-001"   # v2.4 의미 기반 사례 검색(OpenAI 호환 /embeddings). 비우면 글자·사전 유사도만

@@ -133,7 +133,9 @@ def build(db,user,day,s):
     tasks_data.sort(key=lambda t:(not t["overdue"],order[t["priority"]],t["due_date"] or "9999",t["task_id"]))
     from . import schedule_optimize as opt
     schedule_issues=opt.issues(db,user,day) if s.suggestion_enabled else []
-    return {"mode":"DETERMINISTIC_DB","is_demo":True,"date":day.isoformat(),"schedule_issues":schedule_issues,
+    from . import proactive   # Owner 2026-12-15: 선제 안내('오늘 먼저 챙길 것')를 아침 브리핑에도 — 서버 사실 정리(모델 호출 없음, 탭에서는 Gemini 문장)
+    guide_items=proactive._rule(proactive.facts(db,user,day))
+    return {"mode":"DETERMINISTIC_DB","is_demo":True,"date":day.isoformat(),"schedule_issues":schedule_issues,"guide_items":guide_items,
         "events":[{"event_id":str(e.event_id),"customer_id":str(e.customer_id) if e.customer_id else None,
                    "status":e.status,"start_time":e.start_time,"kind":e.kind} for e in events],
         "tasks":tasks_data,"approval":approval_refs(db,user),"visits":visits,"same_start_conflicts":collisions,

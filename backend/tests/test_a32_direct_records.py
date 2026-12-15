@@ -58,7 +58,7 @@ def test_qc_cal_direct_and_review_queue(scenario):
     for t,c in items.items():
         assert c["status"]=="VERIFIED",admin.get("/api/candidates/"+c["candidate_id"]).json()["latest_case"]["items"]
         r=submit(staff,c,sid);assert r.status_code==200,r.text
-        x=r.json();assert x["registration_status"]=="REGISTERED" and x["review_status"]=="PENDING_AI" and x["independent_review"]=="NOT_RUN"
+        x=r.json();assert x["registration_status"]=="REGISTERED" and x["review_status"]=="PENDING_AI" and x["independent_review"]=="PENDING" and x["eligible_for_confirmed_statistics"] is True
         assert x["document_id"]==did and x["device_id"]==d["old"]
         assert submit(staff,c,sid).json()==x
         assert admin.post("/api/candidates/"+c["candidate_id"]+"/approve",json={}).status_code==409
@@ -79,8 +79,8 @@ def test_qc_cal_direct_and_review_queue(scenario):
         assert not list(db.scalars(select(MemoryVersion).where(MemoryVersion.org_id==reg.org_id)))
         assert db.get(Document,uuid.UUID(did)).status=="REGISTERED"
     listed=staff.get("/api/direct-records").json();assert listed["total_count"]==2
-    assert staff.get("/api/qc",params={"device_id":d["old"]}).json()["total_count"]==0
-    assert staff.get("/api/cal",params={"device_id":d["old"]}).json()["total_count"]==0
+    assert staff.get("/api/qc",params={"device_id":d["old"]}).json()["total_count"]>=1   # Owner 2026-12-15 D5: QC/Cal 도 등록 즉시 확정 통계(이전 정책: 0건)
+    assert staff.get("/api/cal",params={"device_id":d["old"]}).json()["total_count"]>=1   # D5: Cal 도 등록 즉시(이전 정책: 0건)
 
 def test_invalid_source_and_scope(scenario):
     d,staff,admin=scenario;sid=staff.post("/api/sessions",json={}).json()["session_id"]

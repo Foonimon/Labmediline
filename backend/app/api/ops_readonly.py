@@ -353,7 +353,8 @@ def _gemini_budget(c):
     rows = [dict(zip(("mode", "purpose", "calls", "usd", "web_queries"), r)) for r in _rows(c, _GEMINI_DAY)]
     paid = sum(float(r["usd"]) for r in rows if r["mode"] == "PAID")
     return {"today": rows, "paid_usd": round(paid, 4), "cap_usd": s.gemini_daily_budget_usd, "free_key_set": bool((s.gemini_free_api_key or "").strip()),
-            "free_models": gb.free_models(), "web_search_enabled": s.gemini_web_search_enabled, "web_search_model": s.gemini_web_search_model}
+            "free_models": gb.free_models(), "web_search_enabled": s.gemini_web_search_enabled, "web_search_model": s.gemini_web_search_model,
+            "web_search_daily_limit": s.gemini_web_search_daily_limit, "history_max_chars": s.chat_agent_history_max_chars}
 
 
 _HERMES_RECENT = """SELECT j.created_at::text, j.status, j.attempts, coalesce(j.checkpoint->>'auto', 'false'),
@@ -368,6 +369,21 @@ def _hermes_recent(c):
     """Hermes 지시·자동 점검 최근 20건(시각·상태·종류·오류 코드·답 길이·자동 점검 지문 — 내용 없음)."""
     keys = ("created", "status", "attempts", "auto", "kind", "error_code", "answer_chars", "fingerprint", "seconds")
     return [dict(zip(keys, r)) for r in _rows(c, _HERMES_RECENT)]
+
+
+def _assignment_managers(c):
+    """배정 추천 받는 사람 설정 확인 — 항목 수·찾은 직원 수·못 찾은 항목 수만(이름·이메일 없음)."""
+    from .. import assignment as asg
+    from ..db import SessionLocal
+    from ..models import Org
+    with SessionLocal() as db:
+        out = []
+        for org in db.query(Org).all():
+            found, missing = asg.resolve_managers(db, org.org_id)
+            if found or missing:
+                out.append({"configured": len(asg._manager_entries()), "found": len(found), "missing": len(missing),
+                            "will_receive": len(asg.managers(db, org.org_id))})
+        return {"orgs": out, "configured_entries": len(asg._manager_entries())}
 
 
 _POST_REVIEW = """SELECT r.review_status, count(*), min(r.registered_at)::text FROM record_registrations r GROUP BY 1"""
@@ -399,6 +415,7 @@ QUERIES = {
     "mail-status": ("메일 발송 설정 여부·최근 발송 결과(계정·비밀번호·주소 없음)", _mail_status),
     "gemini-budget": ("Gemini 하루 비용 상한 — 오늘 경로·용도별 호출 수·비용, 무료 키 설정 여부(키 값 없음)", _gemini_budget),
     "hermes-recent": ("Hermes 지시·자동 점검 최근 20건(시각·상태·종류·오류 코드·답 길이·지문, 내용 없음)", _hermes_recent),
+    "assignment-managers": ("배정 추천 받는 사람 설정 확인(건수만, 이름 없음)", _assignment_managers),
     "post-review": ("Hermes 사후 검수 — 등록 검수 상태별 건수, 직원 확인 요청 상태(내용 없음)", _post_review),
     "raw-age": ("Raw 후보 중 달력 3개월 경과 건수(삭제 없음, RQ-02)", lambda c: {k: {"older_than_3_months": int(o), "total": int(t)} for k, o, t in _rows(c, _RAW_AGE)}),
 }

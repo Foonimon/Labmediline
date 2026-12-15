@@ -53,10 +53,8 @@ def _own_chat_edit(db,user,c,name):
 
 def trusted(model):
     # Owner 2026-12-08: 직원 직접 등록 서비스리포트는 독립 검수를 기다리지 않고 바로 사내 DB(확정)로 쓴다 — 관리자·팀장이 수정.
-    # QC/Cal 직접 등록은 기존 규칙(독립 검수 전 확정 근거 제외) 유지.
-    if model is ServiceReport:
-        return true()
-    return ~exists(select(RecordRegistration.candidate_id).where(RecordRegistration.candidate_id==model.candidate_id))
+    # Owner 2026-12-15 D5 "SR처럼 바로 포함": QC/Cal 직접 등록도 등록 즉시 확정 통계에 포함, Hermes 사후 검수는 별도로 계속(post_review).
+    return true()
 
 
 def promote_report(db,report,user):
@@ -251,8 +249,9 @@ def serialize(db,r):
     result=row(r,"candidate_id","customer_id","device_id","registered_by","registered_at","version","review_status",
                "basic_case_id","session_id","work_record_id","report_id","qc_id","cal_id")
     result.update(record_type=c.record_type,document_id=str(c.document_id) if c.document_id else None,
-                  registration_status="REGISTERED",basic_validation="PASS",independent_review="NOT_RUN",
-                  eligible_for_confirmed_statistics=c.record_type=="SERVICE_REPORT")
+                  registration_status="REGISTERED",basic_validation="PASS",
+                  independent_review={"PENDING_AI":"PENDING","AI_REVIEWED":"PASSED","REVIEW_REQUIRED":"ISSUES"}.get(r.review_status,r.review_status),
+                  eligible_for_confirmed_statistics=True)   # D5: SR·QC/Cal 모두 등록 즉시 확정 통계(검수는 사후)
     if r.qc_id:
         result["record"]=row(db.get(QcResult,r.qc_id),"qc_id","measured_at","analyte","value","unit","lot","level","source_row","page_no")
     elif r.cal_id:

@@ -5,6 +5,7 @@
 - 개인정보 경계: 에이전트와 직원의 대화 원문은 공유하지 않는다. 사내 DB 에는 '질문에 대한 답'만 들어간다(answer()).
 - 묻는 사람(Hermes=Owner 계정·직원)은 자기가 보낸 질문의 답만 본다. Owner·관리자는 전체.
 """
+import re
 import uuid
 from datetime import datetime, timezone
 
@@ -29,7 +30,7 @@ def find_staff(db, org_id, who: str) -> User:
     if "@" in w:
         rows = list(db.scalars(q.where(User.email == w.lower())))
     else:
-        name = w.replace("대리", "").replace("과장", "").replace("부장", "").replace("팀장", "").replace("사원", "").replace("님", "").strip()
+        name = re.sub(r"\s*(님|대리|과장|차장|부장|팀장|실장|이사|주임|사원|선임|책임|수석)+$", "", w).strip()   # 끝의 직함만 뗌
         rows = list(db.scalars(q.where(User.name == name))) or list(db.scalars(q.where(User.name.ilike(f"%{name}%"))))
     if len(rows) != 1:
         raise QuestionError(f"'{w}' 직원을 한 명으로 정할 수 없습니다(찾은 수 {len(rows)})")

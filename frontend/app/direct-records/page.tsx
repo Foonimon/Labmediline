@@ -37,8 +37,8 @@ export default function DirectRecords(){
         <DirectSourcePanel {...source} onRegistered={q.reload}/></>}
     </section>
     <section className="panel">
-      <div className="row"><h2>등록 자료</h2><Pill kind="p-warn">독립 AI 검수 미실행</Pill></div>
-      <p className="note">직원 등록 자료는 현재 확정 통계 및 기술 판단 근거와 분리됩니다. 팀장 세부 권한은 기존 정책을 유지합니다.</p>
+      <div className="row"><h2>등록 자료</h2><Pill kind="p-ok">Hermes 사후 검수 운영 중</Pill></div>
+      <p className="note">직원 등록 자료(서비스리포트·QC/Cal)는 등록 즉시 사내 DB·확정 통계에 반영되고, Hermes 가 사후 검수합니다(Owner 2026-12-15).</p>
       <select aria-label="등록 자료 유형" value={type} onChange={e=>{setType(e.target.value);setPage(1)}}>
         <option value="">전체</option><option value="QC">QC</option><option value="CAL">Cal</option><option value="SERVICE_REPORT">서비스리포트</option>
       </select>
@@ -46,7 +46,7 @@ export default function DirectRecords(){
         <div className="tbl"><table><thead><tr><th>유형</th><th>거래처 / 장비</th><th>실제 저장값</th><th>등록 / 검수</th></tr></thead><tbody>
           {d.items.map((x:any)=><tr key={x.candidate_id}><td>{x.record_type}</td><td>{x.customer_name}<div className="note">{x.device_model||"장비 미확인"}</div></td>
             <td>{Object.entries(x.record||{}).filter(([k])=>!k.endsWith("_id")&&!k.startsWith("approved_")).map(([k,v])=><div key={k}>{k}: {v==null?"미기재":String(v)}</div>)}</td>
-            <td><Pill kind="p-ok">직원 등록 완료</Pill><div><Pill kind="p-warn">{x.review_status==="PENDING_AI"?"총괄 AI 검수 대기":x.review_status}</Pill></div>
+            <td><Pill kind="p-ok">DB 등록 완료 · 확정 통계 반영</Pill><div>{({PENDING_AI:<Pill kind="p-warn">Hermes 검수 대기</Pill>,AI_REVIEWED:<Pill kind="p-ok">Hermes 검수 완료(이상 없음)</Pill>,REVIEW_REQUIRED:<Pill kind="p-bad">직원 확인 필요</Pill>} as Record<string,any>)[x.review_status]||<Pill>{x.review_status}</Pill>}</div>
               <div className="note">{x.registered_at}</div>{x.session_id&&<Link href={"/chat?s="+x.session_id}>관련 채팅</Link>}</td></tr>)}
           {!d.items.length&&<tr><td colSpan={4}>조회 가능한 직원 등록 자료가 없습니다.</td></tr>}
         </tbody></table></div>

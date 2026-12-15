@@ -48,6 +48,9 @@ async def _storage_full(_request, exc):
     return JSONResponse(status_code=507, content={"detail": {"code": "STORAGE_FULL", "message": "저장 공간이 부족해 저장하지 못했습니다. 관리자에게 문의하세요(저장 볼륨 확장 필요)"}})
 
 
+from .audit import HermesTagMiddleware  # noqa: E402  Owner 2026-12-15 D4: Hermes 변경 표시
+app.add_middleware(HermesTagMiddleware)
+
 for r in (graph, questions, comparisons, knowledge, report_edit, report_pdf, asset_reconcile, direct_records, attachments, auth, imports, integration, candidates, quality, records, sessions, cbr, monitor, master_changes, ops, ops_readonly, hermes, sr_transcript, sr_diagnostics, users, team, practical, personal, schedule_opt, practice):
     app.include_router(r.router)
 app.include_router(monitor.hrouter)

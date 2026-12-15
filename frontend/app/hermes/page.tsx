@@ -147,6 +147,7 @@ export default function HermesConsole() {
       </aside>
     </div>
     <ProcessRing data={ov.data} />
+    <HermesChanges />
     <Cleanup onDone={refreshSide} />
     {big && <div className="hermes-lightbox" role="dialog" aria-label="사진 크게 보기" onClick={() => setBig(null)}>
       <img src={big} alt="크게 보기" /><span className="note">아무 곳이나 누르면 닫힘 · <a href={big} target="_blank" rel="noreferrer" onClick={(e) => e.stopPropagation()}>새 창</a></span></div>}
@@ -235,4 +236,34 @@ function Cleanup({ onDone }: { onDone: () => void }) {
         <button className="btn primary" disabled={busy || !picked.length} onClick={go}>{busy ? "정리 중…" : `선택 ${picked.length}건 Owner 승인 삭제`}</button>
       </div>
     </div>);
+}
+
+
+/** Owner 2026-12-15 D4: Hermes 가 바꾼 것 한 곳에 모아 보기 + 되돌리기(이전 값이 남는 리포트 수정만, 그 뒤 다른 수정이 있으면 자동 되돌리기 안 함). */
+function HermesChanges() {
+  const toast = useToast();
+  const q = useApi<any>("/api/admin/hermes/changes?days=14");
+  const [busy, setBusy] = useState<number | null>(null);
+  const items: any[] = q.data?.items || [];
+  const undo = async (id: number) => {
+    if (!confirm("이 변경을 이전 값으로 되돌릴까요? (새 개정으로 기록됩니다)")) return;
+    setBusy(id);
+    try { await api.post(`/api/admin/hermes/changes/${id}/undo`, {}); toast("되돌렸습니다"); q.reload(); }
+    catch (e) { toast(errMsg(e)); } finally { setBusy(null); }
+  };
+  return <div className="card" style={{ marginTop: 16 }}>
+    <h3>Hermes가 바꾼 것 (최근 14일)</h3>
+    {!items.length ? <p className="note">{q.loading ? "불러오는 중…" : "Hermes 가 바꾼 기록이 없습니다."}</p> :
+      <div className="tbl"><table><thead><tr><th>시각</th><th>무엇을</th><th>대상</th><th>내용</th><th></th></tr></thead><tbody>
+        {items.map((x) => <tr key={x.audit_id}>
+          <td className="note">{String(x.at).slice(5, 16).replace("T", " ")}</td>
+          <td>{x.label}<div className="note">{x.through === "site_api" ? "사이트 실행" : x.through || ""}{x.hermes_job ? ` · 작업 #${x.hermes_job}` : ""}</div></td>
+          <td>{x.report_code || (x.target_type ? `${x.target_type}` : "-")}</td>
+          <td className="note">{x.changed ? Object.entries(x.changed).map(([f, v]: any) => <div key={f}>{f}: {String(v.before ?? "∅").slice(0, 40)} → {String(v.after ?? "∅").slice(0, 40)}</div>) : ""}</td>
+          <td>{x.undone ? <span className="pill p-ok">되돌림</span> : x.undo?.available
+            ? <button className="btn sm" disabled={busy === x.audit_id} onClick={() => undo(x.audit_id)}>되돌리기</button>
+            : <span className="note">{x.undo?.reason}</span>}</td>
+        </tr>)}
+      </tbody></table></div>}
+  </div>;
 }

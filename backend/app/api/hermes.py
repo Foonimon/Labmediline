@@ -144,6 +144,24 @@ def kill(body: KillIn, admin: User = Depends(require_owner), db: Session = Depen
     return {"killed": hb.killed(db, admin.org_id)}
 
 
+# ------------------------------------------------------------------ Hermes 변경 목록·되돌리기(Owner 2026-12-15 D4)
+@router.get("/api/admin/hermes/changes")
+def hermes_changes(days: int = 14, admin: User = Depends(require_owner), db: Session = Depends(get_db)):
+    from .. import hermes_audit
+    return {"items": hermes_audit.changes(db, admin.org_id, days)}
+
+
+@router.post("/api/admin/hermes/changes/{audit_id}/undo")
+def hermes_change_undo(audit_id: int, admin: User = Depends(require_owner), db: Session = Depends(get_db)):
+    from fastapi import HTTPException
+    from .. import hermes_audit
+    try:
+        return hermes_audit.undo(db, admin, audit_id)
+    except hermes_audit.UndoError as e:
+        db.rollback()
+        raise HTTPException(409, str(e))
+
+
 # ------------------------------------------------------------------ 처리 현황 원형 시각화(Owner 2026-12-09)
 @router.get("/api/admin/hermes/overview")
 def overview(admin: User = Depends(require_owner), db: Session = Depends(get_db)):

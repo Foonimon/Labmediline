@@ -301,6 +301,7 @@ function Settings({ initial, reload }: { initial: any; reload: () => void }) {
 function Brief({ b, reload }: { b: any; reload: () => void }) {
   const toast = useToast(); const p = b.payload;
   return <article className="src col"><div className="row"><b>{b.briefing_date}</b><span className="note">{b.read_at ? "읽음" : "읽지 않음"} · {b.delayed ? "지연 생성 · " : ""}{kst(b.generated_at)}</span><span className="note">DB 기본 브리핑 · 실제 LLM 아님</span></div>
+    {p.guide_items?.length > 0 && <div className="guide-card"><b>🔔 오늘 먼저 챙길 것</b><ul style={{ margin: "4px 0 0", paddingLeft: 18 }}>{p.guide_items.map((x: string, i: number) => <li key={i}>{x}</li>)}</ul></div>}
     <h3>확정 일정</h3>{p.events.map((e: any) => <div key={e.event_id}>{e.start_time || "시간 미정"} · {e.title} · {e.status}</div>)}
     {p.same_start_conflicts.length > 0 && <p>동일 시작 시각 일정 {p.same_start_conflicts.length}쌍 확인 필요 (일정 길이 추정 없음)</p>}
     <h3>미완료 업무 및 우선순위</h3>{p.tasks.map((t: any) => <div key={t.task_id}>{t.title} · {t.priority} · {t.status}{t.overdue ? " · 기한 초과" : ""}</div>)}

@@ -125,16 +125,18 @@ def test_hermes_site_api_owner_only_and_blocks(cfg):
         assert not err and out["status"] == 200 and "items" in out["json"], out
         err, out = _call(cfg, "site_api", {"method": "GET", "path": "/api/reports?page_size=1"})   # 경로에 조회 조건
         assert not err and out["status"] == 200, out
-        for p in ("/api/admin/users", "/api/auth/password", "/api/admin/practice-roles", "/api/admin/hermes/kill", "/api/hermes/mcp"):
+        for p in ("/api/auth/password", "/api/admin/hermes/kill", "/api/admin/hermes/instruct", "/api/hermes/mcp"):   # 안전장치(Owner 2026-12-15 D3)
             err, out = _call(cfg, "site_api", {"method": "POST", "path": p, "body": {}})
             assert not err and out.get("error") == "BLOCKED_PATH", (p, out)
+        err, out = _call(cfg, "site_api", {"method": "GET", "path": "/api/admin/users"})          # D3: Owner 지시 중엔 계정 화면도 열림
+        assert not err and out.get("status") == 200, out
         err, out = _call(cfg, "site_api", {"method": "GET", "path": "https://evil.example/x"})
         assert out.get("error") == "BAD_PATH"
         # v2.4 §19-D3: 인코딩·겹 슬래시·점 구간·대소문자로 차단 경로 우회 불가
         for p in ("/api/%61uth/password", "/api//auth/password", "/api/./auth/password", "/api/x/../auth/password", "/api/admin/./users"):
             err, out = _call(cfg, "site_api", {"method": "POST", "path": p, "body": {}})
             assert not err and out.get("error") == "BAD_PATH", (p, out)
-        for p in ("/api/AUTH/password", "/api/Admin/Users", "/api/hermes/"):
+        for p in ("/api/AUTH/password", "/api/Admin/Hermes/kill", "/api/hermes/"):
             err, out = _call(cfg, "site_api", {"method": "POST", "path": p, "body": {}})
             assert not err and out.get("error") == "BLOCKED_PATH", (p, out)
     finally:

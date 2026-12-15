@@ -52,3 +52,24 @@ def test_guide_rule_then_gemini_and_read_only(monkeypatch):
         with SessionLocal() as db:
             db.get(PracticalTask, tid).status = "CANCELLED"; db.commit()
         proactive._CACHE.clear()
+
+
+def test_morning_briefing_includes_guide_items():
+    """Owner 2026-12-15: 선제 안내를 아침 브리핑에도 포함(서버 사실 정리, 모델 호출 없음)."""
+    from app.harness import personal, practical
+    with SessionLocal() as db:
+        a = db.scalar(select(User).where(User.email == "admin@demo.local"))
+        b = db.scalar(select(User).where(User.email == "staff.b@demo.local"))
+        t = sq.ask(db, a, b, f"합성 브리핑 질문 {uuid.uuid4().hex[:4]}", "합성", None)
+        db.flush()
+        s = personal.ensure_setting(db, db.scalar(select(__import__("app.models", fromlist=["Agent"]).Agent.agent_id).where(
+            __import__("app.models", fromlist=["Agent"]).Agent.user_id == b.user_id)))
+        payload = personal.build(db, b, practical.today(), s)
+        assert any("답해야 할 질문" in x for x in payload["guide_items"])
+        db.rollback()
+
+
+def test_owner_decisions_d9_d14_defaults():
+    from app.config import Settings
+    d = Settings.model_fields
+    assert d["gemini_web_search_daily_limit"].default == 1500 and d["chat_agent_history_max_chars"].default == 800_000

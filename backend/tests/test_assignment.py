@@ -131,3 +131,15 @@ def test_nearby_same_model_customers_exact_model_and_distance():
             for cid in ids:
                 db.delete(db.get(Customer, cid))
             db.commit()
+
+
+def test_managers_by_name_with_title(monkeypatch):
+    """배정 담당을 이름(직함 포함)으로 지정 — 운영 변수 ASSIGNMENT_MANAGERS(실명은 저장소에 두지 않음). 못 찾은 이름은 보내지 않음."""
+    with SessionLocal() as db:
+        org = db.scalar(select(User.org_id).where(User.email == "admin@demo.local"))
+        b = db.scalar(select(User).where(User.email == "staff.b@demo.local"))
+    monkeypatch.setattr(get_settings(), "assignment_managers", f"{b.name} 차장, 없는사람{uuid.uuid4().hex[:4]} 부장")
+    with SessionLocal() as db:
+        found, missing = asg.resolve_managers(db, org)
+        assert [u.email for u in found] == ["staff.b@demo.local"] and len(missing) == 1
+        assert [u.email for u in asg.managers(db, org)] == ["staff.b@demo.local"]

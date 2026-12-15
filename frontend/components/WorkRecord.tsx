@@ -60,7 +60,7 @@ export function WorkRecordPanel({ sessionId, version }: { sessionId: string; ver
         <div className="row">
           <button className="btn" disabled={busy || Object.keys(edits).length === 0} onClick={save}>수정 저장</button>
           <button className="btn pri" disabled={busy || Object.keys(edits).length > 0} onClick={submit} title={Object.keys(edits).length ? "수정 저장 후 제출하세요" : ""}>업무 기록 제출</button>
-          <span className="note">서비스 업무는 기본 검증 통과 시 직접 등록 · 독립 AI 검수 및 확정 통계는 별도</span>
+          <span className="note">기본 검증 통과 시 바로 사내 DB 등록 · Hermes 가 사후 검수</span>
         </div>
       ) : <div className="note">{rec.status === "REGISTERED" ? "실제 DB 등록 완료. 독립 AI 검수 대기 중입니다." : rec.status === "APPROVED" ? "승인되어 정본에 반영되었습니다." : "제출된 기록입니다. 등록 상태와 검증 결과를 확인하세요."}</div>}
       {(result || rec.validation) && ((v) => (
