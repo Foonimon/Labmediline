@@ -176,13 +176,17 @@ def test_attachment_in_history_and_ocr_text_readable(staff_a, gemini_on):
     import time as _t
     from PIL import Image, ImageDraw, ImageFont
     import random
-    sn = "SN" + "".join(random.choice("ACDEFHKMNPRTWXY234679") for _ in range(6))  # OCR 혼동 문자(1/I/L, 0/O 등) 제외
+    # 고정 S/N(무작위 문자열은 OCR 이 가끔 글자를 끼워 넣어 흔들림 — 예: SNR6NRT9 → SNR6ONRT9). 파일은 구석 작은 점으로 매번 다르게(중복 처리 방지).
+    sn = "SNKXPA47"
     im = Image.new("RGB", (1000, 260), "white")
     try:
         font = ImageFont.truetype("DejaVuSans.ttf", 56)
     except OSError:
         font = ImageFont.load_default()
-    ImageDraw.Draw(im).text((30, 90), f"SERIAL {sn}", fill="black", font=font)
+    d = ImageDraw.Draw(im)
+    d.text((30, 90), f"SERIAL {sn}", fill="black", font=font)
+    x = random.randint(900, 990)
+    d.rectangle((x, 245, x + 2, 247), fill=(random.randint(200, 250),) * 3)
     buf = io.BytesIO(); im.save(buf, "PNG")
     sid = staff_a.post("/api/sessions", json={}).json()["session_id"]
     up = staff_a.post(f"/api/sessions/{sid}/attachments", data={"data_type": "AUTO"},
