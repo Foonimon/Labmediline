@@ -118,15 +118,59 @@ function Graph({ g }: { g: { nodes: N[]; edges: E[]; counts: Record<string, numb
   }
   const drawRef = useRef(draw);
   drawRef.current = draw;
-  const pick = (ev: React.MouseEvent) => {
+  const pick = (cx: number, cy: number, touch = false) => {
     const c = cv.current!, r = c.getBoundingClientRect(), v = view.current, P = sim.current.p;
-    const mx = (ev.clientX - r.left - c.clientWidth / 2) / v.k - v.x, my = (ev.clientY - r.top - c.clientHeight / 2) / v.k - v.y;
+    const mx = (cx - r.left - c.clientWidth / 2) / v.k - v.x, my = (cy - r.top - c.clientHeight / 2) / v.k - v.y;
     let best: any = null, bd = 1e9;
     for (const n of nodes) { const p = P[n.id]; if (!p) continue; const d = (p.x - mx) ** 2 + (p.y - my) ** 2; if (d < bd) { bd = d; best = n; } }
-    if (best && bd < (radius(best) + 6) ** 2 / v.k) open(best.id); else { setSel(null); setInfo(null); }
+    const tol = touch ? 16 : 6;   // 손가락은 넉넉하게
+    if (best && Math.sqrt(bd) * v.k < radius(best) * Math.sqrt(v.k) + tol) open(best.id); else { setSel(null); setInfo(null); }
+  };
+  // 화면 한 점(sx, sy: 캔버스 기준)을 고정한 채 확대·축소
+  const zoomAt = (sx: number, sy: number, f: number) => {
+    const c = cv.current!, v = view.current;
+    const wx = (sx - c.clientWidth / 2) / v.k - v.x, wy = (sy - c.clientHeight / 2) / v.k - v.y;
+    v.k = Math.min(6, Math.max(0.15, v.k * f));
+    v.x = (sx - c.clientWidth / 2) / v.k - wx; v.y = (sy - c.clientHeight / 2) / v.k - wy;
+  };
+  // 포인터(마우스·손가락) — 한 손가락/마우스 끌기 = 이동, 두 손가락 = 벌리고 오므려 확대·축소 + 함께 끌어 이동
+  const ptrs = useRef(new Map<number, { x: number; y: number }>());
+  const gest = useRef<{ moved: boolean; dist: number; mx: number; my: number } | null>(null);
+  const local = (x: number, y: number) => { const r = cv.current!.getBoundingClientRect(); return { x: x - r.left, y: y - r.top }; };
+  const twoState = () => {
+    const [a, b] = Array.from(ptrs.current.values());
+    return { dist: Math.hypot(a.x - b.x, a.y - b.y) || 1, mx: (a.x + b.x) / 2, my: (a.y + b.y) / 2 };
+  };
+  const onDown = (e: React.PointerEvent) => {
+    touched.current = true;
+    (e.target as Element).setPointerCapture?.(e.pointerId);
+    ptrs.current.set(e.pointerId, { x: e.clientX, y: e.clientY });
+    if (ptrs.current.size === 2) gest.current = { moved: true, ...twoState() };   // 두 손가락이면 고르기 아님
+    else if (ptrs.current.size === 1) gest.current = { moved: false, dist: 0, mx: e.clientX, my: e.clientY };
+  };
+  const onMove = (e: React.PointerEvent) => {
+    const g = gest.current; if (!g || !ptrs.current.has(e.pointerId)) return;
+    ptrs.current.set(e.pointerId, { x: e.clientX, y: e.clientY });
+    const v = view.current;
+    if (ptrs.current.size >= 2) {
+      const t = twoState(), m = local(t.mx, t.my);
+      v.x += (t.mx - g.mx) / v.k; v.y += (t.my - g.my) / v.k;   // 두 손가락 함께 끌기
+      zoomAt(m.x, m.y, t.dist / g.dist);                         // 벌리기·오므리기
+      gest.current = { moved: true, ...t };
+    } else {
+      const dx = e.clientX - g.mx, dy = e.clientY - g.my;
+      if (Math.abs(dx) + Math.abs(dy) > 3) g.moved = true;
+      v.x += dx / v.k; v.y += dy / v.k; g.mx = e.clientX; g.my = e.clientY;
+    }
+  };
+  const onUp = (e: React.PointerEvent) => {
+    const g = gest.current, was = ptrs.current.size;
+    ptrs.current.delete(e.pointerId);
+    if (was === 1 && g && !g.moved && e.type === "pointerup") pick(e.clientX, e.clientY, e.pointerType !== "mouse");
+    if (ptrs.current.size === 1) { const [p] = Array.from(ptrs.current.values()); gest.current = { moved: true, dist: 0, mx: p.x, my: p.y }; }   // 한 손가락 남으면 이어서 이동
+    else if (ptrs.current.size === 0) gest.current = null;
   };
   const open = (id: string) => { setSel(id); api.get<any>(`/api/graph/neighbors?node=${encodeURIComponent(id)}`).then(setInfo).catch(() => setInfo(null)); };
-  const drag = useRef<{ x: number; y: number; moved: boolean } | null>(null);
   return <div className="kg-wrap">
     <div className="kg-tools">
       <input className="input" placeholder="찾기: 병원·모델·증상(예: R/O, CRP)" value={term} onChange={(e) => setTerm(e.target.value)}
@@ -138,12 +182,10 @@ function Graph({ g }: { g: { nodes: N[]; edges: E[]; counts: Record<string, numb
     </div>
     <div className="kg-main">
       <canvas ref={cv} className="kg-canvas"
-        onWheel={(e) => { touched.current = true; const v = view.current; v.k = Math.min(6, Math.max(0.2, v.k * (e.deltaY < 0 ? 1.15 : 0.87))); }}
-        onMouseDown={(e) => { touched.current = true; drag.current = { x: e.clientX, y: e.clientY, moved: false }; }}
-        onMouseMove={(e) => { const d = drag.current; if (!d) return; const v = view.current; const dx = e.clientX - d.x, dy = e.clientY - d.y; if (Math.abs(dx) + Math.abs(dy) > 3) d.moved = true; v.x += dx / v.k; v.y += dy / v.k; d.x = e.clientX; d.y = e.clientY; }}
-        onMouseUp={(e) => { const d = drag.current; drag.current = null; if (d && !d.moved) pick(e); }} onMouseLeave={() => { drag.current = null; }} />
+        onWheel={(e) => { touched.current = true; const m = local(e.clientX, e.clientY); zoomAt(m.x, m.y, e.deltaY < 0 ? 1.15 : 0.87); }}
+        onPointerDown={onDown} onPointerMove={onMove} onPointerUp={onUp} onPointerCancel={onUp} />
       <aside className="kg-side">
-        {!info ? <div className="note">노드를 누르면 연결된 병원·장비·증상과 <b>유사 서비스리포트</b>가 여기에 나옵니다. 휠=확대, 끌기=이동.</div> : <>
+        {!info ? <div className="note">노드를 누르면 연결된 병원·장비·증상과 <b>유사 서비스리포트</b>가 여기에 나옵니다. 휠·두 손가락 벌리기=확대, 끌기=이동.</div> : <>
           <div><span className="kg-dot" style={{ background: COLOR[info.node?.type] }} /> <b>{info.node?.label}</b> <span className="note">{NAME[info.node?.type]}</span></div>
           {info.node?.symptom && <div className="note">{info.node.symptom}</div>}
           {info.similar_reports?.length > 0 && <><h3>유사 서비스리포트</h3>{info.similar_reports.map((r: any) => <div key={r.id} className="kg-row">
