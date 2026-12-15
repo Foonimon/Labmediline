@@ -200,8 +200,8 @@ def get_event(db, org_id, event_id) -> TeamEvent:
 
 
 def _norm_model(m: str | None) -> str:
-    import re
-    return re.sub(r"[\s\-_]", "", m or "").upper()
+    from .names import model_key   # 의미 검색·지식 그래프와 같은 기준(지시서 §8.3)
+    return model_key(m)
 
 
 def nearby_same_model(db, org_id, allowed, customer_id, model: str | None = None, k: int = 5) -> dict:

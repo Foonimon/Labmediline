@@ -31,6 +31,7 @@ export function Bubble({ m, selected, onSelect, onOpen, onChoice, sessionId }: {
         <Pill kind="p-info">AI · {b.model_id || b.provider}</Pill>
         {b.execution_route === "DIRECT_AGENT" && <Pill kind="p-info" title="AI가 필요한 회사 DB만 도구로 직접 조회(권한은 서버가 확인)">회사 DB 조회 {b.evidence?.direct_tools?.length || 0}회{b.web_available ? " · 웹 검색 가능" : ""}</Pill>}
         {b.execution_route === "DIRECT_AGENT" && <WebStatePill b={b} />}
+        {b.execution_route === "DIRECT_AGENT" && <FactPill v={v} />}
         {b.execution_route === "DIRECT_AGENT_FAILED" && <Pill kind="p-bad">AI 응답 실패</Pill>}
         <span>{kst(m.created_at)}</span>
       </div>
@@ -251,4 +252,16 @@ function SaveProposalCard({ p, sessionId }: { p: any; sessionId: string }) {
       : expired ? <span className="note">제안 시간(30분)이 지났습니다 — AI 에게 다시 요청하세요</span>
       : <div className="row" style={{ gap: 6 }}><button className="btn sm pri" onClick={() => decide("APPROVE")}>저장</button><button className="btn sm" onClick={() => decide("REJECT")}>저장 안 함</button></div>}
   </div>;
+}
+
+
+/** 지시서 §6: 회사 DB 주장(기록 번호·건수·완료 주장)만 이번 조회 결과와 대조한 결과. 일반 설명은 대조하지 않는다. */
+function FactPill({ v }: { v: any }) {
+  if (!v || v.mode !== "DIRECT_AGENT_FACTCHECK") return null;
+  const types: Record<string, string> = { COMPANY_DB: "회사 DB", MANUFACTURER: "제조사 자료", STAFF_REPORT: "직원 경험", WEB: "웹", TOOL_ACTION: "실행 결과", INFERENCE: "AI 추론", GENERAL: "일반 설명" };
+  const src = (v.source_types || []).map((t: string) => types[t] || t).join(" · ");
+  if (v.status === "FAIL") return <Pill kind="p-bad" title={`출처: ${src}`}>DB 확인 안 됨{v.unbacked_ids?.length ? `: ${v.unbacked_ids.join(", ")}` : ""}{v.unbacked_write_claim ? " · 완료 주장 근거 없음" : ""}</Pill>;
+  if (v.status === "WARN") return <Pill kind="p-warn" title={`조회 결과에 없는 건수: ${(v.unbacked_counts || []).join(", ")} · 출처: ${src}`}>건수 확인 필요</Pill>;
+  if (v.status === "PASS") return <Pill kind="p-ok" title={`답의 기록 번호·건수가 이번 조회 결과와 일치 · 출처: ${src}`}>DB 대조 일치</Pill>;
+  return null;
 }

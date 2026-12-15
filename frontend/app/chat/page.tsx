@@ -274,7 +274,9 @@ export default function ChatPage() {
                 <details className="ctx-summary">
                   <summary>🗜 이전 대화 요약 — 앞선 대화 {sm.covered}건을 압축했습니다(원문은 그대로 보관, 아래 목록에서 볼 수 있음)</summary>
                   <div className="note" style={{ whiteSpace: "pre-wrap" }}>{sm.text}</div>
-                  <div className="note">{sm.method === "MODEL" ? "AI 요약" : "핵심 발췌 요약"} · {String(sm.updated_at || "").slice(0, 16).replace("T", " ")}</div>
+                  <div className="note">{sm.method === "MODEL" ? "AI 요약" : "핵심 발췌 요약"} · {String(sm.updated_at || "").slice(0, 16).replace("T", " ")}
+                    {sm.refs && <> · 원문 메시지 #{sm.refs.from_seq}~#{sm.refs.upto_seq} · 거래처 {sm.refs.customers?.length || 0}곳 · 리포트 {sm.refs.reports?.length || 0}건 · 공용 지식 {Object.keys(sm.refs.knowledge || {}).length}건{sm.refs.web ? " · 웹 근거 포함(같은 AI 제공자만)" : ""}</>}
+                    {sm.invalidated?.length > 0 && <> · 최신 정보·권한 변경으로 다시 만든 요약({({ SCOPE_CHANGED: "권한 변경", KNOWLEDGE_CHANGED: "공용 지식 수정", REPORT_REVISED: "리포트 수정", WEB_NOT_ALLOWED_FOR_PROVIDER: "웹 근거 제외", NO_REFS: "근거 연결" } as Record<string, string>)[sm.invalidated[sm.invalidated.length - 1].reason] || sm.invalidated[sm.invalidated.length - 1].reason})</>}</div>
                 </details>) : null; })()}
               {!data && !loadErr && <div className="state">대화를 불러오는 중…</div>}
               {data && data.items.length === 0 && (

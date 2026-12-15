@@ -175,10 +175,10 @@ def _direct_agent(db, run, sess, user, umsg, text, task, allowed, findings, t0):
         evidence["web_sources"] = out["web_sources"]
     if out.get("web_evidence"):  # 외부 자료 탭(WebPanel) — 웹검색 결과는 회사 DB 조회(direct_tools)와 분리
         evidence["web"] = out["web_evidence"]
-    # Owner 2026-11-30: 직접 경로에는 답변 검증기(규칙 엔진 후처리)를 두지 않는다. AI 답을 그대로 전달하고,
-    # 사실 검증은 향후 총괄 AI 오케스트레이터 하네스에서 다룬다. 권한·범위는 도구 실행 시 서버가 강제한다.
+    # Owner 2026-11-30: 직접 경로에 규칙 엔진 후처리(답 고쳐 쓰기)는 두지 않는다. 지시서 §6(2026-12-16): 회사 DB 주장(기록 번호·건수·
+    # 완료 주장)만 실제 도구 결과와 대조해 기록·표시한다(fact_check — 근거 없는 번호는 모델에게 한 번 되돌려 확인). 권한은 도구 실행 시 서버 강제.
     run.model_id = out["model_id"]
-    run.verification = {"status": "NOT_RUN", "mode": "DIRECT_AGENT", "reason": "VERIFIER_REMOVED_OWNER_20261130"}
+    run.verification = out.get("verification") or {"status": "NOT_RUN", "mode": "DIRECT_AGENT_FACTCHECK"}
     run.retrieval = {"direct_agent": {"usage": out["usage"], "transport": out["transport"], "tools": [t["tool"] for t in tools_used]},
                      "inbox": [{"inbox_id": i} for i in out.get("inbox") or []]}  # 공용 메모리 전달 완료 처리(_finish)
     cbr_tools.remember_cases(sess, run.run_id, [{"tool": t["tool"], "result": t["result"]} for t in tools_used])

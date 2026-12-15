@@ -15,6 +15,7 @@ from sqlalchemy.orm import Session
 
 from . import cbr
 from .models import Customer, Device, EquipmentModel, ServiceReport
+from .names import model_key
 
 _STOP = {"점검", "교체", "확인", "정상", "필요", "결과", "장비", "이상", "요청", "방문", "고객", "진행", "완료", "조치", "증상", "원인", "추정",
          "확정", "후속", "예정", "있음", "없음", "관련", "기존", "부분", "사용", "발생", "문의", "해당", "현재", "작업", "처리", "내용", "상태",
@@ -25,7 +26,8 @@ TTL = 120
 
 
 def norm_model(m: str | None) -> str:
-    return re.sub(r"\s+", " ", (m or "").strip()).upper()[:100]
+    """모델 노드 키 — names.model_key 와 같은 기준(BS-360S = BS360S, BS-360S ≠ BS-360E). 표시 이름은 처음 본 표기."""
+    return model_key(m)
 
 
 def tokens(text: str | None) -> set[str]:
@@ -146,11 +148,11 @@ def neighbors(g: dict, nid: str, limit: int = 30) -> dict:
 
 def find(g: dict, query: str, limit: int = 8) -> list[dict]:
     """이름·모델·증상·핵심어로 노드 찾기(부분 일치, 공백·대소문자 무시)."""
-    q = re.sub(r"\s+", "", (query or "")).lower()
+    q = re.sub(r"[\s\-_./·]+", "", (query or "")).lower()   # 모델 표기 차이(BS-360S·BS360S)도 같은 노드로
     if not q:
         return []
     def lab(n):
-        return re.sub(r"\s+", "", n["label"] or "").lower()
+        return re.sub(r"[\s\-_./·]+", "", n["label"] or "").lower()
     hits = [n for n in g["nodes"] if q in lab(n) or (len(lab(n)) >= 3 and lab(n) in q)]
     order = {"customer": 0, "model": 1, "symptom": 2, "keyword": 3, "report": 4}
     return sorted(hits, key=lambda n: (order.get(n["type"], 9), -n["weight"]))[:limit]

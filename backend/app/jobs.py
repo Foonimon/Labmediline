@@ -254,6 +254,9 @@ def _dispatch(db: Session, j: WorkJob) -> None:
     elif j.kind == "SR_REPROCESS":
         from .sr_reprocess import execute as sr_reprocess
         sr_reprocess(db, j)
+    elif j.kind == "SEMANTIC_REFRESH":   # 지시서 §8.3: 밀린 의미 검색 색인(검색 응답을 기다리게 하지 않음)
+        from .semantic import execute_refresh
+        execute_refresh(db, j)
     elif j.kind == "OUTBOX_SWEEP":
         from .memory_delivery import sweep
         sweep(db)

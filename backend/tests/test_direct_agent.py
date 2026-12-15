@@ -69,8 +69,10 @@ def test_gemini_direct_uses_db_tools_and_general_knowledge(staff_a, gemini_on):
     assert [t["tool"] for t in b["evidence"]["direct_tools"]] == ["resolve_customer", "list_devices"]
     assert all(t["status"] == "OK" for t in b["evidence"]["direct_tools"])
     assert "LX-7180" in a["content"] and "당화혈색소" in a["content"] and "[제한 모드" not in a["content"]
-    # Owner 2026-11-30: 직접 경로에는 답변 검증기 없음 — AI 답을 그대로 전달
-    assert b["verification"]["status"] == "NOT_RUN" and not a["content"].startswith("[검증 차단")
+    # 지시서 §6: 답을 고쳐 쓰지 않고 회사 DB 주장만 대조 — 기록 번호·건수 주장이 없으면 NO_DB_CLAIMS, 출처 유형 구분
+    v = b["verification"]
+    assert v["mode"] == "DIRECT_AGENT_FACTCHECK" and v["status"] == "NO_DB_CLAIMS" and not a["content"].startswith("[검증 차단")
+    assert "COMPANY_DB" in v["source_types"] and "GENERAL" in v["source_types"] and "WEB" not in v["source_types"]
     # 모델에는 짧은 시스템 지침 + 대화 + 도구 정의만 — 회사 DB 원문을 미리 밀어 넣지 않는다
     first = seen[0]
     assert first["model"] == "gemini-3.5-flash-lite"  # Owner: Sonnet 전환 전까지 flash-lite 고정
@@ -280,6 +282,43 @@ def test_unbacked_registration_claim_is_sent_back_to_model(staff_a, gemini_on):
     assert _last_assistant(staff_a, sid)["content"] == "죄송합니다. 아직 등록하지 못했습니다."
     assert any(t["function"]["name"] == "apply_schedule" for t in seen[0]["tools"])  # direct 모드는 일정 쓰기 도구 제공
     assert not direct_agent.unbacked_write_claim("다온의원 장비는 3대입니다.", [])
+
+
+def test_fact_check_unbacked_record_id_sent_back_then_recorded(staff_a, gemini_on):
+    """지시서 §6: 조회하지 않은 기록 번호(SR-9xxx)를 답하면 서버가 한 번 되돌려 확인시키고, 고쳐진 답은 PASS/NO_DB_CLAIMS.
+    끝까지 근거 없는 번호가 남으면 verification FAIL(답은 그대로 두고 화면 경고). 일반 설명은 대조하지 않는다."""
+    from app.harness import fact_check
+    seen = []
+
+    def handler(req):
+        body = json.loads(req.content)
+        seen.append(body)
+        text = "다온의원은 SR-9871 에서 같은 증상을 조치했습니다." if len(seen) == 1 else "조회된 서비스리포트가 없어 이력은 확인 필요입니다. 일반적으로 전원부 점검이 먼저입니다."
+        return httpx.Response(200, json={"choices": [{"message": {"role": "assistant", "content": text}}]})
+    direct_agent.GEMINI_TRANSPORT = httpx.MockTransport(handler)
+    sid, run = run_chat(staff_a, "다온의원 전원 안 켜짐 예전 사례 있어?", provider="test_gemini")
+    assert len(seen) == 2 and seen[1]["messages"][-1]["content"] == fact_check.FACT_CHECK.format(ids="SR-9871")
+    a = _last_assistant(staff_a, sid)
+    assert "SR-9871" not in a["content"] and a["content_blocks"]["verification"]["status"] == "NO_DB_CLAIMS"
+    # 끝까지 지어낸 번호 → FAIL 기록(한 번만 되돌림)
+    seen.clear()
+
+    def stubborn(req):
+        seen.append(json.loads(req.content))
+        return httpx.Response(200, json={"choices": [{"message": {"role": "assistant", "content": "SR-9871 과 DOC-0999 를 보세요. 장비는 12대입니다."}}]})
+    direct_agent.GEMINI_TRANSPORT = httpx.MockTransport(stubborn)
+    sid2, _ = run_chat(staff_a, "다온의원 예전 사례 알려줘", provider="test_gemini")
+    v = _last_assistant(staff_a, sid2)["content_blocks"]["verification"]
+    assert len(seen) == 2 and v["status"] == "FAIL" and v["unbacked_ids"] == ["DOC-0999", "SR-9871"]
+    # 직원이 먼저 말한 번호·실제 도구 결과에 있는 번호는 근거로 본다
+    trace = [{"tool": "search_service_history", "result": {"status": "OK", "records": [{"code": "SR-0007"}, {"code": "SR-0008"}], "total": 2}}]
+    assert fact_check.unbacked_ids("SR-0007 과 SR-0123 참고", trace, "직원: SR-0123 다시 봐줘") == []
+    ok = fact_check.check("SR-0007 등 2건이 있습니다.", trace)
+    assert ok["status"] == "PASS" and ok["unbacked_counts"] == []
+    warn = fact_check.check("관련 기록은 모두 5건입니다.", trace)
+    assert warn["status"] == "WARN" and warn["unbacked_counts"] == [5]
+    assert fact_check.check("A1c 는 당화혈색소입니다. 아마 센서 문제일 가능성이 있습니다.", [])["status"] == "NO_DB_CLAIMS"
+    assert "INFERENCE" in fact_check.check("센서 문제일 가능성이 있습니다.", [])["source_types"]
 
 
 def test_ai_registers_new_device_when_user_asks(staff_a, gemini_on):

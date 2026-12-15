@@ -56,6 +56,7 @@ def test_parallel_schedulers_create_one_job(scenario, monkeypatch):
     monkeypatch.setattr(get_settings(), "personal_agent_scheduler_enabled", True)
     uid, aid, _ = users(d)
     schedule(staff)
+    monkeypatch.setattr(get_settings(), "personal_briefing_weekdays_only", False)   # +31일이 주말이면 예약이 없어 날짜 의존 실패하던 문제
     day = practical.today() + timedelta(days=31)
     at = personal.slot(day, "08:05")
     errors = []

@@ -26,7 +26,7 @@ from sqlalchemy import select
 
 from ..config import get_settings
 from ..models import Message
-from . import grounding_guard, tools
+from . import fact_check, freshness, grounding_guard, tools
 
 log = logging.getLogger("labmediline.direct_agent")
 if not log.handlers:  # uvicorn 은 앱 로거를 설정하지 않는다 — 배포 로그에서 호출별 지연을 보려면 INFO 를 직접 출력
@@ -198,14 +198,23 @@ def history(db, sess, umsg, turns: int, allowed=None, web_ok: bool = True) -> li
                 continue
             items.append({"seq": m.seq, "role": "user", "content": text})
             continue
+        refs, web = None, False
         if text and m.role == "assistant" and revoked(b, allowed):
             text = REVOKED_NOTE
         elif text and m.role == "assistant" and not web_ok and grounding_guard.is_grounded(b):
             text = WEB_OTHER_PROVIDER_NOTE   # REC-01: Gemini 그라운딩 답변은 다른 제공자 채팅 모델로 보내지 않음(Hermes 이중 검수만 Owner 허용)
+        elif text and m.role == "assistant":
+            refs, web = freshness.refs(b), grounding_guard.is_grounded(b)   # 지시서 §8.1: 요약에 근거 참조 연결
         if text:
-            items.append({"seq": m.seq, "role": m.role, "content": text})
+            items.append({"seq": m.seq, "role": m.role, "content": text, "refs": refs, "web": web})
+    know = {k: v for x in items for k, v in ((x.get("refs") or {}).get("knowledge") or {}).items()}
+    gone = set(freshness.changed_knowledge(db, sess.org_id, know)) if know else set()
+    for x in items:   # 지시서 §8.2: 이후 수정·삭제된 공용 지식에 근거한 답은 확정 사실로 쓰지 않도록 표지
+        n = len(set((x.get("refs") or {}).get("knowledge") or {}) & gone)
+        if n:
+            x["content"] += "\n" + freshness.KNOWLEDGE_NOTE.format(n=n)
     limit = get_settings().chat_agent_history_max_chars
-    kept, summ = compaction.compact(sess, items, limit)
+    kept, summ = compaction.compact(sess, items, limit, db=db, allowed=allowed, web_ok=web_ok)
     out = [{"role": x["role"], "content": x["content"]} for x in kept]
     prefix = compaction.as_message(summ) if summ else ""
     dropped = 0
@@ -291,8 +300,9 @@ def memory_context(db, user, sess) -> tuple[str, list[str]]:
     parts = []
     if mems:
         parts.append("## 이 직원이 저장한 개인 기억(본인 확인 사실, 최신순)\n" + "\n".join(f"- {m.content}" for m in mems))
-    if inbox:
-        parts.append("## 승인된 공용 업무 기억(이 대화에 전달됨)\n" + "\n".join(f"- {i.summary}" for i in inbox if i.summary))
+    lines = freshness.inbox_lines(db, user.org_id, inbox) if inbox else []   # 지시서 §8.2: 최신 정본과 연결(수정·폐기 반영)
+    if lines:
+        parts.append("## 승인된 공용 업무 기억(이 대화에 전달됨 — 표지가 붙은 항목은 최신 확인 후 사용)\n" + "\n".join(lines))
     return ("\n\n" + "\n\n".join(parts)) if parts else "", [str(i.inbox_id) for i in inbox if not i.delivered_at]
 
 
@@ -604,6 +614,12 @@ def _gemini(ctx, system, msgs, specs, max_rounds, trace, budget, on_text=None):
                     log.info("direct_agent claim_check trace=%s", ctx.trace_id)
                     conv += [{"role": "assistant", "content": answer}, {"role": "user", "content": CLAIM_CHECK}]
                     continue
+                bad = [] if usage.get("fact_checked") else fact_check.unbacked_ids(answer, trace, fact_check.context_text(msgs))
+                if bad:   # 지시서 §6: 조회하지 않은 기록 번호 → 한 번 되돌려 확인(답을 대신 쓰지 않음)
+                    usage["fact_checked"] = True
+                    log.info("direct_agent fact_check trace=%s ids=%d", ctx.trace_id, len(bad))
+                    conv += [{"role": "assistant", "content": answer}, {"role": "user", "content": fact_check.FACT_CHECK.format(ids=", ".join(bad))}]
+                    continue
                 return answer, models[model_idx], usage, []
             conv.append({k: v for k, v in msg.items() if k in ("role", "content", "tool_calls", "extra_content")} | {"role": "assistant"})
             reps = []
@@ -686,6 +702,11 @@ def _claude(ctx, system, msgs, specs, max_rounds, trace, web_on, budget, on_text
                 usage["claim_checked"] = True
                 conv += [{"role": "assistant", "content": content}, {"role": "user", "content": CLAIM_CHECK}]
                 continue
+            bad = [] if usage.get("fact_checked") else fact_check.unbacked_ids(text, trace, fact_check.context_text(msgs))
+            if bad:   # 지시서 §6
+                usage["fact_checked"] = True
+                conv += [{"role": "assistant", "content": content}, {"role": "user", "content": fact_check.FACT_CHECK.format(ids=", ".join(bad))}]
+                continue
             return text, resp.model, usage, web_sources
         conv.append({"role": "assistant", "content": content})
         results, reps = [], []
@@ -752,6 +773,8 @@ def run(db, user, sess, run_obj, umsg, text, allowed, *, provider: str, allow_sc
     web_evidence = web_tool.evidence() if web_tool else None
     if web_evidence:
         web_sources = web_sources + [{"url": r["url"], "title": r["title"], "is_mock": r["is_mock"]} for r in web_evidence["results"]]
+    verification = fact_check.check(answer, trace, fact_check.context_text(msgs[:-1]) + "\n" + text, web_sources,   # 지시서 §6 최종 대조
+                                    write_claim=unbacked_write_claim(answer, trace))
     return {"inbox": inbox_ids, "web": web, "web_evidence": web_evidence, "answer": answer, "model_id": model_id, "provider": provider, "transport": transport,
             "is_demo": transport == "MOCK_HTTP", "usage": usage, "trace": trace, "web_sources": web_sources,
-            "web_available": web_on}
+            "web_available": web_on, "verification": verification}

@@ -20,6 +20,15 @@ def normalize_name(s: str | None) -> str:
     return re.sub(r"\s+", "", s).lower()
 
 
+_MODEL_SEP = re.compile(r"[\s\-_./·]+")
+
+
+def model_key(m: str | None) -> str:
+    """장비 모델 비교 키(지시서 §8.3 — 의미 검색·지식 그래프·배정 추천 공통). 공백·하이픈·밑줄·점·슬래시만 무시하고
+    글자·숫자는 그대로 비교: BS-360S = BS360S = 'bs 360s', BS-360S ≠ BS-360E."""
+    return _MODEL_SEP.sub("", str(m or "").strip()).upper()[:100]
+
+
 INST = re.compile(r"(병원|의원|센터|클리닉|검진원|의료원|내과|외과|소아과|이비인후과|산부인과|정형외과)$")
 
 

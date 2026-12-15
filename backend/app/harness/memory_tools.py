@@ -299,7 +299,9 @@ def search_shared_knowledge(ctx, a: SearchSharedKnowledgeIn):
     from ..chat_knowledge import DELETED
     recs = [{"kind": {"WEB_FINDING": "웹 출처 공용 지식(직원 승인 저장)", "SERVICE_REPORT": "서비스리포트 요약",
                       "CHAT_KNOWLEDGE": "직원 대화 저장 지식"}.get(m.subject_type, m.subject_type),
-             "summary": m.summary, "saved_at": m.created_at.isoformat()} for m in rows if not m.summary.startswith(DELETED)]
+             "summary": m.summary, "saved_at": m.created_at.isoformat(),
+             "knowledge_id": str(m.subject_id), "subject_type": m.subject_type, "version": m.version}   # 지시서 §8.2: 정본 버전 연결
+            for m in rows if not m.summary.startswith(DELETED)]
     return _out("OK" if recs else "EMPTY", ctx, records=recs, total=len(recs))
 
 
