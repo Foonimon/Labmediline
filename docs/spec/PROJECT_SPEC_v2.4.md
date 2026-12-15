@@ -215,7 +215,7 @@ Claude Pro 유지, Extra Usage OFF, 동시 1, 한도 도달 시 중지·재개, 
 ## 부록 A. v2.3 대비 미구현 항목 (코드 근거) — 2026-12-15 v2.4 구현 반영
 | # | v2.3 요구 | 상태(2026-12-15) | 근거 |
 |---|---|---|---|
-| A-1 | 엔지니어 배정 추천(거리+이동 시간, 제외 없이 가까운 순, 배정 담당 관리자 에이전트 탭, 확정은 관리자) | **구현(추정 방식)** | `assignment.py`: 그날 방문 병원 중 가장 가까운 곳 기준 직선거리 × 우회계수 ÷ 평균 속도 추정(PROPOSED, 유료 지도 API 미사용 — §19-D12). 좌표는 사람이 입력한 거래처 위치만(거래처 화면 '위치'), 주소 추정 없음. Hermes owner_action `recommend_assignment`(자동 점검 4-0), 받는 사람 = `ASSIGNMENT_MANAGER_EMAILS` → 실무 팀장 → Owner 외 관리자. '동일 모델 거래처 5곳'은 지식 그래프로 대체 확인 필요 |
+| A-1 | 엔지니어 배정 추천(거리+이동 시간, 제외 없이 가까운 순, 배정 담당 관리자 에이전트 탭, 확정은 관리자) | **구현(추정 방식)** | `assignment.py`: 그날 방문 병원 중 가장 가까운 곳 기준 직선거리 × 우회계수 ÷ 평균 속도 추정(PROPOSED, 유료 지도 API 미사용 — §19-D12). 좌표는 사람이 입력한 거래처 위치만(거래처 화면 '위치'), 주소 추정 없음. Hermes owner_action `recommend_assignment`(자동 점검 4-0), 받는 사람 = `ASSIGNMENT_MANAGER_EMAILS` → 없으면 실무 팀장 역할, 둘 다 없으면 보내지 않음(지정은 Owner 몫). 대상 = 담당자 없는 14일 안 방문 일정. '동일 모델 거래처 5곳'은 지식 그래프로 대체 확인 필요 |
 | A-2 | 의미 기반 사례 검색 — v2.4 **필수 항목** | **구현(migration 없음)** | `semantic.py`: Gemini 임베딩(`GEMINI_EMBEDDING_MODEL`) 코사인 유사도 + 증상 사전 가산, 벡터는 저장 볼륨 파일 캐시. 키·상한 불가 시 글자·사전 유사도(LEXICAL, 그렇게 표시). Gemini 도구 `semantic_case_search`, API `/api/graph/semantic`, 지식 그래프 화면 '비슷한 사례 찾기'. pgvector 전환은 §19-D13 |
 | A-3 | 독립 검수: 'Gemini 등록 즉시 DB → Hermes 사후 검수' | **구현** | `post_review.py`·Hermes 읽기 묶음 `post_review`·owner_action `post_review`: 등록 대화·원본 대조 → OK(AI_REVIEWED) / ISSUES(REVIEW_REQUIRED + 등록 직원 에이전트 탭 확인 요청). 직원이 답하면 재검수. Hermes 는 승인·수정 안 함(§19-D15). RECORD_REVIEW 작업 마감 |
 | A-4 | 맥락 압축·요약 표시 | **구현** | `harness/compaction.py`(위 §8) |

@@ -109,7 +109,8 @@ def recommend(db, ev: TeamEvent) -> dict:
 
 
 def managers(db, org_id) -> list[User]:
-    """배정 담당 관리자(역할). 설정 ASSIGNMENT_MANAGER_EMAILS → 실무 팀장 → Owner 외 관리자. Owner 에게는 보내지 않는다."""
+    """배정 담당 관리자(역할). 설정 ASSIGNMENT_MANAGER_EMAILS → 없으면 실무 팀장 역할. 둘 다 없으면 보내지 않음
+    (엉뚱한 관리자에게 가지 않게 — 지정은 Owner 몫). Owner 에게는 보내지 않는다."""
     from .models import UserPracticeRole
     s = get_settings()
     owner = (s.hermes_owner_email or "").strip().lower()
@@ -121,17 +122,19 @@ def managers(db, org_id) -> list[User]:
         lead_ids = list(db.scalars(select(UserPracticeRole.user_id).where(UserPracticeRole.org_id == org_id, UserPracticeRole.role == "TEAM_LEAD",
                                                                           UserPracticeRole.revoked_at.is_(None))))
         rows = list(db.scalars(q.where(User.user_id.in_(lead_ids)))) if lead_ids else []
-        if not rows:
-            rows = list(db.scalars(q.where(User.role == "ADMIN")))
     return [u for u in rows if u.email.lower() != owner]
 
 
-def pending(db, org_id, limit: int = 20) -> list[TeamEvent]:
-    """담당자 없는 오늘 이후 방문 일정 중 아직 추천을 보내지 않은 것."""
+def pending(db, org_id, limit: int = 20, days: int = 14) -> list[TeamEvent]:
+    """담당자 없는 오늘~days 일 안 방문 일정 중 아직 추천을 보내지 않은 것(배정 담당자가 없으면 없음 — 보낼 곳이 없음)."""
+    from datetime import timedelta
     from zoneinfo import ZoneInfo
+    if not managers(db, org_id):
+        return []
     today = datetime.now(ZoneInfo("Asia/Seoul")).date()
     evs = list(db.scalars(select(TeamEvent).where(TeamEvent.org_id == org_id, TeamEvent.active.is_(True), TeamEvent.kind == "VISIT",
-                                                TeamEvent.status != "DONE", TeamEvent.start_date >= today, TeamEvent.customer_id.is_not(None))
+                                                TeamEvent.status != "DONE", TeamEvent.start_date >= today,
+                                                TeamEvent.start_date <= today + timedelta(days=days), TeamEvent.customer_id.is_not(None))
                           .order_by(TeamEvent.start_date).limit(500)))
     evs = [e for e in evs if not (e.assignee_ids or [])]
     if not evs:

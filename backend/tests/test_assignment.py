@@ -15,7 +15,7 @@ from tests.test_hermes_owner_actions import _call, _running_instruct
 
 
 def test_recommend_sorts_all_engineers_and_sends_to_manager(cfg, monkeypatch):
-    day = date(2031, 4, 7)
+    day = __import__('app.harness.practical', fromlist=['today']).today() + __import__('datetime').timedelta(days=10)   # 14일 안(추천 대상 기간)
     tag = uuid.uuid4().hex[:6]
     with SessionLocal() as db:
         admin = db.scalar(select(User).where(User.email == "admin@demo.local"))
@@ -63,6 +63,9 @@ def test_recommend_sorts_all_engineers_and_sends_to_manager(cfg, monkeypatch):
         assert next(r for r in mine if r["member_id"] == mids[3])["on_leave"] is True
         assert staff.get(f"/api/team/events/{tid}/recommend").status_code == 403         # 일반 직원 불가
         assert client_for("admin@demo.local").get(f"/api/team/events/{tid}/recommend").status_code == 200
+        with SessionLocal() as db:                                                       # 배정 담당 미지정 → 보낼 곳 없음(엉뚱한 관리자에게 안 감)
+            if not asg.managers(db, org):
+                assert asg.pending(db, org, 500) == []
         monkeypatch.setattr(get_settings(), "assignment_manager_emails", "staff.b@demo.local")   # 배정 담당(역할) = 설정
         with SessionLocal() as db:
             assert tid in [str(e.event_id) for e in asg.pending(db, org, 500)]

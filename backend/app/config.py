@@ -175,7 +175,7 @@ class Settings(BaseSettings):
     gemini_free_api_key: str = ""                    # 비밀 — Railway 변수로만. 없으면 상한 후 유료 호출 차단(계속 과금하지 않음)
     gemini_free_models: str = "gemini-3.5-flash"     # 상한 후 쓸 무료 모델(쉼표로 여러 개, 순서대로)
     gemini_prices_json: str = ""                     # 단가 덮어쓰기 {"flash-lite": [in, out], ...} USD/1M tokens (기본값 PROPOSED)
-    # 엔지니어 배정 추천(v2.4 §18.6): 받는 사람 = 배정 담당 관리자(역할, 계정은 설정 — 실명 저장소 미기록). 비우면 실무 팀장 → Owner 외 관리자.
+    # 엔지니어 배정 추천(v2.4 §18.6): 받는 사람 = 배정 담당 관리자(역할, 계정은 설정 — 실명 저장소 미기록). 비우면 실무 팀장, 그것도 없으면 보내지 않음.
     assignment_manager_emails: str = ""
     assign_avg_speed_kmh: float = 40.0   # 이동 시간 추정 평균 속도(PROPOSED, §19-D12 유료 지도 API 미결정)
     assign_detour_factor: float = 1.3    # 직선거리 → 도로 거리 우회계수(PROPOSED)
