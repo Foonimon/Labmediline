@@ -72,20 +72,31 @@ def source(db, org_id, reader: User, candidate_id) -> dict:
         e = db.get(CalEvent, reg.cal_id)
         values |= {"cal": {"performed_at": e.performed_at.isoformat(), "analyte": e.analyte, "lot": e.lot, "result": e.result, "page_no": e.page_no}}
     msgs, masked = [], 0
+    ev_ids = evidence_message_ids(db, reg)   # 지시서 §9.5: 등록 근거 메시지만(등록과 무관한 개인 대화는 읽지 않음)
     if reg.session_id:
-        for m in db.scalars(select(Message).where(Message.session_id == reg.session_id).order_by(Message.seq.desc()).limit(80)).all()[::-1]:
+        q = select(Message).where(Message.session_id == reg.session_id)
+        if ev_ids:
+            q = q.where(Message.message_id.in_(ev_ids))
+        else:   # 근거 ID 가 없는 예전 등록: 등록 직전 대화 30개로 한정
+            q = q.where(Message.created_at <= reg.registered_at).order_by(Message.seq.desc()).limit(30)
+        rows = sorted(db.scalars(q).all(), key=lambda m: m.seq)
+        for m in rows:
             txt, n = redact(m.content or "")
             masked += n
-            msgs.append({"seq": m.seq, "role": m.role, "content": txt})
+            msgs.append({"message_id": str(m.message_id), "seq": m.seq, "role": m.role, "content": txt})
     doc = db.get(Document, c.document_id) if c and c.document_id else None
+    rep = db.get(ServiceReport, reg.report_id) if reg.report_id else None
     audit(db, org_id=org_id, actor_id=reader.user_id, action="hermes.post_review.read", target_type="record_registration",
           target_id=reg.candidate_id, detail={"messages": len(msgs), "masked": masked})
     return {"candidate_id": str(reg.candidate_id), "record_type": c.record_type if c else None, "review_status": reg.review_status,
-            "version": reg.version, "values": values, "messages": msgs, "masked": masked,
+            "version": reg.version, "candidate_version": c.version if c else None, "report_revision": rep.revision if rep else None,
+            "values": values, "messages": msgs, "evidence_message_ids": [str(x) for x in ev_ids], "masked": masked,
             "document": {"document_id": str(doc.document_id), "code": f"DOC-{doc.doc_no:04d}", "filename": doc.filename,
-                         "pages": doc.page_count} if doc else None,
+                         "pages": doc.page_count, "sha256": doc.sha256} if doc else None,
+            "history": history(db, reg),
             "how": "대화·원본(document 가 있으면 view_page 로 쪽 이미지)과 values 를 대조한다. 원문과 다른 값·원문에 없는 값만 문제로 든다. "
-                   "빈 값은 문제가 아니다. 판정은 owner_action post_review {candidate_id, verdict: OK|ISSUES, issues:[{field, problem, suggestion}]}. "
+                   "빈 값은 문제가 아니다. 판정은 owner_action post_review {candidate_id, report_revision(여기 값 그대로), verdict: OK|ISSUES, issues:[{field, problem, suggestion}], pages?:[본 쪽]}. "
+                   "판정 직전에 서버가 개정 번호를 다시 확인해 그 사이 수정됐으면 거절한다(다시 읽고 검수). "
                    "Hermes 는 승인하지 않고 고치지 않는다 — 문제는 등록한 직원 에이전트 탭으로 확인 요청이 간다."}
 
 
@@ -95,8 +106,10 @@ def _close_jobs(db, reg: RecordRegistration):
         j.status, j.completed_at = "SUCCEEDED", datetime.now(timezone.utc)
 
 
-def record(db, reviewer: User, candidate_id, verdict: str, issues: list | None = None, note: str = "") -> dict:
-    """Hermes 판정 기록. OK → REVIEWED. ISSUES → FLAGGED + 등록 직원에게 확인 요청(에이전트 탭)."""
+def record(db, reviewer: User, candidate_id, verdict: str, issues: list | None = None, note: str = "", report_revision=None,
+           pages: list | None = None) -> dict:
+    """Hermes 판정 기록. OK → AI_REVIEWED. ISSUES → REVIEW_REQUIRED + 등록 직원에게 확인 요청(에이전트 탭).
+    지시서 §5: 판정 저장 직전에 리포트 개정 번호를 다시 확인 — Hermes 가 읽은 개정(report_revision)과 다르면 거절(다시 읽고 검수)."""
     from . import staff_questions as sq
     verdict = (verdict or "").upper()
     if verdict not in ("OK", "ISSUES"):
@@ -106,6 +119,12 @@ def record(db, reviewer: User, candidate_id, verdict: str, issues: list | None =
         raise ReviewError("등록을 찾을 수 없습니다")
     if reg.review_status != PENDING:
         return {"candidate_id": str(reg.candidate_id), "review_status": reg.review_status, "skipped": "이미 검수됨(다시 대기로 돌아오면 재검수)"}
+    rep = db.get(ServiceReport, reg.report_id, with_for_update=True) if reg.report_id else None
+    if rep is not None:
+        if report_revision is None:
+            raise ReviewError("report_revision 이 필요합니다 — read_registration_source 의 report_revision 값을 그대로 보내세요")
+        if int(report_revision) != rep.revision:
+            raise ReviewError(f"STALE_REVISION: 검수한 개정 {report_revision} ≠ 현재 개정 {rep.revision} — 다시 읽고 검수하세요")
     items = [{"field": str(i.get("field") or "")[:60], "problem": str(i.get("problem") or "")[:300], "suggestion": str(i.get("suggestion") or "")[:300]}
              for i in (issues or []) if isinstance(i, dict) and (i.get("problem") or i.get("field"))][:10]
     if verdict == "ISSUES" and not items:
@@ -130,8 +149,16 @@ def record(db, reviewer: User, candidate_id, verdict: str, issues: list | None =
             out["sent_to"] = None
             out["note"] = "등록 직원이 비활성 — Owner 확인 필요"
     _close_jobs(db, reg)
+    c = db.get(RecordCandidate, reg.candidate_id)
+    doc = db.get(Document, c.document_id) if c and c.document_id else None
+    from datetime import datetime as _dt, timezone as _tz
     audit(db, org_id=reg.org_id, actor_id=reviewer.user_id, action="hermes.post_review", target_type="record_registration",
-          target_id=reg.candidate_id, status=reg.review_status, detail={"version": reg.version, "code": code, "issues": items, "reviewer": "hermes"})
+          target_id=reg.candidate_id, status=reg.review_status,
+          detail={"version": reg.version, "code": code, "issues": items, "reviewer": "hermes", "model": "hermes(Claude)",
+                  "report_id": str(reg.report_id) if reg.report_id else None, "report_revision": rep.revision if rep else None,
+                  "candidate_version": c.version if c else None, "document_id": str(doc.document_id) if doc else None,
+                  "document_sha256": doc.sha256 if doc else None, "pages": [int(x) for x in (pages or []) if str(x).isdigit()][:30],
+                  "evidence_message_ids": [str(x) for x in evidence_message_ids(db, reg)][:50], "reviewed_at": _dt.now(_tz.utc).isoformat()})
     db.flush()
     return out | {"review_status": reg.review_status, "issues": items}
 
@@ -145,10 +172,16 @@ def on_answer(db, task) -> None:
         reg = db.get(RecordRegistration, uuid.UUID(ref[len(REF):]), with_for_update=True)
     except ValueError:
         return
-    if reg and reg.org_id == task.org_id and reg.review_status == FLAGGED:
-        reg.review_status = PENDING
-        audit(db, org_id=reg.org_id, actor_id=task.assignee_id, action="post_review.recheck", target_type="record_registration",
-              target_id=reg.candidate_id, detail={"answer_chars": len(task.result or "")})
+    if reg and reg.org_id == task.org_id:
+        rep = db.get(ServiceReport, reg.report_id) if reg.report_id else None
+        flagged_rev = _last_review_revision(db, reg)
+        edited = bool(rep and flagged_rev is not None and rep.revision != flagged_rev)
+        # 지시서 §5: '답만 함'과 '실제 수정'을 구분해 기록. 어느 쪽이든 최신 개정으로 Hermes 재검수(답한 내용은 history 로 전달)
+        audit(db, org_id=reg.org_id, actor_id=task.assignee_id, action="post_review.staff_answer", target_type="record_registration",
+              target_id=reg.candidate_id, detail={"answer_chars": len(task.result or ""), "edited": edited,
+                                                  "report_revision": rep.revision if rep else None, "flagged_revision": flagged_rev})
+        if reg.review_status == FLAGGED:
+            reg.review_status = PENDING
 
 
 def summary(db, org_id) -> dict:
@@ -156,3 +189,67 @@ def summary(db, org_id) -> dict:
     rows = db.execute(select(RecordRegistration.review_status, func.count()).where(RecordRegistration.org_id == org_id)
                       .group_by(RecordRegistration.review_status)).all()
     return {s: n for s, n in rows}
+
+
+
+def evidence_message_ids(db, reg) -> list:
+    """등록 근거 메시지(업무 기록의 원본 대화 ID·필드별 근거 ID). 없으면 빈 목록."""
+    from .models import SessionWorkRecord
+    ids = []
+    wr = db.get(SessionWorkRecord, reg.work_record_id) if reg.work_record_id else None
+    data = (wr.data or {}) if wr else {}
+    for x in data.get("raw_message_ids") or []:
+        ids.append(x)
+    for v in data.values():
+        if isinstance(v, dict):
+            ids.extend(v.get("source_message_ids") or [])
+    out = []
+    for x in ids:
+        try:
+            u = uuid.UUID(str(x))
+        except ValueError:
+            continue
+        if u not in out:
+            out.append(u)
+    return out
+
+
+def _last_review_revision(db, reg):
+    from .models import AuditLog
+    a = db.scalar(select(AuditLog).where(AuditLog.action == "hermes.post_review", AuditLog.target_id == str(reg.candidate_id))
+                  .order_by(AuditLog.audit_id.desc()).limit(1))
+    return (a.detail or {}).get("report_revision") if a else None
+
+
+def history(db, reg) -> list[dict]:
+    """이 등록의 검수 이력(판정·직원 답·개정 변경) — Hermes 재검수 때 맥락."""
+    from .models import AuditLog
+    rows = db.scalars(select(AuditLog).where(AuditLog.target_id == str(reg.candidate_id),
+                                             AuditLog.action.in_(("hermes.post_review", "post_review.staff_answer", "post_review.revision_changed")))
+                      .order_by(AuditLog.audit_id))
+    out = []
+    for a in rows:
+        d = a.detail or {}
+        out.append({"at": a.created_at.isoformat(), "action": a.action, "status": a.status, "report_revision": d.get("report_revision"),
+                    "issues": d.get("issues"), "edited": d.get("edited")})
+    return out
+
+
+def on_report_edit(db, report, actor_id, old_revision: int) -> None:
+    """지시서 §5: 검수 끝난(또는 확인 요청 중인) 리포트가 수정되면 이전 판정을 최신 개정에 쓰지 않는다 → 재검수 대기."""
+    reg = db.scalar(select(RecordRegistration).where(RecordRegistration.report_id == report.report_id))
+    if not reg or reg.review_status == PENDING:
+        return
+    prev = reg.review_status
+    reg.review_status = PENDING
+    audit(db, org_id=reg.org_id, actor_id=actor_id, action="post_review.revision_changed", target_type="record_registration",
+          target_id=reg.candidate_id, detail={"from_status": prev, "old_revision": old_revision, "report_revision": report.revision})
+
+
+def stale(db, org_id, hours: int = 24) -> list[dict]:
+    """지시서 §4: 검수 대기 시간 초과 — Owner 보고용."""
+    from datetime import datetime as _dt, timedelta as _td, timezone as _tz
+    cut = _dt.now(_tz.utc) - _td(hours=hours)
+    rows = list(db.scalars(select(RecordRegistration).where(RecordRegistration.org_id == org_id, RecordRegistration.review_status == PENDING,
+                                                            RecordRegistration.registered_at < cut).order_by(RecordRegistration.registered_at).limit(50)))
+    return [{"candidate_id": str(r.candidate_id), "code": _code(db, r), "registered_at": r.registered_at.isoformat()} for r in rows]

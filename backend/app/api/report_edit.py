@@ -88,6 +88,8 @@ def edit_report(report_id: str, body: ReportEditIn, user: User = Depends(current
         from .records import report_detail
         return report_detail(report_id, user, db)
     r.revision += 1
+    from .. import post_review as _pr
+    _pr.on_report_edit(db, r, user.user_id, r.revision - 1)   # 지시서 §5: 수정되면 최신 개정 재검수 대기
     audit(db, org_id=user.org_id, actor_id=user.user_id, action="report.edit", target_type="service_report", target_id=r.report_id,
           detail={"revision": r.revision, "changed": changed, "reason": body.reason, "qc_cal_rows": "not_resynced"})
     from .. import cbr

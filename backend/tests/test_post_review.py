@@ -63,14 +63,19 @@ def test_post_review_flags_and_asks_registering_staff(cfg, scenario, monkeypatch
         mine = [x for x in pr.pending(db, reg.org_id, 10_000) if x["candidate_id"] == cid]
     assert mine and mine[0]["code"].startswith("SR-") and mine[0]["has_conversation"]
     src = _read(cfg, "read_registration_source", {"candidate_id": cid})
-    assert src["values"]["symptom"] and src["messages"] and "post_review" in src["how"]
+    assert src["values"]["symptom"] and src["messages"] and "post_review" in src["how"] and src["report_revision"] >= 1
+    assert src["evidence_message_ids"] and all(m["message_id"] in src["evidence_message_ids"] for m in src["messages"])   # 근거 메시지만(§9.5)
     err, _msg = _call(cfg, "post_review", {"candidate_id": cid, "verdict": "OK"})
     assert err                                                                                # 지시·자동 점검 중이 아니면 거부
     jid = _running_instruct(email)
     try:
-        err, out = _call(cfg, "post_review", {"candidate_id": cid, "verdict": "ISSUES"})
+        err, out = _call(cfg, "post_review", {"candidate_id": cid, "verdict": "OK"})
+        assert not err and out.get("error") == "POST_REVIEW" and "report_revision" in out["message"]   # 지시서 §5: 읽은 개정 필수
+        err, out = _call(cfg, "post_review", {"candidate_id": cid, "report_revision": src["report_revision"] + 7, "verdict": "OK"})
+        assert not err and "STALE_REVISION" in out["message"]                                # 그 사이 바뀐 개정이면 거절
+        err, out = _call(cfg, "post_review", {"candidate_id": cid, "report_revision": src["report_revision"], "verdict": "ISSUES"})
         assert not err and out.get("error") == "POST_REVIEW"                                 # 무엇이 문제인지 없으면 거부
-        err, out = _call(cfg, "post_review", {"candidate_id": cid, "verdict": "ISSUES", "issues": [
+        err, out = _call(cfg, "post_review", {"candidate_id": cid, "report_revision": src["report_revision"], "verdict": "ISSUES", "issues": [
             {"field": "action", "problem": "대화에는 세척만 했다고 했는데 합성 부품 교체가 적혀 있음", "suggestion": "교체 문구 삭제"}]})
         assert not err and out["review_status"] == "REVIEW_REQUIRED" and out["question_task_id"], out
     finally:
@@ -88,15 +93,29 @@ def test_post_review_flags_and_asks_registering_staff(cfg, scenario, monkeypatch
     assert not any(x["task_id"] == out["question_task_id"] for x in admin.get("/api/questions/mine").json()["items"])   # 다른 사람에게는 안 보임
     assert staff.post(f"/api/questions/{q['task_id']}/answer", json={"answer": "수정했어요"}).status_code == 200
     assert _reg_of(sid).review_status == "PENDING_AI"                                         # 답하면 재검수 대기
+    with SessionLocal() as db:                                                                # 답만 했는지·실제 수정했는지 구분 기록
+        ans = db.scalar(select(AuditLog).where(AuditLog.action == "post_review.staff_answer", AuditLog.target_id == cid))
+        assert ans.detail["edited"] is False
+    src2 = _read(cfg, "read_registration_source", {"candidate_id": cid})
+    assert any(h["action"] == "post_review.staff_answer" for h in src2["history"])           # 재검수 때 직원 답 맥락
     jid = _running_instruct(email)
     try:
-        err, out = _call(cfg, "post_review", {"candidate_id": cid, "verdict": "OK"})
+        err, out = _call(cfg, "post_review", {"candidate_id": cid, "report_revision": src2["report_revision"], "verdict": "OK", "pages": [1]})
         assert not err and out["review_status"] == "AI_REVIEWED"
-        err, again = _call(cfg, "post_review", {"candidate_id": cid, "verdict": "OK"})
+        err, again = _call(cfg, "post_review", {"candidate_id": cid, "report_revision": src2["report_revision"], "verdict": "OK"})
         assert not err and again.get("skipped")                                               # 이미 검수됨
     finally:
         _done(jid)
     assert _reg_of(sid).review_status == "AI_REVIEWED"
+    with SessionLocal() as db:                                                                # 판정 근거 기록(개정·근거 메시지·시각·모델)
+        log = db.scalar(select(AuditLog).where(AuditLog.action == "hermes.post_review", AuditLog.target_id == cid).order_by(AuditLog.audit_id.desc()))
+        d = log.detail
+        assert d["report_revision"] == src2["report_revision"] and d["reviewed_at"] and d["model"] and d["pages"] == [1] and d["evidence_message_ids"]
+        rep = db.get(ServiceReport, reg.report_id)
+        rid, rev = str(rep.report_id), rep.revision
+    r = staff.put(f"/api/reports/{rid}", json={"expected_revision": rev, "follow_up": "합성 후속 수정", "reason": "합성 수정"})
+    assert r.status_code == 200
+    assert _reg_of(sid).review_status == "PENDING_AI"                                         # 지시서 §5: 검수 완료 후 수정 → 최신 개정 재검수
 
 
 def test_auto_check_fingerprint_counts_pending_reviews(cfg, monkeypatch):

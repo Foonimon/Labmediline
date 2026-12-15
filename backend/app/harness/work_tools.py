@@ -264,6 +264,10 @@ class SaveCustomerNoteIn(BaseModel):
 
 def save_customer_note(ctx, a: SaveCustomerNoteIn):
     """'기억해: ○○병원은 …' → 거래처 공용 특이사항. 권한 범위 거래처만, 같은 메시지 재시도는 중복 저장 안 함."""
+    from .memory_tools import WEB_BYPASS, web_context
+    if web_context(ctx, include_prev=True):   # 지시서 §2: 웹 자료 우회 저장 차단
+        from .tools import _out as _o
+        return _o("DENIED", ctx, error="WEB_CONTENT", message=WEB_BYPASS)
     from .tools import _out
     from ..audit import audit
     from ..models import CustomerNote
@@ -299,6 +303,10 @@ class UpdateWorkRecordIn(BaseModel):
 def update_work_record(ctx, a: UpdateWorkRecordIn):
     """대화에서 업무 보고(증상·원인·조치·결과 등)를 들으면 이 세션의 업무 기록(Staging)을 갱신. 직원이 직접 고친 칸은 덮어쓰지 않는다.
     제출·승인은 기존 화면 절차(직원 제출 → 검증)."""
+    from .memory_tools import WEB_BYPASS, web_context
+    if web_context(ctx, include_prev=False):   # 지시서 §2: 웹 자료 우회 저장 차단
+        from .tools import _out as _o
+        return _o("DENIED", ctx, error="WEB_CONTENT", message=WEB_BYPASS)
     from .tools import _out
     from . import work_records as wr
     from ..models import Device, SessionWorkRecordRevision
@@ -439,6 +447,10 @@ RecordActivityIn.model_rebuild()
 def record_activity(ctx, a: RecordActivityIn):
     """직원이 말한 업무(방문·원격·통화·교육·영업 접촉 등)를 공통 업무 활동 초안(DRAFT)으로 기록. 직원이 확인하면 CONFIRMED.
     말하지 않은 시간·결과는 넣지 않는다(빈 값은 0 으로 집계하지 않음). 같은 실행의 재시도는 중복 생성하지 않는다."""
+    from .memory_tools import WEB_BYPASS, web_context
+    if web_context(ctx, include_prev=False):   # 지시서 §2: 웹 자료 우회 저장 차단
+        from .tools import _out as _o
+        return _o("DENIED", ctx, error="WEB_CONTENT", message=WEB_BYPASS)
     from datetime import date as _date, datetime as _dt
     from zoneinfo import ZoneInfo
     from .tools import _out

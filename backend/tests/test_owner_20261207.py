@@ -128,8 +128,19 @@ def _grounded_prev(db, email, prev_text, customer=True):
     return u, s, um
 
 
+def _attach(db, s, r, tool="save_web_finding"):
+    """실행이 끝나면 AI 답변 메시지 evidence 에 남는 도구 결과(저장 제안)를 시험에서 재현."""
+    prev = db.scalar(select(Message).where(Message.session_id == s.session_id, Message.role == "assistant").order_by(Message.seq.desc()).limit(1))
+    cb = dict(prev.content_blocks or {})
+    ev = dict(cb.get("evidence") or {})
+    ev["direct_tools"] = [*(ev.get("direct_tools") or []), {"tool": tool, "status": r["status"], "result": r}]
+    prev.content_blocks = {**cb, "evidence": ev}
+    db.flush()
+
+
 def test_web_finding_saved_only_after_prompt_and_approval_then_hermes_review(monkeypatch):
-    """직원 승인 후 저장 → 'Hermes 검수 대기'(검색·공유 안 됨) → Hermes 웹 검수 통과 시에만 사내 DB 반영(Owner 2026-12-07)."""
+    """직원 승인 후 저장 → 'Hermes 검수 대기'(검색·공유 안 됨) → Hermes 웹 검수 통과 시에만 사내 DB 반영(Owner 2026-12-07).
+    지시서 §2(2026-12-16): 저장은 '제안(내용·해시·만료)' → 명시적 승인(버튼 또는 짧은 승인 문장) 순서. 거절·질문은 승인 아님."""
     from app import hermes_bridge, hermes_verify
     from app.harness import memory_tools as mt, tools
     monkeypatch.setattr(get_settings(), "hermes_verify_enabled", True)
@@ -139,23 +150,34 @@ def test_web_finding_saved_only_after_prompt_and_approval_then_hermes_review(mon
         run = _run(db, u, s, um)
         ctx = tools.ToolContext(db=db, user=u, allowed=allowed_customer_ids(db, u), trace_id=run.trace_id)
         r = mt.save_web_finding(ctx, mt.SaveWebFindingIn(target="SHARED_KNOWLEDGE", content=f"{tok} 점검 주기 6개월", source_urls=["https://maker.example/manual"]))
-        assert r["status"] == "DENIED" and r["error"] == "NOT_APPROVED"
+        assert r["status"] == "NEEDS_CONFIRMATION" and r["records"][0]["content"].startswith(tok)    # 저장 안 함 — 제안만
+        assert db.scalar(select(func.count()).select_from(MemoryVersion).where(MemoryVersion.summary.like(f"%{tok}%"))) == 0
+        _attach(db, s, r)
         prev = db.scalar(select(Message).where(Message.session_id == s.session_id, Message.role == "assistant"))
         prev.content = "합성 웹 답변. " + mt.SAVE_PROMPT
-        um.content = "아니, 저장하지 마"
-        db.flush()
-        r = mt.save_web_finding(ctx, mt.SaveWebFindingIn(target="SHARED_KNOWLEDGE", content=f"{tok} 점검 주기 6개월", source_urls=[]))
-        assert r["status"] == "DENIED" and r["error"] == "NOT_APPROVED"          # REC-01: 거절 답이면 서버가 저장 거부
+        for no in ("아니, 저장하지 마", "저장하면 누가 볼 수 있어?", "예상 비용은 얼마야?"):   # 거절·질문은 승인 아님
+            um.content = no
+            db.flush()
+            r2 = mt.save_web_finding(ctx, mt.SaveWebFindingIn(target="SHARED_KNOWLEDGE", content=f"{tok} 점검 주기 6개월", source_urls=[]))
+            assert r2["status"] == "NEEDS_CONFIRMATION", no
+        assert db.scalar(select(func.count()).select_from(MemoryVersion).where(MemoryVersion.summary.like(f"%{tok}%"))) == 0
         um.content = "응, 저장해줘"
         db.flush()
-        r = mt.save_web_finding(ctx, mt.SaveWebFindingIn(target="SHARED_KNOWLEDGE", content=f"{tok} 점검 주기 6개월", source_urls=["https://maker.example/manual"]))
-        assert r["status"] == "OK"
+        r = mt.save_web_finding(ctx, mt.SaveWebFindingIn(target="SHARED_KNOWLEDGE", content="AI 가 바꿔 쓴 다른 내용", source_urls=[]))
+        assert r["status"] == "OK" and r["records"][0]["content"].startswith(tok)                      # 저장되는 것은 제안 내용 그대로
         mv = db.scalar(select(MemoryVersion).where(MemoryVersion.summary.like(f"%{tok}%")))
         assert mv.subject_type == mt.PENDING_TYPE and "maker.example" in mv.summary and mv.approved_by == u.user_id
         assert mt.search_shared_knowledge(ctx, mt.SearchSharedKnowledgeIn(query=tok))["status"] == "EMPTY"   # 검수 전 검색 불가
         mt.save_web_finding(ctx, mt.SaveWebFindingIn(target="SHARED_KNOWLEDGE", content=f"{tok} 점검 주기 6개월", source_urls=[]))
         assert db.scalar(select(func.count()).select_from(MemoryVersion).where(MemoryVersion.summary.like(f"%{tok}%"))) == 1  # 재시도 중복 없음
         cust = db.scalar(select(Customer).where(Customer.customer_id.in_(ctx.allowed)).limit(1))
+        um.content = "거래처 메모도"
+        db.flush()
+        rc = mt.save_web_finding(ctx, mt.SaveWebFindingIn(target="CUSTOMER_NOTE", customer_id=cust.customer_id, content="합성 거래처 웹 메모"))
+        assert rc["status"] == "NEEDS_CONFIRMATION"
+        _attach(db, s, rc)
+        um.content = "응, 저장해"
+        db.flush()
         assert mt.save_web_finding(ctx, mt.SaveWebFindingIn(target="CUSTOMER_NOTE", customer_id=cust.customer_id, content="합성 거래처 웹 메모"))["status"] == "OK"
         note = db.scalar(select(CustomerNote).where(CustomerNote.source_message_id == um.message_id))
         assert note.status == "PROPOSED" and note.active is False and note.review_reason == mt.NOTE_PENDING

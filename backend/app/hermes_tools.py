@@ -177,11 +177,16 @@ def daily_report(db, org, _user, a: NoArgs) -> dict:
         critical.append("DEAD_JOBS")
     if killed(db, org):
         critical.append("HERMES_KILLED")
+    from . import post_review as _pr
+    stale_reviews = _pr.stale(db, org, 24)   # 지시서 §4: 사후 검수 24시간 넘게 대기 → Owner 보고
+    if stale_reviews:
+        critical.append("POST_REVIEW_OVERDUE")
     from .hermes_changes import recent_changes
     changes = [c for c in recent_changes(db, org, 50) if c["at"] >= since.isoformat()]
     staff_changes = recent_db_changes(db, org, _user, ChangesIn(hours=24, limit=500))
     return {"window_hours": 24, "hermes_changes": changes, "staff_db_changes": {"total": staff_changes["total"], "by_action": staff_changes["by_action"]}, "failed_jobs": [{"kind": k, "status": s, "count": n} for k, s, n in jobs], "failed_documents": docs_failed,
             "new_candidates": {s: n for s, n in new_cands}, "new_registrations": regs, "backup": bk, "critical": critical,
+            "post_review_overdue": stale_reviews[:20],
             "severity": "CRITICAL" if critical else "OK"}
 
 

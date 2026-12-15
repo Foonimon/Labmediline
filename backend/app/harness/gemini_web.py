@@ -187,7 +187,10 @@ class WebSearchTool:
         from ..providers import test_ai
         from .. import gemini_budget   # v2.4: 웹 검색 비용도 하루 상한에 합산, 상한 후 무료 키
         model = s.gemini_web_search_model
-        lane = gemini_budget.route(self.ctx.db, self.ctx.user.org_id, test_ai.api_key("test_gemini"), [model])
+        free_left = self._daily_used() < s.gemini_web_search_free_per_day
+        lane = gemini_budget.acquire(self.ctx.user.org_id, test_ai.api_key("test_gemini"), [model],
+                                     gemini_budget.estimate(model, len(q) + 500, 4096, web_queries=0 if free_left else 1),
+                                     purpose="web_search", run_id=self.run.run_id, session_id=self.run.session_id)   # 지시서 §3: 예약 → 정산
         if lane["mode"] == "BLOCKED":
             self._record(q, redaction, "LIMIT", [], error="조직 하루 AI 비용 상한(무료 키 없음)")
             return {"status": "LIMIT", "source": "WEB_SEARCH",
@@ -203,13 +206,14 @@ class WebSearchTool:
                 r = c.post(f"{NATIVE_BASE}/models/{model}:generateContent", json=body,
                            headers={"x-goog-api-key": key, "Content-Type": "application/json"})
             latency = int((time.time() - t0) * 1000)
-            if r.status_code == 200 and not self.is_mock:
+            if r.status_code == 200:
                 um = (r.json() or {}).get("usageMetadata") or {}
-                self.cost = gemini_budget.charge(self.ctx.user.org_id, model, int(um.get("promptTokenCount") or 0),
+                self.cost = gemini_budget.settle(lane, self.ctx.user.org_id, model, int(um.get("promptTokenCount") or 0),
                                                  int(um.get("candidatesTokenCount") or 0) + int(um.get("thoughtsTokenCount") or 0),
-                                                 web_queries=1 if self._daily_used() >= s.gemini_web_search_free_per_day else 0,   # 하루 무료 구간 안은 0달러
-                                                 mode=lane["mode"], purpose="web_search", run_id=self.run.run_id,
-                                                 session_id=self.run.session_id)
+                                                 web_queries=0 if free_left else 1,   # 하루 무료 구간 안은 0달러
+                                                 usage_known=bool(um), purpose="web_search", run_id=self.run.run_id, session_id=self.run.session_id)
+            else:
+                gemini_budget.release(lane)
             if r.status_code != 200:
                 reason = f"HTTP_{r.status_code}"
                 self._record(q, redaction, "ERROR", [], latency, reason)
@@ -217,6 +221,10 @@ class WebSearchTool:
                         "message": f"검색 실패: 외부 웹 검색 서버 오류({reason}). 웹 검색 결과가 없으므로 웹에서 찾았다고 말하지 마세요."}
             text, queries, sources, chip = _parse(r.json())
         except Exception as e:  # 시간 초과·연결 오류·형식 오류(AgentError 는 상위 시간 상한 처리로 넘긴다)
+            if isinstance(e, httpx.TimeoutException):   # 지시서 §3: timeout 은 이미 쓰였을 수 있어 예약액으로 보수 정산
+                gemini_budget.settle(lane, self.ctx.user.org_id, model, usage_known=False, purpose="web_search", run_id=self.run.run_id)
+            else:
+                gemini_budget.release(lane)
             if type(e).__name__ == "AgentError":
                 raise
             reason = "TIMEOUT" if isinstance(e, httpx.TimeoutException) else type(e).__name__

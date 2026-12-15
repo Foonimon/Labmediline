@@ -256,7 +256,10 @@ def maybe_auto(db: Session) -> str:
                                            WorkJob.checkpoint["auto"].astext == "true").order_by(WorkJob.created_at.desc()).limit(1))
     last_ok = bool(last and last.status == "SUCCEEDED" and not (last.checkpoint or {}).get("error"))
     if last and last_ok and (last.checkpoint or {}).get("fingerprint") == fp:
-        return "unchanged"   # 실패한 점검(배포 중 재시작 등)은 간격이 지나면 다시 시도
+        # 지시서 §4: 점검이 '성공'으로 끝났어도 사후 검수·배정 대기가 남아 있으면 간격의 2배가 지나면 다시 처리(놓친 건 재처리)
+        if not (to_review or to_assign) or (last.created_at and datetime.now(timezone.utc) - last.created_at
+                                            < timedelta(minutes=2 * max(5, s.hermes_auto_interval_minutes))):
+            return "unchanged"   # 실패한 점검(배포 중 재시작 등)은 간격이 지나면 다시 시도
     if last and last.created_at and datetime.now(timezone.utc) - last.created_at < timedelta(minutes=max(5, s.hermes_auto_interval_minutes)):
         return "too_soon"
     parts = ((last.checkpoint or {}).get("fingerprint") or "").split("|") if last else []

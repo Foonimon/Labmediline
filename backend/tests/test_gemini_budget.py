@@ -37,7 +37,7 @@ def test_daily_cap_switches_to_free_key_or_blocks(scenario, monkeypatch):
         email = db.scalar(select(User.email).where(User.org_id == db.get(User, db.scalar(select(User.user_id).where(User.role == "STAFF", User.email.like("h01-staff-%")).order_by(User.created_at.desc()).limit(1))).org_id, User.role == "STAFF"))
     dm.install(monkeypatch, "*", lambda n, last: dm.text("합성 답"))
     monkeypatch.setattr(s, "test_ai_users", "*")
-    monkeypatch.setattr(s, "gemini_daily_budget_usd", 0.01)
+    monkeypatch.setattr(s, "gemini_daily_budget_usd", 0.05)   # 예약 = 보수적 최대(출력 8,192 토큰 ≈ 0.02달러) — 한 번은 예약되고 실제 사용량(≈0.085)이 상한을 넘김
     monkeypatch.setattr(s, "gemini_free_api_key", "")
     seen = []
 
@@ -51,7 +51,7 @@ def test_daily_cap_switches_to_free_key_or_blocks(scenario, monkeypatch):
     assert run1["status"] == "COMPLETED" and seen[-1][0] == "Bearer synthetic-key"            # 상한 전: 유료 키
     with SessionLocal() as db:
         org = db.scalar(select(User.org_id).where(User.email == email))
-        assert gb.spent_today(db, org) > Decimal("0.01")                                       # 비용 기록·합산
+        assert gb.spent_today(db, org) > Decimal("0.05")                                       # 실제 사용량으로 정산·합산
         rows = list(db.scalars(select(ContextUsage).where(ContextUsage.org_id == org, ContextUsage.breakdown["kind"].astext == gb.KIND)))
         assert rows and rows[-1].breakdown["mode"] == "PAID" and rows[-1].is_mock is False
     n = len(seen)

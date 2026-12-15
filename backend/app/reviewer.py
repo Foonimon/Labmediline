@@ -45,9 +45,9 @@ def _ask(payload: str, org_id=None) -> dict:
     s = get_settings()
     models = [m.strip() for m in (s.chat_agent_gemini_models or "").split(",") if m.strip()] or [test_ai.model_for("test_gemini")]
     key, mode = test_ai.api_key("test_gemini"), "PAID"
-    if org_id is not None:   # v2.4 하루 비용 상한
-        with SessionLocal() as bdb:
-            lane = gemini_budget.route(bdb, org_id, key, models)
+    lane = {"mode": "PAID", "res_id": None}
+    if org_id is not None:   # v2.4 하루 비용 상한 — 지시서 §3: 예약 → 정산
+        lane = gemini_budget.acquire(org_id, key, models, gemini_budget.estimate(models[0], len(payload) + len(PROMPT), 2048), purpose="ai_review")
         if lane["mode"] == "BLOCKED":
             raise RuntimeError("AI_REVIEW_DAILY_CAP")
         key, models, mode = lane["key"], lane["models"], lane["mode"]
@@ -57,15 +57,17 @@ def _ask(payload: str, org_id=None) -> dict:
             r = c.post(f"{test_ai.BASE_URL}/chat/completions", headers={"Authorization": f"Bearer {key}"},
                        json={"model": m, "messages": [{"role": "system", "content": PROMPT}, {"role": "user", "content": payload}],
                              "response_format": {"type": "json_object"}})
-            if r.status_code == 200 and org_id is not None and TRANSPORT is None:
+            if r.status_code == 200 and org_id is not None:
                 u = r.json().get("usage") or {}
-                gemini_budget.charge(org_id, m, int(u.get("prompt_tokens") or 0), int(u.get("completion_tokens") or 0), mode=mode, purpose="ai_review")
+                gemini_budget.settle(lane, org_id, m, int(u.get("prompt_tokens") or 0), int(u.get("completion_tokens") or 0),
+                                     usage_known=bool(u), purpose="ai_review")
             if r.status_code == 200:
                 text = ((r.json().get("choices") or [{}])[0].get("message") or {}).get("content") or ""
                 return json.loads(text[text.find("{"): text.rfind("}") + 1])
             last = r.status_code
             if r.status_code not in (429, 500, 502, 503, 504):
                 break
+    gemini_budget.release(lane)
     raise RuntimeError(f"AI_REVIEW_HTTP_{last}")
 
 

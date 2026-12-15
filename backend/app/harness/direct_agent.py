@@ -117,9 +117,9 @@ def system_prompt(user, web_available, today: str) -> str:
 - 거래처·장비 신규 등록/정정은 draft_master_change 로 초안을 만든다. 장비 없이 거래처만 등록할 수도 있다(CREATE_CUSTOMER). 사용자가 등록·반영하라고 했고 필요한 값(모델·S/N 등)이 확인됐으면 이어서 submit_master_change 로 실제 처리한다(신규·정정 모두 바로 반영, 이전 값은 이력 보존). 결과 OK 일 때만 등록됐다고 말하고, 아니면 사유를 알려 준다.
 - {web}
 - 사용자가 사진·캡처·파일을 첨부하면 get_session_attachments 로 OCR 원문을 읽고 대화 맥락에 맞게 처리한다(예: 'S/N 캡처 보낼게' 뒤의 사진 → S/N 을 읽어 진행 중인 장비 등록 초안을 S/N 포함으로 다시 만든다). 첨부는 자동으로 등록 후보가 되지 않는다. 사용자가 서비스리포트·QC/Cal 등으로 등록하려 하면 classify_attachment → get_session_attachments → propose_record_registration 으로 확인하고, 등록 가능(eligible)하면 register_record 로 바로 사내 DB 에 저장한다.
-- '기억해: …'처럼 거래처 특이사항을 남기라고 하면 save_customer_note 로 저장한다(거래처 먼저 확인). 팀장 승인 후 공유된다고 알려 준다. 거래처와 무관한 본인 메모·선호는 save_personal_memory 로 저장한다. 사용자가 대화 중 특정 내용(업무 지식·절차·결정 사항 등)을 '사내 DB에 저장해·DB화해'라고 하면 그 내용을 정리해 save_chat_knowledge 로 저장한다(모든 직원 공유, 관리자·팀장이 수정).
+- '기억해: …'처럼 거래처 특이사항을 남기라고 하면 save_customer_note 로 저장한다(거래처 먼저 확인). 팀장 승인 후 공유된다고 알려 준다. 거래처와 무관한 본인 메모·선호는 save_personal_memory 로 저장한다. 사용자가 대화 중 특정 내용(업무 지식·절차·결정 사항 등)을 '사내 DB에 저장해·DB화해'라고 하면 그 내용을 정리해 save_chat_knowledge 를 호출한다 — 서버는 바로 저장하지 않고 '저장 제안'(NEEDS_CONFIRMATION)을 만든다. 정리한 내용을 그대로 보여 주고 "사내 DB로 저장할까요?"라고 묻는다. 사용자가 화면의 [저장] 버튼을 누르거나 '응, 저장해'처럼 명확히 승인하면 다음 차례에 같은 도구를 다시 호출해 저장한다(질문·보류·'저장하지 마'는 승인이 아님).
 - 아래에 주어지는 '개인 기억'·'승인된 공용 업무 기억'과 앞선 대화를 최대한 이어서 활용한다. 회사 공용 지식(직원이 저장한 웹 자료 등)이 필요하면 search_shared_knowledge 로 찾는다. 그래도 필요한 이전 맥락·기억을 찾지 못하면 ask_hermes 로 Hermes 에 대신 찾아 달라고 요청하고, 답은 잠시 후 이 대화에 붙는다고 알려 준다.
-- 웹검색 결과로 답했으면 답변 맨 끝에 반드시 "사내 DB로 저장할까요?" 라고 묻는다. 사용자가 다음 메시지에서 승인하면 save_web_finding 으로 저장한다(거래처 관련=CUSTOMER_NOTE, 장비·일반 지식=SHARED_KNOWLEDGE, 출처 URL 포함). 승인 없이 웹 내용을 save_customer_note·update_work_record·record_activity 등 다른 저장 도구에 넣지 않는다.
+- 웹검색 결과 중 사내에 남길 만한 내용이 있으면 답하는 같은 차례에 save_web_finding(거래처 관련=CUSTOMER_NOTE, 장비·일반 지식=SHARED_KNOWLEDGE, 출처 URL 포함)을 호출해 '저장 제안'을 만들고, 답변 맨 끝에 "사내 DB로 저장할까요?" 라고 묻는다(화면에 내용 카드와 [저장] 버튼이 뜬다). 사용자가 버튼을 누르거나 다음 메시지에서 명확히 승인하면 저장된다 — 그때 save_web_finding 을 다시 호출한다. 승인 없이 웹 내용을 save_customer_note·update_work_record·record_activity 등 다른 저장 도구에 넣지 않는다.
 - 직원이 한 일(방문·원격 지원·통화·교육·영업 접촉 등)을 말하면 record_activity 로 업무 활동 초안을 남기고 카드에서 확인하라고 안내한다. 시간·결과는 말한 것만 넣는다. 결과가 DUPLICATE_SUSPECT 면 이미 있는 기록을 알려 주고, 사용자가 별개 활동이라고 할 때만 allow_duplicate=true 로 다시 기록한다.
 - 직원이 현장 업무(증상·원인·조치·결과 등)를 보고하면 update_work_record 로 업무 기록(Staging)에 말한 내용만 반영하고, 빠진 핵심 항목이 있으면 짧게 묻는다. 직원이 '저장·등록·작성 완료·서비스리포트 써줘' 처럼 마무리를 말하면 save_work_record 로 바로 사내 DB 에 저장한다(Owner 2026-12-14). 결과가 NEEDS_INPUT 이면 missing 항목을 물어보고 채운 뒤 다시 저장한다. 직원이 건별(예: CRP건·CRE건)로 따로 작성해 달라고 하면 한 건씩 update_work_record → save_work_record 를 반복해 각각 저장한다. 저장 후에는 Hermes 가 사후 검증한다고 짧게 알려 준다.
 - 서비스리포트·업무 기록의 증상·원인·조치·결과·후속 조치는 내용(맥락)이 바뀔 때마다 줄을 나눠(\n) 한 줄에 한 가지씩 넣는다(예: "필터 교체\n시약 라인 세척\nQC 재측정 정상"). 원래 한 문장인 것을 억지로 쪼개지 않는다.
@@ -519,12 +519,13 @@ def _gemini(ctx, system, msgs, specs, max_rounds, trace, budget, on_text=None):
     s = get_settings()
     models = [m.strip() for m in (s.chat_agent_gemini_models or "").split(",") if m.strip()] \
         or [test_ai.model_for("test_gemini"), *test_ai.fallback_chain("test_gemini")]
-    from .. import gemini_budget   # v2.4: 조직 하루 비용 상한 → 무료 키 전환(없으면 차단)
+    from .. import gemini_budget   # v2.4: 조직 하루 비용 상한 → 무료 키 전환(없으면 차단). 지시서 §3: 왕복마다 예약 → 정산
     paid_key, paid_models = key, models
-    lane = gemini_budget.route(ctx.db, ctx.user.org_id, paid_key, paid_models)
+    lane = gemini_budget.route(ctx.db, ctx.user.org_id, paid_key, paid_models)   # 시작 판단(예약은 왕복마다)
     if lane["mode"] == "BLOCKED":
         raise AgentError("GEMINI_DAILY_CAP")
     key, models = lane["key"], lane["models"]
+    run_id = getattr(ctx, "calendar_run_id", None)
     fns = [{"type": "function", "function": {"name": s["name"], "description": s["description"], "parameters": s["schema"]}} for s in specs]
     conv = [{"role": "system", "content": system}, *msgs]
     usage = {"rounds": 0, "models": [], "calls": [], "budget_mode": lane["mode"]}
@@ -538,29 +539,40 @@ def _gemini(ctx, system, msgs, specs, max_rounds, trace, budget, on_text=None):
             if final and not usage.get("final_forced"):
                 usage["final_forced"] = True
                 conv.append({"role": "user", "content": FINAL_NOTE})
-            if usage["rounds"] and lane["mode"] == "PAID":   # 다음 왕복 전: 이번 대화 중 상한을 넘었으면 남은 왕복은 무료 키로(없으면 차단)
-                nxt = gemini_budget.route(ctx.db, ctx.user.org_id, paid_key, paid_models)
+            body = {"model": models[model_idx], "messages": conv, "tools": fns, "tool_choice": "none" if final else "auto", "stream": True,
+                    "stream_options": {"include_usage": True}}
+            if lane["mode"] != "FREE":   # 지시서 §3 ①②: 요청 전 예상 최대 비용을 원자적으로 예약(동시 요청도 상한 안). 넘으면 무료 키(없으면 차단)
+                est = gemini_budget.estimate(models[model_idx], len(json.dumps(body, ensure_ascii=False)))
+                nxt = gemini_budget.acquire(ctx.user.org_id, paid_key, paid_models, est, purpose="chat", run_id=run_id)
                 if nxt["mode"] == "BLOCKED":
                     raise AgentError("GEMINI_DAILY_CAP")
                 if nxt["mode"] == "FREE":
                     lane, key, models, model_idx = nxt, nxt["key"], nxt["models"], 0
                     usage["budget_mode"] = "FREE"
-            body = {"model": models[model_idx], "messages": conv, "tools": fns, "tool_choice": "none" if final else "auto", "stream": True,
-                    "stream_options": {"include_usage": True}}
+                    body["model"] = models[0]
+                else:
+                    lane = nxt
             wait = min(budget.before_http(), float(s.chat_agent_call_timeout_seconds))
             t0 = time.monotonic()
             try:
                 r, msg, u = _gemini_post(client, f"{test_ai.BASE_URL}/chat/completions", body, key, wait, on_text)
             except httpx.TimeoutException:
                 _call_log(usage, models[model_idx], "TIMEOUT", t0, ctx)
+                gemini_budget.settle(lane, ctx.user.org_id, models[model_idx], usage_known=False, purpose="chat", run_id=run_id)   # 보수적: 예약액
                 if model_idx + 1 < len(models) and budget.remaining() > 3:
                     model_idx += 1
                     continue
                 raise AgentError("AGENT_TIMEOUT")
             except httpx.HTTPError as e:
                 _call_log(usage, models[model_idx], "CONNECTION", t0, ctx)
+                gemini_budget.release(lane)
                 raise AgentError("GEMINI_CONNECTION", str(e)[:120])
+            except BaseException:
+                gemini_budget.settle(lane, ctx.user.org_id, models[model_idx], usage_known=False, purpose="chat", run_id=run_id)   # 스트림 중단 등
+                raise
             _call_log(usage, models[model_idx], r.status_code, t0, ctx)
+            if r.status_code != 200:
+                gemini_budget.release(lane)   # 거절된 호출은 과금 없음 → 예약 반환
             if r.status_code in (404, 429, 500, 502, 503, 504) and model_idx + 1 < len(models):   # 404 = 모델 이름 없음 → 다음 모델
                 usage["models"].append({"model": models[model_idx], "status": r.status_code})
                 model_idx += 1
@@ -581,8 +593,8 @@ def _gemini(ctx, system, msgs, specs, max_rounds, trace, budget, on_text=None):
             usage["rounds"] += 1
             usage["input_tokens"] = usage.get("input_tokens", 0) + int(u.get("prompt_tokens") or 0)
             usage["output_tokens"] = usage.get("output_tokens", 0) + int(u.get("completion_tokens") or 0)
-            usd = gemini_budget.charge(ctx.user.org_id, models[model_idx], int(u.get("prompt_tokens") or 0), int(u.get("completion_tokens") or 0),
-                                       mode=lane["mode"], purpose="chat", run_id=getattr(ctx, "calendar_run_id", None))
+            usd = gemini_budget.settle(lane, ctx.user.org_id, models[model_idx], int(u.get("prompt_tokens") or 0), int(u.get("completion_tokens") or 0),
+                                       usage_known=bool(u.get("prompt_tokens") or u.get("completion_tokens")), purpose="chat", run_id=run_id)   # ④⑤ 정산
             usage["cost_usd"] = str(Decimal(usage.get("cost_usd") or "0") + usd)
             calls = msg.get("tool_calls") or []
             if not calls:

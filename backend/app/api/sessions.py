@@ -362,3 +362,33 @@ def web_log(paging: Paging = Depends(), user: User = Depends(current_user), db: 
     summary = {"total": total, "cost_usd": str(db.scalar(select(func.coalesce(func.sum(WebSearchRequest.cost_usd), 0)).where(WebSearchRequest.org_id == user.org_id))),
                "by_status": {k: n for k, n in db.execute(select(WebSearchRequest.status, func.count()).where(WebSearchRequest.org_id == user.org_id).group_by(WebSearchRequest.status))}}
     return paging.wrap(items, total) | {"summary": summary}
+
+
+
+class SaveDecisionIn(BaseModel):
+    decision: str = Field(pattern="^(APPROVE|REJECT)$")
+    content_hash: str = Field(min_length=64, max_length=64)
+
+
+@router.post("/api/sessions/{session_id}/save-proposals/{proposal_id}")
+def decide_save_proposal(session_id: str, proposal_id: str, body: SaveDecisionIn, user: User = Depends(current_user), db: Session = Depends(get_db)):
+    """지시서 §2: 화면 카드의 [저장]/[저장 안 함] — 본인 세션의 제안만, 화면에 보인 내용 해시가 같아야, 만료 전에만. 저장 내용은 제안 그대로."""
+    from ..harness import memory_tools as mt
+    sess = db.get(ChatSession, parse_uuid(session_id))
+    if not sess or sess.user_id != user.user_id:
+        raise err(404, "NOT_FOUND", "대화 없음")
+    prop, _m = mt.find_proposal(db, sess.session_id, proposal_id=proposal_id)
+    if not prop:
+        raise err(404, "NOT_FOUND", "저장 제안 없음")
+    if prop["content_hash"] != body.content_hash:
+        raise err(409, "CONTENT_CHANGED", "화면의 내용과 저장 제안 내용이 다릅니다")
+    try:
+        r = mt.decide_proposal(db, user, sess, prop, body.decision, via="BUTTON")
+    except ValueError as e:
+        db.rollback()
+        raise err(409, str(e), "저장할 수 없습니다")
+    if r["status"] == "EXPIRED":
+        db.commit()
+        raise err(409, "EXPIRED", "저장 제안 시간이 지났습니다(30분). AI 에게 다시 저장을 요청하세요.")
+    db.commit()
+    return r

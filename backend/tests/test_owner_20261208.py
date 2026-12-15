@@ -118,7 +118,14 @@ def test_save_chat_knowledge_tool_from_conversation():
         db.add(run); db.flush()
         ctx = tools.ToolContext(db=db, user=u, allowed=set(), trace_id=run.trace_id, calendar_run_id=run.run_id)   # 채팅 실행과 같은 연결
         r = tools.execute(ctx, "save_chat_knowledge", {"content": f"{tok} 분기 점검 체크리스트 5항목"})
-        assert r["status"] == "OK" and r["records"][0]["content"].startswith(tok)
+        assert r["status"] == "NEEDS_CONFIRMATION" and r["records"][0]["content"].startswith(tok)   # 지시서 §2: 먼저 내용을 보여 주는 제안
+        assert mt.search_shared_knowledge(ctx, mt.SearchSharedKnowledgeIn(query=tok))["status"] == "EMPTY"
+        a = Message(session_id=s.session_id, seq=2, role="assistant", content="사내 DB로 저장할까요?",
+                    content_blocks={"evidence": {"direct_tools": [{"tool": "save_chat_knowledge", "status": r["status"], "result": r}]}})
+        m2 = Message(session_id=s.session_id, seq=3, role="user", content="응, 저장해"); db.add_all([a, m2]); db.flush()
+        run.user_message_id = m2.message_id; db.flush()
+        r2 = tools.execute(ctx, "save_chat_knowledge", {"content": "다르게 바뀐 내용"})
+        assert r2["status"] == "OK" and r2["records"][0]["content"].startswith(tok)                 # 저장은 제안 내용 그대로
         assert mt.search_shared_knowledge(ctx, mt.SearchSharedKnowledgeIn(query=tok))["total_count"] == 1
         db.rollback()
 

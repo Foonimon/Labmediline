@@ -93,16 +93,18 @@ def _embed(org_id, texts: list[str]) -> list[list[float]] | None:
     key = test_ai.api_key("test_gemini")
     if not texts or not key or not (s.test_ai_enabled or TRANSPORT is not None) or not s.gemini_embedding_model:
         return None
-    with SessionLocal() as bdb:
-        lane = gemini_budget.route(bdb, org_id, key, [s.gemini_embedding_model])
-    if lane["mode"] == "BLOCKED":
-        return None
     out: list[list[float]] = []
     kw = {"transport": TRANSPORT} if TRANSPORT is not None else {}
+    lane = None
     try:
         with httpx.Client(timeout=httpx.Timeout(60.0, connect=10.0), **kw) as c:
             for i in range(0, len(texts), BATCH):
                 chunk = texts[i:i + BATCH]
+                # 지시서 §3: 묶음마다 예약 → 정산(대량 색인도 상한 안)
+                lane = gemini_budget.acquire(org_id, key, [s.gemini_embedding_model],
+                                             gemini_budget.estimate(s.gemini_embedding_model, sum(len(t) for t in chunk), 0), purpose="embedding")
+                if lane["mode"] == "BLOCKED":
+                    return None
                 r = c.post(f"{test_ai.BASE_URL}/embeddings", headers={"Authorization": f"Bearer {lane['key']}"},
                            json={"model": s.gemini_embedding_model, "input": chunk})   # 차원은 받은 뒤 앞 DIM 개로 잘라 정규화
                 if r.status_code != 200:
@@ -112,11 +114,14 @@ def _embed(org_id, texts: list[str]) -> list[list[float]] | None:
                 if len(vecs) != len(chunk):
                     return None
                 out += [_norm(v) for v in vecs]
-                if TRANSPORT is None:
-                    toks = int((doc.get("usage") or {}).get("prompt_tokens") or sum(len(t) for t in chunk) // 2)
-                    gemini_budget.charge(org_id, s.gemini_embedding_model, toks, 0, mode=lane["mode"], purpose="embedding")
+                toks = int((doc.get("usage") or {}).get("prompt_tokens") or 0)
+                gemini_budget.settle(lane, org_id, s.gemini_embedding_model, toks or sum(len(t) for t in chunk), 0,
+                                     usage_known=bool(toks), purpose="embedding")
     except (httpx.HTTPError, ValueError, KeyError, TypeError):
         return None
+    finally:
+        if lane:
+            gemini_budget.release(lane)
     return out
 
 

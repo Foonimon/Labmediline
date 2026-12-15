@@ -435,7 +435,8 @@ def post_review(db, owner, a):
     OK → 검수 완료. ISSUES → 등록한 담당 직원 에이전트 탭에 확인 요청(직원이 고침). Hermes 는 승인·수정하지 않는다."""
     from . import post_review as pr
     try:
-        out = pr.record(db, owner, a.get("candidate_id"), str(a.get("verdict") or ""), a.get("issues") or [], str(a.get("note") or ""))
+        out = pr.record(db, owner, a.get("candidate_id"), str(a.get("verdict") or ""), a.get("issues") or [], str(a.get("note") or ""),
+                        report_revision=a.get("report_revision"), pages=a.get("pages"))
     except (pr.ReviewError, ValueError) as e:
         db.rollback()
         return {"error": "POST_REVIEW", "message": str(e)}
@@ -570,7 +571,7 @@ def split_report(db, owner, a):
 
 ACTIONS = {
     "ask_staff": (ask_staff, "직원 개인 에이전트에게 질문·확인 요청 {to: 이름|이메일, question, context, document_id?} — 직원이 답하면 사내 DB 에 답만 남음"),
-    "post_review": (post_review, "서비스리포트 사후 검수 판정 {candidate_id, verdict: OK|ISSUES, issues: [{field, problem, suggestion}], note} — 문제는 등록 직원 에이전트 탭으로 확인 요청(승인·수정 아님). 재료는 post_review 묶음"),
+    "post_review": (post_review, "서비스리포트 사후 검수 판정 {candidate_id, report_revision(읽은 개정 그대로), verdict: OK|ISSUES, issues: [{field, problem, suggestion}], pages?, note} — 그 사이 수정됐으면 거절(다시 읽기). 문제는 등록 직원 에이전트 탭으로 확인 요청(승인·수정 아님). 재료는 post_review 묶음"),
     "recommend_assignment": (recommend_assignment, "엔지니어 배정 추천 {event_id? | all_pending: true} — 담당자 없는 방문 일정의 후보 전원을 거리·이동 시간 가까운 순으로 배정 담당 관리자 에이전트 탭에 보냄(배정은 관리자가)"),
     "questions_asked": (questions_asked, "보낸 질문과 받은 답 확인 {open_only?}"),
     "retype_document": (retype_document, "자료 유형 지정 {document_id, data_type: SERVICE_REPORT|QC_CAL|CONSULTATION|MANUAL, reason} — 서버가 그 유형 후보를 만든다"),

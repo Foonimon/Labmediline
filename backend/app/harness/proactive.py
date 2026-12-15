@@ -77,8 +77,9 @@ def _gemini(org_id, f: dict) -> tuple[str | None, str | None]:
     if not (key and (s.test_ai_enabled or TRANSPORT is not None)):
         return None, None
     models = [m.strip() for m in (s.chat_agent_gemini_models or "").split(",") if m.strip()] or [test_ai.model_for("test_gemini")]
-    with SessionLocal() as bdb:
-        lane = gemini_budget.route(bdb, org_id, key, models)
+    facts_txt = json.dumps(f, ensure_ascii=False)
+    lane = gemini_budget.acquire(org_id, key, models, gemini_budget.estimate(models[0], len(facts_txt) + len(PROMPT), 2048),
+                                 purpose="proactive")   # 지시서 §3: 예약 → 정산
     if lane["mode"] == "BLOCKED":
         return None, None
     kw = {"transport": TRANSPORT} if TRANSPORT is not None else {}
@@ -86,20 +87,20 @@ def _gemini(org_id, f: dict) -> tuple[str | None, str | None]:
         with httpx.Client(timeout=httpx.Timeout(25.0, connect=8.0), **kw) as c:
             for m in lane["models"]:
                 r = c.post(f"{test_ai.BASE_URL}/chat/completions", headers={"Authorization": f"Bearer {lane['key']}"},
-                           json={"model": m, "messages": [{"role": "system", "content": PROMPT},
-                                                          {"role": "user", "content": "사실:\n" + json.dumps(f, ensure_ascii=False)}]})
+                           json={"model": m, "messages": [{"role": "system", "content": PROMPT}, {"role": "user", "content": "사실:\n" + facts_txt}]})
                 if r.status_code != 200:
                     continue
                 doc = r.json()
-                if TRANSPORT is None:
-                    u = doc.get("usage") or {}
-                    gemini_budget.charge(org_id, m, int(u.get("prompt_tokens") or 0), int(u.get("completion_tokens") or 0),
-                                         mode=lane["mode"], purpose="proactive")
+                u = doc.get("usage") or {}
+                gemini_budget.settle(lane, org_id, m, int(u.get("prompt_tokens") or 0), int(u.get("completion_tokens") or 0),
+                                     usage_known=bool(u), purpose="proactive")
                 text = (((doc.get("choices") or [{}])[0].get("message") or {}).get("content") or "").strip()
                 if text:
                     return text[:2000], m
     except (httpx.HTTPError, ValueError):
         return None, None
+    finally:
+        gemini_budget.release(lane)
     return None, None
 
 

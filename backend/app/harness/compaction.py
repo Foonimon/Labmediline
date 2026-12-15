@@ -37,37 +37,38 @@ def _extract(prev: str | None, msgs: list[dict]) -> str:
 
 def _model_summary(org_id, prev: str | None, msgs: list[dict]) -> tuple[str | None, str | None]:
     from .. import gemini_budget
-    from ..db import SessionLocal
     from ..providers import test_ai
     s = get_settings()
     key = test_ai.api_key("test_gemini")
     if not (key and (s.test_ai_enabled or TRANSPORT is not None)):
         return None, None
     models = [m.strip() for m in (s.chat_agent_gemini_models or "").split(",") if m.strip()] or [test_ai.model_for("test_gemini")]
-    with SessionLocal() as bdb:
-        lane = gemini_budget.route(bdb, org_id, key, models)
-    if lane["mode"] == "BLOCKED":
-        return None, None
     convo = "\n".join(f"[{'직원' if m['role'] == 'user' else 'AI'}] {m['content']}" for m in msgs)
     body = {"messages": [{"role": "system", "content": PROMPT.format(n=SUMMARY_MAX // 2)},
                          {"role": "user", "content": f"이전 요약:\n{prev or '(없음)'}\n\n이어지는 대화:\n{convo}"}]}
+    lane = gemini_budget.acquire(org_id, key, models, gemini_budget.estimate(models[0], len(json.dumps(body, ensure_ascii=False)), 4096),
+                                 purpose="compaction")   # 지시서 §3: 예약 → 정산
+    if lane["mode"] == "BLOCKED":
+        return None, None
     kw = {"transport": TRANSPORT} if TRANSPORT is not None else {}
-    with httpx.Client(timeout=httpx.Timeout(60.0, connect=10.0), **kw) as c:
-        for m in lane["models"]:
-            try:
-                r = c.post(f"{test_ai.BASE_URL}/chat/completions", headers={"Authorization": f"Bearer {lane['key']}"}, json={**body, "model": m})
-            except httpx.HTTPError:
-                continue
-            if r.status_code != 200:
-                continue
-            doc = r.json()
-            u = doc.get("usage") or {}
-            if TRANSPORT is None:
-                gemini_budget.charge(org_id, m, int(u.get("prompt_tokens") or 0), int(u.get("completion_tokens") or 0),
-                                     mode=lane["mode"], purpose="compaction")
-            text = (((doc.get("choices") or [{}])[0].get("message") or {}).get("content") or "").strip()
-            if text:
-                return text[:SUMMARY_MAX], m
+    try:
+        with httpx.Client(timeout=httpx.Timeout(60.0, connect=10.0), **kw) as c:
+            for m in lane["models"]:
+                try:
+                    r = c.post(f"{test_ai.BASE_URL}/chat/completions", headers={"Authorization": f"Bearer {lane['key']}"}, json={**body, "model": m})
+                except httpx.HTTPError:
+                    continue
+                if r.status_code != 200:
+                    continue
+                doc = r.json()
+                u = doc.get("usage") or {}
+                gemini_budget.settle(lane, org_id, m, int(u.get("prompt_tokens") or 0), int(u.get("completion_tokens") or 0),
+                                     usage_known=bool(u), purpose="compaction")
+                text = (((doc.get("choices") or [{}])[0].get("message") or {}).get("content") or "").strip()
+                if text:
+                    return text[:SUMMARY_MAX], m
+    finally:
+        gemini_budget.release(lane)   # 성공 못 했으면 예약 반환(정산된 경우는 아무 일 없음)
     return None, None
 
 

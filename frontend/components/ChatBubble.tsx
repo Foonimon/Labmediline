@@ -35,6 +35,8 @@ export function Bubble({ m, selected, onSelect, onOpen, onChoice, sessionId }: {
         <span>{kst(m.created_at)}</span>
       </div>
       <div>{m.content}</div>
+      {(b.evidence?.direct_tools || []).filter((t: any) => t.result?.status === "NEEDS_CONFIRMATION").flatMap((t: any) => t.result.records || [])
+        .filter((r: any) => r.proposal_id).map((r: any) => <SaveProposalCard key={r.proposal_id} p={r} sessionId={urlSid(sessionId)} />)}
       {b.calendar_changes?.length > 0 && <div className="note">캘린더 실제 반영 {b.calendar_changes.length}건</div>}
       {b.calendar_changes?.map((change: {change_id: string}) => <ScheduleUndo key={change.change_id} changeId={change.change_id} />)}
       {b.calendar_proposal && <div className="acts">
@@ -224,5 +226,29 @@ function SaveKnowledgeChip({ m }: { m: Msg }) {
     <textarea value={text} onChange={e => setText(e.target.value)} rows={4} style={{ width: "100%" }} maxLength={4000} aria-label="저장할 내용" />
     <div className="row"><button className="btn sm pri" disabled={busy || text.trim().length < 2} onClick={save}>{busy ? "저장 중…" : "사내 DB에 저장"}</button>
       <button className="btn sm" onClick={() => setOpen(false)}>취소</button><span>모든 직원 AI 검색에 쓰이며 관리자·팀장이 수정할 수 있습니다.</span></div>
+  </div>;
+}
+
+
+/** 지시서 §2(2026-12-16): 공용 지식·웹 자료 저장 제안 — 저장될 내용을 그대로 보여 주고 [저장]/[저장 안 함]. 서버가 본인·해시·만료(30분)를 확인하고 제안 내용 그대로 저장. */
+function SaveProposalCard({ p, sessionId }: { p: any; sessionId: string }) {
+  const toast = useToast();
+  const [state, setState] = useState<string | null>(null);
+  const expired = new Date(p.expires_at).getTime() < Date.now();
+  const decide = async (decision: "APPROVE" | "REJECT") => {
+    try {
+      const r = await api.post<any>(`/api/sessions/${sessionId}/save-proposals/${p.proposal_id}`, { decision, content_hash: p.content_hash });
+      setState(r.status); toast(r.status === "APPROVED" ? (p.source_type === "WEB" ? "저장했습니다(Hermes 웹 검수 후 공유)" : "사내 DB(공용 지식)에 저장했습니다") : "저장하지 않았습니다");
+    } catch (e) { toast(errMsg(e)); }
+  };
+  return <div className="save-prop" onClick={(e) => e.stopPropagation()}>
+    <div className="row" style={{ justifyContent: "space-between" }}><b>💾 사내 DB 저장 제안</b>
+      <span className="note">{p.target === "CUSTOMER_NOTE" ? "거래처 특이사항" : "공용 지식"} · {p.source_type === "WEB" ? "웹 자료(Hermes 검수 후 공유)" : "대화 내용"}</span></div>
+    <div className="save-prop-body">{p.content}</div>
+    {p.source_urls?.length > 0 && <div className="note">출처: {p.source_urls.map((u: string, i: number) => <a key={i} href={u} target="_blank" rel="noopener noreferrer nofollow">[{i + 1}] </a>)}</div>}
+    <div className="note">공유 범위: {p.scope}</div>
+    {state ? <Pill kind={state === "APPROVED" ? "p-ok" : "p-warn"}>{state === "APPROVED" ? "저장됨" : state === "REJECTED" ? "저장 안 함" : state === "EXPIRED" ? "시간 지남" : state}</Pill>
+      : expired ? <span className="note">제안 시간(30분)이 지났습니다 — AI 에게 다시 요청하세요</span>
+      : <div className="row" style={{ gap: 6 }}><button className="btn sm pri" onClick={() => decide("APPROVE")}>저장</button><button className="btn sm" onClick={() => decide("REJECT")}>저장 안 함</button></div>}
   </div>;
 }
