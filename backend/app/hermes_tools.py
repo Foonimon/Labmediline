@@ -411,6 +411,22 @@ def get_answer_evidence(db, org, _user, a: AnswerEvidenceIn) -> dict:
     return answer_evidence(db, org, a.message_id)
 
 
+class RegRefIn(BaseModel):
+    candidate_id: uuid.UUID
+
+
+def pending_post_reviews(db, org, _user, a: LimitIn) -> dict:
+    """v2.4 사후 검수 대기(Gemini 가 바로 등록한 리포트·QC/Cal) — 오래된 것부터."""
+    from . import post_review as pr
+    return {"items": pr.pending(db, org, a.limit), "by_status": pr.summary(db, org)}
+
+
+def read_registration_source(db, org, user, a: RegRefIn) -> dict:
+    """검수 재료: 등록된 DB 값 + 등록을 만든 업무 대화(가림·접근 감사) + 원본 문서(view_page 로 쪽 보기)."""
+    from . import post_review as pr
+    return pr.source(db, org, user, a.candidate_id)
+
+
 # ------------------------------------------------------------------ 묶음 정의
 GROUPS: dict[str, dict] = {
     "review": {"title": "검수 대기·차단 코드", "tools": {
@@ -418,6 +434,9 @@ GROUPS: dict[str, dict] = {
         "blocked_codes": (LimitIn, "검수 차단(NEEDS_INPUT·FAILED) 후보의 최신 검증 차단 코드별 건수·예시 ID", blocked_codes)}},
     "registration": {"title": "직원 직접 등록", "tools": {
         "direct_registrations": (DaysIn, "최근 N일 직접 등록 건수(검수 상태·자료 유형별)와 최근 20건 ID", direct_registrations)}},
+    "post_review": {"title": "서비스리포트 사후 검수(v2.4 항상 필수) — 등록 대화·원본과 DB 값 대조, 판정은 owner_action post_review", "tools": {
+        "pending_post_reviews": (LimitIn, "사후 검수 대기 등록(오래된 순)과 검수 상태별 건수", pending_post_reviews),
+        "read_registration_source": (RegRefIn, "등록 DB 값 + 등록을 만든 업무 대화(가림) + 원본 문서 정보", read_registration_source)}},
     "independent_review": {"title": "독립 검수", "tools": {
         "independent_review_status": (NoArgs, "업무 활동·직접 등록의 독립 검수 상태별 건수·대기 일수, 검수 작업 큐", independent_review_status)}},
     "cbr": {"title": "장애 사례 분석(CBR) 읽기 8종 — 승인 정본만, 결정론 계산", "tools": {

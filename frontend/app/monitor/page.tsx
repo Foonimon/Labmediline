@@ -125,6 +125,9 @@ export default function Monitor() {
                     <td className="r">{pct(m.compaction_ratio)}</td><td><Pill kind={m.spec_status === "VERIFIED" ? "p-ok" : "p-warn"}>{m.spec_status}</Pill></td><td className="note">{m.note}</td></tr>
                 ))}
               </tbody></table></div>
+              {d.api.gemini_budget && <div className="note">Gemini 오늘 비용 ${d.api.gemini_budget.spent_usd} / 하루 상한 ${d.api.gemini_budget.cap_usd} · 현재 {
+                ({ PAID: "유료(상한 전)", FREE: "무료 키로 전환됨", BLOCKED: "상한 도달 — 무료 키 없음, AI 차단" } as Record<string, string>)[d.api.gemini_budget.mode] || d.api.gemini_budget.mode}
+                {" · "}무료 전환 키 {d.api.gemini_budget.free_key_configured ? "설정됨" : "미설정"} · 호출 {Object.entries(d.api.gemini_budget.calls_by_mode || {}).map(([k, v]) => `${k} ${v}`).join(" · ") || "0"} · 단가 PROPOSED</div>}
               <div className="note">실행 상태: {Object.entries(d.api.runs_by_status).map(([k, v]) => `${k} ${v}`).join(" · ")} · 오류: {Object.entries(d.api.errors).map(([k, v]) => `${k} ${v}`).join(" · ") || "없음"}</div>
             </section>
           )}

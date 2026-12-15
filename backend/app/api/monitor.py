@@ -65,7 +65,8 @@ def overview(user: User = Depends(require_admin), db: Session = Depends(get_db))
                 "errors": dict(db.execute(select(AgentRun.error_code, func.count()).where(AgentRun.org_id == org, AgentRun.error_code.is_not(None)).group_by(AgentRun.error_code)).all()),
                 "web_searches": db.scalar(select(func.count()).select_from(WebSearchRequest).where(WebSearchRequest.org_id == org)),
                 "web_cost_usd": str(db.scalar(select(func.coalesce(func.sum(WebSearchRequest.cost_usd), 0)).where(WebSearchRequest.org_id == org))),
-                "paid_api_calls": 0},
+                "paid_api_calls": 0,
+                "gemini_budget": __import__("app.gemini_budget", fromlist=["status"]).status(db, org)},
         "versions": {"models": [{"model_key": m.model_key, "provider": m.provider, "context_window": m.context_window, "compaction_ratio": float(m.compaction_ratio),
                                  "is_mock": m.is_mock, "spec_status": m.spec_status, "note": m.note} for m in db.scalars(select(ModelSpec))],
                      "harness": [{"version": h.version, "status": h.status, "activated_at": h.activated_at, "regression_run_id": str(h.regression_run_id) if h.regression_run_id else None}

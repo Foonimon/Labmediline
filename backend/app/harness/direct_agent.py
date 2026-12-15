@@ -13,6 +13,7 @@
 from __future__ import annotations
 
 import json
+from decimal import Decimal
 import uuid
 import logging
 import re
@@ -504,9 +505,15 @@ def _gemini(ctx, system, msgs, specs, max_rounds, trace, budget, on_text=None):
     s = get_settings()
     models = [m.strip() for m in (s.chat_agent_gemini_models or "").split(",") if m.strip()] \
         or [test_ai.model_for("test_gemini"), *test_ai.fallback_chain("test_gemini")]
+    from .. import gemini_budget   # v2.4: 조직 하루 비용 상한 → 무료 키 전환(없으면 차단)
+    paid_key, paid_models = key, models
+    lane = gemini_budget.route(ctx.db, ctx.user.org_id, paid_key, paid_models)
+    if lane["mode"] == "BLOCKED":
+        raise AgentError("GEMINI_DAILY_CAP")
+    key, models = lane["key"], lane["models"]
     fns = [{"type": "function", "function": {"name": s["name"], "description": s["description"], "parameters": s["schema"]}} for s in specs]
     conv = [{"role": "system", "content": system}, *msgs]
-    usage = {"rounds": 0, "models": [], "calls": []}
+    usage = {"rounds": 0, "models": [], "calls": [], "budget_mode": lane["mode"]}
     client = httpx.Client(transport=GEMINI_TRANSPORT, timeout=httpx.Timeout(45.0, connect=10.0)) if GEMINI_TRANSPORT else httpx.Client(timeout=httpx.Timeout(45.0, connect=10.0))
     model_idx = 0
     guard = RepeatGuard()
@@ -517,6 +524,13 @@ def _gemini(ctx, system, msgs, specs, max_rounds, trace, budget, on_text=None):
             if final and not usage.get("final_forced"):
                 usage["final_forced"] = True
                 conv.append({"role": "user", "content": FINAL_NOTE})
+            if usage["rounds"] and lane["mode"] == "PAID":   # 다음 왕복 전: 이번 대화 중 상한을 넘었으면 남은 왕복은 무료 키로(없으면 차단)
+                nxt = gemini_budget.route(ctx.db, ctx.user.org_id, paid_key, paid_models)
+                if nxt["mode"] == "BLOCKED":
+                    raise AgentError("GEMINI_DAILY_CAP")
+                if nxt["mode"] == "FREE":
+                    lane, key, models, model_idx = nxt, nxt["key"], nxt["models"], 0
+                    usage["budget_mode"] = "FREE"
             body = {"model": models[model_idx], "messages": conv, "tools": fns, "tool_choice": "none" if final else "auto", "stream": True,
                     "stream_options": {"include_usage": True}}
             wait = min(budget.before_http(), float(s.chat_agent_call_timeout_seconds))
@@ -553,6 +567,9 @@ def _gemini(ctx, system, msgs, specs, max_rounds, trace, budget, on_text=None):
             usage["rounds"] += 1
             usage["input_tokens"] = usage.get("input_tokens", 0) + int(u.get("prompt_tokens") or 0)
             usage["output_tokens"] = usage.get("output_tokens", 0) + int(u.get("completion_tokens") or 0)
+            usd = gemini_budget.charge(ctx.user.org_id, models[model_idx], int(u.get("prompt_tokens") or 0), int(u.get("completion_tokens") or 0),
+                                       mode=lane["mode"], purpose="chat", run_id=getattr(ctx, "calendar_run_id", None))
+            usage["cost_usd"] = str(Decimal(usage.get("cost_usd") or "0") + usd)
             calls = msg.get("tool_calls") or []
             if not calls:
                 answer = (msg.get("content") or "").strip()

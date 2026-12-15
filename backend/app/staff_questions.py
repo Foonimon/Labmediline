@@ -78,6 +78,8 @@ def answer(db, user: User, task_id, text: str) -> PracticalTask:
     t.result, t.status, t.completed_at, t.revision = a[:4000], "COMPLETED", datetime.now(timezone.utc), t.revision + 1
     db.flush()
     record_revision(db, t, user)
+    from .post_review import on_answer   # v2.4: 검수 확인 요청에 답하면 Hermes 재검수 대기로
+    on_answer(db, t)
     audit(db, org_id=user.org_id, actor_id=user.user_id, action="question.answer", target_type="practical_task", target_id=t.task_id,
           detail={"chars": len(a)})
     return t
@@ -104,4 +106,17 @@ def as_dict(db, t: PracticalTask) -> dict:
     a, r = who.get(t.assignee_id), who.get(t.created_by)
     return {"task_id": str(t.task_id), "question": t.title, "context": t.description, "ref": t.follow_up or None, "status": t.status,
             "answer": t.result or None, "asked_by": r.name if r else None, "assignee": a.name if a else None,
-            "asked_at": t.created_at.isoformat() if t.created_at else None, "answered_at": t.completed_at.isoformat() if t.completed_at else None}
+            "asked_at": t.created_at.isoformat() if t.created_at else None, "answered_at": t.completed_at.isoformat() if t.completed_at else None,
+            "link": _link(db, t.follow_up)}
+
+
+def _link(db, ref: str | None) -> str | None:
+    """검수 확인 요청(review:<candidate_id>)이면 고칠 리포트 화면 주소."""
+    from .models import RecordRegistration
+    if not ref or not ref.startswith("review:"):
+        return None
+    try:
+        reg = db.get(RecordRegistration, uuid.UUID(ref[7:]))
+    except ValueError:
+        return None
+    return f"/reports/{reg.report_id}" if reg and reg.report_id else None

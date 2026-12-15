@@ -38,16 +38,28 @@ def enqueue_activity(db, a: WorkActivity):
     return jobs.enqueue(db, org_id=a.org_id, kind="AI_REVIEW", ref_id=a.activity_id, key=f"ai_review:activity:{a.activity_id}:v{a.version}")
 
 
-def _ask(payload: str) -> dict:
+def _ask(payload: str, org_id=None) -> dict:
+    from . import gemini_budget
+    from .db import SessionLocal
     from .providers import test_ai
     s = get_settings()
     models = [m.strip() for m in (s.chat_agent_gemini_models or "").split(",") if m.strip()] or [test_ai.model_for("test_gemini")]
+    key, mode = test_ai.api_key("test_gemini"), "PAID"
+    if org_id is not None:   # v2.4 하루 비용 상한
+        with SessionLocal() as bdb:
+            lane = gemini_budget.route(bdb, org_id, key, models)
+        if lane["mode"] == "BLOCKED":
+            raise RuntimeError("AI_REVIEW_DAILY_CAP")
+        key, models, mode = lane["key"], lane["models"], lane["mode"]
     last = None
     with httpx.Client(transport=TRANSPORT, timeout=httpx.Timeout(30.0, connect=10.0)) as c:
         for m in models:
-            r = c.post(f"{test_ai.BASE_URL}/chat/completions", headers={"Authorization": f"Bearer {test_ai.api_key('test_gemini')}"},
+            r = c.post(f"{test_ai.BASE_URL}/chat/completions", headers={"Authorization": f"Bearer {key}"},
                        json={"model": m, "messages": [{"role": "system", "content": PROMPT}, {"role": "user", "content": payload}],
                              "response_format": {"type": "json_object"}})
+            if r.status_code == 200 and org_id is not None and TRANSPORT is None:
+                u = r.json().get("usage") or {}
+                gemini_budget.charge(org_id, m, int(u.get("prompt_tokens") or 0), int(u.get("completion_tokens") or 0), mode=mode, purpose="ai_review")
             if r.status_code == 200:
                 text = ((r.json().get("choices") or [{}])[0].get("message") or {}).get("content") or ""
                 return json.loads(text[text.find("{"): text.rfind("}") + 1])
@@ -69,10 +81,10 @@ def execute(db, j) -> None:
     msgs = [db.get(Message, __import__("uuid").UUID(m)) for m in (a.source_message_ids or [])]
     from .harness import grounding_guard  # 검수 AI 는 질문자가 아님 → 웹검색 근거 답변 본문은 넣지 않음(P1-T9 R4, 약관 분석 금지)
     source = "\n".join(grounding_guard.for_viewer(m.role, m.content, m.content_blocks, owner_id=None, viewer_id=None) or "" for m in msgs if m)
-    version = a.version
+    version, org = a.version, a.org_id
     db.rollback()  # 외부 호출 동안 트랜잭션·잠금을 잡지 않는다
     t0 = time.monotonic()
-    verdict = _ask(f"원문 대화:\n{source or '(원문 없음)'}\n\n기록:\n{json.dumps(snapshot, ensure_ascii=False)}")
+    verdict = _ask(f"원문 대화:\n{source or '(원문 없음)'}\n\n기록:\n{json.dumps(snapshot, ensure_ascii=False)}", org_id=org)
     a = db.get(WorkActivity, j.ref_id, populate_existing=True, with_for_update=True)
     if a.version != version or a.review_status != "PENDING_AI":  # 검수 중 기록이 바뀌면 결과를 쓰지 않음
         jobs.complete_in_tx(db)

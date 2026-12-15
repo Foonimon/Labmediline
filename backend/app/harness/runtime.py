@@ -224,6 +224,7 @@ DIRECT_FAILURE_TEXT = {
     "AGENT_LEASE_LOST": "작업이 다른 처리기로 넘어가 중단했습니다",
     "AGENT_USER_REVOKED": "계정 권한이 바뀌어 중단했습니다",
     "GEMINI_KEY_MISSING": "AI 연결 설정(키)이 없습니다",
+    "GEMINI_DAILY_CAP": "오늘 AI 사용 비용 상한(조직 하루 한도)에 도달했고 무료 전환용 키가 설정되지 않았습니다. 내일 0시에 다시 열립니다(관리자에게 알려 주세요)",
     "AI_NOT_CONNECTED": "사용할 수 있는 AI 모델이 연결되어 있지 않습니다(관리자 확인 필요)",
 }
 

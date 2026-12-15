@@ -36,7 +36,7 @@ def test_unknown_query_rejected(client):
 def test_all_fixed_queries_return_counts_only(client):
     h = {"X-Ops-Token": TOKEN}
     names = [q["name"] for q in client.get("/api/ops/readonly", headers=h).json()["queries"]]
-    assert set(names) == {"revision", "sr-inventory", "table-counts", "raw-age", "hermes-health", "search-suggestion-stored", "sr-anchor-survey", "backup-status", "comparison-read", "manual-import", "storage-usage", "sr-breakdown", "hermes-activity", "mail-status", "sr-force-approve", "review-queue", "hermes-owner-actions"}
+    assert set(names) == {"revision", "sr-inventory", "table-counts", "raw-age", "hermes-health", "search-suggestion-stored", "sr-anchor-survey", "backup-status", "comparison-read", "manual-import", "storage-usage", "sr-breakdown", "hermes-activity", "mail-status", "sr-force-approve", "review-queue", "hermes-owner-actions", "gemini-budget", "post-review"}
     for n in names:
         r = client.get(f"/api/ops/readonly/{n}", headers=h)
         assert r.status_code == 200, r.text
@@ -80,6 +80,7 @@ def test_writes_blocked_and_users_hidden():
 
 # ---------------------------------------------------------------- 점검 5번: 웹 노출 차단의 대체 경로·한도
 def test_admin_session_path_runs_the_same_fixed_queries(admin, staff_a):
+    ops_readonly._calls.clear()   # 분당 30회 한도 공유 — 앞 시험(전체 고정 조회 19종) 호출 수와 분리
     r = admin.get("/api/admin/ops-readonly/revision")
     assert r.status_code == 200 and r.json()["read_only"] is True and r.json()["query"] == "revision"
     names = [q["name"] for q in admin.get("/api/admin/ops-readonly").json()["queries"]]

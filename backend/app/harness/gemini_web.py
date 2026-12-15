@@ -128,7 +128,7 @@ class WebSearchTool:
         req = WebSearchRequest(org_id=self.ctx.user.org_id, user_id=self.ctx.user.user_id, run_id=self.run.run_id,
                                session_id=self.run.session_id, provider=PROVIDER, is_mock=self.is_mock, sanitized_query=q or None,
                                redaction=redaction, policy_version=websearch.POLICY_VERSION, status=status, result_count=len(sources),
-                               cost_usd=Decimal("0"), latency_ms=latency, error=error)
+                               cost_usd=Decimal(str(getattr(self, "cost", 0) or 0)) if status == "OK" else Decimal("0"), latency_ms=latency, error=error)
         db.add(req)
         db.flush()
         out = []
@@ -170,8 +170,14 @@ class WebSearchTool:
             return {"status": "LIMIT", "source": "WEB_SEARCH",
                     "message": "검색 실패: 오늘 웹 검색 사용량 상한에 도달해 외부 검색을 하지 않았습니다(무료 범위 보호)."}
         from ..providers import test_ai
-        key = test_ai.api_key("test_gemini")
+        from .. import gemini_budget   # v2.4: 웹 검색 비용도 하루 상한에 합산, 상한 후 무료 키
         model = s.gemini_web_search_model
+        lane = gemini_budget.route(self.ctx.db, self.ctx.user.org_id, test_ai.api_key("test_gemini"), [model])
+        if lane["mode"] == "BLOCKED":
+            self._record(q, redaction, "LIMIT", [], error="조직 하루 AI 비용 상한(무료 키 없음)")
+            return {"status": "LIMIT", "source": "WEB_SEARCH",
+                    "message": "검색 실패: 오늘 AI 비용 상한에 도달해 외부 검색을 하지 않았습니다. 웹에서 찾았다고 말하지 마세요."}
+        key, self.cost = lane["key"], 0
         body = {"contents": [{"role": "user", "parts": [{"text": f"Google 검색으로 다음을 찾아, 찾은 출처에 근거한 핵심만 한국어로 짧게 정리하라: {q}"}]}],
                 "tools": [{"google_search": {}}]}
         t0 = time.time()
@@ -182,6 +188,12 @@ class WebSearchTool:
                 r = c.post(f"{NATIVE_BASE}/models/{model}:generateContent", json=body,
                            headers={"x-goog-api-key": key, "Content-Type": "application/json"})
             latency = int((time.time() - t0) * 1000)
+            if r.status_code == 200 and not self.is_mock:
+                um = (r.json() or {}).get("usageMetadata") or {}
+                self.cost = gemini_budget.charge(self.ctx.user.org_id, model, int(um.get("promptTokenCount") or 0),
+                                                 int(um.get("candidatesTokenCount") or 0) + int(um.get("thoughtsTokenCount") or 0),
+                                                 web_queries=1, mode=lane["mode"], purpose="web_search", run_id=self.run.run_id,
+                                                 session_id=self.run.session_id)
             if r.status_code != 200:
                 reason = f"HTTP_{r.status_code}"
                 self._record(q, redaction, "ERROR", [], latency, reason)

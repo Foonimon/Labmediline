@@ -135,11 +135,14 @@ AUTO_PROMPT = """[자동 점검 — Owner 가 사전 승인한 자율 처리(Own
 3) 보완 필요(NEEDS_INPUT) 후보: view_page 로 원본을 직접 보고, 원문으로 확실한 값(방문일 YYYY-MM-DD·병원명·거래처 연결)은 revise_candidate 로 고친 뒤
    서비스리포트는 force_approve_sr, 그 밖은 approve_candidates. 거래처 후보는 site_api GET /api/admin/sr/customer-suggestions 로 확인한다.
    원문으로 확실하지 않으면 추측하지 말고 show_to_owner 로 해당 원본 쪽을 한 건씩 띄워 무엇을 확인해 달라는지 묻는다(같은 건을 매번 다시 묻지 않는다).
-4) 사후 검증: registration 묶음(direct_registrations)으로 최근 직원·채팅 직접 등록 리포트를 보고 read_report_source 로 원본 대화와 대조한다.
-   명백한 오기는 site_api PUT /api/reports/{id}(expected_revision·reason 포함)로 고치고, 건별로 따로 요청했는데 뭉친 건은 split_report 로 나눈다.
+4) 사후 검수(항상 필수 — 기획서 v2.4, Owner 2026-12-15): post_review 묶음 pending_post_reviews 로 대기 등록을 보고, 건마다
+   read_registration_source(문서가 있으면 view_page 로 원본 쪽도)로 등록 대화·원본과 DB 값을 대조한 뒤 owner_action post_review 로 판정한다.
+   문제 없으면 verdict OK. 원문과 다르거나 원문에 없는 값이면 verdict ISSUES + issues(필드·무엇이 다른지·원문 근거 제안) — 서버가 등록한
+   담당 직원 에이전트 탭으로 확인 요청을 보내고 직원이 고친다. Hermes 는 승인하지 않고 리포트 값을 직접 고치지 않는다(§19-D15 미정).
+   건별로 따로 작성 요청했는데 한 건으로 뭉친 리포트는 split_report 로 나눈다.
 4-1) 직원에게 보낸 질문에 답이 왔으면(owner_action questions_asked) 그 답대로 처리한다(예: 병원 확인 → comparison_store 로 거래처 연결·확정). 답이 애매하면 다시 묻는다(ask_staff).
 5) 하지 않는 것: DOC-0020·DOC-0021 비교검사(K1 — 다른 직원 검수 대기), 계정·권한·비밀번호, 삭제. 원문에 없는 값 만들기.
-마지막에 한국어로 짧게: 승인 n건 · 정정 n건 · 분리 n건 · Owner 확인 요청 n건(무엇을) · 손대지 않은 것과 이유."""
+마지막에 한국어로 짧게: 승인 n건 · 정정 n건 · 사후 검수 n건(이상 n건, 확인 요청 보낸 직원) · 분리 n건 · Owner 확인 요청 n건(무엇을) · 손대지 않은 것과 이유."""
 
 
 DOC_PROMPT = """[자료 판독 — Owner 사전 승인 자율 처리(Owner 2026-12-14, K3 해제: "올리는 즉시 Hermes 가 자가 판단 후 구조화해 DB 저장")]
@@ -241,9 +244,11 @@ def maybe_auto(db: Session) -> str:
                              (SELECT coalesce(max(registered_at)::text, '') FROM record_registrations WHERE org_id = :o),
                              (SELECT coalesce(max(created_at)::text, '') FROM record_candidates WHERE org_id = :o),
                              (SELECT coalesce(max(completed_at)::text, '') FROM practical_tasks WHERE org_id = :o AND kind = 'QUESTION'
-                                AND created_by = :u)"""), {"o": owner.org_id, "u": owner.user_id}).first()
-    pending, last_reg, last_cand, last_ans = int(row[0]), row[1], row[2], row[3]
-    fp = f"{pending}|{last_reg}|{last_cand}|{last_ans}"
+                                AND created_by = :u),
+                             (SELECT count(*) FROM record_registrations WHERE org_id = :o AND review_status = 'PENDING_AI')"""),
+                     {"o": owner.org_id, "u": owner.user_id}).first()
+    pending, last_reg, last_cand, last_ans, to_review = int(row[0]), row[1], row[2], row[3], int(row[4])
+    fp = f"{pending}|{last_reg}|{last_cand}|{last_ans}|{to_review}"   # 사후 검수 대기 수(v2.4)가 줄면 다음 묶음 계속
     last = db.scalar(select(WorkJob).where(WorkJob.org_id == owner.org_id, WorkJob.kind == INSTRUCT_KIND,
                                            WorkJob.checkpoint["auto"].astext == "true").order_by(WorkJob.created_at.desc()).limit(1))
     last_ok = bool(last and last.status == "SUCCEEDED" and not (last.checkpoint or {}).get("error"))
@@ -254,11 +259,11 @@ def maybe_auto(db: Session) -> str:
     parts = ((last.checkpoint or {}).get("fingerprint") or "").split("|") if last else []
     prev_reg = parts[1] if len(parts) > 1 else None
     prev_ans = parts[3] if len(parts) > 3 else None
-    if pending == 0 and (not last_reg or last_reg == prev_reg) and (not last_ans or last_ans == prev_ans):   # 대기·새 등록·새 답 모두 없음
+    if pending == 0 and to_review == 0 and (not last_reg or last_reg == prev_reg) and (not last_ans or last_ans == prev_ans):   # 대기·검수·새 등록·새 답 모두 없음
         return "nothing"
     j = enqueue_instruct(db, owner, AUTO_PROMPT, [], auto=True)
     j.checkpoint = {**(j.checkpoint or {}), "fingerprint": fp}
-    audit(db, org_id=owner.org_id, actor_id=owner.user_id, action="hermes.auto_check", detail={"pending": pending})
+    audit(db, org_id=owner.org_id, actor_id=owner.user_id, action="hermes.auto_check", detail={"pending": pending, "post_review": to_review})
     db.commit()
     return "enqueued"
 

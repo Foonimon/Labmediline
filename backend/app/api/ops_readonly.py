@@ -340,6 +340,32 @@ def _hermes_owner_actions(c):
     return out
 
 
+_GEMINI_DAY = """SELECT breakdown->>'mode', breakdown->>'purpose', count(*), coalesce(sum((breakdown->>'usd')::numeric), 0)::text,
+coalesce(sum((breakdown->>'web_queries')::int), 0) FROM context_usage
+WHERE breakdown->>'kind' = 'gemini_cost' AND created_at >= (date_trunc('day', now() AT TIME ZONE 'Asia/Seoul') AT TIME ZONE 'Asia/Seoul')
+GROUP BY 1, 2 ORDER BY 1, 2"""
+
+
+def _gemini_budget(c):
+    """v2.4 Gemini 하루 비용 상한: 오늘(KST) 경로·용도별 호출 수·비용, 상한·무료 키 설정 여부(키 값 없음)."""
+    from .. import gemini_budget as gb
+    s = get_settings()
+    rows = [dict(zip(("mode", "purpose", "calls", "usd", "web_queries"), r)) for r in _rows(c, _GEMINI_DAY)]
+    paid = sum(float(r["usd"]) for r in rows if r["mode"] == "PAID")
+    return {"today": rows, "paid_usd": round(paid, 4), "cap_usd": s.gemini_daily_budget_usd, "free_key_set": bool((s.gemini_free_api_key or "").strip()),
+            "free_models": gb.free_models(), "web_search_enabled": s.gemini_web_search_enabled, "web_search_model": s.gemini_web_search_model}
+
+
+_POST_REVIEW = """SELECT r.review_status, count(*), min(r.registered_at)::text FROM record_registrations r GROUP BY 1"""
+_REVIEW_Q = """SELECT status, count(*) FROM practical_tasks WHERE kind = 'QUESTION' AND left(follow_up, 7) = 'review:' GROUP BY 1"""
+
+
+def _post_review(c):
+    """v2.4 Hermes 사후 검수: 등록 검수 상태별 건수·가장 오래된 등록 시각, 직원 확인 요청 상태(내용 없음)."""
+    return {"registrations": [dict(zip(("review_status", "count", "oldest"), r)) for r in _rows(c, _POST_REVIEW)],
+            "staff_requests": {st: int(n) for st, n in _rows(c, _REVIEW_Q)}}
+
+
 QUERIES = {
     "revision": ("운영 DB migration revision", lambda c: {"alembic_version": [r[0] for r in _rows(c, "SELECT version_num FROM alembic_version")]}),
     "sr-inventory": ("서비스 리포트 출처 앵커·중복 분류 건수(SR-PIPE §13.1)", lambda c: {k: int(v) for k, v in _rows(c, _SR_ANCHOR)}),
@@ -357,6 +383,8 @@ QUERIES = {
     "review-queue": ("검수 대기 후보 유형·출처·상태별 건수, 차단 소견 코드, 문서 상태(이름·내용 없음)", _review_queue),
     "sr-force-approve": ("SR Owner 강제 승인 내역(리포트 번호·원본 쪽·거래처 결정 방식, 이름·내용 없음)", _sr_force),
     "mail-status": ("메일 발송 설정 여부·최근 발송 결과(계정·비밀번호·주소 없음)", _mail_status),
+    "gemini-budget": ("Gemini 하루 비용 상한 — 오늘 경로·용도별 호출 수·비용, 무료 키 설정 여부(키 값 없음)", _gemini_budget),
+    "post-review": ("Hermes 사후 검수 — 등록 검수 상태별 건수, 직원 확인 요청 상태(내용 없음)", _post_review),
     "raw-age": ("Raw 후보 중 달력 3개월 경과 건수(삭제 없음, RQ-02)", lambda c: {k: {"older_than_3_months": int(o), "total": int(t)} for k, o, t in _rows(c, _RAW_AGE)}),
 }
 

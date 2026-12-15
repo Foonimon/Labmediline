@@ -162,13 +162,20 @@ class Settings(BaseSettings):
     gemini_grounding_model: str = "gemini-3.6-flash"  # independent of chat model; proposed
     web_search_max_per_run: int = 2
     # 직접 에이전트(Gemini) 실제 웹 검색 — Gemini Native generateContent + google_search grounding(A19 무료 공개정보 검색).
-    # 기본 꺼짐. Owner 가 무료 등급 키·한도를 확인한 뒤 GEMINI_WEB_SEARCH_ENABLED=true 로 켠다.
+    # v2.4(Owner 2026-12-15): 항상 켜짐(기본 ON). 비용은 하루 비용 상한(gemini_budget)에 합산. 끄기: GEMINI_WEB_SEARCH_ENABLED=false.
     # 검색 모델은 채팅 모델과 별도: 공식 요금표(2026-12-02)상 Gemini 3.x 무료 등급 grounding 'Not available',
     # 2.5 Flash-Lite 무료 등급 'Free of charge, up to 500 RPD'.
-    gemini_web_search_enabled: bool = False
+    gemini_web_search_enabled: bool = True
     gemini_web_search_model: str = "gemini-2.5-flash-lite"
     gemini_web_search_daily_limit: int = 100  # 조직 일일 실제 검색 상한(무료 한도보다 작게)
     web_search_policy_version: str = "web-policy-0.1.0"
+    # Gemini 하루 비용 상한(v2.4 §2, Owner 2026-12-15): 조직 전체 KST 하루 10달러. 앱이 호출마다 비용(웹 검색 포함)을 합산,
+    # 상한에 닿으면 유료 호출을 막고 무료 API 키(별도 무료 등급 프로젝트 키)로 그날 남은 전체 Gemini 호출을 처리. 0 이하 = 상한 없음.
+    gemini_daily_budget_usd: float = 10.0
+    gemini_free_api_key: str = ""                    # 비밀 — Railway 변수로만. 없으면 상한 후 유료 호출 차단(계속 과금하지 않음)
+    gemini_free_models: str = "gemini-3.5-flash"     # 상한 후 쓸 무료 모델(쉼표로 여러 개, 순서대로)
+    gemini_prices_json: str = ""                     # 단가 덮어쓰기 {"flash-lite": [in, out], ...} USD/1M tokens (기본값 PROPOSED)
+    gemini_web_search_cost_usd: float = 0.035        # 웹 검색 1회 비용(PROPOSED, 보수적 — 공식 grounding 단가 확인 후 조정, §19-D9)
 
     def db_url(self) -> str:
         if self.database_url:
