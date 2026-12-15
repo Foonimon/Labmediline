@@ -356,6 +356,20 @@ def _gemini_budget(c):
             "free_models": gb.free_models(), "web_search_enabled": s.gemini_web_search_enabled, "web_search_model": s.gemini_web_search_model}
 
 
+_HERMES_RECENT = """SELECT j.created_at::text, j.status, j.attempts, coalesce(j.checkpoint->>'auto', 'false'),
+       CASE WHEN j.checkpoint ? 'document_id' THEN 'doc_triage'
+            WHEN (j.checkpoint->>'auto') = 'true' THEN 'auto_check' ELSE 'owner' END,
+       coalesce(j.checkpoint->>'error_code', split_part(coalesce(j.checkpoint->>'error', ''), ':', 1)), length(coalesce(j.checkpoint->>'answer', '')),
+       coalesce(j.checkpoint->>'fingerprint', ''), round(extract(epoch FROM (j.updated_at - j.created_at))::numeric, 0)
+FROM work_jobs j WHERE j.kind = 'HERMES_INSTRUCT' ORDER BY j.created_at DESC LIMIT 20"""
+
+
+def _hermes_recent(c):
+    """Hermes 지시·자동 점검 최근 20건(시각·상태·종류·오류 코드·답 길이·자동 점검 지문 — 내용 없음)."""
+    keys = ("created", "status", "attempts", "auto", "kind", "error_code", "answer_chars", "fingerprint", "seconds")
+    return [dict(zip(keys, r)) for r in _rows(c, _HERMES_RECENT)]
+
+
 _POST_REVIEW = """SELECT r.review_status, count(*), min(r.registered_at)::text FROM record_registrations r GROUP BY 1"""
 _REVIEW_Q = """SELECT status, count(*) FROM practical_tasks WHERE kind = 'QUESTION' AND left(follow_up, 7) = 'review:' GROUP BY 1"""
 
@@ -384,6 +398,7 @@ QUERIES = {
     "sr-force-approve": ("SR Owner 강제 승인 내역(리포트 번호·원본 쪽·거래처 결정 방식, 이름·내용 없음)", _sr_force),
     "mail-status": ("메일 발송 설정 여부·최근 발송 결과(계정·비밀번호·주소 없음)", _mail_status),
     "gemini-budget": ("Gemini 하루 비용 상한 — 오늘 경로·용도별 호출 수·비용, 무료 키 설정 여부(키 값 없음)", _gemini_budget),
+    "hermes-recent": ("Hermes 지시·자동 점검 최근 20건(시각·상태·종류·오류 코드·답 길이·지문, 내용 없음)", _hermes_recent),
     "post-review": ("Hermes 사후 검수 — 등록 검수 상태별 건수, 직원 확인 요청 상태(내용 없음)", _post_review),
     "raw-age": ("Raw 후보 중 달력 3개월 경과 건수(삭제 없음, RQ-02)", lambda c: {k: {"older_than_3_months": int(o), "total": int(t)} for k, o, t in _rows(c, _RAW_AGE)}),
 }

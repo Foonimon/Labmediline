@@ -176,3 +176,46 @@ def get_event(db, org_id, event_id) -> TeamEvent:
     if not ev or ev.org_id != org_id:
         raise AssignError("일정을 찾을 수 없습니다")
     return ev
+
+
+def _norm_model(m: str | None) -> str:
+    import re
+    return re.sub(r"[\s\-_]", "", m or "").upper()
+
+
+def nearby_same_model(db, org_id, allowed, customer_id, model: str | None = None, k: int = 5) -> dict:
+    """v2.3 R-MAP-01(v2.4 에서 Owner 확인 전까지 유지): 같은 모델 장비를 쓰는 다른 거래처를 거리순 최대 k곳.
+    모델은 정확 일치(구분자·대소문자만 무시 — BS-360S ≠ BS-360E, Owner 12-13). 좌표는 사람이 입력한 위치만, 없으면 '좌표 없음' 건수만."""
+    from .models import Device, EquipmentModel
+    target = db.get(Customer, customer_id)
+    if not target or target.org_id != org_id or (allowed is not None and target.customer_id not in allowed):
+        raise AssignError("거래처를 찾을 수 없습니다")
+    std = {m.model_id: m.standard_name for m in db.scalars(select(EquipmentModel).where(EquipmentModel.org_id == org_id))}
+    name = lambda d: std.get(d.model_id) or d.model   # noqa: E731
+    devs = list(db.scalars(select(Device).where(Device.org_id == org_id, Device.status == "ACTIVE")))
+    mine = {_norm_model(name(d)): name(d) for d in devs if d.customer_id == target.customer_id}
+    want = {_norm_model(model): model} if model else mine
+    if not want:
+        return {"customer": target.canonical_name, "models": [], "items": [], "note": "이 거래처에 등록된 장비 모델이 없습니다"}
+    tloc = location(target)
+    by_cust: dict = {}
+    for d in devs:
+        key = _norm_model(name(d))
+        if key in want and d.customer_id != target.customer_id and (allowed is None or d.customer_id in allowed):
+            by_cust.setdefault(d.customer_id, set()).add(name(d))
+    items, no_loc = [], 0
+    for cid, models in by_cust.items():
+        c = db.get(Customer, cid)
+        if not c or not c.active:
+            continue
+        cl = location(c)
+        if not (tloc and cl):
+            no_loc += 1
+            continue
+        meters = straight_line(Location(str(target.customer_id), tloc[0], tloc[1], "manual", False), Location(str(cid), cl[0], cl[1], "manual", False))
+        items.append({"customer_id": str(cid), "customer": c.canonical_name, "region": c.region, "models": sorted(models), **_est(meters)})
+    items.sort(key=lambda x: x["km"])
+    return {"customer": target.canonical_name, "has_location": bool(tloc), "models": sorted(want.values()), "items": items[:k],
+            "without_location": no_loc, "total_same_model_customers": len(by_cust),
+            "note": "같은 모델(정확 일치) 장비를 쓰는 거래처, 직선거리 추정 순. 좌표가 없는 곳은 거리를 만들지 않고 건수만 표시."
+                    + ("" if tloc else " 이 거래처 위치가 입력되지 않아 거리를 계산하지 못했습니다(거래처 화면 '위치').")}

@@ -23,7 +23,9 @@ def test_recommendation_and_proposal_tools_exposed(monkeypatch):
     with SessionLocal() as db:
         u = db.scalar(select(User).where(User.email == "staff.a@demo.local"))
         from app.security import allowed_customer_ids
-        cid = str(next(iter(allowed_customer_ids(db, u))))
+        from app.models import Customer
+        ok = allowed_customer_ids(db, u)
+        cid = str(db.scalar(select(Customer.customer_id).where(Customer.customer_id.in_(ok), Customer.active.is_(True)).order_by(Customer.customer_code).limit(1)))
     seen = dm.install(monkeypatch, "staff.a@demo.local", lambda n, last: dm.call(
         "get_schedule_recommendation", {"customer_id": cid, "start": (practical.today() + timedelta(days=1)).isoformat()}) if n == 1 else dm.text("추천 결과"))
     _, run, b = dm.run(client_for("staff.a@demo.local"), "이 병원 언제 방문하면 좋아?")
@@ -61,9 +63,21 @@ def test_ai_proposal_not_applied_until_user_confirms_then_revalidated(monkeypatc
     assert [t["result"].get("error") for t in last["evidence"]["direct_tools"] if t["tool"] == "apply_schedule"][0] == "SCHEDULE_ALREADY_APPLIED"
 
 
+def _free_day():
+    """시험 DB 에 쌓인 일정과 겹치지 않는 날(무작위 날짜가 기존 일정과 겹쳐 DESTINATION_CONFLICT 로 가끔 실패하던 것 방지)."""
+    from app.models import TeamEvent
+    with SessionLocal() as db:
+        for _ in range(200):
+            d = practical.today() + timedelta(days=random.randint(30, 3000))
+            if not db.scalar(select(TeamEvent.event_id).where(TeamEvent.start_date <= d, TeamEvent.active.is_(True),
+                                                               ((TeamEvent.end_date.is_(None)) & (TeamEvent.start_date == d)) | (TeamEvent.end_date >= d)).limit(1)):
+                return d
+    raise AssertionError("빈 날짜를 찾지 못함")
+
+
 def test_expired_proposal_cannot_be_applied(monkeypatch):
     title = "합성만료제안-" + uuid.uuid4().hex[:6]
-    op = {"operation": "CREATE", "kind": "ETC", "title": title, "start_date": (practical.today() + timedelta(days=random.randint(30, 600))).isoformat()}
+    op = {"operation": "CREATE", "kind": "ETC", "title": title, "start_date": _free_day().isoformat()}
     c = client_for("staff.a@demo.local")
     dm.install(monkeypatch, "staff.a@demo.local", lambda n, last: dm.call("propose_schedule", op) if n == 1 else dm.text("등록할까요?"))
     sid, _, _ = dm.run(c, "일정 하나 제안해줘")

@@ -16,12 +16,18 @@ from tests.test_h01_s014 import scenario  # noqa: F401
 
 
 def test_price_lookup_and_cost():
-    assert gb.price("gemini-3.5-flash-lite") == gb.DEFAULT_PRICES["flash-lite"]          # 긴 이름 먼저(flash-lite ≠ flash)
-    assert gb.price("gemini-3.8-flash") == gb.DEFAULT_PRICES["flash"]
-    assert gb.price("unknown-model") == gb.DEFAULT_PRICES["flash"]                         # 모르면 비싼 쪽
+    """공식 요금표(2026-12-15 원문 확인) Standard 유료 등급 단가."""
+    from datetime import date
+    assert gb.price("gemini-3.5-flash-lite") == (0.30, 2.50)                               # 직원 채팅 모델
+    assert gb.price("gemini-2.5-flash-lite") == (0.10, 0.40)                               # 웹 검색 모델
+    assert gb.price("gemini-flash-lite-latest") == (0.30, 2.50)                            # 요금표에 없는 별칭 → 덜 세지 않게
+    assert gb.price("gemini-3.8-flash", date(2026, 12, 31)) == (0.75, 3.75)
+    assert gb.price("gemini-3.8-flash", date(2027, 1, 1)) == (1.50, 7.50)                  # 2027-01-01 부터 2배
+    assert gb.price("gemini-embedding-001") == (0.15, 0.0)
+    assert gb.price("unknown-model", date(2026, 12, 15)) == gb.DEFAULT_PRICES["flash"]
     s = get_settings()
-    assert gb.cost("gemini-3.5-flash-lite", 1_000_000, 1_000_000) == Decimal("0.5")
-    assert gb.cost("x-flash", 0, 0, web_queries=2) == Decimal(str(round(2 * s.gemini_web_search_cost_usd, 6)))
+    assert gb.cost("gemini-3.5-flash-lite", 1_000_000, 1_000_000) == Decimal("2.8")
+    assert gb.cost("x-flash-lite", 0, 0, web_queries=2) == Decimal(str(round(2 * s.gemini_web_search_cost_usd, 6)))
 
 
 def test_daily_cap_switches_to_free_key_or_blocks(scenario, monkeypatch):
@@ -54,8 +60,8 @@ def test_daily_cap_switches_to_free_key_or_blocks(scenario, monkeypatch):
     msgs = staff.get(f"/api/sessions/{_sid}/messages").json()["items"]
     assert "상한" in msgs[-1]["content"]
     monkeypatch.setattr(s, "gemini_free_api_key", "synthetic-free-key")
-    _sid, run3, b3 = dm.run(staff, "세 번째")                                                 # 무료 키 → 3.5 Flash 로 계속
-    assert run3["status"] == "COMPLETED" and seen[-1] == ("Bearer synthetic-free-key", "gemini-3.5-flash")
+    _sid, run3, b3 = dm.run(staff, "세 번째")                                                 # 무료 키 → 3.5 Flash-Lite(무료 등급)로 계속
+    assert run3["status"] == "COMPLETED" and seen[-1] == ("Bearer synthetic-free-key", "gemini-3.5-flash-lite")
     with SessionLocal() as db:
         st = gb.status(db, org)
         assert st["mode"] == "FREE" and st["calls_by_mode"].get("FREE", 0) >= 1 and st["free_key_configured"]

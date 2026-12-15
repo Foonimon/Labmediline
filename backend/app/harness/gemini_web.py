@@ -123,6 +123,18 @@ class WebSearchTool:
             WebSearchRequest.is_mock.is_(False), WebSearchRequest.status.in_(("OK", "NO_RESULTS", "NOT_EXECUTED", "ERROR")),
             WebSearchRequest.created_at >= start)) or 0
 
+    def _internal_units(self) -> dict:
+        """내부 승인 QC 결과의 항목별 단위(외부 자료와 단위가 다르면 '모순'으로 표시만 — v2.4 A-5, A3)."""
+        from sqlalchemy import select
+        from ..direct_records import trusted
+        from ..models import QcResult
+        units: dict = {}
+        for analyte, unit in self.ctx.db.execute(select(QcResult.analyte, QcResult.unit).where(
+                trusted(QcResult), QcResult.org_id == self.ctx.user.org_id, QcResult.unit.is_not(None)).distinct().limit(500)):
+            if analyte and unit:
+                units.setdefault(analyte, set()).add(unit)
+        return units
+
     def _record(self, q, redaction, status, sources, latency=None, error=None, suggestion_html=None) -> list[dict]:
         db = self.ctx.db
         req = WebSearchRequest(org_id=self.ctx.user.org_id, user_id=self.ctx.user.user_id, run_id=self.run.run_id,
@@ -132,18 +144,21 @@ class WebSearchTool:
         db.add(req)
         db.flush()
         out = []
+        units = self._internal_units() if sources else {}
         for i, r in enumerate(sources):
             flags = websearch.injection_flags(r["snippet"] + " " + r["title"])
             snippet = "" if flags else r["snippet"]  # 의심 발췌는 다른 문구로 바꾸지 않고 비표시(약관: 그라운딩 결과 변경 금지)
+            conf = websearch.conflicts_with_internal(r["snippet"], units) if not flags else []   # A3: 내부 승인 정본과 다르면 판단 없이 표시만
             src = WebSource(search_id=req.search_id, run_id=self.run.run_id, rank=i + 1, url=r["url"], domain=r["domain"], title=r["title"],
-                            snippet=snippet, tier=websearch.tier_of(r["domain"]), verification_status="BLOCKED" if flags else "UNVERIFIED",
-                            injection_flags=flags or None, is_mock=self.is_mock)
+                            snippet=snippet, tier=websearch.tier_of(r["domain"]),
+                            verification_status="BLOCKED" if flags else ("CONFLICT" if conf else "UNVERIFIED"),
+                            injection_flags=flags or None, conflicts=conf or None, is_mock=self.is_mock)
             db.add(src)
             db.flush()
             out.append({"web_source_id": str(src.web_source_id), "rank": i + 1, "url": r["url"], "domain": r["domain"], "title": r["title"],
                         "snippet": snippet, "tier": src.tier, "published_at": None,
                         "retrieved_at": src.retrieved_at.isoformat() if src.retrieved_at else None,
-                        "verification_status": src.verification_status, "injection_flags": flags, "conflicts": [], "is_mock": self.is_mock,
+                        "verification_status": src.verification_status, "injection_flags": flags, "conflicts": conf, "is_mock": self.is_mock,
                         "tool": "google_search", "source_kind": "GROUNDING_CHUNK"})
         self.searches.append({"search_id": str(req.search_id), "status": status, "query": q or None, "redaction": redaction,
                               "results": out, "error": error})
@@ -192,7 +207,8 @@ class WebSearchTool:
                 um = (r.json() or {}).get("usageMetadata") or {}
                 self.cost = gemini_budget.charge(self.ctx.user.org_id, model, int(um.get("promptTokenCount") or 0),
                                                  int(um.get("candidatesTokenCount") or 0) + int(um.get("thoughtsTokenCount") or 0),
-                                                 web_queries=1, mode=lane["mode"], purpose="web_search", run_id=self.run.run_id,
+                                                 web_queries=1 if self._daily_used() >= s.gemini_web_search_free_per_day else 0,   # 하루 무료 구간 안은 0달러
+                                                 mode=lane["mode"], purpose="web_search", run_id=self.run.run_id,
                                                  session_id=self.run.session_id)
             if r.status_code != 200:
                 reason = f"HTTP_{r.status_code}"
@@ -217,13 +233,17 @@ class WebSearchTool:
                     "message": "검색 결과 없음: Google 검색은 실행했지만 출처가 반환되지 않았습니다. 웹에서 확인된 내용이 없다고 밝히세요."}
         out = self._record(q, redaction, "OK", sources, latency, suggestion_html=chip)
         summary = text[:3000]
+        conflicts = [c for x in out for c in (x.get("conflicts") or [])] + websearch.conflicts_with_internal(summary, self._internal_units())
         if websearch.injection_flags(summary):
             summary = "[인젝션 의심 문구가 있어 요약을 차단했습니다 — 아래 출처 제목만 참고]"
         return {"status": "OK", "source": "WEB_SEARCH", "label": LABEL + (" [MOCK 시험 응답]" if self.is_mock else ""),
                 "is_mock": self.is_mock, "query": q, "search_queries": queries, "summary": summary,
                 "sources": [{"title": x["title"], "url": x["url"], "domain": x["domain"], "snippet": x["snippet"]} for x in out],
                 "redaction_removed": redaction["removed"],
-                "guide": "답변에서 이 내용은 '웹검색 결과'로 회사 DB 조회 결과와 구분하고 출처(제목·링크)를 붙인다. 외부 자료는 미검증이다."}
+                **({"conflicts": conflicts} if conflicts else {}),
+                "guide": "답변에서 이 내용은 '웹검색 결과'로 회사 DB 조회 결과와 구분하고 출처(제목·링크)를 붙인다. 외부 자료는 미검증이다."
+                         + (" conflicts(내부 승인 자료와 단위 등이 다름)가 있으면 어느 쪽이 맞다고 판단하지 말고 '내부 자료와 다름 — 확인 필요'로 함께 알린다."
+                            if conflicts else "")}
 
     def evidence(self) -> dict | None:
         """WebPanel(외부 자료 탭) 형식. 여러 번 검색하면 결과를 합친다."""

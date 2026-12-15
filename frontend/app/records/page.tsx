@@ -118,6 +118,8 @@ function LocationRow({ c, reload }: { c: any; reload: () => void }) {
   const toast = useToast();
   const [edit, setEdit] = useState(false);
   const [v, setV] = useState("");
+  const [near, setNear] = useState<any>(null);
+  const findNear = () => api.get<any>(`/api/customers/${c.customer_id}/nearby-same-model`).then(setNear).catch((e) => toast(errMsg(e)));
   const save = async () => {
     const m = v.match(/(-?\d+(?:\.\d+)?)\s*[,\s]\s*(-?\d+(?:\.\d+)?)/);
     if (!m) { toast("'37.5665, 126.9780' 형식으로 넣어 주세요"); return; }
@@ -129,5 +131,8 @@ function LocationRow({ c, reload }: { c: any; reload: () => void }) {
     {!edit ? <button className="btn sm ghost" onClick={() => { setV(c.location ? `${c.location.lat}, ${c.location.lng}` : ""); setEdit(true); }}>{c.location ? "수정" : "입력"}</button> : <>
       <input className="input" style={{ maxWidth: 220 }} placeholder="위도, 경도 (지도 앱에서 복사)" value={v} onChange={(e) => setV(e.target.value)} />
       <button className="btn sm pri" onClick={save}>저장</button><button className="btn sm ghost" onClick={() => setEdit(false)}>취소</button></>}
+    <button className="btn sm ghost" onClick={findNear} title="같은 모델 장비를 쓰는 가까운 거래처(직선거리 추정)">같은 모델 가까운 거래처</button>
+    {near && <div style={{ flexBasis: "100%" }}>{near.items?.length ? near.items.map((x: any) => <div key={x.customer_id}>· {x.customer} — {x.km}km·약 {x.minutes}분 ({x.models.join(", ")})</div>)
+      : <span>{near.note}</span>}{near.without_location ? <div>좌표 없는 같은 모델 거래처 {near.without_location}곳(거리 계산 안 함)</div> : null}</div>}
   </div>;
 }

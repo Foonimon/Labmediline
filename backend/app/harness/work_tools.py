@@ -857,3 +857,22 @@ def semantic_case_search(ctx, a: SemanticCasesIn):
         return _out("EMPTY", ctx, records=[], total=0, method=r["method"])
     return _out("OK", ctx, records=r["items"], total=len(r["items"]), source_ids=[x["report_id"] for x in r["items"]],
                 method=r["method"], query_symptom_class=r.get("query_symptom_class"), note=r.get("note"))
+
+
+class NearbySameModelIn(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    customer_id: uuid.UUID = Field(description="기준 거래처(먼저 resolve_customer 로 확정)")
+    model: str | None = Field(default=None, max_length=100, description="정확한 장비 모델(선택, 비우면 그 거래처 장비 모델 전부)")
+    k: int = Field(default=5, ge=1, le=20)
+
+
+def nearby_same_model_customers(ctx, a: NearbySameModelIn):
+    """같은 모델 장비를 쓰는 가까운 거래처(직선거리 추정, 사람이 입력한 좌표만)."""
+    from .tools import _out
+    from .. import assignment as asg
+    try:
+        r = asg.nearby_same_model(ctx.db, ctx.user.org_id, ctx.allowed, a.customer_id, a.model, a.k)
+    except asg.AssignError:
+        return _out("DENIED", ctx, scope={"customer_id": str(a.customer_id)})
+    return _out("OK" if r["items"] else "EMPTY", ctx, records=r["items"], total=len(r["items"]), source_ids=[x["customer_id"] for x in r["items"]],
+                models=r["models"], without_location=r.get("without_location"), has_location=r.get("has_location"), note=r["note"])

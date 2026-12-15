@@ -33,8 +33,6 @@ def test_recommend_sorts_all_engineers_and_sends_to_manager(cfg, monkeypatch):
             mids.append(str(m.member_id))
         db.commit()
         cids = [str(c.customer_id) for c in cs]
-    for c in cids[:3]:                                                                   # 대상(3번) 빼고 좌표 입력 — 화면 API(전 직원)
-        pass
     for i, (lat, lng) in enumerate([(37.50, 127.00), (37.51, 127.01), (37.70, 127.30)]):
         assert staff.put(f"/api/customers/{cids[i]}/location", json={"lat": lat, "lng": lng}).status_code == 200
     assert staff.put(f"/api/customers/{cids[3]}/location", json={"lat": 37.505, "lng": 127.005}).status_code == 200
@@ -94,6 +92,42 @@ def test_recommend_sorts_all_engineers_and_sends_to_manager(cfg, monkeypatch):
                 t.status = "CANCELLED"
             for m in mids:
                 db.delete(db.get(TeamMember, uuid.UUID(m)))
-            for c in cids:
-                db.get(Customer, uuid.UUID(c)).active = False
+            db.flush()
+            for c in cids:   # 합성 거래처는 지운다(비활성으로 남기면 '권한 안 아무 거래처'를 고르는 다른 시험이 흔들림)
+                db.delete(db.get(Customer, uuid.UUID(c)))
+            db.commit()
+
+
+def test_nearby_same_model_customers_exact_model_and_distance():
+    """v2.3 R-MAP-01 유지분: 같은 모델(정확 일치) 장비를 쓰는 가까운 거래처 거리순, 좌표 없는 곳은 건수만."""
+    from app.models import Device
+    tag = uuid.uuid4().hex[:6]
+    with SessionLocal() as db:
+        org = db.scalar(select(User.org_id).where(User.email == "admin@demo.local"))
+        spots = [(37.50, 127.00), (37.52, 127.02), (37.60, 127.10), None, (37.501, 127.001)]
+        cs, devs = [], []
+        for i, loc in enumerate(spots):
+            c = Customer(org_id=org, canonical_name=f"합성근처{i}-{tag}", region="합성구",
+                         attributes={"location": {"lat": loc[0], "lng": loc[1]}} if loc else None)
+            db.add(c); db.flush(); cs.append(c)
+        mdl = f"ZM-{tag}S"
+        for i, c in enumerate(cs):
+            d = Device(org_id=org, customer_id=c.customer_id, model=(f"ZM-{tag}E" if i == 4 else mdl), serial_no=f"SN{tag}{i}", status="ACTIVE")
+            db.add(d); devs.append(d)
+        db.commit()
+        ids = [c.customer_id for c in cs]
+    try:
+        r = client_for("staff.a@demo.local").get(f"/api/customers/{ids[0]}/nearby-same-model").json()
+        names = [x["customer"] for x in r["items"]]
+        assert names == [f"합성근처1-{tag}", f"합성근처2-{tag}"]                          # 가까운 순, 다른 모델(…E, 가장 가까워도) 제외
+        assert r["without_location"] == 1 and r["items"][0]["km"] < r["items"][1]["km"] and "추정" in r["items"][0]["method"]
+        r2 = client_for("staff.a@demo.local").get(f"/api/customers/{ids[0]}/nearby-same-model", params={"model": f"zm {tag}e"}).json()
+        assert [x["customer"] for x in r2["items"]] == [f"합성근처4-{tag}"]               # 구분자·대소문자만 무시한 정확 일치
+    finally:
+        with SessionLocal() as db:
+            for d in db.scalars(select(Device).where(Device.serial_no.like(f"SN{tag}%"))):
+                db.delete(d)
+            db.flush()
+            for cid in ids:
+                db.delete(db.get(Customer, cid))
             db.commit()

@@ -444,3 +444,20 @@ T01 검증 ID T01-01~12는 A33-AI-01/03/04/05, R-AI31-02/03 및 F06/F07/F08/F10 
 | OD-09 | Claude Pro·Extra Usage OFF·동시 1·토큰 절감·백업/복구/롤백·보고 | PARTIAL — Pro 연결·동시 1·Extra OFF(Owner) DEPLOYED/LIVE(Owner 화면). 토큰 절감 DEPLOYED(Owner 점검 30,995). 백업·복구·롤백 격리 훈련 LOCAL_PASS(`docs/design/BACKUP_RESTORE_PLAN.md`, `deploy/backup/restore_drill.py`). 운영 볼륨 백업 0건·일정 없음 — 플랜 확인·비용 승인 대기. 일일 보고 PENDING |
 | OD-10 | P1~P5 순서, 2026-12-31 목표 | CONFIRMED |
 | PILOT-MAN-01 | 한글 지침서·사용자 매뉴얼 파일럿 수입·검색(빈 페이지 허용·버전·Master 기준 모델·검색 순위·구버전 오표시 방지, HWP·docx 직접 추출, DUP-01 본문 유사도, 제목 추출) | DEPLOYED — 1단계 `be8947f`, HWP·docx·DUP-01(0.8, PROPOSED) `253971c`, 제목 추출(PROPOSED)·검색 `source_file` 12-09 배포. 시험 `test_pilot_manual_stage1`·`test_pilot_office_formats`·`test_pilot_manual_dup`·`test_pilot_manual_title`. 실자료 운영 적재는 Owner 수행(제조사 자료 저작권 확인 후). SUPERSEDED 검색 제외·계보 필드·2단계 색인은 PENDING(Owner 결정 필요). 상세 `04_구현현황_STATUS.md` 12-08·12-09 절 |
+
+
+## v2.4 (Owner 2026-12-15) 추적 — 정본 `docs/spec/PROJECT_SPEC_v2.4.md`
+| ID | 요구 | 상태(2026-12-15) | 근거·시험 |
+|---|---|---|---|
+| V24-C3/C18 | SR Gemini 등록 즉시 DB + Hermes 사후 검수(항상), 문제 시 등록 직원 에이전트 탭 확인 요청 | DEPLOYED(ab19ad2) | `post_review.py` · `test_post_review.py` |
+| V24-C24 | Gemini 조직 하루 10달러 상한, 웹 검색 포함, 상한 후 무료 전환 | DEPLOYED — 무료 키 미설정(K4) → 상한 후 차단 | `gemini_budget.py` · `test_gemini_budget.py` |
+| V24-C20 | 웹 검색 항상 켜짐 | DEPLOYED(운영 web_search_enabled=true 확인) | `config.py` · `test_gemini_web_search.py` |
+| V24-C19 | 맥락 요약 압축·화면 표시, 원문 보존 | DEPLOYED | `harness/compaction.py` · `test_compaction.py` |
+| V24-C21 | 업무 현황 팀 전체 일정(일반 팀원 외근·휴가만) | DEPLOYED — 팀장 상세 범위 Owner 확인 필요 | `/api/team/week` · `test_team_week.py` |
+| V24-C17 | 의미 기반 사례 검색(필수) | DEPLOYED(임베딩 파일 캐시, migration 없음) — 실제 임베딩 호출은 운영에서 미확인 | `semantic.py` · `test_semantic_search.py` |
+| V24-C16 | 엔지니어 배정 추천(거리+이동 시간, 전원 정렬, 배정 담당 에이전트 탭) | DEPLOYED(직선거리 추정) — 배정 담당 미지정·좌표 미입력이면 보내지 않음 | `assignment.py` · `test_assignment.py` |
+| R-MAP-01(v2.3 유지분) | 동일 모델 보유 거래처 거리순 5곳 | LOCAL_PASS | `assignment.nearby_same_model` · `test_assignment.py` |
+| V24-C23 | 선제 안내(에이전트 탭, Gemini) | DEPLOYED — 알릴 항목·시점 Owner 미정 | `harness/proactive.py` · `test_proactive_guide.py` |
+| V24-A5 | 웹 검색 모순 표시(실제 경로) | LOCAL_PASS | `gemini_web._internal_units` · `test_gemini_web_search.py` |
+| V24-D3 | site_api 차단 경로 우회 보완 | DEPLOYED — 허용 목록 전환은 Owner 결정 | `test_sr_split_dealer.py` |
+| V24-C22 | Lot 비교 | 보류(Owner) | — |

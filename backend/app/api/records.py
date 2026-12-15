@@ -151,6 +151,18 @@ def set_customer_location(customer_id: str, body: LocationIn, user: User = Depen
     return {"customer_id": str(c.customer_id), "location": {"lat": loc["lat"], "lng": loc["lng"]}}
 
 
+@router.get("/api/customers/{customer_id}/nearby-same-model")
+def nearby_same_model(customer_id: str, model: str | None = Query(None, max_length=100), k: int = Query(5, ge=1, le=20),
+                      user: User = Depends(current_user), db: Session = Depends(get_db)):
+    """같은 모델 장비를 쓰는 가까운 거래처(v2.3 R-MAP-01 유지분) — 직선거리 추정, 권한 범위 안."""
+    from .. import assignment as asg
+    from ..security import allowed_customer_ids
+    try:
+        return asg.nearby_same_model(db, user.org_id, allowed_customer_ids(db, user), parse_uuid(customer_id), model, k)
+    except asg.AssignError as e:
+        raise HTTPException(404, str(e))
+
+
 class NoteIn(BaseModel):
     content: str = Field(min_length=1, max_length=1000)
 

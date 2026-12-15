@@ -135,6 +135,8 @@ def test_duplicate_file_attachment_is_readable_but_not_writable(staff_a, monkeyp
     import json as _j
     from pathlib import Path
     pdf = Path(__file__).resolve().parents[2] / "fixtures/synthetic/integration/05_consultations/consultation_note_2026-11-19.pdf"
+    from tests.conftest import client_for
+    _attach_and_read(client_for("staff.b@demo.local"), f"first-{uuid.uuid4().hex[:4]}.pdf", pdf.read_bytes())   # 전제: 다른 사람이 이미 등록한 파일(시험 순서에 기대지 않음)
     sid, item, doc, st = _attach_and_read(staff_a, f"dup-{uuid.uuid4().hex[:4]}.pdf", pdf.read_bytes())
     assert item["outcome"] == "DUPLICATE" and st.status_code == 200
     seen = install(monkeypatch, "staff.a@demo.local", lambda n, last: call("get_session_attachments", {}) if n == 1 else text("확인"))

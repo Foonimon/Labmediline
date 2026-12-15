@@ -220,3 +220,19 @@ def test_web_results_follow_raw_3_month_preview_no_auto_delete(staff_a, gemini_o
     assert raw["web_sources"][0] >= 2
     with SessionLocal() as db:
         assert db.scalar(sel(func.count()).select_from(WebSource).where(WebSource.run_id == run["run_id"])) == 2
+
+
+def test_external_unit_conflict_with_internal_qc_is_flagged_not_judged(staff_a, gemini_on):
+    """v2.4 A-5(A3): 실제 Gemini 웹검색 경로에서도 외부 자료 단위가 내부 승인 QC 단위와 다르면 'CONFLICT' 로 표시만(어느 쪽이 맞는지 판단 안 함)."""
+    doc = json.loads(json.dumps(GROUNDED))
+    doc["candidates"][0]["groundingMetadata"]["groundingSupports"][0]["segment"]["text"] = "HbA1c 단위: mmol/mol 로 보고한다"
+    seen = _chat([lambda m: _call("web_search", {"query": "HbA1c reporting unit"}),
+                  lambda m: {"role": "assistant", "content": "웹검색 결과"}])
+    _search(httpx.Response(200, json=doc))
+    sid, run = run_chat(staff_a, "HbA1c 보고 단위 웹검색해줘", provider="test_gemini")
+    res = _last(staff_a, sid)["content_blocks"]["evidence"]["web"]["results"]
+    hit = [r for r in res if r["verification_status"] == "CONFLICT"]
+    assert hit and hit[0]["conflicts"][0]["analyte"] == "HbA1c" and hit[0]["conflicts"][0]["external"] == "mmol/mol"
+    assert "%" in hit[0]["conflicts"][0]["internal"] and hit[0]["snippet"]                  # 발췌는 그대로(바꾸지 않음)
+    tool = _tool_result(seen[1]["messages"])
+    assert tool["conflicts"] and "판단하지 말고" in tool["guide"]                              # 모델에게도 '확인 필요'로 알리라고
