@@ -25,7 +25,7 @@ DB migration 없음(운영 revision 0020 유지) — 이번 작업은 표 구조
 프런트: `components/Markdown.tsx`·`DataChart.tsx`·`HermesLearning.tsx`·`ChatBubble.tsx`·`Shell.tsx`, `app/calls/page.tsx`·`chat/page.tsx`·`hermes/page.tsx`·`quality/page.tsx`·`personal-agent/page.tsx`, 의존성 next 15.5.29·react-markdown 10.1.0·remark-gfm 4.0.1(+postcss override). 백엔드 의존성 python-docx 1.1.2·python-pptx 1.0.2.
 
 ## 3. 관련 커밋(시간 순)
-`66b1ddc` PHASE 1(저장 동의·예산 예약·사후 검수) · `fa6e6ed` PHASE 1(사실 대조·의미 검색·최신성·보안 패치) · `3842a55` PHASE 1 §9 · `4e290ad` PHASE 2 · `0e2a94d` PHASE 3 · `0353e24` PART D · `eb11925` 쓰기 도구 검토·UAT 표 · `a317d49` PHASE 4 · `4e02a0a` 긴급 수정(채팅 HTTP 400) · (이 보고서 커밋).
+`66b1ddc` PHASE 1(저장 동의·예산 예약·사후 검수) · `fa6e6ed` PHASE 1(사실 대조·의미 검색·최신성·보안 패치) · `3842a55` PHASE 1 §9 · `4e290ad` PHASE 2 · `0e2a94d` PHASE 3 · `0353e24` PART D · `eb11925` 쓰기 도구 검토·UAT 표 · `a317d49` PHASE 4 · `4e02a0a`·`9c59ede`·`735204e` 운영 채팅 HTTP 400 수정(최종 근본 수정 `735204e`) · 보고서 커밋.
 
 ## 4. 추가·변경한 시험
 추가: `test_save_consent.py`·`test_budget_reservation.py`·`test_hermes_learning.py`·`test_chat_ux.py`·`test_calls.py`·`test_imagegen.py`·`test_model_compare.py`.
@@ -46,10 +46,15 @@ DB migration 없음(운영 revision 0020 유지) — 이번 작업은 표 구조
 
 ## 7. 기존 기능 회귀 여부
 전체 회귀에서 기존 시험 실패 없음(날짜 의존 1건은 시험 결함으로 수정). 메뉴 재배치는 주소를 바꾸지 않음.
-**운영 회귀 1건(복구됨)**: `eb11925` 배포 뒤 약 10분간(09:18~09:28 KST) 모든 직원 AI 채팅이 `GEMINI_HTTP_400` — 새 문서 도구 스키마를 Gemini 가 거부. 모의 응답 시험으로는 잡히지 않았음. `4e02a0a` 로 수정·배포, 도구 스키마 호환성 시험 추가.
+**운영 회귀 1건(복구됨)**: `eb11925` 배포(09:18 KST)부터 `9c59ede` 배포(10:06 KST)까지 약 48분간 모든 직원 AI 채팅이 `GEMINI_HTTP_400`.
+- 실제 원인(운영 로그의 Gemini 거부 사유로 확인): `schema at top-level requires unspecified property 'title'`. 도구 스키마 축소 함수 `compact_schema` 가 메타데이터 `title` 을 지우면서 `title` 이라는 이름의 **필드**까지 지워, 새 도구 `register_call`·`make_document` 의 required 에만 `title` 이 남았다.
+- 1차 수정 `4e02a0a`(표 스키마 anyOf 제거)는 원인을 잘못 짚어 **해결하지 못함**(이전 판의 '약 10분·4e02a0a 로 복구' 기록은 틀렸음).
+- 2차 `9c59ede`: 400 이면 새 도구를 빼고 1회 재시도 + Gemini 거부 사유를 로그에 기록 → 10:18 KST 운영에서 재시도 후 200 연속 확인(채팅 복구, 단 새 도구는 그 대화에서 빠짐).
+- 근본 수정 `735204e`: `compact_schema` 가 properties·$defs 의 필드 이름을 보존. 시험 2종(required ⊆ properties, 축소 전후 필드 이름 동일) — 수정 전 코드에서 실패 확인.
+- 교훈: 모의 응답 시험은 실제 Gemini 스키마 검증을 대신하지 못함. 실패 시 외부 API 의 거부 본문을 처음부터 기록했어야 함.
 
 ## 8. 실제 운영 배포 SHA
-`3842a55`(PHASE 1) → `4e290ad`(PHASE 2) → `eb11925`(PHASE 3·PART D) → **`4e02a0a`(PHASE 4 + 긴급 수정, 현재 운영)**.
+`3842a55`(PHASE 1) → `4e290ad`(PHASE 2) → `eb11925`(PHASE 3·PART D) → `4e02a0a`(PHASE 4 + 1차 수정, 400 미해결) → `9c59ede`(400 시 재시도·원인 기록, 채팅 복구) → **`735204e`(근본 수정)** — 운영 반영 결과는 STATUS 에 기록.
 
 ## 9. Owner 승인·설정이 필요한 항목
 1. **캘린더 상세 공개 범위(FX-P1-CAL)**: 지금 캘린더·AI 일정 도구는 거래처 범위 안 일정 상세를 모든 직원에게 보여 줌. 12-15 결정('팀원은 외근·휴가만')은 업무 현황 화면 — 캘린더에도 적용할지.
