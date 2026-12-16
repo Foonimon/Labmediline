@@ -1025,3 +1025,26 @@ def list_calls(ctx, a: ListCallsIn):
     return _out("OK" if rows else "EMPTY", ctx, records=[calls.as_dict(ctx.db, t, ctx.user) for t in rows], total=len(rows),
                 stats=calls.stats(ctx.db, ctx.user, ctx.allowed, 30))
 
+
+# ------------------------------------------------------------------ 지시서 §19 이미지 생성(운영 미활성 — Owner 승인 후)
+class GenerateImageIn(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    prompt: str = Field(min_length=3, max_length=2000, description="만들 이미지 설명(교육 자료·안내문·인포그래픽 등). 검사 수치 그래프는 make_chart")
+    edit_file_id: str | None = Field(default=None, max_length=32, description="고칠 이전 생성 이미지 file_id(지원 모델에서만)")
+
+
+def generate_image(ctx, a: GenerateImageIn):
+    """이미지 생성 — 꺼져 있으면 BLOCKED(호출 없음). 이미지가 오지 않으면 실패(가짜 이미지 없음)."""
+    from .tools import _out
+    from .. import imagegen
+    try:
+        f = imagegen.generate(ctx.db, ctx.user, a.prompt, a.edit_file_id)
+    except imagegen.ImageGenBlocked as e:
+        return _out("BLOCKED", ctx, error=str(e), note="이미지를 만들지 못했다고 사실대로 답하세요(만들었다고 말하지 않음).")
+    except imagegen.ImageGenError as e:
+        return _out("ERROR", ctx, error=str(e))
+    from ..audit import audit
+    audit(ctx.db, org_id=ctx.user.org_id, actor_id=ctx.user.user_id, action="image.generate", target_type="generated_file", target_id=f["file_id"],
+          trace_id=ctx.trace_id, detail={"model": f["model"], "cost_usd": f["cost_usd"], "edited_from": a.edit_file_id})
+    return _out("OK", ctx, records=[{k: f.get(k) for k in ("file_id", "filename", "format", "size", "url", "model", "cost_usd", "caption", "db_registered")}], total=1)
+

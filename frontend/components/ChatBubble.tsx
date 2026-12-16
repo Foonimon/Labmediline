@@ -51,6 +51,12 @@ export function Bubble({ m, selected, onSelect, onOpen, onChoice, sessionId }: {
       {Array.isArray(b.comparison_charts) && b.comparison_charts.length > 0 && <CorrelationCharts charts={b.comparison_charts} />}
       {Array.isArray(b.charts) && b.charts.map((c: any, i: number) => <DataChart key={i} c={c} />)}
       {Array.isArray(b.generated_files) && b.generated_files.length > 0 && <FileCards files={b.generated_files} />}
+      {Array.isArray(b.generated_images) && b.generated_images.length > 0 && <div className="row" style={{ flexWrap: "wrap", gap: 8, marginTop: 6 }} onClick={(e) => e.stopPropagation()}>
+        {b.generated_images.map((g: any) => <figure key={g.file_id} className="gen-img">
+          <a href={g.url} target="_blank" rel="noopener noreferrer" title="크게 보기"><img src={g.url} alt={g.caption || "AI 생성 이미지"} loading="lazy" /></a>
+          <figcaption className="note">AI 생성 이미지 · {g.model} · 약 ${g.cost_usd} · <a href={g.url} download={g.filename}>저장</a> · 회사 DB 등록 아님</figcaption></figure>)}</div>}
+      {(b.evidence?.direct_tools || []).some((t: any) => t.tool === "generate_image" && (t.status === "BLOCKED" || t.result?.status === "BLOCKED")) &&
+        <div className="row" style={{ marginTop: 6 }}><Pill kind="p-warn" title="유료 이미지 모델은 Owner 승인 후 켜집니다">이미지 생성: 운영 미활성(Owner 승인 대기)</Pill></div>}
       {Array.isArray(b.master_change_ids) && b.master_change_ids.map((id: string) => <MasterChangeCard key={id} id={id} />)}
       {Array.isArray(b.activity_ids) && b.activity_ids.map((id: string) => <ActivityCard key={id} id={id} />)}
       {b.kind === "master_change" && (b.request_ids || (b.request_id ? [b.request_id] : [])).map((id: string) => <MasterChangeCard key={id} id={id} />)}

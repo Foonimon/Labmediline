@@ -182,6 +182,10 @@ class Settings(BaseSettings):
     assignment_manager_emails: str = ""    # (이전 이름, 호환)
     assign_avg_speed_kmh: float = 40.0   # 이동 시간 추정 평균 속도(PROPOSED, §19-D12 유료 지도 API 미결정)
     assign_detour_factor: float = 1.3    # 직선거리 → 도로 거리 우회계수(PROPOSED)
+    # 지시서 §19 이미지 생성 — Owner 승인 전 운영 미활성. 켜려면 셋 다 필요(모델 이름·장당 단가는 공식 문서 확인 후 Owner 가 정함).
+    image_gen_enabled: bool = False
+    image_gen_model: str = ""
+    image_gen_price_usd: float = 0.0
     assign_engineer_keywords: str = "엔지니어,기술,서비스,설치,engineer,field,CS,AS"   # 팀원 직함·직원 부서에 이 말이 있으면 엔지니어(지시서 §9.3)
     assign_conflict_minutes: int = 90    # 같은 날 이 시간 안에 다른 일정이 있으면 '일정 충돌' 표시
     gemini_embedding_model: str = "gemini-embedding-001"   # v2.4 의미 기반 사례 검색(OpenAI 호환 /embeddings). 비우면 글자·사전 유사도만

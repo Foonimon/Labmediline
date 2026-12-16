@@ -209,6 +209,9 @@ def _direct_agent(db, run, sess, user, umsg, text, task, allowed, findings, t0):
     dcharts = [t["result"]["chart"] for t in ok if t["tool"] == "make_chart" and t["result"].get("chart")]
     if dcharts:   # 지시서 §20: 서버가 DB 로 계산한 업무 그래프(화면 코드가 그림)
         blocks["charts"] = dcharts[:6]
+    imgs = [x for t in ok if t["tool"] == "generate_image" for x in t["result"].get("records") or []]
+    if imgs:      # 지시서 §19: 실제로 받은 이미지만(가짜 없음)
+        blocks["generated_images"] = imgs
     files = [x for t in ok if t["tool"] == "make_document" for x in t["result"].get("records") or []]
     if files:     # 지시서 §21: 생성 파일(내려받기) — 회사 DB 등록 아님
         blocks["generated_files"] = files

@@ -604,6 +604,7 @@ from . import visit_prep as _visit_prep  # noqa: E402
 from . import schedule_mutations  # noqa: E402
 
 REGISTRY = {
+    "generate_image": (_wt.GenerateImageIn, _wt.generate_image, "이미지 생성(교육·안내·인포그래픽) — 운영 미활성이면 BLOCKED. 검사 수치 그래프는 make_chart"),
     "register_call": (_wt.RegisterCallIn, _wt.register_call, "콜 접수 등록(거래처·장비·내용·접수 경로) — 콜 접수·처리 화면에 나옴"),
     "update_call": (_wt.UpdateCallIn, _wt.update_call, "콜 배정·진행·종결·해결 여부·서비스리포트 연결(종결≠해결)"),
     "list_calls": (_wt.ListCallsIn, _wt.list_calls, "콜 목록·접수/종결/해결 통계(읽기)"),

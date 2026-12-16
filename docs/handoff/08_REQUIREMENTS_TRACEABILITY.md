@@ -495,8 +495,8 @@ T01 검증 ID T01-01~12는 A33-AI-01/03/04/05, R-AI31-02/03 및 F06/F07/F08/F10 
 | FX-P3-CHART | §20 | DB 계산 그래프·조건·표본·근거·데이터 없으면 미생성 | LOCAL_PASS | `charts.py` · `test_chat_ux.py::test_make_chart_*` |
 | FX-P3-DOC | §21 | XLSX·DOCX·PPTX·PDF·MD 실제 파일·본인만·DB 미등록 표시 | LOCAL_PASS | `docgen.py` · `test_chat_ux.py::test_make_document_*` |
 | FX-P3-IMGIN | §18 | 원본 이미지 직접 판독 vs OCR 비교·정답셋 평가 | PENDING — 실자료 정답셋 필요(외부 전송 범위 Owner 확인) | — |
-| FX-P4-IMGGEN | §19 | 이미지 생성 | BLOCKED — 유료 이미지 모델 Owner 승인 전 미활성 | — |
-| FX-P4-G4 | §22 | Gemini 4 비교 | BLOCKED — 신규 유료 호출·모델 변경 Owner 승인 대상 | — |
+| FX-P4-IMGGEN | §19 | 이미지 생성 | IMPLEMENTED·MOCK_PASS — 운영 BLOCKED(유료 이미지 모델 Owner 승인 전 미활성) | `imagegen.py` · `test_imagegen.py` |
+| FX-P4-G4 | §22 | Gemini 4 비교 | 하네스 MOCK_PASS — 실제 비교 BLOCKED(신규 유료 호출 Owner 승인 대상) | `scripts/model_compare.py` · `test_model_compare.py` |
 
 ## 통합 지시서 PART D (2026-12-16) — 실무 화면, migration 없음
 | ID | 지시서 | 요구 | 상태 | 근거·시험 |

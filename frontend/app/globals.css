@@ -587,3 +587,4 @@ a.rcard:active{background:var(--sunk)}
 .dchart-legend{display:flex;flex-wrap:wrap;gap:10px;font-size:.8rem;margin:2px 0}.dchart-legend i{display:inline-block;width:10px;height:10px;border-radius:2px;margin-right:4px;vertical-align:middle}
 .file-card{display:flex;flex-direction:column;gap:2px;padding:8px 10px;border-radius:10px;box-shadow:var(--ring);text-decoration:none;color:inherit;max-width:100%}
 .file-card:hover{background:var(--ink-soft,rgba(127,127,127,.08))}
+.gen-img{margin:0;max-width:min(360px,100%)}.gen-img img{width:100%;border-radius:10px;box-shadow:var(--ring);cursor:zoom-in}

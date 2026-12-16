@@ -19,7 +19,8 @@ from .config import get_settings
 FORMATS = {"XLSX": "xlsx", "DOCX": "docx", "PPTX": "pptx", "PDF": "pdf", "MD": "md"}
 MIME = {"xlsx": "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
         "docx": "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
-        "pptx": "application/vnd.openxmlformats-officedocument.presentationml.presentation", "pdf": "application/pdf", "md": "text/markdown; charset=utf-8"}
+        "pptx": "application/vnd.openxmlformats-officedocument.presentationml.presentation", "pdf": "application/pdf", "md": "text/markdown; charset=utf-8",
+        "png": "image/png", "jpg": "image/jpeg", "webp": "image/webp"}
 MAX_BYTES = 20 * 1024 * 1024
 KEEP = 200
 
@@ -242,3 +243,19 @@ def get(user, file_id: str) -> tuple[Path, dict]:
     if meta.get("user_id") != str(user.user_id):
         raise FileNotFoundError
     return d / f"{file_id}.{meta['ext']}", meta
+
+
+def save_binary(user, data: bytes, ext: str, title: str, fmt: str, extra: dict | None = None) -> dict:
+    """생성 이미지 등 바이너리 저장(같은 보관 규칙·본인만 내려받기)."""
+    if ext not in MIME:
+        raise DocError("지원하지 않는 파일 형식")
+    if len(data) > MAX_BYTES:
+        raise DocError("파일이 20MB 를 넘습니다")
+    fid = uuid.uuid4().hex
+    d = _dir(user.user_id)
+    (d / f"{fid}.{ext}").write_bytes(data)
+    meta = {"file_id": fid, "filename": _safe_name(title, ext), "format": fmt, "ext": ext, "size": len(data), "title": title,
+            "created_at": datetime.now(timezone.utc).isoformat(), "user_id": str(user.user_id), "db_registered": False, **(extra or {})}
+    (d / f"{fid}.json").write_text(json.dumps(meta, ensure_ascii=False))
+    return {**meta, "url": f"/api/files/generated/{fid}", "status": "CREATED", "download": "AVAILABLE"}
+

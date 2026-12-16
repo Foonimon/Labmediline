@@ -43,7 +43,7 @@ READ_TOOLS = [
     "get_practical_tasks", "get_my_activities", "get_activity_kpi", "search_asset_holdings", "register_asset_holding", "prepare_visit", "get_session_attachments", "classify_attachment", "save_customer_note", "update_work_record", "record_activity", "link_record_material", "draft_master_change", "submit_master_change", "propose_record_registration", "save_work_record", "register_record", "get_my_questions", "answer_question", "ask_colleague", "find_related", "semantic_case_search", "nearby_same_model_customers",
     "save_personal_memory", "save_web_finding", "search_shared_knowledge", "ask_hermes", "save_chat_knowledge", "search_comparisons",
     "get_schedule_recommendation", "propose_schedule",   # REC-06(인터뷰 16): 일정 추천 조회·변경 제안(제안은 쓰기 없음)
-    "make_chart", "make_document", "register_call", "update_call", "list_calls",   # 지시서 §20·§21·§25: DB 계산 그래프·업무 자료 파일(정본 등록 아님)
+    "make_chart", "make_document", "register_call", "update_call", "list_calls", "generate_image",   # 지시서 §19·§20·§21·§25: DB 계산 그래프·업무 자료 파일(정본 등록 아님)
 ]
 
 # Tests inject MockTransport here (httpx for Gemini, httpx2 for Claude). Production uses the real network.
@@ -424,7 +424,7 @@ def ctx_allowed_tools(ctx) -> set:
     return set(READ_TOOLS) | ({"apply_schedule"} if ctx.calendar_run_id else set()) | ({"web_search"} if ctx.web_tool else set())
 
 
-WRITE_TOOLS = {"register_call", "update_call", "make_document", "apply_schedule", "draft_master_change", "submit_master_change", "propose_record_registration", "classify_attachment", "save_work_record", "register_record", "answer_question", "ask_colleague",
+WRITE_TOOLS = {"register_call", "update_call", "make_document", "generate_image", "apply_schedule", "draft_master_change", "submit_master_change", "propose_record_registration", "classify_attachment", "save_work_record", "register_record", "answer_question", "ask_colleague",
                "save_customer_note", "update_work_record", "record_activity", "link_record_material", "register_asset_holding",
                "save_personal_memory", "save_web_finding", "save_chat_knowledge"}
 _CLAIM = re.compile(r"(등록|변경|취소|추가|반영|생성|잡아?)\s*(을|를)?\s*(완료|했|하였|됐|되었|드렸|두었|놓았)")

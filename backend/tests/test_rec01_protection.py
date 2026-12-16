@@ -143,4 +143,4 @@ def test_write_tools_inventory_reviewed_for_rec01():
                                         "save_chat_knowledge", "save_work_record", "register_record", "answer_question", "ask_colleague",
                                         # 지시서 2026-12-16 검토: 콜 등록(거래처 권한 범위 검사·감사)·콜 갱신(접수자·담당자·관리자·팀장만, 개정 확인, 감사)
                                         # · 문서 파일(본인만 내려받기, 조회하지 않은 기록 번호 거부, DB 미등록, 감사)
-                                        "register_call", "update_call", "make_document"}
+                                        "register_call", "update_call", "make_document", "generate_image"}
