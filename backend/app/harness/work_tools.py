@@ -9,7 +9,7 @@
 import uuid
 from typing import Literal
 
-from pydantic import BaseModel, ConfigDict, Field, model_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 from sqlalchemy import func, or_, select
 
 from .. import master_changes as mc
@@ -919,12 +919,24 @@ def make_chart(ctx, a: MakeChartIn):
                 note="그래프는 서버가 DB 값으로 계산했습니다 — 답변에는 조건·기간·표본 수를 함께 말하고 숫자를 바꿔 쓰지 마세요.")
 
 
+class DocTableIn(BaseModel):
+    """Gemini 함수 스키마는 속성 없는 object 를 받지 않는다(HTTP 400) — 표는 열 이름·행(문자열 칸)으로 명시."""
+    model_config = ConfigDict(extra="forbid")
+    columns: list[str] = Field(default_factory=list, max_length=30, description="열 이름")
+    rows: list[list[str]] = Field(default_factory=list, max_length=2000, description="행마다 칸 값(숫자도 글자로)")
+
+    @field_validator("rows", mode="before")
+    @classmethod
+    def _cells_text(cls, v):   # 모델이 숫자 칸을 보내도 받는다(글자로)
+        return [[("" if c is None else str(c)) for c in (r or [])] for r in (v or [])] if isinstance(v, list) else v
+
+
 class DocSectionIn(BaseModel):
     model_config = ConfigDict(extra="forbid")
     heading: str = Field(default="", max_length=200)
     paragraphs: list[str] = Field(default_factory=list, max_length=50)
     bullets: list[str] = Field(default_factory=list, max_length=50)
-    table: dict | None = Field(default=None, description="{columns: [...], rows: [[...], ...]}")
+    table: DocTableIn = Field(default_factory=DocTableIn, description="표(열 이름·행, 없으면 비움)")   # anyOf 를 만들지 않게 선택값 대신 빈 표 기본
 
 
 class MakeDocumentIn(BaseModel):

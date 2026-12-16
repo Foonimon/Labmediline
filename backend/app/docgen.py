@@ -45,6 +45,8 @@ def _clean_sections(sections) -> list[dict]:
     for s in (sections or [])[:40]:
         s = s or {}
         tbl = s.get("table") or None
+        if tbl and not (tbl.get("columns") or tbl.get("rows")):
+            tbl = None
         if tbl:
             cols = [str(c)[:100] for c in (tbl.get("columns") or [])][:30]
             rows = [[("" if v is None else v) if isinstance(v, (int, float)) else str(v)[:1000] for v in (r or [])][:30] for r in (tbl.get("rows") or [])[:2000]]

@@ -145,7 +145,7 @@ def test_make_document_formats_fact_check_and_owner_only_download(staff_a, staff
         if fmt == "XLSX":
             import openpyxl
             wb = openpyxl.load_workbook(io.BytesIO(body))
-            assert [c.value for c in wb[wb.sheetnames[1]][2]] == ["합성", 1]
+            assert [c.value for c in wb[wb.sheetnames[1]][2]] == ["합성", "1"]   # 칸은 글자로(스키마 호환)
         elif fmt == "DOCX":
             import docx
             assert any("SR-0001" in p.text for p in docx.Document(io.BytesIO(body)).paragraphs)

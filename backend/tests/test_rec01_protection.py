@@ -144,3 +144,27 @@ def test_write_tools_inventory_reviewed_for_rec01():
                                         # 지시서 2026-12-16 검토: 콜 등록(거래처 권한 범위 검사·감사)·콜 갱신(접수자·담당자·관리자·팀장만, 개정 확인, 감사)
                                         # · 문서 파일(본인만 내려받기, 조회하지 않은 기록 번호 거부, DB 미등록, 감사)
                                         "register_call", "update_call", "make_document", "generate_image"}
+
+
+def test_tool_schemas_are_gemini_compatible():
+    """2026-12-16 운영 사고(GEMINI_HTTP_400): make_document 의 표 칸이 anyOf + additionalProperties:true(속성 없는 object)로 나가
+    Gemini 가 요청 전체를 거부 → 모든 직원 채팅 실패. 모델에 보내는 도구 스키마는 운영에서 검증된 구성만 쓴다:
+    anyOf 금지(선택값은 type 배열), additionalProperties 는 false 또는 스키마(dict)만, 중첩 object 는 properties 나 값 스키마를 가진다."""
+    from app.harness import direct_agent
+
+    def walk(x, path):
+        if isinstance(x, dict):
+            assert "anyOf" not in x and "oneOf" not in x and "allOf" not in x, f"{path}: anyOf/oneOf/allOf"
+            assert x.get("additionalProperties") is not True, f"{path}: additionalProperties true"
+            t = x.get("type")
+            if (t == "object" or (isinstance(t, list) and "object" in t)) and "." in path:
+                assert x.get("properties") or isinstance(x.get("additionalProperties"), dict), f"{path}: 속성 없는 중첩 object"
+            for k, v in x.items():
+                walk(v, f"{path}.{k}")
+        elif isinstance(x, list):
+            for i, v in enumerate(x):
+                walk(v, f"{path}[{i}]")
+    specs = direct_agent.tool_specs(direct_agent.READ_TOOLS + ["apply_schedule"])
+    assert {s["name"] for s in specs} >= {"make_document", "make_chart", "register_call", "generate_image"}
+    for s in specs:
+        walk(s["schema"], s["name"])
