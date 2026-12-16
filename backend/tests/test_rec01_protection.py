@@ -156,6 +156,9 @@ def test_tool_schemas_are_gemini_compatible():
         if isinstance(x, dict):
             assert "anyOf" not in x and "oneOf" not in x and "allOf" not in x, f"{path}: anyOf/oneOf/allOf"
             assert x.get("additionalProperties") is not True, f"{path}: additionalProperties true"
+            # 같은 날 2차 원인: 'title' 이라는 이름의 필드가 축소 과정에서 지워져 required 만 남음 → 'requires unspecified property'
+            missing = [r for r in x.get("required") or [] if r not in (x.get("properties") or {})]
+            assert not missing, f"{path}: required 에 있으나 properties 에 없음 {missing}"
             t = x.get("type")
             if (t == "object" or (isinstance(t, list) and "object" in t)) and "." in path:
                 assert x.get("properties") or isinstance(x.get("additionalProperties"), dict), f"{path}: 속성 없는 중첩 object"
@@ -168,3 +171,24 @@ def test_tool_schemas_are_gemini_compatible():
     assert {s["name"] for s in specs} >= {"make_document", "make_chart", "register_call", "generate_image"}
     for s in specs:
         walk(s["schema"], s["name"])
+
+
+def test_compact_schema_keeps_fields_named_title():
+    """compact_schema 는 메타데이터 title 만 지우고, 'title'·'default' 같은 이름의 필드는 보존해야 한다(2026-12-16 운영 400)."""
+    from app.harness import tools
+
+    def names(x, acc, path=""):
+        if isinstance(x, dict):
+            if isinstance(x.get("properties"), dict):
+                acc[path] = set(x["properties"])
+            for k, v in x.items():
+                names(v, acc, f"{path}/{k}")
+        elif isinstance(x, list):
+            for i, v in enumerate(x):
+                names(v, acc, f"{path}[{i}]")
+        return acc
+    for n, (m, _, _) in (tools.REGISTRY | tools.LIVE_REGISTRY).items():
+        raw = m.model_json_schema()
+        assert names(raw, {}) == names(tools.compact_schema(raw), {}), n
+    reg = tools.compact_schema(tools.REGISTRY["register_call"][0].model_json_schema())
+    assert "title" in reg["properties"] and "title" in reg["required"]

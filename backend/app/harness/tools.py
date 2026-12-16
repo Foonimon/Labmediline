@@ -699,7 +699,12 @@ def compact_schema(x):
             if isinstance(other.get("type"), str) and set(other) <= {"type", "format", "maxLength", "minLength", "maximum", "minimum", "enum", "pattern"}:
                 return {**base, **other, "type": [other["type"], "null"]}
             return {**base, "anyOf": [other, {"type": "null"}]}
-        return {k: compact_schema(v) for k, v in x.items() if k != "title" and not (k == "default" and v is None)}
+        out = {k: compact_schema(v) for k, v in x.items() if k not in ("title", "properties", "$defs") and not (k == "default" and v is None)}
+        # properties·$defs 의 키는 필드·정의 이름이다. 'title' 이라는 이름의 필드를 메타데이터로 오인해 지우면 안 된다.
+        for k in ("properties", "$defs"):
+            if isinstance(x.get(k), dict):
+                out[k] = {name: compact_schema(v) for name, v in x[k].items()}
+        return out
     if isinstance(x, list):
         return [compact_schema(v) for v in x]
     return x
