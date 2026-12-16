@@ -179,3 +179,22 @@ def test_chart_tool_through_agent_saves_chart_and_sends_model_summary(staff_a, g
         ch = m.content_blocks["charts"][0]
         assert ch["type"] == "bar" and isinstance(ch["series"][0]["points"], list) and ch["n"] > 0
         assert all("chart" not in (t.get("result") or {}) for t in m.content_blocks["evidence"]["direct_tools"])   # 한 번만 저장
+
+
+def test_gemini_400_on_new_tools_retries_without_them(staff_a, gemini_on, caplog):
+    """2026-12-16 운영 사고 재발 방지: 새 도구 스키마를 Gemini 가 거부(400)해도 그 도구들을 빼고 1회 재시도해 채팅은 계속된다(원인 문구는 로그)."""
+    import logging
+    seen = []
+
+    def h(req):
+        body = json.loads(req.content)
+        seen.append({t["function"]["name"] for t in body["tools"]})
+        if "make_chart" in seen[-1]:
+            return httpx.Response(400, json={"error": {"message": "Invalid schema (synthetic)"}})
+        return _ok("합성 정상 답변")
+    direct_agent.GEMINI_TRANSPORT = httpx.MockTransport(h)
+    with caplog.at_level(logging.WARNING, logger="labmediline.direct_agent"):
+        _sid, run = run_chat(staff_a, "합성 질문", provider="test_gemini")
+    assert run["status"] == "COMPLETED" and len(seen) == 2 and not (seen[1] & direct_agent.NEW_TOOLS)
+    assert any("gemini_400" in r.message and "Invalid schema" in r.message for r in caplog.records)
+    assert all("$ref" not in json.dumps(s["schema"]) for s in direct_agent.tool_specs(direct_agent.READ_TOOLS))   # 참조 펼침

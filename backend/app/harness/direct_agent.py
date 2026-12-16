@@ -153,13 +153,34 @@ INTERNAL_GUIDE = """
 - '메모'는 본인 개인 메모로 이 대화에 정리만 한다. 사용자가 거래처 공용 특이사항으로 남기라고 명시할 때만 save_customer_note 를 쓴다."""
 
 
+# 2026-12-16 추가 도구 — Gemini 가 스키마를 거부(400)하면 이 도구들을 빼고 1회 재시도(채팅 중단 방지)
+NEW_TOOLS = {"make_chart", "make_document", "register_call", "update_call", "list_calls", "generate_image"}
+
+
+def _inline_refs(schema: dict) -> dict:
+    """$ref·$defs 를 펼쳐 한 덩어리 스키마로(중첩 참조를 Gemini 가 못 푸는 경우 방지)."""
+    defs = schema.get("$defs") or {}
+
+    def walk(x, depth=0):
+        if isinstance(x, dict):
+            ref = x.get("$ref")
+            if isinstance(ref, str) and ref.startswith("#/$defs/") and depth < 8:
+                base = {k: v for k, v in x.items() if k != "$ref"}
+                return walk({**defs.get(ref.split("/")[-1], {}), **base}, depth + 1)
+            return {k: walk(v, depth) for k, v in x.items() if k != "$defs"}
+        if isinstance(x, list):
+            return [walk(v, depth) for v in x]
+        return x
+    return walk(schema)
+
+
 def tool_specs(names: list[str]) -> list[dict]:
     reg = tools.REGISTRY | tools.LIVE_REGISTRY
     out = []
     for n in names:
         if n in reg:
             model, _, desc = reg[n]
-            out.append({"name": n, "description": desc, "schema": tools.compact_schema(model.model_json_schema())})
+            out.append({"name": n, "description": desc, "schema": _inline_refs(tools.compact_schema(model.model_json_schema()))})
     return out
 
 
@@ -632,6 +653,14 @@ def _gemini(ctx, system, msgs, specs, max_rounds, trace, budget, on_text=None):
                         on_text(f"(AI 사용량 한도로 {int(wait_s)}초 기다린 뒤 다시 시도합니다…)")
                     time.sleep(wait_s)
                     model_idx = 0
+                    continue
+            if r.status_code == 400:
+                # 2026-12-16 운영 사고: 도구 스키마 하나를 Gemini 가 거부하면 모든 채팅이 400. 원인 문구를 남기고(대화 내용 아님),
+                # 새로 추가한 도구를 빼고 한 번 다시 보내 채팅 자체는 계속 되게 한다.
+                log.warning("direct_agent gemini_400 trace=%s body=%s", ctx.trace_id, (r.text or "")[:800].replace("\n", " "))
+                if not usage.get("schema_retry") and any(f["function"]["name"] in NEW_TOOLS for f in fns):
+                    usage["schema_retry"] = True
+                    fns = [f for f in fns if f["function"]["name"] not in NEW_TOOLS]
                     continue
             if r.status_code != 200:
                 raise AgentError(f"GEMINI_HTTP_{r.status_code}", r.text[:200])
