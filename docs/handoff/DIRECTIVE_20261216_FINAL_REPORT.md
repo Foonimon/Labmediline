@@ -50,7 +50,7 @@ DB migration 없음(운영 revision 0020 유지) — 이번 작업은 표 구조
 - 실제 원인(운영 로그의 Gemini 거부 사유로 확인): `schema at top-level requires unspecified property 'title'`. 도구 스키마 축소 함수 `compact_schema` 가 메타데이터 `title` 을 지우면서 `title` 이라는 이름의 **필드**까지 지워, 새 도구 `register_call`·`make_document` 의 required 에만 `title` 이 남았다.
 - 1차 수정 `4e02a0a`(표 스키마 anyOf 제거)는 원인을 잘못 짚어 **해결하지 못함**(이전 판의 '약 10분·4e02a0a 로 복구' 기록은 틀렸음).
 - 2차 `9c59ede`: 400 이면 새 도구를 빼고 1회 재시도 + Gemini 거부 사유를 로그에 기록 → 10:18 KST 운영에서 재시도 후 200 연속 확인(채팅 복구, 단 새 도구는 그 대화에서 빠짐).
-- 근본 수정 `735204e`: `compact_schema` 가 properties·$defs 의 필드 이름을 보존. 시험 2종(required ⊆ properties, 축소 전후 필드 이름 동일) — 수정 전 코드에서 실패 확인.
+- 근본 수정 `735204e`: `compact_schema` 가 properties·$defs 의 필드 이름을 보존. 시험 2종(required ⊆ properties, 축소 전후 필드 이름 동일) — 수정 전 코드에서 실패 확인. 운영 `2e2682a` 에서 LIVE_PASS: 12-16 20:49~21:39 KST 실제 채팅 Gemini 호출 200 65건·503 4건·400 0건.
 - 교훈: 모의 응답 시험은 실제 Gemini 스키마 검증을 대신하지 못함. 실패 시 외부 API 의 거부 본문을 처음부터 기록했어야 함.
 
 ## 8. 실제 운영 배포 SHA
