@@ -67,3 +67,13 @@
   - 한계: 덤프가 운영과 **같은 Railway 프로젝트(api 볼륨)** 에 있음 — 프로젝트·볼륨 손실에는 대비 못 함(외부 보관은 신규 서비스·비용 → 별도 결정). api 볼륨 500MB 라 덤프 2개 보관.
 
 - **Owner 확인(2026-12-03 밤)**: 실제 계정은 Trial(설정 변경 불가). 볼륨 확장은 Hobby 전환(12-04 또는 12-08) 후, 외부 백업 보관 없이 진행. 전환 전까지 api 볼륨 500MB 에 덤프 2개(각 수 MB)만 보관 — 용량 여유 충분.
+
+
+## 8. migration 직전 자동 백업(Owner 2026-12-18 '백업도 니가 하고')
+- `start.sh` 가 `alembic upgrade head` 앞에서 `python -m scripts.pre_migration_backup` 실행.
+  - 대기 migration 없음 → 백업 생략(평소 재시작에 영향 없음). 빈 DB → 생략.
+  - 대기 migration 있음 → `app.backup.run(restore=True)`: 스냅샷 pg_dump -Fc → pg_restore --list → 임시 PG18 클러스터 복원 → revision·행 수·핵심 표 해시·참조·원본 파일 대조. 통과해야 migration 진행.
+  - 실패(도구 없음·덤프 실패·대조 불일치·DB 연결 실패) → 이번 시작에서 migration 을 적용하지 않고 기존 구조로 계속 실행, 경고 로그. 관리자 확인 후 재배포.
+  - 통과한 덤프는 일일 회전(최근 2개)과 별도로 `_backups/premigration/<from>-to-<to>-db-*.dump`(+json 지문)에 최근 5개 보관. audit `backup.check`(reason `pre-migration A->B`).
+- 격리 QA 리허설(2026-12-18): 0020 상태에서 사전 백업(표 85·행 3,434)·복원 시험 통과 → 0021 적용 → 재시작 시 생략 확인. DB 연결 실패 시 migration 보류 경로도 확인.
+- 한계: 덤프는 운영과 같은 Railway 프로젝트(api 볼륨)에 있음(외부 보관은 별도 결정). 복원은 수동(pg_restore) — 코드 롤백 ≠ DB 롤백.
