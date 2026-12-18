@@ -1570,3 +1570,49 @@ class ComparisonResult(Base):
     diff_pct: Mapped[Decimal | None] = mapped_column(Numeric(18, 4))
     external_in_range: Mapped[bool | None] = mapped_column(Boolean)
     internal_in_range: Mapped[bool | None] = mapped_column(Boolean)
+
+
+# ---------------------------------------------------------------- 0021 장비별 시약 PARAMETER(Owner 2026-12-18, 구조만 먼저)
+class ReagentParameterSet(Base):
+    """장비 모델 × 검사 항목 × 시약 × 버전 = 파라미터 묶음 1개. 같은 모델·항목·시약에 ACTIVE 는 1개(부분 고유 색인).
+    새 버전은 이전 묶음을 SUPERSEDED 로 남긴다(삭제 없음). 원본(엑셀 매뉴얼 시트)을 추적한다."""
+    __tablename__ = "reagent_parameter_sets"
+    set_id: Mapped[uuid.UUID] = pk()
+    org_id: Mapped[uuid.UUID] = fk("orgs.org_id")
+    model_id: Mapped[uuid.UUID | None] = fk("equipment_models.model_id", True)
+    model_name: Mapped[str] = mapped_column(String(100), nullable=False)
+    manufacturer: Mapped[str | None] = mapped_column(String(100))
+    test_item: Mapped[str] = mapped_column(String(100), nullable=False)
+    reagent_name: Mapped[str] = mapped_column(String(200), nullable=False, default="", server_default="")
+    reagent_maker: Mapped[str | None] = mapped_column(String(100))
+    catalog_no: Mapped[str | None] = mapped_column(String(100))
+    parameter_version: Mapped[str | None] = mapped_column(String(50))
+    effective_from: Mapped[date | None] = mapped_column(Date)
+    status: Mapped[str] = mapped_column(String(12), nullable=False, default="PROPOSED", server_default="PROPOSED")  # PROPOSED|ACTIVE|SUPERSEDED|VOID
+    supersedes_set_id: Mapped[uuid.UUID | None] = fk("reagent_parameter_sets.set_id", True)
+    source_knowledge_id: Mapped[uuid.UUID | None] = fk("knowledge_documents.knowledge_id", True)
+    source_document_id: Mapped[uuid.UUID | None] = fk("documents.document_id", True)
+    source_sheet: Mapped[str | None] = mapped_column(String(120))
+    source_page: Mapped[int | None] = mapped_column(Integer)
+    note: Mapped[str | None] = mapped_column(Text)
+    created_by: Mapped[uuid.UUID] = fk("users.user_id")
+    created_at: Mapped[datetime] = created()
+    approved_by: Mapped[uuid.UUID | None] = fk("users.user_id", True)
+    approved_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+
+class ReagentParameter(Base):
+    """파라미터 묶음 안 항목 1줄. 원문 값(value_text)은 항상 보존, 숫자면 value_num 도."""
+    __tablename__ = "reagent_parameters"
+    param_id: Mapped[uuid.UUID] = pk()
+    set_id: Mapped[uuid.UUID] = fk("reagent_parameter_sets.set_id")
+    org_id: Mapped[uuid.UUID] = fk("orgs.org_id")
+    seq: Mapped[int] = mapped_column(Integer, nullable=False)
+    section: Mapped[str | None] = mapped_column(String(100))
+    name: Mapped[str] = mapped_column(String(200), nullable=False)
+    value_text: Mapped[str] = mapped_column(Text, nullable=False)
+    value_num: Mapped[Decimal | None] = mapped_column(Numeric(18, 6))
+    unit: Mapped[str | None] = mapped_column(String(40))
+    source_row: Mapped[int | None] = mapped_column(Integer)
+    source_col: Mapped[str | None] = mapped_column(String(10))
+    created_at: Mapped[datetime] = created()
