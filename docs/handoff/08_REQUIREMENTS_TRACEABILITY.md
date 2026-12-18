@@ -505,4 +505,7 @@ T01 검증 ID T01-01~12는 A33-AI-01/03/04/05, R-AI31-02/03 및 F06/F07/F08/F10 
 | FX-PD-CALL | §25 | 콜 접수→배정→처리→결과·해결→SR 연결→종결, 통계, 종결≠해결 | LOCAL_PASS | `calls.py`·`/calls` · `test_calls.py` |
 | FX-PD-ROLE | §24 | 역할별 첫 화면 | PARTIAL — 기존 화면 조합, 전용 화면 미구현 | — |
 | FX-PD-STATUS | §26 | 검수·등록·통계 상태 표시 정합성 | PARTIAL — Hermes 배지·품질 평가 고정 문구 수정, 나머지 화면 UAT 점검 | `ChatBubble.tsx`·`api/quality.py` |
+| SV-01 | Owner 2026-12-18 | 고객사 관리자 계정(직원 업무 기록 점검용, 조회 전용) | IMPLEMENTED·LOCAL_PASS — 역할 `SUPERVISOR`(migration 없음, users.role 제약 없음). 직원 계정 화면에서 역할 선택. 개인 AI 에이전트 없음. 서버 공통 검사(`security.current_user`)가 `/api/auth/`·`/api/oversight/` 밖의 모든 API 를 403 `SUPERVISOR_READ_ONLY` 로 거부, 화면은 현황·내 계정만. 동료 선택·질문 대상·팀원 현황에서 제외 | `security.py`·`api/users.py`·`Shell.tsx`·`tests/test_oversight.py` |
+| SV-02 | Owner 2026-12-18 | 직원별 AI 활용률·DB 저장량 일·주·월 한 화면 | IMPLEMENTED·LOCAL_PASS — `/oversight`: 기간 합계·이전 기간 대비, 추이(14일·8주·6개월, 지표별 막대 2개·표 보기), 직원별 AI 요청·사용일/평일·DB 도구·저장 도구·저장 기록(유형별)·점검 신호. 대화 내용·대화 제목은 집계·표시하지 않음(횟수만) | `oversight.py`·`api/oversight.py`·`app/oversight/page.tsx` |
+| SV-03 | Owner 2026-12-18 | 직원별 작성 내용 요약(한 화면) | IMPLEMENTED·LOCAL_PASS — 직원 선택 시 서비스리포트(증상·조치·결과, 빈칸 표시)·업무 활동(확인 여부)·콜·거래처 메모·상담·일정을 저장된 칸만 줄여 표시(AI 생성 요약 아님, 외부 전송 없음). 열람은 감사 기록(`oversight.staff_view`, 내용 없음). OWNER_ACCEPTED 대기 | 같은 파일 |
 

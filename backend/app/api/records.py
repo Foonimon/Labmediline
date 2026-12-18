@@ -232,7 +232,7 @@ def lookup_customers(q: str = "", limit: int = Query(20, ge=1, le=50), user: Use
 @router.get("/api/lookup/staff")
 def lookup_staff(q: str = "", limit: int = Query(20, ge=1, le=50), user: User = Depends(current_user), db: Session = Depends(get_db)):
     """REC-08: 공동 수행자 선택용 동료 검색 — 같은 회사 활성 직원의 이름·부서만(이메일·역할·권한 정보 없음)."""
-    base = select(User).where(User.org_id == user.org_id, User.active.is_(True))
+    base = select(User).where(User.org_id == user.org_id, User.active.is_(True), User.role != "SUPERVISOR")   # 고객사 관리자는 동료 아님
     if q.strip():
         base = base.where(User.name.ilike(f"%{q.strip()}%"))
     rows = db.scalars(base.order_by(User.name).limit(limit)).all()

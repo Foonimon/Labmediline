@@ -26,7 +26,7 @@ def find_staff(db, org_id, who: str) -> User:
     w = (who or "").strip()
     if not w:
         raise QuestionError("누구에게 물을지 이름이나 이메일을 적어 주세요")
-    q = select(User).where(User.org_id == org_id, User.active.is_(True))
+    q = select(User).where(User.org_id == org_id, User.active.is_(True), User.role != "SUPERVISOR")   # 고객사 관리자는 질문 대상 아님(조회 전용)
     if "@" in w:
         rows = list(db.scalars(q.where(User.email == w.lower())))
     else:

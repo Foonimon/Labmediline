@@ -588,3 +588,30 @@ a.rcard:active{background:var(--sunk)}
 .file-card{display:flex;flex-direction:column;gap:2px;padding:8px 10px;border-radius:10px;box-shadow:var(--ring);text-decoration:none;color:inherit;max-width:100%}
 .file-card:hover{background:var(--ink-soft,rgba(127,127,127,.08))}
 .gen-img{margin:0;max-width:min(360px,100%)}.gen-img img{width:100%;border-radius:10px;box-shadow:var(--ring);cursor:zoom-in}
+
+/* ---------- 직원 활용 현황(고객사 관리자·관리자, Owner 2026-12-18) ---------- */
+.ov-ctl{gap:6px}.ov-ctl .input{width:auto;min-width:150px}
+.ov-trend{margin:0;display:flex;flex-direction:column;gap:6px;min-width:0}
+.ov-trend figcaption{display:flex;justify-content:space-between;align-items:baseline;gap:8px;flex-wrap:wrap;font-size:.86rem}
+.ov-bars{display:flex;align-items:flex-end;gap:2px;height:120px;border-bottom:1px solid var(--line-2)}
+.ov-col{flex:1 1 0;min-width:0;height:100%;display:flex;align-items:flex-end;justify-content:center;border:0;background:transparent;padding:0 1px;cursor:default;border-radius:4px 4px 0 0}
+.ov-col i{display:block;width:100%;max-width:28px;background:color-mix(in srgb,var(--ink) 38%,var(--surface));border-radius:4px 4px 0 0}
+.ov-col.cur i{background:var(--ink)}
+.ov-col.on,.ov-col:focus-visible{background:var(--sunk);outline:none}
+.ov-axis{display:flex;gap:2px}.ov-axis span{flex:1 1 0;min-width:0;text-align:center;font-size:.68rem;color:var(--faint);white-space:nowrap;overflow:visible}
+.ov-mini{display:block;height:4px;margin-top:3px;background:var(--sunk);border-radius:2px;overflow:hidden;min-width:48px}
+.ov-mini i{display:block;height:100%;background:var(--ink);border-radius:2px}
+.ov-tbl tr.on td{background:var(--sunk)}
+.ov-types{font-size:.8rem}.ov-types span{display:inline-block;margin:0 8px 2px 0;white-space:nowrap}
+.ov-headline{margin:0;font-weight:600;line-height:1.5}
+.ov-sec h3{font-size:.9rem;margin:6px 0 4px}
+.ov-sec ul{list-style:none;margin:0;padding:0;display:flex;flex-direction:column;gap:6px}
+.ov-sec li{padding:8px 10px;border:1px solid var(--line);border-radius:var(--r);font-size:.86rem;display:flex;flex-direction:column;gap:4px;min-width:0;overflow-wrap:anywhere}
+.ov-flow{display:grid;gap:2px}.ov-flow em{font-style:normal;color:var(--muted);font-size:.76rem;margin-right:6px}
+.ov-nav{display:flex;gap:6px;align-items:center;flex-wrap:nowrap;min-width:0}.ov-nav .input{min-width:0;flex:1 1 150px}
+.ov-tbl td:first-child{white-space:nowrap}
+.ov-cards{display:none;list-style:none;margin:0;padding:0;flex-direction:column;gap:8px}
+.ov-cards button{width:100%;text-align:left;border:1px solid var(--line);border-radius:var(--r);background:var(--surface);color:var(--fg);padding:10px 12px;display:flex;flex-direction:column;gap:6px;font:inherit}
+.ov-cards button.on{background:var(--sunk);border-color:var(--line-2)}
+.ov-card-nums{display:flex;flex-wrap:wrap;gap:4px 14px;font-size:.84rem;color:var(--muted)}.ov-card-nums b{color:var(--fg)}
+@media (max-width:640px){.ov-wide{display:none}.ov-cards{display:flex}}

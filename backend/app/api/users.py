@@ -67,16 +67,18 @@ def create_user(body: UserIn, admin: User = Depends(require_admin), db: Session 
     email = body.email.strip().lower()
     if not EMAIL_RE.match(email):
         raise err(422, "INVALID", "이메일 형식이 아닙니다")
-    if body.role not in ("STAFF", "ADMIN"):
-        raise err(422, "INVALID", "역할은 STAFF·ADMIN")
+    if body.role not in ("STAFF", "ADMIN", "SUPERVISOR"):
+        raise err(422, "INVALID", "역할은 STAFF(직원)·ADMIN(관리자)·SUPERVISOR(고객사 관리자, 조회 전용)")
     if db.scalar(select(User).where(func.lower(User.email) == email)):
         raise err(409, "DUPLICATE", "이미 등록된 이메일입니다")
     pw = _temp_password()
+    supervisor = body.role == "SUPERVISOR"   # 고객사 관리자: 조회 전용 — 개인 AI 에이전트·AI 시험 허용 없음
     u = User(org_id=admin.org_id, email=email, name=body.name.strip(), role=body.role, department=body.department.strip(),
-             password_hash=hash_password(pw), ai_test_enabled=body.ai_test_enabled, must_change_password=True)
+             password_hash=hash_password(pw), ai_test_enabled=body.ai_test_enabled and not supervisor, must_change_password=True)
     db.add(u)
     db.flush()
-    db.add(Agent(user_id=u.user_id, org_id=admin.org_id, policy_version=get_settings().policy_version))  # 직원별 개인 에이전트 1개
+    if not supervisor:
+        db.add(Agent(user_id=u.user_id, org_id=admin.org_id, policy_version=get_settings().policy_version))  # 직원별 개인 에이전트 1개
     audit(db, org_id=admin.org_id, actor_id=admin.user_id, action="user.create", target_type="user", target_id=u.user_id,
           detail={"email": email, "role": body.role, "ai_test_enabled": body.ai_test_enabled})
     db.commit()
@@ -90,8 +92,8 @@ def patch_user(user_id: str, body: UserPatch, admin: User = Depends(require_admi
         raise err(404, "NOT_FOUND", "사용자 없음")
     if u.user_id == admin.user_id and (body.active is False or (body.role and body.role != "ADMIN")):
         raise err(409, "SELF", "본인 계정의 관리자 권한 해제·비활성화는 할 수 없습니다")
-    if body.role is not None and body.role not in ("STAFF", "ADMIN"):
-        raise err(422, "INVALID", "역할은 STAFF·ADMIN")
+    if body.role is not None and body.role not in ("STAFF", "ADMIN", "SUPERVISOR"):
+        raise err(422, "INVALID", "역할은 STAFF(직원)·ADMIN(관리자)·SUPERVISOR(고객사 관리자, 조회 전용)")
     changes = body.model_dump(exclude_none=True)
     for k, v in changes.items():
         setattr(u, k, v.strip() if isinstance(v, str) else v)

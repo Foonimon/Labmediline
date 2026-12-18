@@ -8,7 +8,7 @@ import { api } from "@/lib/api";
 import { Loading, ToastProvider } from "./ui";
 import { LoginNotice } from "./LoginNotice";
 
-export type Me = { user_id: string; email: string; name: string; role: "ADMIN" | "STAFF"; department: string; org_name: string; agent_id: string; policy_version: string; must_change_password?: boolean; is_owner?: boolean; test_ai?: { provider: string; label: string; model: string; fallback?: string }[]; ai_models?: { provider: string; family: string; model: string; available: boolean; reason: string }[] };
+export type Me = { user_id: string; email: string; name: string; role: "ADMIN" | "STAFF" | "SUPERVISOR"; department: string; org_name: string; agent_id: string; policy_version: string; must_change_password?: boolean; is_owner?: boolean; test_ai?: { provider: string; label: string; model: string; fallback?: string }[]; ai_models?: { provider: string; family: string; model: string; available: boolean; reason: string }[] };
 const MeCtx = createContext<Me | null>(null);
 export const useMe = () => useContext(MeCtx) as Me;
 
@@ -21,7 +21,7 @@ export function SideSlot({ children }: { children: ReactNode }) {
 /** 드로어 닫기 — 모바일에서 세션 선택 후 호출 */
 export const closeDrawer = () => document.documentElement.removeAttribute("data-drawer");
 
-const NAV: { href: string; label: string; icon: string; admin?: boolean; group?: string }[] = [
+const NAV: { href: string; label: string; icon: string; admin?: boolean; group?: string; oversight?: boolean }[] = [
   { href: "/personal-agent", label: "오늘 · 브리핑·확인할 것", icon: "M12 12a4 4 0 1 0 0-8 4 4 0 0 0 0 8zM5 20c0-3 3-6 7-6s7 3 7 6", group: "오늘" },
   { href: "/practical-team", label: "업무 현황(미처리·마감)", icon: "M4 13h6V4H4zm10 7h6V4h-6zM4 20h6v-4H4z" },
   { href: "/chat", label: "AI 업무 채팅", icon: "M4 5h16v11H8l-4 4z", group: "AI 채팅" },
@@ -37,6 +37,7 @@ const NAV: { href: string; label: string; icon: string; admin?: boolean; group?:
   { href: "/activities", label: "업무 활동", icon: "M4 19h16M6 16l4-5 3 3 5-7" },
   { href: "/", label: "기존 데이터 현황", icon: "M4 5h16v14H4zM4 10h16" },
   { href: "/dashboard", label: "캘린더(개인·팀 일정)", icon: "M4 6h16v14H4zM4 10h16M8 3v4m8-4v4", group: "일정" },
+  { href: "/oversight", label: "직원 활용 현황", icon: "M4 20V10m5 10V4m5 16v-8m5 8V7", oversight: true, group: "관리" },
   { href: "/integration", label: "데이터 통합 관리", icon: "M12 3v12m0 0-4-4m4 4 4-4M4 17v3h16v-3", admin: true, group: "데이터·품질 (관리자)" },
   { href: "/ops-load", label: "운영 자료 적재", icon: "M4 4h16v6H4zM4 14h16v6H4zM8 7h.01M8 17h.01", admin: true },
   { href: "/asset-reconcile", label: "자산 대장 대조", icon: "M4 6h16M4 12h16M4 18h10M18 16l2 2 3-4", admin: true },
@@ -55,6 +56,8 @@ const NAV: { href: string; label: string; icon: string; admin?: boolean; group?:
 export const Ico = ({ d, size = 18 }: { d: string; size?: number }) => (
   <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d={d} /></svg>
 );
+
+const SV_PATHS = ["/oversight", "/account"];
 
 export function Shell({ children }: { children: ReactNode }) {
   const [me, setMe] = useState<Me | null>(null);
@@ -77,8 +80,13 @@ export function Shell({ children }: { children: ReactNode }) {
   }, []);
   // Owner 2026-12-14: 에이전트 탭 빨간 점 — 답해야 할 질문·읽지 않은 브리핑·미처리 업무 건수(1분마다, 화면 이동 때 갱신)
   const [badge, setBadge] = useState<{ total: number; questions: number; briefings_unread: number; tasks_open: number } | null>(null);
+  // Owner 2026-12-18: 고객사 관리자(SUPERVISOR)는 조회 전용 — 직원 활용 현황·내 계정만. 다른 주소로 오면 현황으로 보낸다.
+  const sv = me?.role === "SUPERVISOR";
   useEffect(() => {
-    if (!me) return;
+    if (sv && !SV_PATHS.some((p) => path.startsWith(p))) router.replace("/oversight");
+  }, [sv, path, router]);
+  useEffect(() => {
+    if (!me || sv) return;
     let alive = true;
     const load = () => api.get<any>("/api/me/badges").then((b) => { if (alive) setBadge(b); }).catch(() => undefined);
     load();
@@ -108,14 +116,14 @@ export function Shell({ children }: { children: ReactNode }) {
               </button>
             ) : <span className="icon-btn" aria-hidden="true" />}
             <span className="tb-title">{cur?.label || "Labmediline"}</span>
-            <button className="icon-btn" aria-label="새 대화 시작" onClick={() => (path.startsWith("/chat") ? window.dispatchEvent(new Event("lml:new-chat")) : router.push("/chat?new=1"))}><Ico d="M12 5v14M5 12h14" size={20} /></button>
+            {sv ? <span className="icon-btn" aria-hidden="true" /> : <button className="icon-btn" aria-label="새 대화 시작" onClick={() => (path.startsWith("/chat") ? window.dispatchEvent(new Event("lml:new-chat")) : router.push("/chat?new=1"))}><Ico d="M12 5v14M5 12h14" size={20} /></button>}
             <button className="icon-btn" aria-label="메뉴 열기" onClick={toggle}><Ico d="M4 7h16M4 12h16M10 17h10" size={20} /></button>
           </header>
           <div className="scrim" onClick={closeDrawer} aria-hidden="true" />
           <nav className="side" aria-label="주 메뉴" data-size="side-w">
             <div className="brand"><span className="mark" aria-hidden="true" />Labmediline<small>통합 AI 업무지원 · MVP</small></div>
             <div className="nav-links">
-            {NAV.filter((n) => !n.admin || me.role === "ADMIN").map((n) => (
+            {NAV.filter((n) => (sv ? SV_PATHS.includes(n.href) : n.oversight ? me.role === "ADMIN" : !n.admin || me.role === "ADMIN")).map((n) => (
                 <div key={n.href} style={{ display: "contents" }}>
                   {n.group && <div className="grp">{n.group}</div>}
                   <Link href={n.href} className={isOn(n.href) ? "on" : ""}><Ico d={n.icon} />{n.label}
@@ -130,13 +138,13 @@ export function Shell({ children }: { children: ReactNode }) {
             <Splitter k="side-w" axis="x" label="좌측 메뉴 너비 조절" />
             <div className="who">
               <span className="avatar" aria-hidden="true">{me.name.slice(0, 1)}</span>
-              <span className="who-t"><b>{me.name}</b><small>{me.department} · {me.role === "ADMIN" ? "관리자" : "직원"} · {me.org_name}</small></span>
+              <span className="who-t"><b>{me.name}</b><small>{me.department} · {me.role === "ADMIN" ? "관리자" : me.role === "SUPERVISOR" ? "고객사 관리자(조회 전용)" : "직원"} · {me.org_name}</small></span>
               <button className="btn sm ghost" onClick={logout}>로그아웃</button>
             </div>
           </nav>
           <main id="main" className={path.startsWith("/chat") ? "main chatmain" : "main"}>
             {me.must_change_password && !path.startsWith("/account") && <div className="note mc-banner" style={{ margin: "8px 0" }}>임시 비밀번호로 로그인했습니다. <Link href="/account"><b>내 계정에서 비밀번호를 바꿔 주세요 →</b></Link></div>}
-            {children}</main>
+            {sv && !SV_PATHS.some((p) => path.startsWith(p)) ? <Loading what="직원 활용 현황으로 이동 중" /> : children}</main>
         </div>
       </ToastProvider>
     </MeCtx.Provider>

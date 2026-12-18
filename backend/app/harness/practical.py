@@ -198,7 +198,7 @@ def team_status(db,lead,department=None):
     """C15: 실무 팀장용 팀원별 업무 상태(본인 제외). 제목·상태·기한만, 거래처는 팀장 권한 범위 안의 이름만."""
     from ..models import User
     scope=allowed_customer_ids(db,lead)
-    q=select(User).where(User.org_id==lead.org_id,User.active.is_(True),User.user_id!=lead.user_id)
+    q=select(User).where(User.org_id==lead.org_id,User.active.is_(True),User.user_id!=lead.user_id,User.role!="SUPERVISOR")
     if department:
         q=q.where(User.department==department)
     members=list(db.scalars(q.order_by(User.name)))

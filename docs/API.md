@@ -178,6 +178,8 @@
 | GET | `/api/ops/readonly` | List Queries | ops-readonly |
 | GET | `/api/ops/readonly/{name}` | Query | ops-readonly |
 | POST | `/api/ops/reject-pending` | Reject Pending | ops |
+| GET | `/api/oversight/staff/{user_id}` | Staff | oversight |
+| GET | `/api/oversight/summary` | Summary | oversight |
 | GET | `/api/personal-agent` | Overview | personal_agent |
 | GET | `/api/personal-agent/briefings` | Briefings | personal_agent |
 | POST | `/api/personal-agent/briefings/{briefing_id}/read` | Mark Read | personal_agent |
