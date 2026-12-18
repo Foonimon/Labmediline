@@ -100,6 +100,38 @@ def _extract_office_pages(db, doc: Document, path) -> list | None:
     return list(db.scalars(select(Page).where(Page.document_id == doc.document_id).order_by(Page.page_no)))
 
 
+def _excel_sheet_pages(db, doc: Document, path) -> list | None:
+    """엑셀(매뉴얼·파라미터 표): 시트·행 묶음마다 페이지 1개 = 캡처 같은 PNG(view-N.png) + 모든 셀 글자. OCR 없음."""
+    from . import sheet_render
+    try:
+        res = sheet_render.render_workbook(path, doc.mime, doc.filename)
+    except Exception as e:  # noqa: BLE001 — 손상·암호화 통합 문서는 재시도해도 같다
+        _fail(db, doc, f"INVALID_FILE: Excel 읽기 실패 ({type(e).__name__}: {e})", retryable=False)
+        return None
+    if not res:
+        _fail(db, doc, "NO_TEXT: 내용이 있는 시트가 없습니다", retryable=False)
+        return None
+    ddir = storage.derived_dir(str(doc.document_id))
+    existing = {p.page_no: p for p in db.scalars(select(Page).where(Page.document_id == doc.document_id))}
+    now = datetime.now(timezone.utc)
+    for i, sp in enumerate(res, 1):
+        (ddir / f"view-{i}.png").write_bytes(sp.png)
+        p = existing.get(i)
+        if p is None:
+            p = Page(document_id=doc.document_id, page_no=i)
+            db.add(p)
+        p.status, p.text_source, p.ocr_text, p.words = "DONE", "EXCEL_SHEET", sp.text, None
+        p.width, p.height, p.rotation, p.confidence = sp.width, sp.height, None, None
+        p.ocr_engine, p.engine_version, p.error, p.processed_at = "sheet-render", sheet_render.VERSION, None, now
+    for no, p in existing.items():
+        if no > len(res):
+            db.delete(p)
+    doc.page_count = doc.checkpoint_page = len(res)
+    _log(db, doc, "SHEETS_RENDERED", f"sheets={res[-1].sheet_count} images={len(res)}")
+    db.commit()
+    return list(db.scalars(select(Page).where(Page.document_id == doc.document_id).order_by(Page.page_no)))
+
+
 def _ocr_pages(db, doc: Document, path) -> list | None:
     """PDF·이미지: 쪽별 텍스트 레이어/OCR. 실패하면 _fail 로 처리하고 None."""
     try:
@@ -164,7 +196,7 @@ def process(document_id: uuid.UUID) -> None:
         _log(db, doc, "STARTED", f"checkpoint_page={doc.checkpoint_page}")
         db.commit()
         path = storage.original_path(doc.storage_key)
-        if doc.mime in storage.EXCEL_MIMES:
+        if doc.mime in storage.EXCEL_MIMES and doc.data_type != "MANUAL":
             try:
                 stats = integration.process_excel(db, doc, path)
             except Exception as e:  # 손상/암호화 등 읽기 불가 Excel → 재시도 무의미
@@ -180,7 +212,10 @@ def process(document_id: uuid.UUID) -> None:
             register_uploaded_document(db,doc)
             db.commit()
             return
-        pages = _extract_office_pages(db, doc, path) if doc.mime in storage.OFFICE_MIMES else _ocr_pages(db, doc, path)
+        if doc.mime in storage.EXCEL_MIMES:   # 엑셀 매뉴얼·시약 파라미터: 시트(탭)별 캡처 이미지 + 원문 글자(Owner 2026-12-18)
+            pages = _excel_sheet_pages(db, doc, path)
+        else:
+            pages = _extract_office_pages(db, doc, path) if doc.mime in storage.OFFICE_MIMES else _ocr_pages(db, doc, path)
         if pages is None:  # 실패 처리(_fail)가 끝난 경우
             return
         n = len(pages)

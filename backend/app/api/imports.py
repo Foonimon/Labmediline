@@ -286,6 +286,11 @@ def _get_doc_any_role(db, user, document_id) -> Document:
 
     if any(is_reviewer(c, user) for c in db.scalars(select(RecordCandidate).where(RecordCandidate.document_id == d.document_id))):
         return d  # 전산화본 지정 검토자: 검수 대상 원본 쪽 열람
+    if d.data_type == "MANUAL":   # 장비 매뉴얼·파라미터(Owner 2026-12-18): 등록된 매뉴얼은 회사 공용 지식 — 전 직원 열람, 올린 직원은 등록 전에도 열람
+        from ..models import KnowledgeDocument
+        if db.scalar(select(KnowledgeDocument.knowledge_id).where(KnowledgeDocument.org_id == d.org_id, KnowledgeDocument.source_document_id == d.document_id).limit(1)) \
+                or db.scalar(select(ImportBatch.created_by).where(ImportBatch.batch_id == d.batch_id)) == user.user_id:
+            return d
     from ..models import ServiceReport
     from ..security import allowed_customer_ids
 

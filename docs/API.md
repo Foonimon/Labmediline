@@ -152,6 +152,10 @@
 | GET | `/api/lookup/customers` | Lookup Customers | records |
 | GET | `/api/lookup/devices` | Lookup Devices | records |
 | GET | `/api/lookup/staff` | Lookup Staff | records |
+| GET | `/api/manuals` | List Manuals | manuals |
+| POST | `/api/manuals` | Upload | manuals |
+| POST | `/api/manuals/{document_id}/register` | Register | manuals |
+| GET | `/api/manuals/{knowledge_id}/original` | Original | manuals |
 | POST | `/api/master-changes` | Create | master-changes |
 | GET | `/api/master-changes` | List Requests | master-changes |
 | GET | `/api/master-changes/targets` | Targets | master-changes |

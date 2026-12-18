@@ -6,7 +6,7 @@ from fastapi.responses import JSONResponse
 from sqlalchemy import func, select, text
 from sqlalchemy.orm import Session
 
-from .api import calls, graph, questions, comparisons, knowledge, report_edit, report_pdf, direct_records, attachments, auth, candidates, cbr, imports, integration, master_changes, monitor, ops, ops_readonly, hermes, personal, sr_transcript, sr_diagnostics, practical, practice, asset_reconcile, quality, records, schedule_opt, sessions, team, users, oversight
+from .api import calls, graph, questions, comparisons, knowledge, report_edit, report_pdf, direct_records, attachments, auth, candidates, cbr, imports, integration, master_changes, monitor, ops, ops_readonly, hermes, personal, sr_transcript, sr_diagnostics, practical, practice, asset_reconcile, quality, records, schedule_opt, sessions, team, users, oversight, manuals
 from .api.common import Paging, row
 from . import jobs
 from .config import get_settings
@@ -51,7 +51,7 @@ async def _storage_full(_request, exc):
 from .audit import HermesTagMiddleware  # noqa: E402  Owner 2026-12-15 D4: Hermes 변경 표시
 app.add_middleware(HermesTagMiddleware)
 
-for r in (calls, graph, questions, comparisons, knowledge, report_edit, report_pdf, asset_reconcile, direct_records, attachments, auth, imports, integration, candidates, quality, records, sessions, cbr, monitor, master_changes, ops, ops_readonly, hermes, sr_transcript, sr_diagnostics, users, team, practical, personal, schedule_opt, practice, oversight):
+for r in (calls, graph, questions, comparisons, knowledge, report_edit, report_pdf, asset_reconcile, direct_records, attachments, auth, imports, integration, candidates, quality, records, sessions, cbr, monitor, master_changes, ops, ops_readonly, hermes, sr_transcript, sr_diagnostics, users, team, practical, personal, schedule_opt, practice, oversight, manuals):
     app.include_router(r.router)
 app.include_router(monitor.hrouter)
 app.include_router(ops_readonly.arouter)

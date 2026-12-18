@@ -9,6 +9,7 @@
 - 식별 불가·충돌 데이터는 추론 저장하지 않고 미연결/검증 실패로 보존한다 (삭제 없음).
 """
 import re
+from pathlib import Path
 import unicodedata
 import uuid
 from datetime import date, datetime, timezone
@@ -545,16 +546,21 @@ def process_pdf_document(db: Session, doc: Document, pages: list[Page]) -> dict:
         create_label_candidate(db, doc, "CONSULTATION", flds, texts)
         return {"candidates": 1}
     # MANUAL / SOP: 제목·종류·적용 모델·버전 + 페이지 텍스트 (승인 후 검색 조각 생성)
-    tt = extract_manual_title(texts.get(1) or "")
+    from .ingest import storage as _st
+    excel = doc.mime in _st.EXCEL_MIMES
+    stem = re.sub(r"[_\s]+", " ", Path(doc.filename).stem).strip()
+    tt = (stem, f"파일명: {doc.filename}") if excel and stem else extract_manual_title(texts.get(1) or "")   # 엑셀 표는 표지가 없다 → 파일명이 제목
     meta = _label_fields(pages, [("manufacturer", "제조사"), ("revised_on", "개정일"), ("hw_version", "하드웨어"), ("sw_version", "소프트웨어"), ("scope", "적용 범위"),
                                  ("models", "적용 모델")])
     alltext = "\n".join(texts.values())
     found = detect_manual_models(db, doc.org_id, texts)  # 승인된 Master 모델만(퍼지 병합 없음). 표시는 표준명
     models = [f["model"] for f in found]
     ver = detect_manual_version(texts)
+    # 문서 종류: 시약 파라미터(파일명·본문에 parameter/파라미터) > SOP > 매뉴얼
+    kind = ("PARAMETER" if re.search(r"parameter|파라미터", doc.filename + "\n" + alltext[:4000], re.I)
+            else "SOP" if re.search(r"SOP|표준\s*작업", alltext) else "MANUAL")
     flds = {"title": {"raw": tt[0] if tt else None, "normalized": tt[0] if tt else None, "page_no": 1 if tt else None, "source_text": tt[1] if tt else None},
-            "doc_kind": {"raw": "SOP" if re.search(r"SOP|표준\s*작업", alltext) else "MANUAL", "normalized": "SOP" if re.search(r"SOP|표준\s*작업", alltext) else "MANUAL",
-                         "page_no": None, "source_text": None},
+            "doc_kind": {"raw": kind, "normalized": kind, "page_no": None, "source_text": None},
             "models": {"raw": ", ".join(models) or None, "normalized": ", ".join(models) or None,
                        "page_no": found[0]["page_no"] if found else None, "source_text": found[0]["line"] if found else None},
             "doc_version": {"raw": ver["version"] if ver else None, "normalized": ver["version"] if ver else None, "page_no": ver["page_no"] if ver else None,

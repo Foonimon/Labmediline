@@ -26,6 +26,7 @@ const NAV: { href: string; label: string; icon: string; admin?: boolean; group?:
   { href: "/practical-team", label: "업무 현황(미처리·마감)", icon: "M4 13h6V4H4zm10 7h6V4h-6zM4 20h6v-4H4z" },
   { href: "/chat", label: "AI 업무 채팅", icon: "M4 5h16v11H8l-4 4z", group: "AI 채팅" },
   { href: "/knowledge", label: "사내 지식(대화 저장)", icon: "M4 4h12l4 4v12H4zM8 10h8M8 14h8M8 18h5" },
+  { href: "/manuals", label: "장비 매뉴얼·파라미터", icon: "M5 4h10a4 4 0 0 1 4 4v12H9a4 4 0 0 1-4-4zM9 8h6M9 12h6" },
   { href: "/graph", label: "지식 그래프", icon: "M5 6a2 2 0 1 0 0 .01M19 6a2 2 0 1 0 0 .01M12 18a2 2 0 1 0 0 .01M6.5 7.5 11 16.5M17.5 7.5 13 16.5M7 6h10" },
   { href: "/records", label: "거래처·장비 이력", icon: "M5 4h14v16H5zM8 8h8M8 12h8M8 16h5", group: "거래처" },
   { href: "/analytics", label: "장애 분석", icon: "M4 20V10m6 10V4m6 16v-7m4 7H3" },
