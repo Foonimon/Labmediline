@@ -29,6 +29,24 @@ def model_key(m: str | None) -> str:
     return _MODEL_SEP.sub("", str(m or "").strip()).upper()[:100]
 
 
+_HANGUL_WORD = re.compile(r"[가-힣]+")
+_MODEL_PUNCT = re.compile(r"[,()\[\]{}:;|]")
+
+
+def model_core_key(m: str | None) -> str:
+    """분류명(생화학분석기·면역분석기 등 한글 장비 분류)·괄호·쉼표를 뺀 모델 코드 비교 키.
+    '생화학분석기, BS-360S' = 'BS-360S' = 'bs 360s' → BS360S. 끝 글자가 다르면 다른 장비: BS360S ≠ BS360E."""
+    s = _MODEL_PUNCT.sub(" ", _HANGUL_WORD.sub(" ", str(m or "")))
+    return model_key(s)
+
+
+def same_model(written: str | None, registered: str | None) -> bool:
+    """원문 모델이 등록 모델과 같은 장비인지(검증 ENT-04 추론 일치). 원문에 분류명이 빠졌거나 띄어쓰기·하이픈만 다르면 같은 장비.
+    모델 코드가 없으면(분류명만 적힘) 같다고 보지 않는다 — 추론할 근거가 없음."""
+    w, r = model_core_key(written), model_core_key(registered)
+    return bool(w) and w == r
+
+
 INST = re.compile(r"(병원|의원|센터|클리닉|검진원|의료원|내과|외과|소아과|이비인후과|산부인과|정형외과)$")
 
 

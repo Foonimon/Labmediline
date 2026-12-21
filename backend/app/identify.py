@@ -139,11 +139,16 @@ def resolve_device(db: Session, org_id, customer_id, model: str | None, serial: 
         if customer_id and str(device_customer_at(db, d, on_date)) != str(customer_id):
             res["conflict"] = "SERIAL_BELONGS_TO_OTHER_CUSTOMER"
         if model and d.model.upper() != model.upper():
-            res["model_conflict"] = {"written": model, "registered": d.model}
+            from .names import same_model
+            if same_model(model, d.model):   # Owner 2026-12-21: 분류명 생략·표기 차이는 같은 장비로 추론 보완(모델 코드가 다르면 불일치 유지)
+                res["model_inferred"] = {"written": model, "registered": d.model, "note": "분류명·표기 차이 — 등록 장비 모델로 추론 보완"}
+            else:
+                res["model_conflict"] = {"written": model, "registered": d.model}
         return res
     if not customer_id:
         return {"status": "EMPTY", "candidates": [], "method": None, "reason": "no_customer"}
-    devs = [d for d in devices_for(db, uuid.UUID(str(customer_id))) if not model or d.model.upper() == model.upper()]
+    from .names import same_model
+    devs = [d for d in devices_for(db, uuid.UUID(str(customer_id))) if not model or d.model.upper() == model.upper() or same_model(model, d.model)]
     if not devs:
         return {"status": "EMPTY", "candidates": [], "method": "MODEL", "reason": "no_device_for_model"}
     # 일련번호 없이 모델만으로는 확정하지 않는다 (동일 모델 복수 장비 가능). 후보만 제시.

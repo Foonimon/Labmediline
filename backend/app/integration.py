@@ -328,7 +328,13 @@ def identify_record(db: Session, cand: RecordCandidate, f: dict) -> dict:
             if cust_id and dref["customer_id"] != str(cust_id):
                 dev["conflict"] = "SERIAL_BELONGS_TO_OTHER_CUSTOMER"
             if f.get("model") and dref["model"].upper() != (f.get("model") or "").upper():
-                dev["model_conflict"] = {"written": f.get("model"), "registered": dref["model"]}
+                from .names import same_model
+                if same_model(f.get("model"), dref["model"]):
+                    # Owner 2026-12-21: 원문에 분류명(예: 생화학분석기)이 빠졌거나 띄어쓰기·하이픈만 다르면 같은 장비 — 등록 모델로 추론 보완해 통과.
+                    # 모델 코드가 다르면(BS-360S ≠ BS-360E) 그대로 불일치(ENT-04).
+                    dev["model_inferred"] = {"written": f.get("model"), "registered": dref["model"], "note": "분류명·표기 차이 — 등록 장비 모델로 추론 보완"}
+                else:
+                    dev["model_conflict"] = {"written": f.get("model"), "registered": dref["model"]}
         dev["pending_master"] = dref.get("pending_master", False)
         ident["device"] = dev
     return {"ident": ident, "customer_id": cust_id, "device_id": dev_id}
