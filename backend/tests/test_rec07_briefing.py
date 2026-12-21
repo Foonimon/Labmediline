@@ -76,6 +76,7 @@ def test_parallel_schedulers_create_one_job(scenario, monkeypatch):
 def test_past_day_not_backfilled_and_schedule_change_skipped(scenario, monkeypatch):
     d, staff, _ = scenario
     monkeypatch.setattr(get_settings(), "personal_agent_scheduler_enabled", True)
+    monkeypatch.setattr(get_settings(), "personal_briefing_weekdays_only", False)   # '어제'가 주말(월·일요일 실행)이면 예약이 없어 날짜 의존 실패하던 문제
     uid, aid, _ = users(d)
     schedule(staff)
     yday = practical.today() - timedelta(days=1)
