@@ -8,7 +8,7 @@ import { api } from "@/lib/api";
 import { Loading, ToastProvider } from "./ui";
 import { LoginNotice } from "./LoginNotice";
 
-export type Me = { user_id: string; email: string; name: string; role: "ADMIN" | "STAFF" | "SUPERVISOR"; read_only?: boolean; department: string; org_name: string; agent_id: string; policy_version: string; must_change_password?: boolean; is_owner?: boolean; test_ai?: { provider: string; label: string; model: string; fallback?: string }[]; ai_models?: { provider: string; family: string; model: string; available: boolean; reason: string }[] };
+export type Me = { user_id: string; email: string; name: string; role: "ADMIN" | "STAFF" | "SUPERVISOR"; supervisor?: boolean; department: string; org_name: string; agent_id: string; policy_version: string; must_change_password?: boolean; is_owner?: boolean; test_ai?: { provider: string; label: string; model: string; fallback?: string }[]; ai_models?: { provider: string; family: string; model: string; available: boolean; reason: string }[] };
 const MeCtx = createContext<Me | null>(null);
 export const useMe = () => useContext(MeCtx) as Me;
 
@@ -58,7 +58,7 @@ export const Ico = ({ d, size = 18 }: { d: string; size?: number }) => (
   <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d={d} /></svg>
 );
 
-// Owner 2026-12-21: 고객사 관리자 = 관리자 화면 '조회 전용'(기록·일정·관리·데이터 품질). Hermes·SR 전산화본·SR 거래처 후보·SR OCR 재분석은 제외.
+// Owner 2026-12-21: 고객사 관리자 = 관리자 화면(기록·일정·관리·데이터 품질) 조회·쓰기. Hermes·SR 전산화본·SR 거래처 후보·SR OCR 재분석·채팅은 제외.
 const SV_NAV = ["/reports", "/calls", "/direct-records", "/comparisons", "/activities", "/", "/dashboard", "/oversight",
   "/integration", "/ops-load", "/asset-reconcile", "/sr-diagnostics", "/review", "/quality", "/monitor", "/users", "/account"];
 const SV_EXTRA = ["/records"];   // 기록 화면에서 이어지는 거래처·장비 상세(메뉴에는 없음)
@@ -110,7 +110,7 @@ export function Shell({ children }: { children: ReactNode }) {
   const cur = NAV.find((n) => isOn(n.href));
   const toggle = () => document.documentElement.toggleAttribute("data-drawer");
   return (
-    <MeCtx.Provider value={sv ? { ...me, role: "ADMIN", read_only: true } : me}>
+    <MeCtx.Provider value={sv ? { ...me, role: "ADMIN", supervisor: true } : me}>
       <ToastProvider>
         <LoginNotice />
         <div className="app">
@@ -143,13 +143,13 @@ export function Shell({ children }: { children: ReactNode }) {
             <Splitter k="side-w" axis="x" label="좌측 메뉴 너비 조절" />
             <div className="who">
               <span className="avatar" aria-hidden="true">{me.name.slice(0, 1)}</span>
-              <span className="who-t"><b>{me.name}</b><small>{me.department} · {me.role === "ADMIN" ? "관리자" : me.role === "SUPERVISOR" ? "고객사 관리자(조회 전용)" : "직원"} · {me.org_name}</small></span>
+              <span className="who-t"><b>{me.name}</b><small>{me.department} · {me.role === "ADMIN" ? "관리자" : me.role === "SUPERVISOR" ? "고객사 관리자" : "직원"} · {me.org_name}</small></span>
               <button className="btn sm ghost" onClick={logout}>로그아웃</button>
             </div>
           </nav>
           <main id="main" className={path.startsWith("/chat") ? "main chatmain" : "main"}>
             {me.must_change_password && !path.startsWith("/account") && <div className="note mc-banner" style={{ margin: "8px 0" }}>임시 비밀번호로 로그인했습니다. <Link href="/account"><b>내 계정에서 비밀번호를 바꿔 주세요 →</b></Link></div>}
-            {sv && <div className="note mc-banner" style={{ margin: "8px 0" }}>고객사 관리자 — <b>조회 전용</b> 계정입니다. 등록·승인·수정 버튼은 동작하지 않으며, 직원과 AI 의 대화 내용은 표시되지 않습니다.</div>}
+            {sv && <div className="note mc-banner" style={{ margin: "8px 0" }}>고객사 관리자 계정 — 관리자 화면(기록·일정·관리·데이터 품질)을 조회·등록·승인할 수 있습니다. 직원과 AI 의 대화 내용은 표시되지 않고, 관리자 권한 부여는 할 수 없습니다.</div>}
             {sv && !svAllowed(path) ? <Loading what="직원 활용 현황으로 이동 중" /> : children}</main>
         </div>
       </ToastProvider>

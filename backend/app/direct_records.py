@@ -140,8 +140,8 @@ def register(db,user,candidate_id,expected_version,session_id=None,*,org_admin=F
     # API 경로(POST /api/direct-records)는 이 값을 넘기지 않으므로 기존 '본인 원본만' 규칙은 그대로다.
     # Serializes direct writes for this organization, including distinct candidate lineages.
     db.execute(text("select pg_advisory_xact_lock(hashtextextended(:key,0))"),{"key":"direct-registration:"+str(user.org_id)})
-    db.refresh(user)
-    if not user.active:fail("ACCOUNT_DISABLED",status=403)
+    cur=db.get(User,user.user_id,populate_existing=True)   # 최신 계정 상태(요청 사용자 객체가 세션 밖 사본일 수 있음 — 고객사 관리자)
+    if not cur or not cur.active:fail("ACCOUNT_DISABLED",status=403)
     c=db.scalar(select(RecordCandidate).where(RecordCandidate.candidate_id==candidate_id).with_for_update().execution_options(populate_existing=True))
     admin_doc=bool(org_admin and c and user.role=="ADMIN" and c.org_id==user.org_id and c.document_id and c.source_type=="DOCUMENT"
                    and c.record_type=="SERVICE_REPORT")

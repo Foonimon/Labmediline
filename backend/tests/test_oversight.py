@@ -56,13 +56,28 @@ def test_supervisor_account_is_read_only(admin, staff_a):
                  "/api/admin/sr-reprocess/status", "/api/sessions", "/api/me/badges", "/api/personal-agent", "/api/monitor/checkpoints", "/api/web-search/log"):
         r = sv.get(path)
         assert r.status_code == 403 and r.json()["detail"]["code"] == "SUPERVISOR_EXCLUDED", (path, r.status_code, r.text[:200])
-    # 쓰기는 모두 금지(본인 비밀번호·로그아웃만)
-    for path, payload in (("/api/calls", {}), ("/api/admin/users", {"email": "x@demo.local", "name": "x"}), ("/api/candidates/approve-verified", {}),
-                          ("/api/integration/revalidate-unlinked", {})):
-        r = sv.post(path, json=payload)
-        assert r.status_code == 403 and r.json()["detail"]["code"] == "SUPERVISOR_READ_ONLY", (path, r.status_code, r.text[:200])
+    # Owner 2026-12-21 '쓰기도 허용': 관리자 범위 쓰기 가능(직원 계정 생성 등). 단 관리자·고객사 관리자 권한 부여·변경은 금지
+    tag = uuid.uuid4().hex[:6]
+    made = sv.post("/api/admin/users", json={"email": f"sv-made-{tag}@demo.local", "name": f"합성직원{tag}", "role": "STAFF"})
+    assert made.status_code == 200 and made.json()["role"] == "STAFF", made.text
+    sid = made.json()["user_id"]
+    assert sv.post(f"/api/admin/users/{sid}/reset-password").status_code == 200
+    assert sv.patch(f"/api/admin/users/{sid}", json={"department": "기술부"}).status_code == 200
+    for bad in (sv.post("/api/admin/users", json={"email": f"sv-adm-{tag}@demo.local", "name": "x", "role": "ADMIN"}),
+                sv.post("/api/admin/users", json={"email": f"sv-sv-{tag}@demo.local", "name": "x", "role": "SUPERVISOR"}),
+                sv.patch(f"/api/admin/users/{sid}", json={"role": "ADMIN"}),
+                sv.patch(f"/api/admin/users/{body['user_id']}", json={"role": "ADMIN"})):
+        assert bad.status_code == 403 and bad.json()["detail"]["code"] == "SUPERVISOR_LIMIT", bad.text
+    with SessionLocal() as db:
+        adm = db.scalar(select(User).where(User.email == "admin@demo.local"))
+        assert sv.post(f"/api/admin/users/{adm.user_id}/reset-password").status_code == 403     # 관리자 비밀번호 초기화 불가
+        a = db.scalar(select(AuditLog).where(AuditLog.action == "user.create", AuditLog.target_id == sid))
+        assert a and str(a.actor_id) == body["user_id"]                                         # 감사 기록은 고객사 관리자 본인 명의
+    # 제외 화면은 쓰기도 금지
     assert sv.post("/api/sessions", json={}).json()["detail"]["code"] == "SUPERVISOR_EXCLUDED"
-    with SessionLocal() as db:                                                               # DB 에서 역할은 그대로 SUPERVISOR(조회용 사본만 관리자)
+    assert sv.post("/api/admin/hermes/instruct", json={"text": "x"}).json()["detail"]["code"] == "SUPERVISOR_EXCLUDED"
+    assert sv.post("/api/admin/sr-reprocess", json={}).json()["detail"]["code"] == "SUPERVISOR_EXCLUDED"
+    with SessionLocal() as db:                                                               # DB 에서 역할은 그대로 SUPERVISOR(요청 처리용 사본만 관리자)
         assert db.get(User, uuid.UUID(body["user_id"])).role == "SUPERVISOR"
     assert staff_a.get("/api/oversight/summary").status_code == 403                         # 일반 직원은 못 봄
     assert admin.get("/api/oversight/summary?period=month").status_code == 200              # 관리자는 봄
@@ -124,27 +139,13 @@ def test_oversight_counts_ai_use_and_records_without_chat_content(admin):
         assert a and a.detail["period"] == "day" and secret not in json.dumps(a.detail, ensure_ascii=False)
 
 
-def test_supervisor_read_guard_blocks_hidden_writes_and_masks_chat():
-    """조회 요청 중 숨은 쓰기는 flush 단계에서 막히고(감사 기록만 허용), 품질 화면 대화 원문은 가려진다."""
-    from fastapi import HTTPException
+def test_supervisor_does_not_see_chat_text_in_quality_view():
+    """고객사 관리자에게 품질 화면의 직원·AI 대화 원문은 가려진다(관리자는 그대로)."""
     from app.api.quality import _msg_for
-    from app.models import AuditLog
-    with SessionLocal() as db:
-        u = db.scalar(select(User).where(User.email == "admin@demo.local"))
-        db.info["readonly_actor"] = "test"
-        db.add(AuditLog(org_id=u.org_id, actor_id=u.user_id, action="test.read", status="OK"))
-        db.flush()                                                                           # 감사 기록은 허용
-        c = db.scalars(select(Customer).where(Customer.org_id == u.org_id)).first()
-        c.region = (c.region or "") + "x"
-        try:
-            db.flush()
-            raise AssertionError("변경이 막히지 않음")
-        except HTTPException as e:
-            assert e.status_code == 403 and e.detail["code"] == "SUPERVISOR_READ_ONLY"
-        db.rollback()
 
     class M:  # 메시지 대역
         message_id, seq, role, content, content_blocks, created_at = uuid.uuid4(), 1, "user", "비밀 질문", None, None
+
     class V:
         user_id, role, real_role = uuid.uuid4(), "ADMIN", "SUPERVISOR"
     assert "비밀 질문" not in _msg_for(M(), None, V())["content"]

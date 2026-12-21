@@ -16,7 +16,7 @@ from ..audit import audit
 from ..config import get_settings
 from ..db import get_db
 from ..models import Agent, User
-from ..security import current_user, hash_password, require_admin, verify_password
+from ..security import is_supervisor, current_user, hash_password, require_admin, verify_password
 from .common import err, parse_uuid, row
 
 router = APIRouter(tags=["users"])
@@ -68,7 +68,9 @@ def create_user(body: UserIn, admin: User = Depends(require_admin), db: Session 
     if not EMAIL_RE.match(email):
         raise err(422, "INVALID", "이메일 형식이 아닙니다")
     if body.role not in ("STAFF", "ADMIN", "SUPERVISOR"):
-        raise err(422, "INVALID", "역할은 STAFF(직원)·ADMIN(관리자)·SUPERVISOR(고객사 관리자, 조회 전용)")
+        raise err(422, "INVALID", "역할은 STAFF(직원)·ADMIN(관리자)·SUPERVISOR(고객사 관리자)")
+    if is_supervisor(admin) and body.role != "STAFF":   # 고객사 관리자는 직원 계정만 — 관리자 권한 부여로 제외 화면(Hermes 등)에 닿지 않게
+        raise err(403, "SUPERVISOR_LIMIT", "고객사 관리자는 직원(STAFF) 계정만 만들 수 있습니다")
     if db.scalar(select(User).where(func.lower(User.email) == email)):
         raise err(409, "DUPLICATE", "이미 등록된 이메일입니다")
     pw = _temp_password()
@@ -92,8 +94,10 @@ def patch_user(user_id: str, body: UserPatch, admin: User = Depends(require_admi
         raise err(404, "NOT_FOUND", "사용자 없음")
     if u.user_id == admin.user_id and (body.active is False or (body.role and body.role != "ADMIN")):
         raise err(409, "SELF", "본인 계정의 관리자 권한 해제·비활성화는 할 수 없습니다")
+    if is_supervisor(admin) and (u.role != "STAFF" or (body.role is not None and body.role != "STAFF")):
+        raise err(403, "SUPERVISOR_LIMIT", "고객사 관리자는 직원(STAFF) 계정만 바꿀 수 있고 관리자 권한은 줄 수 없습니다")
     if body.role is not None and body.role not in ("STAFF", "ADMIN", "SUPERVISOR"):
-        raise err(422, "INVALID", "역할은 STAFF(직원)·ADMIN(관리자)·SUPERVISOR(고객사 관리자, 조회 전용)")
+        raise err(422, "INVALID", "역할은 STAFF(직원)·ADMIN(관리자)·SUPERVISOR(고객사 관리자)")
     changes = body.model_dump(exclude_none=True)
     for k, v in changes.items():
         setattr(u, k, v.strip() if isinstance(v, str) else v)
@@ -107,6 +111,8 @@ def reset_password(user_id: str, admin: User = Depends(require_admin), db: Sessi
     u = db.get(User, parse_uuid(user_id, "사용자"))
     if not u or u.org_id != admin.org_id:
         raise err(404, "NOT_FOUND", "사용자 없음")
+    if is_supervisor(admin) and u.role != "STAFF":   # 관리자·고객사 관리자 계정의 비밀번호는 바꿀 수 없음(계정 탈취 방지)
+        raise err(403, "SUPERVISOR_LIMIT", "고객사 관리자는 직원(STAFF) 계정의 비밀번호만 초기화할 수 있습니다")
     pw = _temp_password()
     u.password_hash, u.must_change_password = hash_password(pw), True
     audit(db, org_id=admin.org_id, actor_id=admin.user_id, action="user.reset_password", target_type="user", target_id=u.user_id)

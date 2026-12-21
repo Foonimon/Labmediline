@@ -4,7 +4,7 @@ from datetime import datetime, timedelta, timezone
 import bcrypt
 import jwt
 from fastapi import Depends, HTTPException, Request
-from sqlalchemy import event, select
+from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from .config import get_settings
@@ -13,9 +13,9 @@ from .models import User, UserCustomerScope, Customer
 
 COOKIE = "lm_session"
 SUPERVISOR = "SUPERVISOR"   # 고객사 관리자(조회 전용)
-# Owner 2026-12-21: 고객사 관리자는 관리자와 같은 범위를 '조회'만 한다(기록·일정·관리·데이터 품질).
-SUPERVISOR_WRITE_PATHS = ("/api/auth/",)   # 쓰기는 본인 로그인·비밀번호·로그아웃만
-SUPERVISOR_DENY = (                        # 조회도 금지: 중앙 AI(Hermes)·SR 전산화본 가져오기·SR 거래처 후보·SR OCR 재분석, 직원 대화(채팅)
+# Owner 2026-12-21: 고객사 관리자는 관리자와 같은 범위(기록·일정·관리·데이터 품질)를 조회·쓰기 모두 한다('쓰기도 허용').
+SUPERVISOR_SELF_PATHS = ("/api/auth/",)    # 본인 로그인·비밀번호·로그아웃은 실제 역할 그대로
+SUPERVISOR_DENY = (                        # 조회·쓰기 모두 금지: 중앙 AI(Hermes)·SR 전산화본 가져오기·SR 거래처 후보·SR OCR 재분석, 직원 대화(채팅)
     "/api/admin/hermes", "/api/admin/sr-transcript", "/api/admin/sr-reprocess", "/api/admin/sr/",
     "/api/sessions", "/api/v1/agent", "/api/personal-agent", "/api/me/", "/api/web-search/", "/api/monitor/checkpoints",
 )
@@ -61,17 +61,13 @@ def current_user(request: Request, db: Session = Depends(get_db)) -> User:
 
 
 def _supervisor_view(request: Request, db: Session, user: User) -> User:
-    """고객사 관리자: 제외 목록은 조회도 거부, 쓰기는 본인 계정(/api/auth/)만. 그 밖의 조회(GET)는 '조회 전용 관리자'로 처리한다.
-    - 반환하는 사용자는 DB 와 분리된 사본(role=ADMIN, real_role=SUPERVISOR)이라 역할 값이 DB 에 저장될 수 없다.
-    - 이 요청의 DB 세션에 조회 전용 표시를 달아 감사 기록 외의 변경은 flush 단계에서 막는다(조회 중 숨은 쓰기 방지)."""
+    """고객사 관리자: 제외 목록은 거부. 본인 계정 경로는 실제 역할 그대로. 그 밖에는 '관리자 범위' 사본(role=ADMIN, real_role=SUPERVISOR)으로 처리한다.
+    사본은 DB 세션 밖 객체라 역할 값이 DB 에 저장될 수 없다(DB 의 역할은 SUPERVISOR 그대로). 관리자·고객사 관리자 역할 부여는 users API 가 막는다."""
     path = request.url.path
     if path.startswith(SUPERVISOR_DENY):
-        raise HTTPException(403, detail={"code": "SUPERVISOR_EXCLUDED", "message": "고객사 관리자 계정에서는 볼 수 없는 화면입니다"})
-    if path.startswith(SUPERVISOR_WRITE_PATHS):
-        return user                                            # 로그인 확인·비밀번호 변경은 실제 역할 그대로
-    if request.method not in ("GET", "HEAD"):
-        raise HTTPException(403, detail={"code": "SUPERVISOR_READ_ONLY", "message": "고객사 관리자 계정은 조회만 할 수 있습니다(등록·승인·수정 불가)"})
-    db.info["readonly_actor"] = str(user.user_id)
+        raise HTTPException(403, detail={"code": "SUPERVISOR_EXCLUDED", "message": "고객사 관리자 계정에서는 쓸 수 없는 화면입니다"})
+    if path.startswith(SUPERVISOR_SELF_PATHS):
+        return user
     view = User(user_id=user.user_id, org_id=user.org_id, email=user.email, name=user.name, role="ADMIN", department=user.department,
                 password_hash="", active=True, ai_test_enabled=False, must_change_password=user.must_change_password, created_at=user.created_at)
     view.real_role = SUPERVISOR
@@ -81,18 +77,6 @@ def _supervisor_view(request: Request, db: Session, user: User) -> User:
 def is_supervisor(user) -> bool:
     """조회 전용 관리자 사본 포함. 대화 원문처럼 고객사 관리자에게 가릴 내용을 판정할 때 쓴다."""
     return getattr(user, "real_role", getattr(user, "role", None)) == SUPERVISOR
-
-
-@event.listens_for(Session, "before_flush")
-def _readonly_actor_guard(session, _ctx, _instances):
-    """조회 전용 계정 요청의 DB 세션: 감사 기록(audit_logs) 추가 외의 변경을 막는다."""
-    if not session.info.get("readonly_actor"):
-        return
-    from .models import AuditLog
-    bad = [o for o in (*session.new, *session.deleted) if not isinstance(o, AuditLog)] + \
-          [o for o in session.dirty if not isinstance(o, AuditLog) and session.is_modified(o)]
-    if bad:
-        raise HTTPException(403, detail={"code": "SUPERVISOR_READ_ONLY", "message": f"조회 전용 계정 — 변경 차단({type(bad[0]).__name__})"})
 
 
 def require_oversight(user: User = Depends(current_user)) -> User:

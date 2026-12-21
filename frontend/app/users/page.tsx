@@ -40,7 +40,7 @@ export default function Users() {
           <input className="input" aria-label="이메일" placeholder="이메일(로그인 아이디)" value={f.email} onChange={(e) => setF({ ...f, email: e.target.value })} />
           <input className="input" aria-label="이름" placeholder="이름" value={f.name} onChange={(e) => setF({ ...f, name: e.target.value })} />
           <input className="input" aria-label="부서" placeholder="부서(예: 기술부)" value={f.department} onChange={(e) => setF({ ...f, department: e.target.value })} />
-          <select className="input" aria-label="역할" value={f.role} onChange={(e) => setF({ ...f, role: e.target.value })}><option value="STAFF">직원</option><option value="ADMIN">관리자</option><option value="SUPERVISOR">고객사 관리자(조회 전용)</option></select>
+          <select className="input" aria-label="역할" value={f.role} onChange={(e) => setF({ ...f, role: e.target.value })}><option value="STAFF">직원</option>{!me.supervisor && <><option value="ADMIN">관리자</option><option value="SUPERVISOR">고객사 관리자</option></>}</select>
           <label className="tg"><input type="checkbox" checked={f.ai_test_enabled} onChange={(e) => setF({ ...f, ai_test_enabled: e.target.checked })} />AI(Gemini) 사용</label>
           <button className="btn primary" disabled={!f.email || !f.name} onClick={create}>계정 만들기</button>
         </div>
@@ -54,13 +54,13 @@ export default function Users() {
                 <tr key={u.user_id} style={u.active ? undefined : { opacity: 0.55 }}>
                   <td><b>{u.name}</b>{u.user_id === me.user_id && <Pill kind="p-info">본인</Pill>}<div className="note mono">{u.email}</div></td>
                   <td>{u.department || "—"}</td>
-                  <td><select className="input" aria-label="역할 변경" value={u.role} disabled={u.user_id === me.user_id} onChange={(e) => patch(u.user_id, { role: e.target.value })}><option value="STAFF">직원</option><option value="ADMIN">관리자</option><option value="SUPERVISOR">고객사 관리자(조회 전용)</option></select></td>
+                  <td><select className="input" aria-label="역할 변경" value={u.role} disabled={u.user_id === me.user_id || (me.supervisor && u.role !== "STAFF")} title={me.supervisor ? "고객사 관리자는 관리자 권한을 줄 수 없습니다" : undefined} onChange={(e) => patch(u.user_id, { role: e.target.value })}><option value="STAFF">직원</option><option value="ADMIN">관리자</option><option value="SUPERVISOR">고객사 관리자</option></select></td>
                   <td><label className="tg"><input type="checkbox" aria-label="AI 사용" checked={u.ai_test_enabled} onChange={(e) => patch(u.user_id, { ai_test_enabled: e.target.checked })} />Gemini</label></td>
                   <td>{u.active ? <Pill kind="p-ok">사용 중</Pill> : <Pill>비활성</Pill>}{u.must_change_password && <div><Pill kind="p-warn">비밀번호 변경 대기</Pill></div>}</td>
                   <td className="note">{kst(u.created_at)}</td>
                   <td><div className="row">
-                    <button className="btn sm" onClick={() => reset(u)}>비밀번호 재설정</button>
-                    {u.user_id !== me.user_id && <button className="btn sm" onClick={() => patch(u.user_id, { active: !u.active })}>{u.active ? "비활성화" : "다시 사용"}</button>}
+                    {!(me.supervisor && u.role !== "STAFF") && <button className="btn sm" onClick={() => reset(u)}>비밀번호 재설정</button>}
+                    {u.user_id !== me.user_id && !(me.supervisor && u.role !== "STAFF") && <button className="btn sm" onClick={() => patch(u.user_id, { active: !u.active })}>{u.active ? "비활성화" : "다시 사용"}</button>}
                   </div></td>
                 </tr>
               ))}
