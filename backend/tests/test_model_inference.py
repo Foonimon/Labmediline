@@ -45,3 +45,17 @@ def test_excel_sr_model_without_category_passes_but_other_model_conflicts():
         cands = identify.resolve_device(db, u.org_id, c.customer_id, "ZQ-360S", None)["candidates"]
         assert any(x["device_id"] == str(d.device_id) for x in cands)
         db.rollback()
+
+
+def test_revalidation_relaxes_stored_conflict_for_chat_and_confirmed_devices():
+    """재식별하지 않는 후보(대화 출처·장비 확인됨)에 남은 예전 '모델 불일치'도 재검증 때 새 규칙으로 다시 본다."""
+    from app.candidates import _infer_model, reidentify
+    stale = {"device": {"status": "OK", "device_id": "d1", "model_conflict": {"written": "BS-360S", "registered": "생화학분석기, BS-360S"}},
+             "device_confirmed": True}
+    cand = RecordCandidate(source_type="CHAT", record_type="SERVICE_REPORT", identification=stale)
+    reidentify(None, cand)
+    dev = cand.identification["device"]
+    assert "model_conflict" not in dev and dev["model_inferred"]["registered"] == "생화학분석기, BS-360S" and dev["device_id"] == "d1"
+    other = {"device": {"model_conflict": {"written": "BS-360E", "registered": "생화학분석기, BS-360S"}}}
+    assert _infer_model(other)["device"]["model_conflict"]                                  # 다른 모델은 그대로 불일치
+    assert stale["device"]["model_conflict"]                                                # 원본 dict 는 바꾸지 않음(새 dict 로 교체)

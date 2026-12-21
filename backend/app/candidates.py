@@ -105,9 +105,25 @@ def _duplicates(db: Session, cand: RecordCandidate, visit: str | None) -> list[i
 CONFIRM_KEYS = ("customer_confirmed", "device_confirmed", "decision", "target_customer_id")
 
 
+def _infer_model(ident: dict) -> dict:
+    """Owner 2026-12-21(VAL-01): 저장된 '모델 불일치'가 분류명 생략·표기 차이뿐이면 추론 보완(model_inferred)으로 바꾼다.
+    재식별하지 않는 후보(대화 출처·장비 확인됨)에도 새 규칙이 적용되게 한다. 모델 코드가 다르면 그대로 둔다."""
+    from .names import same_model
+    dev = (ident or {}).get("device")
+    if not isinstance(dev, dict) or not dev.get("model_conflict"):
+        return ident
+    mc = dev["model_conflict"]
+    if not same_model(mc.get("written"), mc.get("registered")):
+        return ident
+    dev = {k: v for k, v in dev.items() if k != "model_conflict"}
+    dev["model_inferred"] = {"written": mc.get("written"), "registered": mc.get("registered"), "note": "분류명·표기 차이 — 등록 장비 모델로 추론 보완"}
+    return {**ident, "device": dev}
+
+
 def reidentify(db: Session, cand: RecordCandidate) -> None:
     """재검증 시 확정되지 않은 식별을 승인된 기준 데이터로 다시 수행 (master 승인 후 이력 연결)."""
     if cand.source_type == "CHAT":
+        cand.identification = _infer_model(copy.deepcopy(cand.identification or {}))
         return
     old = copy.deepcopy(cand.identification or {})
     if cand.record_type == "SERVICE_REPORT" and cand.source_type == "DOCUMENT":
@@ -135,7 +151,7 @@ def reidentify(db: Session, cand: RecordCandidate) -> None:
         if device_customer_at(db, d, visit) != cid:
             dev["conflict"] = "SERIAL_BELONGS_TO_OTHER_CUSTOMER"
         new["device"] = dev
-    cand.identification, cand.customer_id, cand.device_id = new, cid, did
+    cand.identification, cand.customer_id, cand.device_id = _infer_model(new), cid, did
     flag_modified(cand, "identification")
 
 
