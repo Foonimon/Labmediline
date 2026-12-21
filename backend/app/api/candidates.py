@@ -20,7 +20,7 @@ from ..models import (
     User,
     ValidationCase,
 )
-from ..security import current_user, require_admin
+from ..security import current_user, require_admin, require_data_manager, can_manage_data
 from .common import Paging, err, jsonable, parse_uuid, row
 
 router = APIRouter(prefix="/api/candidates", tags=["candidates"])
@@ -98,14 +98,14 @@ def _get_review(db, user, cid) -> RecordCandidate:
     from ..sr_transcript import is_reviewer
 
     c = _get(db, user, cid)
-    if user.role != "ADMIN" and not is_reviewer(c, user):
-        raise err(403, "FORBIDDEN", "관리자 또는 지정 검토자만 처리할 수 있습니다")
+    if not can_manage_data(user) and not is_reviewer(c, user):
+        raise err(403, "FORBIDDEN", "데이터 통합 관리 권한 또는 지정 검토자만 처리할 수 있습니다")
     return c
 
 
 @router.get("")
 def list_candidates(status: str | None = None, source_type: str | None = None, record_type: str | None = None, discarded: bool = False,
-                    paging: Paging = Depends(), user: User = Depends(require_admin), db: Session = Depends(get_db)):
+                    paging: Paging = Depends(), user: User = Depends(require_data_manager), db: Session = Depends(get_db)):
     base = select(RecordCandidate).where(RecordCandidate.org_id == user.org_id, RecordCandidate.status != "SUPERSEDED")
     # 삭제(폐기)된 후보는 기본 목록에서 제외, discarded=true 이면 삭제된 후보만(감사용)
     base = base.where(svc.discarded_filter()) if discarded else base.where(~svc.discarded_filter() | RecordCandidate.change_reason.is_(None))
@@ -147,7 +147,7 @@ def _dup_key(db: Session, c: RecordCandidate, docs: dict) -> tuple | None:
 
 @router.get("/duplicates")
 def duplicates(status: str | None = None, source_type: str | None = None, record_type: str | None = None,
-               user: User = Depends(require_admin), db: Session = Depends(get_db)):
+               user: User = Depends(require_data_manager), db: Session = Depends(get_db)):
     """중복 후보 제안: 그룹별 최신 1건만 남기고 나머지 삭제 대상 ID 를 돌려준다(삭제는 하지 않음 — 사용자가 확인 후 /discard)."""
     q = select(RecordCandidate).where(RecordCandidate.org_id == user.org_id, RecordCandidate.status.in_(svc.DISCARDABLE))
     if status:
@@ -177,7 +177,7 @@ class DiscardOneIn(BaseModel):
 
 
 @router.post("/discard")
-def discard_bulk(body: DiscardIn, user: User = Depends(require_admin), db: Session = Depends(get_db)):
+def discard_bulk(body: DiscardIn, user: User = Depends(require_data_manager), db: Session = Depends(get_db)):
     """선택 삭제(관리자 전용·보존형): 각 후보를 개별 판정해 승인·등록 등 삭제 불가 항목은 건너뛰고 사유를 돌려준다."""
     done, skipped = [], []
     for cid in dict.fromkeys(body.candidate_ids):
@@ -199,7 +199,7 @@ def discard_bulk(body: DiscardIn, user: User = Depends(require_admin), db: Sessi
 
 
 @router.post("/{candidate_id}/discard")
-def discard_one(candidate_id: str, body: DiscardOneIn | None = None, user: User = Depends(require_admin), db: Session = Depends(get_db)):
+def discard_one(candidate_id: str, body: DiscardOneIn | None = None, user: User = Depends(require_data_manager), db: Session = Depends(get_db)):
     cand = _get(db, user, candidate_id)
     try:
         svc.discard(db, cand, user=user, reason=body.reason if body else None)
@@ -212,7 +212,13 @@ def discard_one(candidate_id: str, body: DiscardOneIn | None = None, user: User 
 
 @router.get("/{candidate_id}")
 def get_candidate(candidate_id: str, user: User = Depends(current_user), db: Session = Depends(get_db)):
-    return candidate_dict(db, _get_review(db, user, candidate_id))
+    out = candidate_dict(db, _get_review(db, user, candidate_id))
+    from ..security import is_supervisor
+    if is_supervisor(user) and out.get("source_type") == "CHAT":   # 대화에서 만든 후보의 근거 줄 = 직원 대화 원문 → 고객사 관리자에게는 가림
+        for f in out.get("fields", []) + out.get("rows", []):
+            if f.get("source_text"):
+                f["source_text"] = "(직원 대화 원문 — 표시하지 않음)"
+    return out
 
 
 class FieldEdit(BaseModel):
@@ -273,7 +279,7 @@ class BulkApproveIn(BaseModel):
 
 
 @router.post("/approve-verified")
-def approve_verified(body: BulkApproveIn, user: User = Depends(require_admin), db: Session = Depends(get_db)):
+def approve_verified(body: BulkApproveIn, user: User = Depends(require_data_manager), db: Session = Depends(get_db)):
     """검수 통과(VERIFIED) 매뉴얼 후보 일괄 승인(관리자). 건마다 기존 승인 경로(재검증·중복 차단 포함)를 그대로 거치고,
     막힌 건은 건너뛰며 사유를 돌려준다. 검수 소견이 있는 후보(NEEDS_INPUT·FAILED)는 대상이 아니다."""
     ids = db.scalars(select(RecordCandidate.candidate_id).where(RecordCandidate.org_id == user.org_id, RecordCandidate.record_type == body.record_type,

@@ -8,7 +8,7 @@ import { api } from "@/lib/api";
 import { Loading, ToastProvider } from "./ui";
 import { LoginNotice } from "./LoginNotice";
 
-export type Me = { user_id: string; email: string; name: string; role: "ADMIN" | "STAFF" | "SUPERVISOR"; department: string; org_name: string; agent_id: string; policy_version: string; must_change_password?: boolean; is_owner?: boolean; test_ai?: { provider: string; label: string; model: string; fallback?: string }[]; ai_models?: { provider: string; family: string; model: string; available: boolean; reason: string }[] };
+export type Me = { user_id: string; email: string; name: string; role: "ADMIN" | "STAFF" | "SUPERVISOR"; read_only?: boolean; department: string; org_name: string; agent_id: string; policy_version: string; must_change_password?: boolean; is_owner?: boolean; test_ai?: { provider: string; label: string; model: string; fallback?: string }[]; ai_models?: { provider: string; family: string; model: string; available: boolean; reason: string }[] };
 const MeCtx = createContext<Me | null>(null);
 export const useMe = () => useContext(MeCtx) as Me;
 
@@ -39,7 +39,7 @@ const NAV: { href: string; label: string; icon: string; admin?: boolean; group?:
   { href: "/", label: "기존 데이터 현황", icon: "M4 5h16v14H4zM4 10h16" },
   { href: "/dashboard", label: "캘린더(개인·팀 일정)", icon: "M4 6h16v14H4zM4 10h16M8 3v4m8-4v4", group: "일정" },
   { href: "/oversight", label: "직원 활용 현황", icon: "M4 20V10m5 10V4m5 16v-8m5 8V7", oversight: true, group: "관리" },
-  { href: "/integration", label: "데이터 통합 관리", icon: "M12 3v12m0 0-4-4m4 4 4-4M4 17v3h16v-3", admin: true, group: "데이터·품질 (관리자)" },
+  { href: "/integration", label: "데이터 통합 관리", icon: "M12 3v12m0 0-4-4m4 4 4-4M4 17v3h16v-3", group: "데이터·품질" },   // Owner 2026-12-21: 전 직원
   { href: "/ops-load", label: "운영 자료 적재", icon: "M4 4h16v6H4zM4 14h16v6H4zM8 7h.01M8 17h.01", admin: true },
   { href: "/asset-reconcile", label: "자산 대장 대조", icon: "M4 6h16M4 12h16M4 18h10M18 16l2 2 3-4", admin: true },
   { href: "/hermes", label: "중앙 AI (Hermes)", icon: "M12 3l8 4.5v9L12 21l-8-4.5v-9zM12 12l8-4.5M12 12v9M12 12L4 7.5", admin: true },
@@ -58,7 +58,11 @@ export const Ico = ({ d, size = 18 }: { d: string; size?: number }) => (
   <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d={d} /></svg>
 );
 
-const SV_PATHS = ["/oversight", "/account"];
+// Owner 2026-12-21: 고객사 관리자 = 관리자 화면 '조회 전용'(기록·일정·관리·데이터 품질). Hermes·SR 전산화본·SR 거래처 후보·SR OCR 재분석은 제외.
+const SV_NAV = ["/reports", "/calls", "/direct-records", "/comparisons", "/activities", "/", "/dashboard", "/oversight",
+  "/integration", "/ops-load", "/asset-reconcile", "/sr-diagnostics", "/review", "/quality", "/monitor", "/users", "/account"];
+const SV_EXTRA = ["/records"];   // 기록 화면에서 이어지는 거래처·장비 상세(메뉴에는 없음)
+const svAllowed = (path: string) => [...SV_NAV, ...SV_EXTRA].some((p) => (p === "/" ? path === "/" : path === p || path.startsWith(p + "/")));
 
 export function Shell({ children }: { children: ReactNode }) {
   const [me, setMe] = useState<Me | null>(null);
@@ -81,10 +85,10 @@ export function Shell({ children }: { children: ReactNode }) {
   }, []);
   // Owner 2026-12-14: 에이전트 탭 빨간 점 — 답해야 할 질문·읽지 않은 브리핑·미처리 업무 건수(1분마다, 화면 이동 때 갱신)
   const [badge, setBadge] = useState<{ total: number; questions: number; briefings_unread: number; tasks_open: number } | null>(null);
-  // Owner 2026-12-18: 고객사 관리자(SUPERVISOR)는 조회 전용 — 직원 활용 현황·내 계정만. 다른 주소로 오면 현황으로 보낸다.
+  // 고객사 관리자(SUPERVISOR): 허용 화면 밖 주소로 오면 직원 활용 현황으로 보낸다.
   const sv = me?.role === "SUPERVISOR";
   useEffect(() => {
-    if (sv && !SV_PATHS.some((p) => path.startsWith(p))) router.replace("/oversight");
+    if (sv && !svAllowed(path)) router.replace("/oversight");
   }, [sv, path, router]);
   useEffect(() => {
     if (!me || sv) return;
@@ -106,7 +110,7 @@ export function Shell({ children }: { children: ReactNode }) {
   const cur = NAV.find((n) => isOn(n.href));
   const toggle = () => document.documentElement.toggleAttribute("data-drawer");
   return (
-    <MeCtx.Provider value={me}>
+    <MeCtx.Provider value={sv ? { ...me, role: "ADMIN", read_only: true } : me}>
       <ToastProvider>
         <LoginNotice />
         <div className="app">
@@ -124,7 +128,7 @@ export function Shell({ children }: { children: ReactNode }) {
           <nav className="side" aria-label="주 메뉴" data-size="side-w">
             <div className="brand"><span className="mark" aria-hidden="true" />Labmediline<small>통합 AI 업무지원 · MVP</small></div>
             <div className="nav-links">
-            {NAV.filter((n) => (sv ? SV_PATHS.includes(n.href) : n.oversight ? me.role === "ADMIN" : !n.admin || me.role === "ADMIN")).map((n) => (
+            {NAV.filter((n) => (sv ? SV_NAV.includes(n.href) : n.oversight ? me.role === "ADMIN" : !n.admin || me.role === "ADMIN")).map((n) => (
                 <div key={n.href} style={{ display: "contents" }}>
                   {n.group && <div className="grp">{n.group}</div>}
                   <Link href={n.href} className={isOn(n.href) ? "on" : ""}><Ico d={n.icon} />{n.label}
@@ -145,7 +149,8 @@ export function Shell({ children }: { children: ReactNode }) {
           </nav>
           <main id="main" className={path.startsWith("/chat") ? "main chatmain" : "main"}>
             {me.must_change_password && !path.startsWith("/account") && <div className="note mc-banner" style={{ margin: "8px 0" }}>임시 비밀번호로 로그인했습니다. <Link href="/account"><b>내 계정에서 비밀번호를 바꿔 주세요 →</b></Link></div>}
-            {sv && !SV_PATHS.some((p) => path.startsWith(p)) ? <Loading what="직원 활용 현황으로 이동 중" /> : children}</main>
+            {sv && <div className="note mc-banner" style={{ margin: "8px 0" }}>고객사 관리자 — <b>조회 전용</b> 계정입니다. 등록·승인·수정 버튼은 동작하지 않으며, 직원과 AI 의 대화 내용은 표시되지 않습니다.</div>}
+            {sv && !svAllowed(path) ? <Loading what="직원 활용 현황으로 이동 중" /> : children}</main>
         </div>
       </ToastProvider>
     </MeCtx.Provider>

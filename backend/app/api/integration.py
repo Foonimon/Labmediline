@@ -28,7 +28,7 @@ from ..models import (
     SourceRow,
     User,
 )
-from ..security import current_user, require_admin
+from ..security import current_user, require_admin, require_data_manager, can_manage_data
 from .common import Paging, err, jsonable, parse_uuid, row
 from .imports import _doc_dict, finish_batch, register_file
 
@@ -42,7 +42,7 @@ def meta(user: User = Depends(current_user)):
 
 
 @router.get("/overview")
-def overview(user: User = Depends(require_admin), db: Session = Depends(get_db)):
+def overview(user: User = Depends(require_data_manager), db: Session = Depends(get_db)):
     ov = integ.overview(db, user.org_id)
     files = []
     for d in db.scalars(select(Document).where(Document.org_id == user.org_id).order_by(Document.doc_no.desc()).limit(200)):
@@ -51,7 +51,7 @@ def overview(user: User = Depends(require_admin), db: Session = Depends(get_db))
 
 
 @router.get("/files/{document_id}")
-def file_detail(document_id: str, user: User = Depends(require_admin), db: Session = Depends(get_db)):
+def file_detail(document_id: str, user: User = Depends(require_data_manager), db: Session = Depends(get_db)):
     d = db.get(Document, parse_uuid(document_id))
     if not d or d.org_id != user.org_id:
         raise err(404, "NOT_FOUND", "파일 없음")
@@ -75,7 +75,7 @@ def file_detail(document_id: str, user: User = Depends(require_admin), db: Sessi
 
 
 @router.get("/files/{document_id}/rows")
-def file_rows(document_id: str, sheet: str, paging: Paging = Depends(), user: User = Depends(require_admin), db: Session = Depends(get_db)):
+def file_rows(document_id: str, sheet: str, paging: Paging = Depends(), user: User = Depends(require_data_manager), db: Session = Depends(get_db)):
     d = db.get(Document, parse_uuid(document_id))
     if not d or d.org_id != user.org_id:
         raise err(404, "NOT_FOUND", "파일 없음")
@@ -92,7 +92,7 @@ class MappingIn(BaseModel):
 
 
 @router.put("/mappings/{mapping_id}")
-def update_mapping(mapping_id: str, body: MappingIn, user: User = Depends(require_admin), db: Session = Depends(get_db)):
+def update_mapping(mapping_id: str, body: MappingIn, user: User = Depends(require_data_manager), db: Session = Depends(get_db)):
     m = db.get(ImportMapping, parse_uuid(mapping_id))
     if not m:
         raise err(404, "NOT_FOUND", "매핑 없음")
@@ -143,7 +143,7 @@ def _revalidate(db, cands, user) -> dict:
 
 
 @router.post("/files/{document_id}/revalidate")
-def revalidate_file(document_id: str, user: User = Depends(require_admin), db: Session = Depends(get_db)):
+def revalidate_file(document_id: str, user: User = Depends(require_data_manager), db: Session = Depends(get_db)):
     d = db.get(Document, parse_uuid(document_id))
     if not d or d.org_id != user.org_id:
         raise err(404, "NOT_FOUND", "파일 없음")
@@ -154,7 +154,7 @@ def revalidate_file(document_id: str, user: User = Depends(require_admin), db: S
 
 
 @router.post("/revalidate-unlinked")
-def revalidate_unlinked(user: User = Depends(require_admin), db: Session = Depends(get_db)):
+def revalidate_unlinked(user: User = Depends(require_data_manager), db: Session = Depends(get_db)):
     """기준 데이터 승인 후 미연결 이력을 재식별·재검증 (임의 연결 없음: 승인된 master 와 정확 일치할 때만 연결)."""
     cands = db.scalars(select(RecordCandidate).where(RecordCandidate.org_id == user.org_id, RecordCandidate.status.not_in(integ.FINAL),
                                                      RecordCandidate.record_type.in_(HISTORY_TYPES | {"EQUIPMENT", "EQUIPMENT_EVENT"}))).all()
@@ -165,7 +165,7 @@ def revalidate_unlinked(user: User = Depends(require_admin), db: Session = Depen
 
 
 @router.post("/files/{document_id}/approve-verified")
-def approve_verified(document_id: str, user: User = Depends(require_admin), db: Session = Depends(get_db)):
+def approve_verified(document_id: str, user: User = Depends(require_data_manager), db: Session = Depends(get_db)):
     d = db.get(Document, parse_uuid(document_id))
     if not d or d.org_id != user.org_id:
         raise err(404, "NOT_FOUND", "파일 없음")
@@ -195,7 +195,7 @@ def _folder(data_type: str) -> Path:
 
 
 @router.get("/folders")
-def folders(user: User = Depends(require_admin), db: Session = Depends(get_db)):
+def folders(user: User = Depends(require_data_manager), db: Session = Depends(get_db)):
     out = []
     for dt_key, meta in sorted(DATA_TYPES.items(), key=lambda x: x[1]["order"]):
         if not meta["folder"]:  # 통합 Master 는 업로드 전용(폴더 없음)
@@ -219,7 +219,7 @@ class FolderImportIn(BaseModel):
 
 
 @router.post("/folders/import")
-def folder_import(body: FolderImportIn, user: User = Depends(require_admin), db: Session = Depends(get_db)):
+def folder_import(body: FolderImportIn, user: User = Depends(require_data_manager), db: Session = Depends(get_db)):
     if body.data_type not in DATA_TYPES or DATA_TYPES[body.data_type].get("internal"):
         raise err(422, "INVALID_DATA_TYPE", "데이터 유형 오류")
     if not body.attested:

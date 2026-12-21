@@ -245,6 +245,9 @@ def process(document_id: uuid.UUID) -> None:
         audit(db, org_id=doc.org_id, actor_id=None, action="import.processed", target_type="document", target_id=doc.document_id, detail=detail)
         from ..direct_records import register_uploaded_document
         register_uploaded_document(db,doc)
+        if doc.data_type == "MANUAL":   # Owner 2026-12-21: 검수 통과 매뉴얼은 자동 등록(설정 시) → Gemini 매뉴얼 검색 대상
+            from .. import manual_autoreg
+            manual_autoreg.register_document(db, doc, via="worker")
         from .. import hermes_reader   # Owner 2026-12-09: 자동 추출이 부족한 후보는 Hermes 가 이미지·글자를 보고 판독
         hermes_reader.auto_after_extract(db, doc)
         db.commit()

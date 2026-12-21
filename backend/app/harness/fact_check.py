@@ -14,7 +14,7 @@ import re
 ID_RE = re.compile(r"(?<![A-Za-z0-9])(SR|DOC|CS|CUS|EQ|MC|VF|NOSN)-(\d{3,6})(?![0-9])")
 COUNT_RE = re.compile(r"(?<![\d.,])(\d{1,3}(?:,\d{3})+|\d+)\s*(건|대)(?!상|응|표|비|학|강|략|한)")
 INFER_RE = re.compile(r"(추정|가능성|것\s*같|일\s*수\s*있|로\s*보입니다|의심)")
-MANUAL_TOOLS = {"search_manuals"}
+MANUAL_TOOLS = {"search_manuals", "read_manual_page"}
 STAFF_TOOLS = {"search_shared_knowledge", "search_consultations", "get_my_questions"}
 FACT_CHECK = ("[서버 확인] 방금 답에 나온 기록 번호 {ids} 는 이번 대화에서 실제로 조회한 결과에 없습니다. "
               "필요하면 도구로 조회해 확인하고, 확인되지 않는 번호는 빼거나 '확인 필요'라고 사실대로 답하세요.")

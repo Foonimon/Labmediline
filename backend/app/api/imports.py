@@ -10,7 +10,7 @@ from ..audit import audit
 from ..db import get_db
 from ..ingest import storage
 from ..models import Document, ImportBatch, ImportEvent, JobLog, Page, RecordCandidate, User
-from ..security import current_user, require_admin
+from ..security import current_user, require_admin, require_data_manager, can_manage_data
 from .common import Paging, err, jsonable, parse_uuid, row
 
 router = APIRouter(tags=["imports"])
@@ -133,7 +133,7 @@ def finish_batch(db: Session, user: User, batch: ImportBatch, results: list, att
 
 @router.post("/api/imports")
 async def upload(files: list[UploadFile] = File(...), batch_name: str = Form("배치"), data_type: str = Form("SERVICE_REPORT"),
-                 attested: bool = Form(False), user: User = Depends(require_admin), db: Session = Depends(get_db)):
+                 attested: bool = Form(False), user: User = Depends(require_data_manager), db: Session = Depends(get_db)):
     from ..datatypes import DATA_TYPES
 
     if data_type not in DATA_TYPES or DATA_TYPES[data_type].get("internal"):
@@ -167,7 +167,7 @@ async def upload(files: list[UploadFile] = File(...), batch_name: str = Form("�
 
 
 @router.get("/api/imports")
-def list_batches(user: User = Depends(require_admin), db: Session = Depends(get_db)):
+def list_batches(user: User = Depends(require_data_manager), db: Session = Depends(get_db)):
     batches = db.scalars(select(ImportBatch).where(ImportBatch.org_id == user.org_id).order_by(ImportBatch.batch_no.desc())).all()
     items = []
     for b in batches:
@@ -179,7 +179,7 @@ def list_batches(user: User = Depends(require_admin), db: Session = Depends(get_
 
 
 @router.get("/api/imports/{batch_id}")
-def batch_detail(batch_id: str, user: User = Depends(require_admin), db: Session = Depends(get_db)):
+def batch_detail(batch_id: str, user: User = Depends(require_data_manager), db: Session = Depends(get_db)):
     b = db.get(ImportBatch, parse_uuid(batch_id))
     if not b or b.org_id != user.org_id:
         raise err(404, "NOT_FOUND", "배치 없음")
@@ -191,7 +191,7 @@ def batch_detail(batch_id: str, user: User = Depends(require_admin), db: Session
 
 @router.get("/api/documents")
 def list_documents(status: str | None = None, batch_id: str | None = None, q: str | None = None, paging: Paging = Depends(),
-                   user: User = Depends(require_admin), db: Session = Depends(get_db)):
+                   user: User = Depends(require_data_manager), db: Session = Depends(get_db)):
     base = select(Document).where(Document.org_id == user.org_id)
     if status:
         base = base.where(Document.status.in_(status.split(",")))
@@ -218,7 +218,7 @@ def _get_doc(db, user, document_id) -> Document:
 
 
 @router.get("/api/documents/{document_id}")
-def document_detail(document_id: str, user: User = Depends(require_admin), db: Session = Depends(get_db)):
+def document_detail(document_id: str, user: User = Depends(require_data_manager), db: Session = Depends(get_db)):
     d = _get_doc(db, user, document_id)
     pages = db.scalars(select(Page).where(Page.document_id == d.document_id).order_by(Page.page_no)).all()
     logs = db.scalars(select(JobLog).where(JobLog.document_id == d.document_id).order_by(JobLog.log_id)).all()
@@ -231,7 +231,7 @@ def document_detail(document_id: str, user: User = Depends(require_admin), db: S
 
 
 @router.post("/api/imports/documents/{document_id}/reprocess")
-def reprocess(document_id: str, user: User = Depends(require_admin), db: Session = Depends(get_db)):
+def reprocess(document_id: str, user: User = Depends(require_data_manager), db: Session = Depends(get_db)):
     """SR 원본 OCR 재처리(관리자) — 같은 원본·같은 쪽 계보의 새 OCR 처리 버전을 만든다. 정본은 승인 시 개정(새 정본 없음, S3).
     전산화본 가져오기만 된 원본은 실제 OCR 을 수행해 대조 버전을 만든다. 원본 파일·기존 후보는 바꾸지 않는다."""
     d = _get_doc(db, user, document_id)
@@ -246,7 +246,7 @@ def reprocess(document_id: str, user: User = Depends(require_admin), db: Session
 
 
 @router.post("/api/imports/documents/{document_id}/retry")
-def retry(document_id: str, user: User = Depends(require_admin), db: Session = Depends(get_db)):
+def retry(document_id: str, user: User = Depends(require_data_manager), db: Session = Depends(get_db)):
     d = _get_doc(db, user, document_id)
     if d.status != "FAILED":
         raise err(409, "NOT_FAILED", f"FAILED 문서만 재시도 가능 (현재 {d.status})")
@@ -259,7 +259,7 @@ def retry(document_id: str, user: User = Depends(require_admin), db: Session = D
 
 
 @router.get("/api/sources/documents/{document_id}/original")
-def original(document_id: str, user: User = Depends(require_admin), db: Session = Depends(get_db)):
+def original(document_id: str, user: User = Depends(require_data_manager), db: Session = Depends(get_db)):
     d = _get_doc(db, user, document_id)
     audit(db, org_id=user.org_id, actor_id=user.user_id, action="source.view_original", target_type="document", target_id=d.document_id)
     db.commit()
@@ -280,7 +280,7 @@ def _get_doc_any_role(db, user, document_id) -> Document:
     d = db.get(Document, parse_uuid(document_id))
     if not d or d.org_id != user.org_id:
         raise err(404, "NOT_FOUND", "문서 없음")
-    if user.role == "ADMIN":
+    if can_manage_data(user):   # 관리자·(설정 시) 데이터 통합 관리 직원: 검수 대상 원본 쪽 열람
         return d
     from ..sr_transcript import is_reviewer
 

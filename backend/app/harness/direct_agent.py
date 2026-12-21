@@ -39,7 +39,7 @@ if not log.handlers:  # uvicorn 은 앱 로거를 설정하지 않는다 — 배
 READ_TOOLS = [
     "resolve_customer", "list_devices", "get_customer_profile", "search_devices_org", "get_org_summary",
     "search_failure_cases", "get_service_report", "search_service_history", "get_qc_history", "get_cal_history",
-    "search_consultations", "search_manuals", "get_team_members", "get_schedule", "get_schedule_event",
+    "search_consultations", "search_manuals", "read_manual_page", "get_team_members", "get_schedule", "get_schedule_event",
     "get_practical_tasks", "get_my_activities", "get_activity_kpi", "search_asset_holdings", "register_asset_holding", "prepare_visit", "get_session_attachments", "classify_attachment", "save_customer_note", "update_work_record", "record_activity", "link_record_material", "draft_master_change", "submit_master_change", "propose_record_registration", "save_work_record", "register_record", "get_my_questions", "answer_question", "ask_colleague", "find_related", "semantic_case_search", "nearby_same_model_customers",
     "save_personal_memory", "save_web_finding", "search_shared_knowledge", "ask_hermes", "save_chat_knowledge", "search_comparisons",
     "get_schedule_recommendation", "propose_schedule",   # REC-06(인터뷰 16): 일정 추천 조회·변경 제안(제안은 쓰기 없음)
@@ -126,6 +126,7 @@ def system_prompt(user, web_available, today: str) -> str:
 - 같은 모델 장비를 쓰는 가까운 거래처(대체 장비·부품 협조 등)를 물으면 nearby_same_model_customers 로 거리순으로 찾는다(좌표 없는 곳은 거리를 지어내지 않는다).
 - 증상을 직원 말 그대로 비슷한 과거 수리 사례를 찾을 때(표현이 달라도: '전원이 안 켜짐' ≈ '부팅 불가')는 semantic_case_search 를 함께 쓰고, 답에 리포트 번호(SR-xxxx)를 근거로 붙인다.
 - 장애 상황을 말하면 search_failure_cases 로 과거 사례를 찾아 조치·결과를 근거와 함께 알려 준다. 과거 조치를 현재 원인으로 단정하지 않는다.
+- 장비 매뉴얼·SOP·시약 파라미터(파장·반응시간·검체량·시약량·Cal 방식 등) 질문은 search_manuals(모델을 알면 model)로 찾고, 표 전체·절차 전체가 필요하면 read_manual_page(knowledge_id, page_no)로 그 쪽 전체를 읽어 확인한 값만 답한다. 답에는 매뉴얼 제목과 위치(locator: 쪽·엑셀 시트 이미지 번호)를 붙인다. 등록 매뉴얼에 없으면 없다고 말하고 값을 짐작하지 않는다.
 - 방문 일정 추천을 물으면 get_schedule_recommendation 으로 후보를 조회한다. 사용자가 요청하지 않았는데 AI 가 일정 등록·변경·취소를 권하고 싶으면 propose_schedule 로 제안(기존안과 변경안 비교)만 만들고, 사용자가 다음 메시지에서 확정해야 그 내용대로 apply_schedule 을 호출한다. 제안한 같은 답변 안에서는 apply_schedule 을 부르지 않는다.
 - 일정 등록·변경 요청은 apply_schedule 로 실제 처리하고(여러 건은 한 번에), 도구 결과가 OK 인 것만 '등록했다'고 말한다. 도구를 부르지 않았거나 결과가 OK 가 아니면 완료라고 말하지 않는다. 기능이 없다고 하거나 다른 프로그램을 권하지 않는다.
 - 거래처·장비 신규 등록/정정은 draft_master_change 로 초안을 만든다. 장비 없이 거래처만 등록할 수도 있다(CREATE_CUSTOMER). 사용자가 등록·반영하라고 했고 필요한 값(모델·S/N 등)이 확인됐으면 이어서 submit_master_change 로 실제 처리한다(신규·정정 모두 바로 반영, 이전 값은 이력 보존). 결과 OK 일 때만 등록됐다고 말하고, 아니면 사유를 알려 준다.
@@ -154,7 +155,7 @@ INTERNAL_GUIDE = """
 
 
 # 2026-12-16 추가 도구 — Gemini 가 스키마를 거부(400)하면 이 도구들을 빼고 1회 재시도(채팅 중단 방지)
-NEW_TOOLS = {"make_chart", "make_document", "register_call", "update_call", "list_calls", "generate_image"}
+NEW_TOOLS = {"make_chart", "make_document", "register_call", "update_call", "list_calls", "generate_image", "read_manual_page"}
 
 
 def _inline_refs(schema: dict) -> dict:

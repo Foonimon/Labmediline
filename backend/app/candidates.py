@@ -385,7 +385,8 @@ def revise(db: Session, cand: RecordCandidate, *, user, field_edits: dict, row_e
     """정정은 원 버전을 수정하지 않고 새 후보 버전을 만든다."""
     if cand.status in ("APPROVED", "REGISTERED", "REJECTED", "SUPERSEDED"):
         raise CandidateError("NOT_EDITABLE", f"{cand.status} 상태 후보는 수정할 수 없습니다")
-    is_admin = user.role == "ADMIN"
+    from .security import can_manage_data
+    is_admin = can_manage_data(user)   # 원본 확인 표시: 관리자·(설정 시) 데이터 통합 관리 직원
     new = RecordCandidate(org_id=cand.org_id, lineage_id=cand.lineage_id, version=cand.version + 1, parent_candidate_id=cand.candidate_id,
                           source_type=cand.source_type, document_id=cand.document_id, session_id=cand.session_id,
                           source_message_ids=cand.source_message_ids, customer_id=cand.customer_id, device_id=cand.device_id,

@@ -49,6 +49,8 @@ class Settings(BaseSettings):
     db_max_overflow: int = 20
     db_pool_timeout: int = 30
     all_staff_all_customers: bool = False  # Owner 2026-12-07 결정 — 운영은 Railway 변수로 켬(시험은 기존 범위 규칙 유지)
+    staff_data_integration: bool = False  # Owner 2026-12-21: 전 직원 데이터 통합 관리(업로드·매핑·검수·승인) — 운영은 Railway 변수로 켬
+    manual_auto_register: bool = False    # Owner 2026-12-21: 자동 검수 통과 매뉴얼·SOP·파라미터 자동 등록(Gemini 매뉴얼 검색 대상) — 운영은 Railway 변수로 켬
     hermes_autonomous_writes_enabled: bool = False  # OD-02/04 자율 정정 — OD-09 게이트(백업·복원·권한·감사·롤백 검증) 통과 + Owner 지시 전 금지
     hermes_verify_enabled: bool = False
     hermes_verify_db_answers: bool = False  # Owner 2026-12-07 C: 자동 검수는 웹검색 답변만. 내부 DB 답변 자동 검증은 이 값으로만 다시 켬  # Hermes 검증(내부 DB 근거 답변 사후 검증 + 웹 자료 사내 DB 반영 전 검수, Owner 2026-12-07) — 운영 Railway 변수로 켬

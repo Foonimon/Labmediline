@@ -76,7 +76,7 @@ export function EvidencePanel({ ev }: { ev: any }) {
   if (dt?.length) {
     const LABEL: Record<string, string> = { resolve_customer: "거래처 찾기", list_devices: "설치 장비", get_customer_profile: "거래처 정보", search_devices_org: "장비 보유 거래처",
       search_failure_cases: "과거 서비스 사례", get_service_report: "서비스리포트", search_service_history: "서비스 이력", get_qc_history: "QC 이력", get_cal_history: "Cal 이력",
-      get_schedule: "일정 조회", apply_schedule: "일정 등록·변경", prepare_visit: "방문 준비", get_team_members: "팀원", search_manuals: "매뉴얼", search_consultations: "상담 이력" };
+      get_schedule: "일정 조회", apply_schedule: "일정 등록·변경", prepare_visit: "방문 준비", get_team_members: "팀원", search_manuals: "매뉴얼", read_manual_page: "매뉴얼 쪽 읽기", search_consultations: "상담 이력" };
     items.push({ key: "direct", title: "AI가 조회한 회사 DB", count: dt.length, desc: dt.map((t) => `${LABEL[t.tool] || t.tool} ${t.status}`).join(" · "),
       body: (<>{dt.map((t, i) => (
         <div key={i} className="src"><b>{LABEL[t.tool] || t.tool}</b> <St s={t.status} /> <span className="note">{t.total ?? (t.result?.records?.length ?? 0)}건 · {t.ms}ms</span>

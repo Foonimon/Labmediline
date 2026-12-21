@@ -115,7 +115,11 @@ def list_cases(outcome: str | None = None, code: str | None = None, case_type: s
 def _msg_for(m, owner_id, viewer) -> dict:
     """관리자 검수 화면: 웹검색(Google) 근거 AI 답변은 질문 직원 본인 외에는 표지로(P1-T9 R3). 그 밖은 그대로."""
     from ..harness import grounding_guard
+    from ..security import is_supervisor
     d = row(m, "message_id", "seq", "role", "content", "created_at")
+    if is_supervisor(viewer):   # 고객사 관리자: 직원과 AI 의 대화 원문은 보이지 않음(Owner 원칙)
+        d["content"] = "(직원과 AI 의 대화 내용 — 고객사 관리자 계정에는 표시하지 않습니다)"
+        return d
     d["content"] = grounding_guard.for_viewer(m.role, m.content, m.content_blocks, owner_id=owner_id, viewer_id=viewer.user_id)
     return d
 
@@ -133,6 +137,9 @@ def case_detail(case_id: str, user: User = Depends(require_admin), db: Session =
         run = db.get(AgentRun, c.run_id)
         ids = [i for i in (run.user_message_id, run.assistant_message_id) if i]
         out["run"] = row(run, "run_id", "status", "provider", "model_id", "trace_id", "policy_version", "prompt_version", "plan", "verification", "created_at")
+        from ..security import is_supervisor
+        if is_supervisor(user):   # 실행 계획·검증에는 질문 문장이 들어 있을 수 있다
+            out["run"]["plan"] = out["run"]["verification"] = None
         owner = db.get(ChatSession, run.session_id).user_id if run.session_id else None
         out["messages"] = [_msg_for(m, owner, user) for m in db.scalars(select(Message).where(Message.message_id.in_(ids)).order_by(Message.seq))]
         # 약관(P1-T9 A안): 그라운딩 결과는 질문한 사용자에게만 → 관리자 품질 화면은 건수·도메인만(제목·링크·발췌 비표시)

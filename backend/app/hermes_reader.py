@@ -21,7 +21,7 @@ from .audit import audit
 from .config import get_settings
 from .models import Document, ExtractedField, Page, RecordCandidate, User
 
-READABLE = ("SERVICE_REPORT", "CONSULTATION")   # 항목형 기록(QC·Cal 표 행 판독은 다음 단계)
+READABLE = ("SERVICE_REPORT", "CONSULTATION", "MANUAL")   # 항목형 기록 + 매뉴얼 표지(제목·모델·버전)(Owner 2026-12-21). QC·Cal 표 행 판독은 다음 단계
 PENDING = ("NEEDS_INPUT", "FAILED", "VALIDATING", "DRAFT")
 KIND = "HERMES_READ"
 MAX_IMG = 1600
@@ -198,6 +198,10 @@ def execute(db, j) -> None:
     if edits:
         new = svc.revise(db, cand, user=agent, field_edits=edits, row_edits=[], reason="Hermes 판독" + (" (이미지)" if sent else " (글자)"))
         new_id, outcome = str(new.candidate_id), f"REVISED:{new.status}"
+        if new.record_type == "MANUAL":   # 판독으로 검수를 통과했으면 자동 등록(설정 시)
+            from . import manual_autoreg
+            if manual_autoreg.maybe_register(db, new, via="hermes_read"):
+                outcome = "REVISED:REGISTERED"
     j.checkpoint = {**(j.checkpoint or {}), "outcome": outcome, "image_seen": bool(data.get("image_seen")) and bool(sent), "images_sent": sent,
                     "fields_changed": sorted(edits), "confidence": conf, "note": str(data.get("note") or "")[:500], "new_candidate_id": new_id}
     jobs.complete_in_tx(db)

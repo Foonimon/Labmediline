@@ -274,6 +274,16 @@ _JOSA = re.compile(r"(?:으로|에서|에게|까지|부터|이나|이란|은|는
 _SOURCE_FORMAT = {"application/pdf": "PDF", "application/x-hwp": "HWP",
                   "application/vnd.openxmlformats-officedocument.wordprocessingml.document": "DOCX", "image/png": "IMAGE", "image/jpeg": "IMAGE"}
 _OFFICE_MIMES = {"application/x-hwp", "application/vnd.openxmlformats-officedocument.wordprocessingml.document"}
+_EXCEL_MIMES = {"application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", "application/vnd.ms-excel"}
+_SOURCE_FORMAT.update({m: "EXCEL" for m in _EXCEL_MIMES})
+
+
+def _locator(mime: str, page_no: int) -> str:
+    if mime in _OFFICE_MIMES:
+        return f"본문 {page_no}번째 구간(원본 쪽 번호 아님)"
+    if mime in _EXCEL_MIMES:   # 엑셀 매뉴얼·시약 파라미터: 시트(탭)·45행 묶음마다 이미지 1장(시트 이름은 본문 첫 줄)
+        return f"엑셀 {page_no}번째 시트 이미지"
+    return f"{page_no}쪽"
 SEARCH_MAX_TERMS = 6
 SEARCH_PER_DOC = 2  # 한 문서가 결과를 독점하지 않도록 상위 결과 안에서 문서당 최대 쪽 수(부족하면 나머지로 채움)
 
@@ -350,8 +360,38 @@ def search_manuals(ctx: ToolContext, a: ManualsIn):
                       "matched_terms": int(hits), "query_terms": len(terms),
                       # DOCX·HWP 는 원본에 쪽 번호가 없다: page_no 는 본문 구간 번호이므로 '○쪽'으로 인용하지 않도록 locator 를 함께 준다
                       "source_format": _SOURCE_FORMAT.get(mime, "FILE"), "source_file": fname,   # 같은 표지를 쓰는 문서의 구분용(제목은 원문에서 뽑은 값)
-                      "locator": f"본문 {c.page_no}번째 구간(원본 쪽 번호 아님)" if mime in _OFFICE_MIMES else f"{c.page_no}쪽"}) for c, k, hits, _, mime, fname in picked]
-    return _out("OK" if recs else "EMPTY", ctx, records=recs, total=len(recs), scope={"query": a.query, "model": model, "approved_only": True})
+                      "locator": _locator(mime, c.page_no)}) for c, k, hits, _, mime, fname in picked]
+    return _out("OK" if recs else "EMPTY", ctx, records=recs, total=len(recs), scope={"query": a.query, "model": model, "approved_only": True,
+                                                                                       "next": "자세한 내용(표 전체·절차 전체)은 read_manual_page 로 그 쪽 전체를 읽는다"})
+
+
+class ManualPageIn(BaseModel):
+    knowledge_id: uuid.UUID
+    page_no: int = Field(ge=1, le=5000, description="search_manuals 결과의 page_no")
+    pages: int = Field(default=1, ge=1, le=3, description="이어서 읽을 쪽 수(최대 3)")
+
+
+MANUAL_PAGE_MAX_CHARS = 15000
+
+
+def read_manual_page(ctx: ToolContext, a: ManualPageIn):
+    """등록된 매뉴얼·SOP·시약 파라미터의 쪽 전체 글자(엑셀은 시트 이미지 1장 분량의 모든 셀 값). 검색 발췌로 부족할 때 원문 전체를 확인한다.
+    회사 공용 지식(등록본)만 — 등록 전 업로드·다른 회사 문서는 읽지 않는다."""
+    k = ctx.db.get(KnowledgeDocument, a.knowledge_id)
+    if not k or k.org_id != ctx.user.org_id:
+        return _out("EMPTY", ctx, scope={"knowledge_id": str(a.knowledge_id), "note": "등록된 매뉴얼이 없습니다(search_manuals 로 먼저 찾기)"})
+    doc = ctx.db.get(Document, k.source_document_id)
+    last = a.page_no + a.pages - 1
+    chunks = ctx.db.scalars(select(KnowledgeChunk).where(KnowledgeChunk.knowledge_id == k.knowledge_id, KnowledgeChunk.page_no >= a.page_no,
+                                                         KnowledgeChunk.page_no <= last).order_by(KnowledgeChunk.page_no)).all()
+    n_pages = ctx.db.scalar(select(func.count()).select_from(KnowledgeChunk).where(KnowledgeChunk.knowledge_id == k.knowledge_id)) or 0
+    mime = doc.mime if doc else ""
+    recs = [jsonable({"knowledge_id": k.knowledge_id, "title": k.title, "doc_kind": k.doc_kind, "doc_version": k.doc_version, "models": k.models or [],
+                      "validity_status": k.validity_status, "page_no": c.page_no, "locator": _locator(mime, c.page_no),
+                      "source_format": _SOURCE_FORMAT.get(mime, "FILE"), "source_file": doc.filename if doc else None,
+                      "text": c.text[:MANUAL_PAGE_MAX_CHARS], "truncated": len(c.text) > MANUAL_PAGE_MAX_CHARS}) for c in chunks]
+    return _out("OK" if recs else "EMPTY", ctx, records=recs, total=len(recs),
+                scope={"knowledge_id": str(k.knowledge_id), "title": k.title, "page_from": a.page_no, "page_to": last, "page_count": n_pages})
 
 
 class CustomerProfileIn(BaseModel):
@@ -626,7 +666,8 @@ REGISTRY = {
     "get_org_summary": (OrgSummaryIn, get_org_summary, "권한 범위 전체 집계(거래처·장비·분류별 대수·검수 대기)"),
     "get_customer_profile": (CustomerProfileIn, get_customer_profile, "거래처 설치 장비 목록(세팅 년월·도입 형태·담당자 등)과 매출명세 참고 요약"),
     "search_consultations": (ConsultationsIn, search_consultations, "승인된 상담·통화 이력 (거래처 범위)"),
-    "search_manuals": (ManualsIn, search_manuals, "승인된 기술 매뉴얼·SOP 조각"),
+    "search_manuals": (ManualsIn, search_manuals, "승인된 기술 매뉴얼·SOP·시약 파라미터 조각(발췌)"),
+    "read_manual_page": (ManualPageIn, read_manual_page, "등록된 매뉴얼·SOP·시약 파라미터의 쪽(엑셀은 시트 이미지 1장) 전체 글자 — 검색 발췌로 부족할 때"),
     "resolve_customer": (ResolveCustomerIn, resolve_customer, "접근 가능한 병원 후보 ID·별칭·식별 상태"),
     "list_devices": (ListDevicesIn, list_devices, "권한 내 장비 ID, 모델, 일련번호"),
     "get_qc_history": (QcHistoryIn, get_qc_history, "QC 원본 행·단위·날짜·건수·다음 페이지 (승인 정본)"),

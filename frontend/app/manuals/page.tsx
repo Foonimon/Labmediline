@@ -76,7 +76,7 @@ export default function Manuals() {
   return (
     <>
       <div className="head"><div><h1>장비 매뉴얼·파라미터</h1>
-        <p>매뉴얼·SOP·시약 파라미터를 누구나 올릴 수 있습니다. 글자 추출과 자동 검수가 끝나면 올린 사람이 <b>등록</b>을 눌러 확정하고, 등록된 자료는 이 목록과 AI 매뉴얼 검색에 바로 나옵니다. 탭이 여러 개인 엑셀은 탭마다 캡처한 것 같은 이미지로 보입니다.</p></div></div>
+        <p>매뉴얼·SOP·시약 파라미터를 누구나 올릴 수 있습니다. 글자 추출과 자동 검수를 통과하면 <b>자동으로 등록</b>되고(자동 등록이 꺼져 있으면 올린 사람이 <b>등록</b>을 누름), 표지 등 확인이 필요한 것은 Hermes 가 이미지를 읽어 보완합니다. 등록된 자료는 이 목록과 AI 채팅(Gemini)의 매뉴얼 검색·쪽 읽기에 바로 쓰입니다. 탭이 여러 개인 엑셀은 탭마다 캡처한 것 같은 이미지로 보입니다.</p></div></div>
 
       <section className="panel"><header><h2>올리기</h2><span className="note">PDF · DOCX · HWP · XLSX · XLS · 한 번에 20개까지</span></header>
         <input ref={inp} type="file" multiple accept=".pdf,.docx,.hwp,.xlsx,.xls" aria-label="매뉴얼 파일 고르기" onChange={(e) => setFiles(Array.from(e.target.files || []))} />

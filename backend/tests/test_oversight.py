@@ -47,10 +47,23 @@ def test_supervisor_account_is_read_only(admin, staff_a):
     s = sv.get("/api/oversight/summary?period=week")
     assert s.status_code == 200 and s.json()["period"] == "week"
     assert all(x["role"] != "SUPERVISOR" for x in s.json()["staff"])                       # 감독 계정은 직원 목록에 없음
-    for method, path in (("get", "/api/sessions"), ("post", "/api/sessions"), ("get", "/api/admin/users"), ("get", "/api/me/badges"),
-                         ("get", "/api/calls"), ("get", "/api/lookup/staff"), ("get", "/api/personal-agent")):
-        r = getattr(sv, method)(path, **({"json": {}} if method == "post" else {}))
-        assert r.status_code == 403 and r.json()["detail"]["code"] == "SUPERVISOR_READ_ONLY", (path, r.status_code, r.text)
+    # Owner 2026-12-21: 관리자 범위 '조회'는 허용(기록·일정·관리·데이터 품질)
+    for path in ("/api/admin/users", "/api/calls", "/api/integration/overview", "/api/documents", "/api/candidates", "/api/monitor/overview"):
+        r = sv.get(path)
+        assert r.status_code == 200, (path, r.status_code, r.text[:200])
+    # 제외 화면(Hermes·SR 전산화본·SR 거래처 후보·SR OCR 재분석)과 직원 채팅은 조회도 금지
+    for path in ("/api/admin/hermes/status", "/api/admin/hermes/conversation", "/api/admin/sr-transcript/reviewers", "/api/admin/sr/customer-suggestions",
+                 "/api/admin/sr-reprocess/status", "/api/sessions", "/api/me/badges", "/api/personal-agent", "/api/monitor/checkpoints", "/api/web-search/log"):
+        r = sv.get(path)
+        assert r.status_code == 403 and r.json()["detail"]["code"] == "SUPERVISOR_EXCLUDED", (path, r.status_code, r.text[:200])
+    # 쓰기는 모두 금지(본인 비밀번호·로그아웃만)
+    for path, payload in (("/api/calls", {}), ("/api/admin/users", {"email": "x@demo.local", "name": "x"}), ("/api/candidates/approve-verified", {}),
+                          ("/api/integration/revalidate-unlinked", {})):
+        r = sv.post(path, json=payload)
+        assert r.status_code == 403 and r.json()["detail"]["code"] == "SUPERVISOR_READ_ONLY", (path, r.status_code, r.text[:200])
+    assert sv.post("/api/sessions", json={}).json()["detail"]["code"] == "SUPERVISOR_EXCLUDED"
+    with SessionLocal() as db:                                                               # DB 에서 역할은 그대로 SUPERVISOR(조회용 사본만 관리자)
+        assert db.get(User, uuid.UUID(body["user_id"])).role == "SUPERVISOR"
     assert staff_a.get("/api/oversight/summary").status_code == 403                         # 일반 직원은 못 봄
     assert admin.get("/api/oversight/summary?period=month").status_code == 200              # 관리자는 봄
     assert sv.get("/api/oversight/summary?period=year").status_code == 422
@@ -109,3 +122,29 @@ def test_oversight_counts_ai_use_and_records_without_chat_content(admin):
         a = db.scalar(select(AuditLog).where(AuditLog.action == "oversight.staff_view", AuditLog.target_id == str(uid))
                       .order_by(AuditLog.created_at.desc()))
         assert a and a.detail["period"] == "day" and secret not in json.dumps(a.detail, ensure_ascii=False)
+
+
+def test_supervisor_read_guard_blocks_hidden_writes_and_masks_chat():
+    """조회 요청 중 숨은 쓰기는 flush 단계에서 막히고(감사 기록만 허용), 품질 화면 대화 원문은 가려진다."""
+    from fastapi import HTTPException
+    from app.api.quality import _msg_for
+    from app.models import AuditLog
+    with SessionLocal() as db:
+        u = db.scalar(select(User).where(User.email == "admin@demo.local"))
+        db.info["readonly_actor"] = "test"
+        db.add(AuditLog(org_id=u.org_id, actor_id=u.user_id, action="test.read", status="OK"))
+        db.flush()                                                                           # 감사 기록은 허용
+        c = db.scalars(select(Customer).where(Customer.org_id == u.org_id)).first()
+        c.region = (c.region or "") + "x"
+        try:
+            db.flush()
+            raise AssertionError("변경이 막히지 않음")
+        except HTTPException as e:
+            assert e.status_code == 403 and e.detail["code"] == "SUPERVISOR_READ_ONLY"
+        db.rollback()
+
+    class M:  # 메시지 대역
+        message_id, seq, role, content, content_blocks, created_at = uuid.uuid4(), 1, "user", "비밀 질문", None, None
+    class V:
+        user_id, role, real_role = uuid.uuid4(), "ADMIN", "SUPERVISOR"
+    assert "비밀 질문" not in _msg_for(M(), None, V())["content"]
