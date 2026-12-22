@@ -347,7 +347,7 @@ def execute_delegate(db, j) -> None:
         db.commit()
         return
     try:
-        res = hermes_bridge.delegate(db, staff, q, sess.session_id, material=(j.checkpoint or {}).get("ask_kind") == "MATERIAL")
+        res = hermes_bridge.delegate(db, staff, q, sess.session_id, **({"material": True} if (j.checkpoint or {}).get("ask_kind") == "MATERIAL" else {}))
         text, status = res["answer"] or "(Hermes 가 빈 답을 보냈습니다)", "OK"
     except hermes_bridge.HermesUnavailable as e:
         if e.code in ("CALL_FAILED", "CIRCUIT_OPEN"):

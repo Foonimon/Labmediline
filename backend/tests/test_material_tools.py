@@ -27,7 +27,7 @@ def shared_doc():
         db.add(b)
         db.flush()
         d = Document(org_id=u.org_id, batch_id=b.batch_id, filename="합성 파라미터.xlsx", mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", sha256=sha,
-                     storage_key=f"syn/{sha}", data_type="CHAT_FILE", status="OCR_DONE", page_count=2)
+                     storage_key=f"syn/{sha}", data_type="CHAT_FILE", status="OCR_DONE", page_count=2, size_bytes=1)
         db.add(d)
         db.commit()
         from PIL import Image
