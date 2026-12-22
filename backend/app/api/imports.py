@@ -291,6 +291,9 @@ def _get_doc_any_role(db, user, document_id) -> Document:
         if db.scalar(select(KnowledgeDocument.knowledge_id).where(KnowledgeDocument.org_id == d.org_id, KnowledgeDocument.source_document_id == d.document_id).limit(1)) \
                 or db.scalar(select(ImportBatch.created_by).where(ImportBatch.batch_id == d.batch_id)) == user.user_id:
             return d
+    from ..harness.material_tools import is_shared_source
+    if is_shared_source(db, d):   # Hermes 가 공용 지식으로 정리한 자료의 원본 쪽(전 직원 공유)
+        return d
     from ..models import ServiceReport
     from ..security import allowed_customer_ids
 

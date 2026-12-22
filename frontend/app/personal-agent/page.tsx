@@ -9,7 +9,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { api, kst, newRequestId } from "@/lib/api";
 import { Guard, Pill, errMsg, useApi, useToast } from "@/components/ui";
 import { TaskBoard, TaskSummary, PersonalEvent } from "@/components/PracticalTasks";
-import { Bubble, type Msg } from "@/components/ChatBubble";
+import { Bubble, useHermesWait, type Msg } from "@/components/ChatBubble";
 import { ReportPopupProvider } from "@/components/ReportPopup";
 import { useMe } from "@/components/Shell";
 import s from "./page.module.css";
@@ -114,6 +114,12 @@ function AgentChat({ initialId }: { initialId: string | null }) {
       .catch(e => setLoadErr(errMsg(e)));
   }, [sid, load, follow]);
 
+  const hermesWaiting = useHermesWait(items, async () => {
+    if (!sid || busy) return;
+    const r = await api.get(`/api/sessions/${sid}/messages`).catch(() => null);
+    if (r && alive.current && r.items.length > items.length) { setItems(r.items); scrollEnd(); }
+  });
+
   const send = async (value: string, choice?: any) => {
     const msg = value.trim();
     if (busy || !msg) return;
@@ -152,6 +158,7 @@ function AgentChat({ initialId }: { initialId: string | null }) {
       </div>}
       {items.map(m => <Bubble key={m.message_id + m.seq} m={m} selected={false} sessionId={sid || ""} onSelect={() => {}}
         onOpen={() => { if (sid) location.href = `/chat?s=${sid}`; }} onChoice={(c, label) => void send(label, c)} />)}
+      {hermesWaiting && !busy && <div className="note" role="status">Hermes 가 요청한 자료를 만들고 있습니다 — 완성되면 여기에 자동으로 표시됩니다.</div>}
       {busy && <div className="msg a" aria-live="polite">
         <div className="meta"><Pill kind="p-info">{live ? "AI 답변 작성 중" : "응답 준비 중"}</Pill></div>
         <div><Markdown text={live} idPrefix="live" /><span className="thinking" aria-hidden="true"><i /><i /><i /></span></div>

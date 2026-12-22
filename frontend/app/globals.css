@@ -582,8 +582,9 @@ a.rcard:active{background:var(--sunk)}
 .md-code .md-copy,.md-table .md-copy{position:absolute;top:4px;right:4px;z-index:1}
 .md-table{position:relative;margin:.5em 0;padding-top:26px}.md-table table{min-width:0;border-collapse:collapse;font-size:.88rem}.md-table th,.md-table td{border:1px solid var(--line,rgba(127,127,127,.3));padding:4px 8px;vertical-align:top}
 .md-copy{border:0;box-shadow:var(--ring);background:var(--surface);border-radius:6px;padding:2px 8px;font-size:.75rem;color:var(--muted);cursor:pointer}
+.src-pages{display:flex;flex-direction:column;gap:10px;margin-top:8px}.src-pages .gen-img{margin:0;max-width:100%}.src-pages .gen-img img{width:100%;max-width:900px;height:auto;background:#fff;border:1px solid var(--line);border-radius:8px;cursor:zoom-in}
 .md-diagram{position:relative;margin:.6em 0;padding:28px 10px 10px;border:1px solid var(--line);border-radius:10px;overflow:auto;text-align:center}
-.md-diagram .md-copy{position:absolute;top:4px;right:4px}.md-diagram svg{max-width:100%;height:auto}
+.md-diagram-acts{position:absolute;top:4px;right:4px;display:flex;gap:4px}.md-diagram.raw>img,.md-diagram-big>img{max-width:100%;height:auto;background:#fff;border-radius:6px}.md-diagram-big>img{width:min(100%,1600px);max-height:calc(100dvh - 48px);object-fit:contain}.md-diagram svg{max-width:100%;height:auto}
 .md-diagram-big{position:fixed;inset:0;z-index:200;background:var(--bg);overflow:auto;padding:24px;display:grid;place-items:center;cursor:zoom-out}
 .md-diagram-big>div{width:min(100%,1600px)}.md-diagram-big svg{width:100%;max-width:none!important;height:auto;max-height:calc(100dvh - 48px)}
 .md-actions{display:flex;gap:6px;margin-top:6px;flex-wrap:wrap}

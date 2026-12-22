@@ -299,10 +299,12 @@ def search_shared_knowledge(ctx, a: SearchSharedKnowledgeIn):
     rows = ctx.db.scalars(q.order_by(MemoryVersion.created_at.desc()).limit(a.limit)).all()
     from ..chat_knowledge import DELETED
     from ..hermes_learning import present
+    from .material_tools import source_ref   # 원본 쪽 이미지: show_source_pages(document_code, page_no)
     recs = [{"kind": {"WEB_FINDING": "웹 출처 공용 지식(직원 승인 저장)", "SERVICE_REPORT": "서비스리포트 요약",
                       "CHAT_KNOWLEDGE": "직원 대화 저장 지식", "CASE_KNOWLEDGE": "사례 지식(Hermes 정리 — 사실/가설·적용 조건 확인)"}.get(m.subject_type, m.subject_type),
              "summary": m.summary, **present(ctx.db, m), "saved_at": m.created_at.isoformat(),
-             "knowledge_id": str(m.subject_id), "subject_type": m.subject_type, "version": m.version}   # 지시서 §8.2: 정본 버전 연결
+             "knowledge_id": str(m.subject_id), "subject_type": m.subject_type, "version": m.version,
+             **({"source_page": ref} if (ref := source_ref(m.summary)) else {})}   # 지시서 §8.2: 정본 버전 연결
             for m in rows if not m.summary.startswith(DELETED)]
     return _out("OK" if recs else "EMPTY", ctx, records=recs, total=len(recs))
 
@@ -310,7 +312,8 @@ def search_shared_knowledge(ctx, a: SearchSharedKnowledgeIn):
 # ------------------------------------------------------------------ 직원 → Hermes 위임(Owner 2026-12-07)
 class AskHermesIn(BaseModel):
     model_config = ConfigDict(extra="forbid")
-    question: str = Field(min_length=2, max_length=2000)
+    question: str = Field(min_length=2, max_length=6000)
+    kind: str = Field(default="ANSWER", pattern="^(ANSWER|MATERIAL)$", description="ANSWER=찾아서 답하기, MATERIAL=그림·도식·안내 자료 만들기")
 
 
 def ask_hermes(ctx, a: AskHermesIn):
@@ -327,8 +330,8 @@ def ask_hermes(ctx, a: AskHermesIn):
     j = jobs.enqueue(ctx.db, org_id=ctx.user.org_id, kind="HERMES_DELEGATE", ref_id=um.message_id, key=f"hermes-delegate:{um.message_id}",
                      user_id=ctx.user.user_id, session_id=um.session_id, max_attempts=2, timeout_seconds=t + 30)
     if "question" not in (j.checkpoint or {}):
-        j.checkpoint = {**(j.checkpoint or {}), "question": a.question}
-    return _out("OK", ctx, records=[{"status": "Hermes 에 요청함", "note": "Hermes 답변은 준비되면 이 대화에 표시된다(잠시 후 새로 고침)."}], total=1)
+        j.checkpoint = {**(j.checkpoint or {}), "question": a.question, "ask_kind": a.kind}
+    return _out("OK", ctx, records=[{"status": "Hermes 에 요청함", "note": "Hermes 답변은 준비되면 이 대화에 자동으로 표시된다."}], total=1)
 
 
 def execute_delegate(db, j) -> None:
@@ -344,7 +347,7 @@ def execute_delegate(db, j) -> None:
         db.commit()
         return
     try:
-        res = hermes_bridge.delegate(db, staff, q, sess.session_id)
+        res = hermes_bridge.delegate(db, staff, q, sess.session_id, material=(j.checkpoint or {}).get("ask_kind") == "MATERIAL")
         text, status = res["answer"] or "(Hermes 가 빈 답을 보냈습니다)", "OK"
     except hermes_bridge.HermesUnavailable as e:
         if e.code in ("CALL_FAILED", "CIRCUIT_OPEN"):

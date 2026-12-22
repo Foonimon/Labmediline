@@ -639,6 +639,7 @@ def get_session_attachments(ctx,a):
 
 from . import work_tools as _wt
 from . import memory_tools as _mt
+from . import material_tools as _mat
 from . import cbr_tools as _cbr_tools
 from . import visit_prep as _visit_prep  # noqa: E402
 from . import schedule_mutations  # noqa: E402
@@ -668,6 +669,7 @@ REGISTRY = {
     "search_consultations": (ConsultationsIn, search_consultations, "승인된 상담·통화 이력 (거래처 범위)"),
     "search_manuals": (ManualsIn, search_manuals, "승인된 기술 매뉴얼·SOP·시약 파라미터 조각(발췌)"),
     "read_manual_page": (ManualPageIn, read_manual_page, "등록된 매뉴얼·SOP·시약 파라미터의 쪽(엑셀은 시트 이미지 1장) 전체 글자 — 검색 발췌로 부족할 때"),
+    "show_source_pages": (_mat.ShowPagesIn, _mat.show_source_pages, "원본 쪽·엑셀 시트를 이미지 그대로 채팅에 보여 주기(등록 매뉴얼·파라미터 시트·공용 지식 원본) — 직원이 원본·시트·이미지로 보여 달라고 할 때"),
     "resolve_customer": (ResolveCustomerIn, resolve_customer, "접근 가능한 병원 후보 ID·별칭·식별 상태"),
     "list_devices": (ListDevicesIn, list_devices, "권한 내 장비 ID, 모델, 일련번호"),
     "get_qc_history": (QcHistoryIn, get_qc_history, "QC 원본 행·단위·날짜·건수·다음 페이지 (승인 정본)"),
@@ -701,7 +703,7 @@ LIVE_REGISTRY = {
     "save_chat_knowledge": (_mt.SaveChatKnowledgeIn, _mt.save_chat_knowledge,
         "사용자가 대화 중 특정 내용을 '사내 DB에 저장/DB화해'라고 할 때 그 내용을 공용 지식으로 저장(모든 직원 AI 검색, 관리자·팀장 수정). 웹검색 내용은 불가."),
     "ask_hermes": (_mt.AskHermesIn, _mt.ask_hermes,
-        "대화·저장된 기억·회사 DB 에서 필요한 맥락을 찾지 못했을 때만 Hermes(총괄 AI)에 대신 찾아 달라고 요청. 답은 나중에 이 대화에 붙는다."),
+        "Hermes(총괄 AI)에 요청: 필요한 맥락을 못 찾았을 때(kind=ANSWER), 또는 직원이 원하는 그림·도식·안내 자료를 직접 만들 수 없을 때(kind=MATERIAL — 무엇을·어떤 내용으로·조회한 값까지 question 에). 결과는 이 대화에 자동으로 붙는다."),
     "search_shared_knowledge": (_mt.SearchSharedKnowledgeIn, _mt.search_shared_knowledge,
         "공용 지식(직원이 승인 저장한 웹 자료)·승인된 업무 기억 검색."),
     "save_customer_note": (_wt.SaveCustomerNoteIn, _wt.save_customer_note,

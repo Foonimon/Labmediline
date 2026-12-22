@@ -1,0 +1,105 @@
+"""Owner 2026-12-22: "유저가 요청하는 자료를 만들 때 Gemini 가 이미지 출력 기능이 없다면 Hermes 가 만들어 주고 채팅창에 바로 보낼 수 있도록".
+
+- 원본 그대로 보여 주기: show_source_pages — 등록 매뉴얼·파라미터 시트·공용 지식 카드의 원본 쪽 이미지를 채팅에 띄운다(새로 그리지 않으므로 값이 바뀔 일이 없다).
+- 새로 만드는 도식·안내 그림: AI 가 mermaid·svg 코드로 쓰고 화면이 그림으로 보여 준다. Gemini 가 직접 못 만들면 ask_hermes(MATERIAL) → Hermes 답이 같은 채팅에 붙는다."""
+import re
+import uuid
+
+from pydantic import BaseModel, ConfigDict, Field
+from sqlalchemy import func, select
+
+from ..models import AuditLog, Document, KnowledgeDocument, ServiceReport
+
+SOURCE_RE = re.compile(r"\[출처\] DOC-(\d+)\b.*?(?: p\.(\d+))?\s*$")
+DRAW_RULE = ("그림은 ```mermaid(절차·관계·비교: flowchart·sequenceDiagram·gantt·pie·xychart-beta·mindmap·timeline, 노드 글자는 A[\"글자\"] 처럼 큰따옴표) 또는 "
+             "```svg(배치가 자유로운 안내 그림·구조도 — viewBox 를 넣고 외부 주소·스크립트 없이 완전한 <svg>…</svg> 하나) 코드 블록으로 쓰면 화면이 이미지로 보여 준다. "
+             "수치는 조회한 값만 쓴다.")
+
+
+def source_ref(summary: str) -> dict | None:
+    """공용 지식 카드 끝의 '[출처] DOC-0066 파일명 p.3' → 원본 쪽."""
+    m = SOURCE_RE.search(summary or "")
+    return {"document_code": f"DOC-{int(m.group(1)):04d}", "page_no": int(m.group(2) or 1)} if m else None
+
+
+def is_shared_source(db, doc: Document) -> bool:
+    """전 직원에게 공유된 원본인가: 등록된 매뉴얼이거나 Hermes 가 공용 지식으로 정리한 자료(서버 감사 기록 기준 — 카드 글자만으로는 열리지 않는다)."""
+    return bool(db.scalar(select(KnowledgeDocument.knowledge_id).where(KnowledgeDocument.org_id == doc.org_id, KnowledgeDocument.source_document_id == doc.document_id).limit(1))
+                or db.scalar(select(AuditLog.target_id).where(AuditLog.org_id == doc.org_id, AuditLog.action == "hermes.doc_structured",
+                                                              AuditLog.target_id == str(doc.document_id), AuditLog.detail["result"].astext.like("공용 지식%")).limit(1)))
+
+
+def page_url(doc_id, page: int) -> str:
+    return f"/api/sources/documents/{doc_id}/pages/{page}/image"
+
+
+def existing_pages(doc: Document, first: int, n: int) -> list[int]:
+    from ..ingest import storage
+    d = storage.derived_dir(str(doc.document_id))
+    return [p for p in range(first, first + n) if (d / f"view-{p}.png").exists()]
+
+
+class ShowPagesIn(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    knowledge_id: uuid.UUID | None = Field(default=None, description="search_manuals 결과의 knowledge_id")
+    document_code: str | None = Field(default=None, pattern=r"^[Dd][Oo][Cc]-?[0-9]{1,8}$", description="예: DOC-0066 (search_shared_knowledge 결과의 source_page.document_code)")
+    page_no: int = Field(default=1, ge=1, le=5000, description="첫 쪽(엑셀은 시트 이미지 번호)")
+    pages: int = Field(default=1, ge=1, le=5, description="이어서 보여 줄 쪽 수(최대 5)")
+
+
+def show_source_pages(ctx, a: ShowPagesIn):
+    from .tools import _locator, _out
+    db, org = ctx.db, ctx.user.org_id
+    doc = None
+    if a.knowledge_id:
+        k = db.get(KnowledgeDocument, a.knowledge_id)
+        doc = db.get(Document, k.source_document_id) if k and k.org_id == org else None
+    if doc is None and a.document_code:
+        doc = db.scalar(select(Document).where(Document.org_id == org, Document.doc_no == int(re.sub(r"\D", "", a.document_code))))
+    if doc is None:
+        return _out("EMPTY", ctx, message="원본 문서를 찾지 못했습니다 — search_manuals 또는 search_shared_knowledge 로 먼저 찾으세요")
+    if not is_shared_source(db, doc) and not db.scalar(select(ServiceReport.report_id).where(
+            ServiceReport.source_document_id == doc.document_id, ServiceReport.customer_id.in_(ctx.allowed)).limit(1)):
+        return _out("DENIED", ctx, message="공유된 자료(등록 매뉴얼·공용 지식·승인 리포트)의 원본만 보여 줄 수 있습니다")
+    shown = existing_pages(doc, a.page_no, a.pages)
+    recs = [{"document_code": f"DOC-{doc.doc_no:04d}", "title": doc.filename, "page_no": p, "locator": _locator(doc.mime, p), "url": page_url(doc.document_id, p)} for p in shown]
+    return _out("OK" if recs else "EMPTY", ctx, records=recs, total=len(recs), scope={"page_count": doc.page_count},
+                **({} if recs else {"message": "그 쪽의 이미지가 없습니다(처리 중이거나 쪽 번호 범위 밖)"}))
+
+
+# ------------------------------------------------------------------ Hermes 읽기 묶음(자료 만들기)
+class MaterialSearchIn(BaseModel):
+    query: str = Field(min_length=1, max_length=200)
+    limit: int = Field(default=6, ge=1, le=15)
+
+
+def find_material_sources(db, org_id, _agent, a: MaterialSearchIn):
+    """등록 매뉴얼·공용 지식 카드의 본문 + 원본 쪽 이미지(답에 그대로 붙일 markdown)."""
+    from sqlalchemy import case, literal, or_
+    from ..chat_knowledge import DELETED
+    from ..models import KnowledgeChunk, MemoryVersion
+    terms = [t for t in a.query.split() if len(t) >= 2][:6] or [a.query.strip()]
+    rank = lambda col: sum((case((col.ilike(f"%{t}%"), 1), else_=0) for t in terms), start=literal(0))   # noqa: E731
+    out = []
+
+    def add(kind, title, text, doc, page):
+        imgs = existing_pages(doc, page, 1) if doc is not None else []
+        out.append({"kind": kind, "title": title, "text": text[:8000], "document_code": f"DOC-{doc.doc_no:04d}" if doc is not None else None, "page": page,
+                    "image_markdown": f"![{(title or '원본')[:60]} {page}쪽]({page_url(doc.document_id, page)})" if imgs else None})
+
+    for c, k, d in db.execute(select(KnowledgeChunk, KnowledgeDocument, Document).join(KnowledgeDocument, KnowledgeDocument.knowledge_id == KnowledgeChunk.knowledge_id)
+                              .join(Document, Document.document_id == KnowledgeDocument.source_document_id)
+                              .where(KnowledgeDocument.org_id == org_id, or_(*[KnowledgeChunk.text.ilike(f"%{t}%") for t in terms]))
+                              .order_by(rank(KnowledgeChunk.text).desc(), KnowledgeChunk.page_no).limit(a.limit)):
+        add("등록 매뉴얼", k.title, c.text, d, c.page_no)
+    latest = select(MemoryVersion.subject_id, func.max(MemoryVersion.version).label("v")).where(
+        MemoryVersion.org_id == org_id, MemoryVersion.subject_type == "CHAT_KNOWLEDGE").group_by(MemoryVersion.subject_id).subquery()
+    for m in db.scalars(select(MemoryVersion).join(latest, (latest.c.subject_id == MemoryVersion.subject_id) & (latest.c.v == MemoryVersion.version)).where(
+            MemoryVersion.org_id == org_id, MemoryVersion.subject_type == "CHAT_KNOWLEDGE", ~MemoryVersion.summary.startswith(DELETED),
+            or_(*[MemoryVersion.summary.ilike(f"%{t}%") for t in terms])).order_by(rank(MemoryVersion.summary).desc()).limit(a.limit)):
+        ref = source_ref(m.summary)
+        d = db.scalar(select(Document).where(Document.org_id == org_id, Document.doc_no == int(ref["document_code"][4:]))) if ref else None
+        if d is not None and not is_shared_source(db, d):
+            d = None
+        add("공용 지식", m.summary.split("]")[0].lstrip("["), m.summary, d, ref["page_no"] if ref else 1)
+    return {"items": out, "count": len(out), "use": "원본을 그대로 보여 줄 때는 image_markdown 을 답에 그대로 넣는다(직원 화면에 이미지로 보임). " + DRAW_RULE}

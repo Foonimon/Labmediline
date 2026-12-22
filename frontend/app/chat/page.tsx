@@ -3,7 +3,7 @@ import { Markdown } from "@/components/Markdown";
 import { QuestionsCard } from "@/components/QuestionsCard";
 import { ReportPopupProvider } from "@/components/ReportPopup";
 import { LayoutControls, Splitter } from "@/components/Layout";
-import { Bubble, type Msg } from "@/components/ChatBubble";
+import { Bubble, useHermesWait, type Msg } from "@/components/ChatBubble";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { api, kst, newRequestId } from "@/lib/api";
 import { EvidencePanel, WebPanel } from "@/components/Evidence";
@@ -144,6 +144,7 @@ export default function ChatPage() {
     es.onerror = () => { es.close(); setTimeout(finish, 1200); };
   };
   followRef.current = follow;
+  const hermesWaiting = useHermesWait(data?.items, () => sidRef.current && loadMessages(sidRef.current).catch(() => {}));
   useEffect(() => {  // 다른 탭에서 돌아오거나 인터넷이 다시 연결되면 현재 세션을 새로 고쳐 진행 중 답변을 이어받는다
     const refresh = () => { if (document.visibilityState === "visible" && sidRef.current) loadMessages(sidRef.current).catch(() => {}); };
     document.addEventListener("visibilitychange", refresh);
@@ -294,6 +295,7 @@ export default function ChatPage() {
               )}
               {(data?.items || []).map((m) => <Bubble key={m.message_id + m.seq} m={m} selected={focus?.message_id === m.message_id}
                 onSelect={() => setSelMsg(m.message_id)} onOpen={(k) => { setSelMsg(m.message_id); openTab(k); }} onChoice={(c, label) => send(label, c)} />)}
+              {hermesWaiting && !busy && <div className="note" role="status">Hermes 가 요청한 자료를 만들고 있습니다 — 완성되면 여기에 자동으로 표시됩니다.</div>}
               {busy && (
                 <div className="msg a" aria-live="polite">
                   <div className="meta">{liveText ? <Pill kind="p-info">AI 답변 작성 중</Pill> : <Pill kind="p-info">응답 준비 중</Pill>}

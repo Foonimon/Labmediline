@@ -212,6 +212,9 @@ def _direct_agent(db, run, sess, user, umsg, text, task, allowed, findings, t0):
     imgs = [x for t in ok if t["tool"] == "generate_image" for x in t["result"].get("records") or []]
     if imgs:      # 지시서 §19: 실제로 받은 이미지만(가짜 없음)
         blocks["generated_images"] = imgs
+    pages = [x for t in ok if t["tool"] == "show_source_pages" for x in t["result"].get("records") or []]
+    if pages:     # Owner 2026-12-22: 원본 쪽·엑셀 시트 이미지 그대로(열람 권한은 이미지 주소에서 다시 확인)
+        blocks["source_pages"] = list({x["url"]: x for x in pages}.values())[:10]
     files = [x for t in ok if t["tool"] == "make_document" for x in t["result"].get("records") or []]
     if files:     # 지시서 §21: 생성 파일(내려받기) — 회사 DB 등록 아님
         blocks["generated_files"] = files

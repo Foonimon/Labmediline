@@ -406,7 +406,7 @@ def _call(db: Session, org_id, actor_id, prompt: str, session_key: str, action: 
     return answer, data.get("usage") or {}
 
 
-def delegate(db: Session, staff: User, question: str, session_id) -> dict:
+def delegate(db: Session, staff: User, question: str, session_id, material: bool = False) -> dict:
     """직원 → Hermes 위임(Owner 2026-12-07, OD-01 변경): 직원 AI 채팅이 기억·맥락을 못 찾을 때 Hermes 가 그 직원의 업무 대화를 찾아 답한다.
     세션 키는 직원별(Hermes 장기 기억 범위 분리). 개인 기억·인증정보는 다루지 않는다(OD-03). 동시 1(Hermes 설정)이라 대기할 수 있다."""
     if not get_settings().hermes_staff_delegation_enabled:
@@ -419,6 +419,13 @@ def delegate(db: Session, staff: User, question: str, session_id) -> dict:
               f"필요하면 'review'·'cbr' 묶음)로 이 직원의 업무 대화와 회사 DB 를 찾아 아래 질문에 답하세요. 답은 직원 채팅에 그대로 표시됩니다. "
               f"찾지 못하면 못 찾았다고 말하고 추측하지 마세요. 개인 메모·인증정보는 다루지 않습니다. "
               f"웹검색 결과는 직원이 승인해 사내 DB 로 저장한 것만 회사 자료로 취급합니다.\n\n질문: {clean}")
+    from .harness.material_tools import DRAW_RULE
+    if material:   # Owner 2026-12-22: Gemini 가 못 만드는 그림·자료를 Hermes 가 만들어 직원 채팅에 바로 표시
+        prompt = (f"[직원 자료 제작 요청] 직원 '{staff.name}'이 AI 업무 채팅에서 요청한 자료를 만드세요. 답은 직원 채팅에 그대로 표시되므로 인사·과정 설명 없이 완성된 자료만 Markdown 으로 쓰세요. "
+                  f"내용은 labmediline 도구(load_tool_group 'materials' → find_material_sources, 필요하면 'cbr')로 확인한 회사 자료와 아래 요청에 적힌 값만 쓰고, 없는 값은 만들지 말고 없다고 적으세요. "
+                  f"원본 시트·매뉴얼 쪽을 보여 달라는 요청이면 결과의 image_markdown 을 그대로 넣으세요. {DRAW_RULE} 자료 끝에 근거(문서 번호·쪽)를 한 줄로 적으세요.\n\n요청: {clean}")
+    else:
+        prompt += "\n\n[표시 형식] Markdown. 원본 쪽 이미지가 도움이 되면 load_tool_group 'materials' 의 image_markdown 을 넣을 수 있습니다. " + DRAW_RULE
     answer, usage = _call(db, staff.org_id, staff.user_id, prompt, f"labmediline-staff:{staff.user_id}", "hermes.delegate", session_id,
                           {"chars": len(clean), "masked": masked})
     return {"answer": answer, "masked": masked}

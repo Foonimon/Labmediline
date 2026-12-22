@@ -3,7 +3,7 @@
 import { Markdown } from "@/components/Markdown";
 import { DataChart, FileCards } from "@/components/DataChart";
 import { CorrelationCharts } from "@/components/ComparisonChart";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { api, kst } from "@/lib/api";
 import { DirectSourcePanel } from "@/components/DirectSourcePanel";
 import { ActivityCard } from "@/components/Activity";
@@ -15,6 +15,23 @@ export type Msg = { message_id: string; seq: number; role: string; content: stri
 
 // sessionId 를 주지 않으면 기존처럼 주소의 ?s= 를 쓴다(/chat).
 const urlSid = (sessionId?: string) => sessionId ?? (new URLSearchParams(location.search).get("s") || "");
+
+/** Hermes 에 맡긴 답·자료가 이 대화에 붙을 때까지 자동으로 새로 읽는다(10초 간격, 요청 후 20분까지). 기다리는 중이면 true. */
+export function useHermesWait(items: Msg[] | undefined, reload: () => unknown): boolean {
+  const xs = items || [];
+  let at = -1;
+  xs.forEach((m, i) => { if ((m.content_blocks?.evidence?.direct_tools || []).some((t: any) => t.tool === "ask_hermes" && (t.status || t.result?.status) === "OK")) at = i; });
+  const asked = at >= 0 && !xs.slice(at + 1).some((m) => m.content_blocks?.kind === "hermes_reply" && m.content_blocks?.status !== "VERIFY") ? xs[at] : null;
+  const until = asked ? new Date(/Z|[+-]\d\d:?\d\d$/.test(asked.created_at) ? asked.created_at : asked.created_at + "Z").getTime() + 20 * 60000 : 0;
+  const waiting = until > Date.now();
+  const fn = useRef(reload); fn.current = reload;
+  useEffect(() => {
+    if (!waiting) return;
+    const t = setInterval(() => { if (Date.now() > until) clearInterval(t); else if (document.visibilityState === "visible") fn.current(); }, 10000);
+    return () => clearInterval(t);
+  }, [waiting, until]);
+  return waiting;
+}
 
 export function Bubble({ m, selected, onSelect, onOpen, onChoice, sessionId }: { m: Msg; selected: boolean; onSelect: () => void; onOpen: (k: string) => void; onChoice: (c: any, label: string) => void; sessionId?: string }) {
   const b = m.content_blocks || {};
@@ -50,6 +67,10 @@ export function Bubble({ m, selected, onSelect, onOpen, onChoice, sessionId }: {
         <span className="note">완료·휴가 일정 변경이라 아직 반영되지 않았습니다.</span></div>}
       {Array.isArray(b.comparison_charts) && b.comparison_charts.length > 0 && <CorrelationCharts charts={b.comparison_charts} />}
       {Array.isArray(b.charts) && b.charts.map((c: any, i: number) => <DataChart key={i} c={c} />)}
+      {Array.isArray(b.source_pages) && b.source_pages.length > 0 && <div className="src-pages" onClick={(e) => e.stopPropagation()}>
+        {b.source_pages.map((g: any) => <figure key={g.url} className="gen-img">
+          <a href={g.url} target="_blank" rel="noopener noreferrer" title="크게 보기"><img src={g.url} alt={`${g.title} ${g.locator || g.page_no + "쪽"}`} loading="lazy" /></a>
+          <figcaption className="note">원본 · {g.document_code} {g.title} · {g.locator || `${g.page_no}쪽`} · <a href={g.url} download={`${g.document_code}_${g.page_no}.png`}>저장</a></figcaption></figure>)}</div>}
       {Array.isArray(b.generated_files) && b.generated_files.length > 0 && <FileCards files={b.generated_files} />}
       {Array.isArray(b.generated_images) && b.generated_images.length > 0 && <div className="row" style={{ flexWrap: "wrap", gap: 8, marginTop: 6 }} onClick={(e) => e.stopPropagation()}>
         {b.generated_images.map((g: any) => <figure key={g.file_id} className="gen-img">
@@ -96,7 +117,7 @@ export function Bubble({ m, selected, onSelect, onOpen, onChoice, sessionId }: {
         {m.status === "NEEDS_INPUT" && <St s="AMBIGUOUS" />}
         <span>{kst(m.created_at)}</span>
       </div>
-      <div className={b.provider === "fixture" || b.provider === "manual" || b.provider?.startsWith("test_") ? "ai" : ""}>{m.content}</div>
+      {b.kind === "hermes_reply" ? <Markdown text={m.content} idPrefix={`m${String(m.message_id).slice(0, 8)}`} actions filename="Hermes자료" /> : <div className={b.provider === "fixture" || b.provider === "manual" || b.provider?.startsWith("test_") ? "ai" : ""}>{m.content}</div>}
       {b.kind === "master_change" && (b.request_ids || (b.request_id ? [b.request_id] : [])).map((id: string) => <MasterChangeCard key={id} id={id} />)}
       {/* AI 업무 실행이 만든 정정 요청 초안 — 직원이 확인·제출(관리자 승인 후 반영) */}
       {Array.isArray(b.master_change_ids) && b.master_change_ids.map((id: string) => <MasterChangeCard key={id} id={id} />)}

@@ -20,7 +20,7 @@ from sqlalchemy.orm import Session
 from . import cbr
 from .models import (Document, FailureCase, FailureItem, RecordCandidate, RecordRegistration, ToolCall, User, ValidationCase, WorkActivity,
                      WorkJob)
-from .harness import orchestrator as orch
+from .harness import material_tools as _mat, orchestrator as orch
 from .security import allowed_customer_ids
 
 
@@ -511,6 +511,8 @@ GROUPS: dict[str, dict] = {
         "skills_list": (NoArgs, "Hermes 업무 스킬(활성 절차·후보·평가·버전 이력) — 작업 전 활성 스킬 절차 확인", skills_list),
         "ops_memory_search": (OpsSearchIn, "Hermes 운영 기억 검색(과거 검수 오류·품질 문제·실패 원인·정책·절차·결정·결과)", ops_memory_search),
         "proposals": (LimitIn, "개선 제안(HERMES_TASK) 목록 — 단계·구조화 제안·결정 이력", proposals)}},
+    "materials": {"title": "직원 자료 만들기 — 등록 매뉴얼·공용 지식 본문과 원본 쪽 이미지", "tools": {
+        "find_material_sources": (_mat.MaterialSearchIn, "검색어로 매뉴얼 쪽·공용 지식 카드 본문과 답에 붙일 원본 이미지(image_markdown)", _mat.find_material_sources)}},
     "report_split": {"title": "SR 분리 판독(한 건으로 뭉친 채팅 등록 리포트)", "tools": {
         "find_merged_reports": (MergeScanIn, "원본 대화에 건별 분리 요청(따로·각각·두 건)이 있는 채팅 등록 SR 후보", find_merged_reports),
         "read_report_source": (ReportSourceIn, "SR 정본 값 + 원본 업무 대화(가림·접근 감사) — 분리 판단용", read_report_source)}},

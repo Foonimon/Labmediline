@@ -36,6 +36,7 @@ function CodeBlock({ children }: { children?: ReactNode }) {
   const code = plain(children).replace(/\n$/, "");
   const lang = isValidElement(children) ? String((children.props as { className?: string }).className || "") : "";
   if (/\blanguage-mermaid\b/.test(lang)) return <Diagram code={code} />;
+  if (/\blanguage-svg\b/.test(lang)) return <Diagram code={code} svg />;
   return <div className="md-code"><CopyBtn get={() => code} label="코드 복사" /><pre><code>{code}</code></pre></div>;
 }
 

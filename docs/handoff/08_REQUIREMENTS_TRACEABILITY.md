@@ -520,4 +520,5 @@ T01 검증 ID T01-01~12는 A33-AI-01/03/04/05, R-AI31-02/03 및 F06/F07/F08/F10 
 | HL-01 | Owner 2026-12-22 "대기 건 전부 연결, 거래처는 OCR 추정치로, 미등록이면 직접 등록" | `app/sr_link.py` · owner_action `link_pending_sr` — 원문 병원명 연결 → 새 거래처 등록(MC 이력) → 승인, 승인된 리포트 빈 장비 연결. 하나로 정할 수 없으면 후보와 함께 Hermes 판단 요청. 새 등록은 Owner 지시 중에만 | `tests/test_sr_link.py` 5건 | 구현·합성 시험, 운영 실행은 Owner 지시 대기 |
 | HL-02 | Owner 2026-12-22 Hermes 채팅창 확대·줄간격 | `app/hermes/page.tsx`·`globals.css`(대화 넓게 버튼), `Markdown.tsx`(빈 줄 겹침 제거 — 직원 채팅 공통) | Chromium 화면 확인(PC·휴대폰) | 구현 |
 | HL-03 | Owner 2026-12-22 채팅 안 도식 | `components/Diagram.tsx`(mermaid, strict, 외부 주소 차단, 실패 시 원문) · Hermes 안내문 | Chromium 화면 확인 | 구현, 실제 Hermes 도식 응답 미확인 |
+| HL-04 | Owner 2026-12-22 "Gemini 가 이미지 출력이 안 되면 Hermes 가 만들어 채팅창에 바로" | 원본 시트·쪽 이미지: `harness/material_tools.py` `show_source_pages`(등록 매뉴얼·공용 지식 원본만). 새 그림: mermaid·svg 직접 작성, 못 하면 `ask_hermes(kind=MATERIAL)` → Hermes 답이 같은 채팅에 자동 표시(`useHermesWait`), PNG 저장 | `tests/test_material_tools.py` 3건, Chromium 화면 확인 | 구현, 실제 Gemini·Hermes 호출 미확인. 사진형 이미지 생성(유료 모델)은 계속 미활성 |
 
