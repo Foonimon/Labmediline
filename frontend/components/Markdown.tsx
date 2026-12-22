@@ -2,9 +2,11 @@
 // 지시서 §17.1: AI 답변 Markdown 표시(직원 AI 채팅·개인 에이전트·Hermes 공통).
 // 안전: 원문 HTML 은 렌더링하지 않음(skipHtml), 링크는 http(s)·mailto·사이트 내부 경로만, 외부 이미지는 불러오지 않음(사이트 /api 이미지 만),
 // 모델 출력 안의 지시문은 화면 글자일 뿐 실행하지 않는다.
-import ReactMarkdown from "react-markdown";
+import ReactMarkdown, { type Components } from "react-markdown";
+import remarkBreaks from "remark-breaks";
 import remarkGfm from "remark-gfm";
 import { isValidElement, ReactNode, useMemo, useRef, useState } from "react";
+import { Diagram } from "@/components/Diagram";
 
 const SAFE_LINK = /^(https?:\/\/|mailto:|\/(?!\/)|#)/i;
 export const safeUrl = (u: string) => (SAFE_LINK.test((u || "").trim()) ? u : "");
@@ -32,6 +34,8 @@ function CopyBtn({ get, label = "복사" }: { get: () => string; label?: string 
 
 function CodeBlock({ children }: { children?: ReactNode }) {
   const code = plain(children).replace(/\n$/, "");
+  const lang = isValidElement(children) ? String((children.props as { className?: string }).className || "") : "";
+  if (/\blanguage-mermaid\b/.test(lang)) return <Diagram code={code} />;
   return <div className="md-code"><CopyBtn get={() => code} label="코드 복사" /><pre><code>{code}</code></pre></div>;
 }
 
@@ -62,12 +66,23 @@ function mkHeading(Tag: "h1" | "h2" | "h3", prefix: string) {
   };
 }
 
+const PLUGINS = [remarkGfm, remarkBreaks];
+// 고정 객체: 렌더마다 새로 만들면 도식·표가 매번 다시 그려진다(화면 3초 갱신)
+const BASE: Components = {
+  a: ({ href, children }) => href ? <a href={href} target={href.startsWith("/") || href.startsWith("#") ? undefined : "_blank"} rel="noopener noreferrer nofollow">{children}</a> : <span>{children}</span>,
+  img: ({ src: s, alt }) => typeof s === "string" && SAFE_IMG.test(s)
+    ? <a href={s} target="_blank" rel="noopener noreferrer"><img src={s} alt={alt || "이미지"} className="md-img" /></a>
+    : <span className="note">[외부 이미지는 표시하지 않음{alt ? `: ${alt}` : ""}]</span>,
+  pre: ({ children }) => <CodeBlock>{children}</CodeBlock>,
+  table: ({ children }) => <Table>{children}</Table>,
+};
+
 export function Markdown({ text, idPrefix = "md", actions = false, filename = "답변" }: { text: string; idPrefix?: string; actions?: boolean; filename?: string }) {
   const src = text || "";
   const hs = useMemo(() => headings(src), [src]);
   const long = src.length > 6000;
   const [open, setOpen] = useState(!long);
-  const comps = useMemo(() => ({ h1: mkHeading("h1", idPrefix), h2: mkHeading("h2", idPrefix), h3: mkHeading("h3", idPrefix) }), [idPrefix]);
+  const comps = useMemo(() => ({ h1: mkHeading("h1", idPrefix), h2: mkHeading("h2", idPrefix), h3: mkHeading("h3", idPrefix), ...BASE }), [idPrefix]);
   const download = () => {
     const url = URL.createObjectURL(new Blob([src], { type: "text/markdown;charset=utf-8" }));
     const a = document.createElement("a");
@@ -80,16 +95,8 @@ export function Markdown({ text, idPrefix = "md", actions = false, filename = "�
         onClick={(e) => { e.preventDefault(); setOpen(true); setTimeout(() => document.getElementById(`${idPrefix}-${h.id}`)?.scrollIntoView({ block: "start", behavior: "smooth" }), 0); }}>{h.text}</a>)}
     </nav>}
     <div className={`md-body${open ? "" : " md-clamp"}`}>
-      <ReactMarkdown remarkPlugins={[remarkGfm]} skipHtml urlTransform={(u) => safeUrl(u)}
-        components={{
-          ...comps,
-          a: ({ href, children }) => href ? <a href={href} target={href.startsWith("/") || href.startsWith("#") ? undefined : "_blank"} rel="noopener noreferrer nofollow">{children}</a> : <span>{children}</span>,
-          img: ({ src: s, alt }) => typeof s === "string" && SAFE_IMG.test(s)
-            ? <a href={s} target="_blank" rel="noopener noreferrer"><img src={s} alt={alt || "이미지"} className="md-img" /></a>
-            : <span className="note">[외부 이미지는 표시하지 않음{alt ? `: ${alt}` : ""}]</span>,
-          pre: ({ children }) => <CodeBlock>{children}</CodeBlock>,
-          table: ({ children }) => <Table>{children}</Table>,
-        }}>{src}</ReactMarkdown>
+      <ReactMarkdown remarkPlugins={PLUGINS} skipHtml urlTransform={(u) => safeUrl(u)}
+        components={comps}>{src}</ReactMarkdown>
     </div>
     {long && <button type="button" className="btn sm" onClick={(e) => { e.stopPropagation(); setOpen(!open); }}>{open ? "접기" : `전체 보기 (${src.length.toLocaleString()}자)`}</button>}
     {actions && <div className="md-actions">

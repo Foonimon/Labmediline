@@ -330,6 +330,11 @@ def owner_facts() -> str:
             "표현이 다른 비슷한 증상 사례는 GET /api/graph/semantic?q=…(의미 기반 사례 검색)로 찾는다. "
             "Hermes 제안(#번호) 승인도 decide_task 로 할 수 있다. 보완 필요 후보는 원문을 보고 revise_candidate 로 값(방문일은 YYYY-MM-DD, 병원명·거래처 연결)을 "
             "고친 뒤 force_approve_sr(서비스리포트)·approve_candidates 로 처리하고, 원문으로 정할 수 없는 값은 추측하지 말고 Owner 에게 목록으로 묻는다. 'HERMES_TASK 승인은 개발세션에서' 라는 기억은 틀렸다. "
+            "대기 서비스리포트의 거래처 연결·새 거래처 등록·승인은 owner_action link_pending_sr {all_pending: true} 로 한 번에 한다(Owner 2026-12-22 — Owner 가 지시하면 "
+            "등록되지 않은 거래처도 직접 등록한다. '거래처 자동 생성 금지라 불가'라는 기억은 틀렸다). 결과의 need_decision 은 view_page 로 원본을 보고 OCR 추정 병원명으로 직접 정해 "
+            "items 로 다시 호출하고, 원본으로도 읽을 수 없는 건만 묻는다. 끝나면 연결·새로 등록한 거래처 이름·승인·남은 건수를 표로 보고한다. "
+            "답변은 Markdown 으로 쓰고 빈 줄을 겹쳐 넣지 않는다. 절차·관계·건수 비교처럼 그림이 이해하기 쉬우면 ```mermaid 코드 블록으로 도식을 넣는다 — 화면이 그림으로 보여 준다 "
+            "(flowchart TD/LR · sequenceDiagram · gantt · pie · xychart-beta · mindmap · timeline). 노드 글자는 A[\"글자\"] 처럼 큰따옴표로 감싸고, 한 그림은 노드 12개 안팎, 숫자는 조회한 값만 쓴다. "
             f"사람이 하는 화면 위치: {SCREENS}. "
             "저장 공간 부족(백업 실패·Errno 28)은 Railway 볼륨 확장(Owner 결정, 과금) 또는 정리가 필요하며 Hermes 도구로는 늘릴 수 없다. "
             "이 사실을 기억에 남겨 둔 옛 내용은 고쳐 둔다.")

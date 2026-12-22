@@ -232,6 +232,11 @@ def force_approve_sr(db, owner, a):
     return {"approved": len(done), "skipped": skipped, "items": done}
 
 
+def link_pending_sr(db, owner, a):
+    from . import sr_link
+    return sr_link.run(db, owner, a, allow_new=not autonomous_job(db, owner.org_id))
+
+
 # Owner 2026-12-14: "헤르메스가 모든 오너의 요청사항을 전부 수행할 수 있는 도구를 허용 — 막은 건 자체적으로 하려 할 때"
 # Owner 2026-12-15 D3: "헤르메스는 사실상 모든 권한을 갖고 나에게 보고만 — 웹페이지 안 모든 사항을 수정·등록·삭제" → 사이트 전체 허용.
 # 남기는 안전장치(Owner 확인): Hermes 자기 제어(비상 중지·자기 지시·MCP)와 사장님 본인 로그인·비밀번호.
@@ -653,7 +658,10 @@ ACTIONS = {
     "show_to_owner": (show_to_owner, "Owner 에게 원본 쪽 이미지를 대화에 첨부해 검수 요청 {items: [{candidate_id | document_id+page, caption: '무엇을 확인해 달라는지'}]} 최대 10, 한 건씩 권장"),
     "site_api": (site_api, "Owner 가 화면에서 할 수 있는 모든 일(등록·수정·삭제)을 같은 사이트 API 로 실행 {method, path: '/api/...', body?, query?} — 먼저 GET 으로 조회해 대상·건수 확인 후 변경, 한 일은 Owner 에게 보고. 직원 계정·역할은 Owner 지시 중에만, 삭제는 지시 중에만(자동 점검 중 불가). Hermes 자기 제어·사장님 비밀번호는 제외"),
     "revise_candidate": (revise_candidate, "검수 후보 값 정정 {candidate_id, fields: {visit_date: 'YYYY-MM-DD', hospital, model, ...}, customer_id?, device_id?, reason} — 새 버전·재검증. 원문에 근거한 값만(추측 금지)"),
-    "force_approve_sr": (force_approve_sr, "보완 필요 서비스리포트 Owner 강제 승인 {candidate_ids? | document_id? | all_pending: true, reason} — 거래처·방문일을 정할 수 없거나 치명 소견이면 건너뛰고 사유 보고(거래처 자동 생성 없음)"),
+    "force_approve_sr": (force_approve_sr, "보완 필요 서비스리포트 Owner 강제 승인 {candidate_ids? | document_id? | all_pending: true, reason} — 거래처·방문일을 정할 수 없거나 치명 소견이면 건너뛰고 사유 보고(거래처가 없으면 link_pending_sr 사용)"),
+    "link_pending_sr": (link_pending_sr, "대기 서비스리포트 일괄 처리: 원문(OCR) 병원명으로 거래처 연결 → 등록되지 않은 거래처는 새로 등록 → 승인, 이미 승인된 리포트의 빈 장비도 연결 "
+                        "{all_pending: true | document_id | candidate_ids, items?: [{candidate_id, customer_id? | new_customer_name?(대리점은 '대리점명(병원명)'), confirm_new?, region?, visit_date?, model?, device_id?} "
+                        "| {report: 'SR-0001', device_id}], approve?: true, register_new?: true, include_approved?, reason} — need_decision 은 원본을 보고 직접 정해 items 로 다시 호출(Owner 에게 불가라고 답하지 않음)"),
     "split_report": (split_report, "한 건으로 뭉친 서비스리포트 분리 {report: 'SR-0002', parts: [건별 {symptom, suspected_cause, confirmed_cause, action, outcome, follow_up}], reason} — 첫 건은 기존 리포트 개정, 나머지는 새 리포트. 대화 원문(read_report_source)에 있는 내용만"),
     "hermes_read": (hermes_read, "업로드 자료(손글씨 포함) Hermes 판독 {document_ids? | candidate_ids? | all_pending: true, record_types?}"),
     "confirm_hermes_values": (confirm_hermes_values, "Owner 가 원본 대조 후 Hermes 판독값 확인 {candidate_ids | all: true} → 승인 가능"),

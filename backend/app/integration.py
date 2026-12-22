@@ -1055,7 +1055,9 @@ def overview(db: Session, org_id) -> dict:
     hist_total = db.scalar(select(func.count()).select_from(hist.subquery()))
     linked = db.scalar(select(func.count()).select_from(hist.where(
         RecordCandidate.customer_id.is_not(None),
-        (RecordCandidate.device_id.is_not(None)) | (RecordCandidate.record_type.in_(["CONSULTATION"]))).subquery()))
+        (RecordCandidate.device_id.is_not(None)) | (RecordCandidate.record_type.in_(["CONSULTATION"]))
+        # 승인 뒤 리포트에서 장비를 연결한 경우(후보 원본은 그대로 두므로 정본 리포트 기준으로도 센다)
+        | select(ServiceReport.report_id).where(ServiceReport.candidate_id == RecordCandidate.candidate_id, ServiceReport.device_id.is_not(None)).exists()).subquery()))
     unlinked = hist_total - linked
     failed = db.scalar(select(func.count()).select_from(RecordCandidate).where(RecordCandidate.org_id == org_id, RecordCandidate.status.in_(["FAILED", "NEEDS_INPUT"])))
     pending = db.scalar(select(func.count()).select_from(RecordCandidate).where(RecordCandidate.org_id == org_id, RecordCandidate.status == "VERIFIED"))

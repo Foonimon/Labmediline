@@ -450,11 +450,15 @@ body.resizing{user-select:none;cursor:col-resize}
 .nav-links>div:first-child>.grp{border-top:0;margin-top:0;padding-top:2px}
 .task-card>.btn,.task-card>.row>.btn{align-self:flex-start}
 /* Hermes 화면(Owner 2026-12-09): 왼쪽 대화 · 오른쪽 처리 목록 */
-.hermes-grid{display:grid;grid-template-columns:minmax(0,1fr) 320px;gap:12px;align-items:stretch;margin-top:10px}
-.hermes-chat{display:flex;flex-direction:column;height:min(70vh,760px);min-height:420px;border:1px solid var(--line);border-radius:14px;overflow:hidden;background:var(--bg)}
-.hermes-side{border:1px solid var(--line);border-radius:14px;padding:10px 12px;overflow:auto;height:min(70vh,760px);min-height:420px}
+.hermes-page{max-width:1760px!important}
+.hermes-chat .msgs>*,.hermes-chat .composer{max-width:1180px}
+.hermes-chat .msgs{gap:16px}.hermes-chat .msg.u{max-width:min(80%,820px);margin-right:max(0px,calc((100% - 1180px)/2))}
+.hermes-grid{display:grid;grid-template-columns:minmax(0,1fr) 300px;gap:12px;align-items:stretch;margin-top:10px}
+.hermes-chat{display:flex;flex-direction:column;height:calc(100dvh - 130px);min-height:480px;border:1px solid var(--line);border-radius:14px;overflow:hidden;background:var(--bg)}
+.hermes-side{border:1px solid var(--line);border-radius:14px;padding:10px 12px;overflow:auto;height:calc(100dvh - 130px);min-height:480px}
 .hermes-side h3{margin:4px 0 8px;font-size:.95rem}
-@media (max-width:900px){.hermes-grid{grid-template-columns:1fr}.hermes-side{height:auto}.ring-wrap{grid-template-columns:1fr!important}}
+@media (min-width:901px){.main:has(.hermes-page){max-width:1800px;padding-inline:20px}.hermes-grid.wide{grid-template-columns:1fr}.hermes-grid.wide .hermes-side{display:none}}
+@media (max-width:900px){.hermes-wide-btn{display:none}.hermes-grid{grid-template-columns:1fr}.hermes-side{height:auto}.ring-wrap{grid-template-columns:1fr!important}}
 /* 서비스리포트·QC 목록(Owner 2026-12-09): 검색 한 줄 + 접는 필터, 휴대폰은 카드 */
 .rp-head{display:flex;align-items:center;gap:10px;margin-bottom:8px}
 .rp-head h1{margin:0;font-size:1.35rem;flex:1}
@@ -566,17 +570,22 @@ a.rcard:active{background:var(--sunk)}
 .fb-bar select{font-size:12px;padding:2px 6px;border-radius:6px;border:1px solid var(--line,#ddd);background:transparent;color:inherit}
 .chip.on{background:var(--ok-soft);color:var(--ok)}
 /* 지시서 §17.1 Markdown 답변 */
-.md{line-height:1.65;overflow-wrap:anywhere}
+/* 말풍선의 pre-wrap 이 문단 사이 줄바꿈까지 빈 줄로 보여 주던 것 해제(줄바꿈은 remark-breaks 가 처리) */
+.md{line-height:1.6;overflow-wrap:anywhere;white-space:normal}.md pre{white-space:pre}
 .md-body>*:first-child{margin-top:0}.md-body>*:last-child{margin-bottom:0}
-.md-body p{margin:.45em 0}.md-body ul,.md-body ol{margin:.4em 0;padding-left:1.4em}.md-body li{margin:.15em 0}
+.md-body p{margin:.45em 0}.md-body ul,.md-body ol{margin:.4em 0;padding-left:1.4em}.md-body li{margin:.15em 0}.md-body li>p{margin:0}
 .md-body h1,.md-body h2,.md-body h3{line-height:1.35;margin:1em 0 .4em;scroll-margin-top:12px}.md-body h1{font-size:1.2rem}.md-body h2{font-size:1.08rem}.md-body h3{font-size:1rem}
 .md-body blockquote{margin:.5em 0;padding:.3em .8em;border-left:3px solid var(--ink-soft,#ccc);color:var(--muted)}
 .md-body code{font-size:.88em;padding:.05em .3em;border-radius:4px;background:var(--ink-soft,rgba(127,127,127,.15))}
 .md-code{position:relative;margin:.5em 0}.md-code pre{overflow:auto;padding:10px 12px;border-radius:8px;background:var(--ink-soft,rgba(127,127,127,.12));font-size:.85rem}
 .md-code pre code{background:none;padding:0}
 .md-code .md-copy,.md-table .md-copy{position:absolute;top:4px;right:4px;z-index:1}
-.md-table{position:relative;margin:.5em 0;padding-top:26px}.md-table table{border-collapse:collapse;font-size:.88rem}.md-table th,.md-table td{border:1px solid var(--line,rgba(127,127,127,.3));padding:4px 8px;vertical-align:top}
+.md-table{position:relative;margin:.5em 0;padding-top:26px}.md-table table{min-width:0;border-collapse:collapse;font-size:.88rem}.md-table th,.md-table td{border:1px solid var(--line,rgba(127,127,127,.3));padding:4px 8px;vertical-align:top}
 .md-copy{border:0;box-shadow:var(--ring);background:var(--surface);border-radius:6px;padding:2px 8px;font-size:.75rem;color:var(--muted);cursor:pointer}
+.md-diagram{position:relative;margin:.6em 0;padding:28px 10px 10px;border:1px solid var(--line);border-radius:10px;overflow:auto;text-align:center}
+.md-diagram .md-copy{position:absolute;top:4px;right:4px}.md-diagram svg{max-width:100%;height:auto}
+.md-diagram-big{position:fixed;inset:0;z-index:200;background:var(--bg);overflow:auto;padding:24px;display:grid;place-items:center;cursor:zoom-out}
+.md-diagram-big>div{width:min(100%,1600px)}.md-diagram-big svg{width:100%;max-width:none!important;height:auto;max-height:calc(100dvh - 48px)}
 .md-actions{display:flex;gap:6px;margin-top:6px;flex-wrap:wrap}
 .md-toc{display:flex;flex-direction:column;gap:2px;padding:8px 10px;margin-bottom:8px;border-radius:8px;box-shadow:var(--ring);font-size:.85rem}
 .md-toc a{color:inherit;text-decoration:none}.md-toc a:hover{text-decoration:underline}

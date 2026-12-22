@@ -76,6 +76,10 @@ export default function HermesConsole() {
     if (on && !confirm("Hermes 를 비상 중지합니다. 지시와 도구 호출이 모두 막힙니다.")) return;
     try { await api.post("/api/admin/hermes/kill", { on, reason: on ? "관리자 비상 중지" : "관리자 재개" }); st.reload(); } catch (e) { toast(errMsg(e)); }
   };
+  const WIDE = "lml-hermes-wide";   // 처리 목록 접고 대화 넓게(이 브라우저 표시용)
+  const [wide, setWide] = useState(false);
+  useEffect(() => { try { setWide(localStorage.getItem(WIDE) === "1"); } catch { /* 저장소 없음 */ } }, []);
+  const toggleWide = () => { const v = !wide; setWide(v); try { localStorage.setItem(WIDE, v ? "1" : "0"); } catch { /* 저장소 없음 */ } };
   const s = st.data;
   const label: Record<string, string> = { AWAITING_APPROVAL: "승인 대기", APPROVED: "승인됨", REJECTED: "거절", CANCELLED: "중지" };
   const open = (tasks.data?.items || []).filter((t: any) => ["AWAITING_APPROVAL", "APPROVED"].includes(t.status));
@@ -86,12 +90,13 @@ export default function HermesConsole() {
       <h1 style={{ margin: 0 }}>중앙 AI (Hermes)</h1>
       {s && <span className="note">연결 <b>{!s.enabled ? "꺼짐" : s.health?.reachable ? "정상" : "응답 없음"}</b> · 회로 <b>{s.circuit === "OPEN" ? "차단" : "닫힘"}</b> · 비상 중지 <b>{s.killed ? "중지됨" : "아니오"}</b>{s.health?.detail?.version ? ` · Hermes ${s.health.detail.version}` : ""}</span>}
       <span style={{ marginLeft: "auto", display: "flex", gap: 6 }}>
+        <button className="btn sm hermes-wide-btn" aria-pressed={wide} onClick={toggleWide}>{wide ? "처리 목록 보기" : "대화 넓게"}</button>
         <button className="btn sm" onClick={() => { refreshSide(); load(); }}>새로고침</button>
         <button className="btn sm" onClick={newChat}>새 대화</button>
         {s && <button className="btn sm" onClick={() => kill(!s.killed)}>{s.killed ? "재개" : "비상 중지"}</button>}
       </span>
     </div>
-    <div className="hermes-grid">
+    <div className={`hermes-grid${wide ? " wide" : ""}`}>
       <section className="hermes-chat">
         <div className="msgs">
           {!msgs.length && <div className="state">무엇이든 요청하세요. 예: &ldquo;검수 통과된 매뉴얼 전부 승인해줘&rdquo; · &ldquo;실패 문서 정리해줘&rdquo;. Hermes 는 Owner 가 요청한 일만 실행하고, 스스로 판단한 변경은 오른쪽 &lsquo;제안&rsquo;으로만 올립니다.
