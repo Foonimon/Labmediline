@@ -1,6 +1,7 @@
-"""엑셀 시트를 서식 그대로 PNG 로(Owner 2026-12-23: "시트에 있는 내용을 그대로 이미지로"): LibreOffice 로 시트마다 인쇄영역 1쪽 PDF → PNG → 흰 여백 제거.
+"""엑셀 시트를 서식 그대로 PNG 로(Owner 2026-12-23: "시트에 있는 내용을 그대로 이미지로"): LibreOffice 로 시트마다 1쪽 PDF → PNG → 흰 여백 제거.
 
 - 통합 문서는 사본의 쪽 설정만 바꾼다(한 시트 = 한 쪽). 원본 파일은 건드리지 않는다.
+- 원본의 인쇄영역이 내용을 자르거나 여러 쪽으로 나뉘어 있어도(Owner 2026-12-23 DOC-0067) 이어진 표·도형·값 전체를 담는다. 멀리 떨어진 메모만 제외.
 - LibreOffice 가 없거나 변환이 어긋나면 빈 결과 → 호출부가 기존 표 그리기(sheet_render)로 대신한다.
 """
 from __future__ import annotations
@@ -16,7 +17,7 @@ from pathlib import Path
 
 from PIL import Image, ImageChops
 
-DPI = 200
+DPI = 300
 TIMEOUT = 180
 MAX_PX = 3200
 NS = "http://schemas.openxmlformats.org/spreadsheetml/2006/main"
@@ -76,6 +77,78 @@ def _row_heights(src: Path, want: set[str]) -> dict[str, dict[int, float]]:
     return out
 
 
+def _anchors(zi: zipfile.ZipFile, part: str, parser) -> list[tuple[int, int, int, int]]:
+    """시트 위 도형·그림·체크박스가 차지하는 칸 → [(첫 행, 첫 열, 끝 행, 끝 열)] (1부터)."""
+    import posixpath
+    from lxml import etree
+    folder, name = posixpath.split(part)
+    try:
+        rels = etree.fromstring(zi.read(f"{folder}/_rels/{name}.rels"), parser)
+    except KeyError:
+        return []
+    out = []
+    for r in rels:
+        if not (r.get("Type") or "").endswith("/drawing"):
+            continue
+        t = r.get("Target") or ""
+        try:
+            dr = etree.fromstring(zi.read(t.lstrip("/") if t.startswith("/") else posixpath.normpath(f"{folder}/{t}")), parser)
+        except KeyError:
+            continue
+        for a in dr.iter("{*}twoCellAnchor"):
+            f, e = a.find("{*}from"), a.find("{*}to")
+            if f is not None and e is not None:
+                out.append(tuple(int(x.findtext("{*}" + k)) + 1 for x in (f, e) for k in ("row", "col")))
+    return out
+
+
+def _areas(src: Path, want: set[str], anchors: dict[str, list]) -> dict[str, str]:
+    """시트별로 이미지에 담을 범위: 인쇄영역(없으면 내용 전체)에서 시작해 이어진 내용(빈 칸 GAP 이하)을 모두 포함하도록 넓힌다."""
+    import openpyxl
+    from openpyxl.utils import get_column_letter as L
+    from openpyxl.utils import range_boundaries
+    GAP = 3
+    wb = openpyxl.load_workbook(src, data_only=True)
+    out = {}
+    for ws in wb.worksheets:
+        if ws.title not in want:
+            continue
+        spans = {(m.min_row, m.min_col): (m.min_row, m.min_col, m.max_row, m.max_col) for m in ws.merged_cells.ranges}
+        vals, lines = [], []
+        for row in ws.iter_rows():
+            for c in row:
+                if c.value not in (None, ""):
+                    vals.append(spans.get((c.row, c.column), (c.row, c.column, c.row, c.column)))
+                elif c.has_style and c.border and any(getattr(c.border, s) is not None and getattr(c.border, s).style for s in ("left", "right", "top", "bottom")):
+                    lines.append((c.row, c.column, c.row, c.column))
+        items = vals + anchors.get(ws.title, [])
+        if not items:
+            continue
+        box = None
+        try:
+            for part in re.findall(r"\$?[A-Z]{1,3}\$?\d+:\$?[A-Z]{1,3}\$?\d+", str(ws.print_area or "")):
+                c1, r1, c2, r2 = range_boundaries(part.replace("$", ""))
+                box = (r1, c1, r2, c2) if box is None else (min(box[0], r1), min(box[1], c1), max(box[2], r2), max(box[3], c2))
+        except ValueError:
+            box = None
+        inside = [i for i in items if box and i[0] <= box[2] and i[2] >= box[0] and i[1] <= box[3] and i[3] >= box[1]]
+        src_items = inside or items   # 인쇄영역 안의 실제 내용에서 시작(빈 여백은 버림). 인쇄영역이 없거나 빈 곳이면 전체
+        box = (min(i[0] for i in src_items), min(i[1] for i in src_items), max(i[2] for i in src_items), max(i[3] for i in src_items))
+        rest, grew = [(i, GAP) for i in items] + [(i, 1) for i in lines], True   # 빈 테두리 칸은 바로 붙은 것만 잇는다
+        while grew:
+            grew, keep = False, []
+            for i, g in rest:
+                if i[0] <= box[2] + g and i[2] >= box[0] - g and i[1] <= box[3] + g and i[3] >= box[1] - g:
+                    n = (min(box[0], i[0]), min(box[1], i[1]), max(box[2], i[2]), max(box[3], i[3]))
+                    grew, box = grew or n != box, n
+                else:
+                    keep.append((i, g))
+            rest = keep
+        out[ws.title] = f"${L(box[1])}${box[0]}:${L(box[3])}${box[2]}"
+    wb.close()
+    return out
+
+
 def _one_page_per_sheet(src: Path, dst: Path, want: set[str]) -> list[str]:
     """사본 xlsx: want 시트만 보이게, 시트마다 한 쪽에 맞춤. → 보이는 시트 이름(순서대로)."""
     from lxml import etree
@@ -93,6 +166,20 @@ def _one_page_per_sheet(src: Path, dst: Path, want: set[str]) -> list[str]:
                 parts[t.lstrip("/") if t.startswith("/") else "xl/" + t] = s.get("name")
             else:
                 s.set("state", "hidden")
+        areas = _areas(src, set(shown), {n: _anchors(zi, p, parser) for p, n in parts.items()})
+        names = wb.find(q("definedNames"))
+        if names is None:
+            names = etree.Element(q("definedNames"))
+            prev = wb.find(q("externalReferences"))
+            (prev if prev is not None else wb.find(q("sheets"))).addnext(names)
+        for i, s in enumerate(wb.iter(q("sheet"))):
+            if s.get("name") in areas:
+                for e in [e for e in names if e.get("localSheetId") == str(i) and e.get("name") in ("_xlnm.Print_Area", "_xlnm.Print_Titles")]:
+                    names.remove(e)
+                e = etree.SubElement(names, q("definedName"), name="_xlnm.Print_Area", localSheetId=str(i))
+                e.text = "'" + s.get("name").replace("'", "''") + "'!" + areas[s.get("name")]
+        if not len(names):
+            wb.remove(names)
         first = next((i for i, s in enumerate(wb.iter(q("sheet"))) if s.get("name") in shown), 0)
         for v in wb.iter(q("workbookView")):
             v.set("activeTab", str(first))

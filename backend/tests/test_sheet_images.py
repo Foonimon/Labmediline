@@ -73,6 +73,42 @@ def test_exact_render_maps_each_sheet_and_crops_to_print_area(tmp_path):
         assert px[ch] > 200 and sum(px) - px[ch] < 60, (n, px)
 
 
+def test_wrong_print_area_is_extended_to_connected_content(tmp_path):
+    from openpyxl.styles import Border, Side
+    wb = openpyxl.Workbook()
+    ws = wb.active
+    ws.title = "GLU(II)"
+    t = Side(style="thin")
+    for r in range(1, 60):
+        for c in range(1, 9):
+            ws.cell(r, c, f"v{r}-{c}" if r < 45 and c < 8 else None).border = Border(t, t, t, t)
+    ws["P5"] = "멀리 떨어진 메모"
+    ws.print_area = ["A1:D20", "A21:D40"]                              # 오른쪽·아래가 잘리고 두 쪽으로 나뉜 인쇄영역
+    p = tmp_path / "a.xlsx"
+    wb.save(p)
+    assert sheet_office._areas(p, {"GLU(II)"}, {}) == {"GLU(II)": "$A$1:$H$59"}
+    assert sheet_office._areas(p, {"GLU(II)"}, {"GLU(II)": [(58, 9, 62, 10)]}) == {"GLU(II)": "$A$1:$J$62"}   # 도형 포함
+    if sheet_office._soffice():
+        assert list(sheet_office.render(p, XLSX, ["GLU(II)"])) == ["GLU(II)"]                                     # 한 장으로
+
+
+def test_other_device_sheet_is_never_returned():
+    a, b = "X" + uuid.uuid4().hex[:5].upper() + "-280", "Y" + uuid.uuid4().hex[:5].upper() + "-900"
+    with SessionLocal() as db:
+        owner, st = _users(db)
+        ids = {}
+        for dev, sheet in ((a, "GLU(II)"), (b, "GLU")):
+            d = _doc(db, st, _book([sheet], dev), "QC_CAL")
+            ids[dev] = d.doc_no
+            make_sheet_images(db, owner, {"document_code": str(d.doc_no)})
+        hit = lambda q: [d.doc_no for d, _, _ in mt.sheet_hits(db, st.org_id, q)]   # noqa: E731
+        assert hit(f"{a} GLU") == [ids[a]] and hit(f"{b} GLU") == [ids[b]] and hit(f"{a.replace('-', '')} GLU 시트") == [ids[a]]
+        assert hit("ZZ-777 GLU") == []
+        ctx = SimpleNamespace(db=db, user=st, allowed=set(), run_id=None, trace_id="t")
+        out = mt.show_source_pages(ctx, mt.ShowPagesIn(query=f"{a} 글루코스"))
+        assert out["status"] == "OK" or any(x["document_code"] == f"DOC-{ids[a]:04d}" for x in out["available_sheets"])
+
+
 def test_multiline_cell_no_longer_fails_and_fallback_keeps_all_lines(tmp_path, monkeypatch):
     monkeypatch.setattr(sheet_office, "_soffice", lambda: None)
     p = tmp_path / "a.xlsx"

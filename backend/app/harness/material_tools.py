@@ -53,9 +53,27 @@ def sheet_hits(db, org_id, query: str, limit: int = 5) -> list[tuple]:
         body = (p.ocr_text or "").lower()
         score = sum(100 if t.lower() == name.strip().lower() else 60 if t.lower() in words else 20 if t.lower() in name.lower() else 0 for t in terms) \
             + sum(10 if t.lower() in d.filename.lower() else 1 if t.lower() in body else 0 for t in terms)
-        scored.append((score, d, p.page_no, name))
+        scored.append((score, d, p.page_no, name, p.page_id))
+    flat = lambda t: re.sub(r"[\s_\-]", "", t or "").lower()   # noqa: E731
+    text = {p.page_id: flat(f"{d.filename} {p.ocr_text}") for p, d in rows}
+    codes = [flat(t) for t in terms if re.search(r"\d", t)]   # 장비 모델·숫자 든 검사명은 반드시 맞아야 한다 — 다른 장비의 같은 검사 시트를 내주지 않는다
+    scored = [x[:4] for x in scored if all(c in text[x[4]] for c in codes)]
     best = max((x[0] for x in scored), default=0)
     return [(d, n, name) for s, d, n, name in sorted(scored, key=lambda x: -x[0]) if s == best][:limit]
+
+
+def sheet_catalog(db, org_id) -> list[dict]:
+    """공유된 시트 이미지 목록(문서별 시트 이름) — 한글 검사명 등으로 못 찾았을 때 AI 가 맞는 시트를 고르게."""
+    from ..models import Page
+    docs: dict = {}
+    for p, d in db.execute(select(Page, Document).join(Document, Document.document_id == Page.document_id).where(
+            Document.org_id == org_id, Page.text_source == "EXCEL_SHEET").order_by(Document.doc_no.desc(), Page.page_no).limit(600)):
+        if d.document_id not in docs:
+            docs[d.document_id] = {"document_code": f"DOC-{d.doc_no:04d}", "title": d.filename, "sheets": []} if is_shared_source(db, d) else None
+        m = re.search(r"^\[엑셀 시트 \d+/\d+: (.*)\]$", p.ocr_text or "", re.M)
+        if docs[d.document_id] and m:
+            docs[d.document_id]["sheets"].append({"page_no": p.page_no, "sheet": m.group(1)})
+    return [x for x in docs.values() if x][:10]
 
 
 def page_url(doc_id, page: int) -> str:
@@ -90,7 +108,8 @@ def show_source_pages(ctx, a: ShowPagesIn):
         recs = [{"document_code": f"DOC-{d.doc_no:04d}", "title": d.filename, "page_no": n, "locator": f"{name} 시트", "url": page_url(d.document_id, n)}
                 for d, n, name in sheet_hits(db, org, a.query) if existing_pages(d, n, 1)]
         return _out("OK" if recs else "EMPTY", ctx, records=recs, total=len(recs),
-                    **({} if recs else {"message": "그 이름의 시트 이미지가 없습니다 — search_manuals·search_shared_knowledge 로 원본을 찾아보세요"}))
+                    **({} if recs else {"available_sheets": sheet_catalog(db, org),
+                                          "message": "그 이름의 시트가 없습니다. available_sheets 에서 같은 검사(예: 글루코스=GLU)를 골라 document_code·page_no 로 다시 호출하고, 없으면 없다고 답하세요"}))
     if doc is None:
         return _out("EMPTY", ctx, message="원본 문서를 찾지 못했습니다 — search_manuals 또는 search_shared_knowledge 로 먼저 찾으세요")
     if not is_shared_source(db, doc) and not db.scalar(select(ServiceReport.report_id).where(

@@ -15,7 +15,7 @@ from PIL import Image, ImageDraw, ImageFont
 
 from .tabular import read_excel
 
-VERSION = "sheet-render-2"
+VERSION = "sheet-render-3"
 ROWS_PER_IMAGE = 45
 MAX_IMAGE_COLS = 26
 OFFICE_MAX_ROWS = 90        # 이보다 긴 시트는 한 장에 담으면 글자가 너무 작아진다
