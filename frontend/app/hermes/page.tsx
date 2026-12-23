@@ -20,8 +20,9 @@ export default function HermesConsole() {
   const [upl, setUpl] = useState(false);
   const [big, setBig] = useState<string | null>(null);
   const fileRef = useRef<HTMLInputElement>(null);
-  const addPics = async (files: FileList | null) => {
-    if (!files) return;
+  const addPics = async (files: FileList | File[] | null) => {
+    if (!files || upl) return;
+    if (files.length > 4 - pics.length) toast("사진은 한 번에 최대 4장입니다");
     setUpl(true);
     try {
       for (const f of Array.from(files).slice(0, 4 - pics.length)) {
@@ -30,6 +31,11 @@ export default function HermesConsole() {
         setPics((p) => [...p, r.image_id].slice(0, 4));
       }
     } catch (e) { toast(errMsg(e)); } finally { setUpl(false); if (fileRef.current) fileRef.current.value = ""; }
+  };
+  const onPaste = (e: React.ClipboardEvent) => {   // 캡처한 화면을 Ctrl+V 로 첨부(Owner 2026-12-23). 엑셀 칸처럼 글자가 함께 복사된 것은 글자로 붙인다
+    const shots = Array.from(e.clipboardData?.files || []).filter((f) => f.type.startsWith("image/"));
+    if (!shots.length || e.clipboardData.getData("text/plain").trim()) return;
+    e.preventDefault(); addPics(shots);
   };
   const end = useRef<HTMLDivElement>(null);
   const CUT = "lml-hermes-cut";   // '새 대화' 기준 시각(이 브라우저 표시용, 서버 기록은 유지)
@@ -61,8 +67,8 @@ export default function HermesConsole() {
   useEffect(() => { end.current?.scrollIntoView({ block: "end" }); }, [msgs]);
   const newChat = () => { try { localStorage.setItem(CUT, new Date().toISOString()); } catch { /* 저장소 없음 */ } setItems([]); setMsgs([]); };
   const send = async (q0?: string) => {
-    const q = (q0 ?? text).trim();
-    if (!q || busy) return;
+    const q = (q0 ?? text).trim() || (pics.length ? "첨부한 사진을 확인해 줘" : "");
+    if (!q || busy || upl) return;   // 사진이 올라가는 중에는 보내지 않는다(사진 누락 방지)
     const history = items.filter((x: any) => x.answer).flatMap((x: any) => [{ role: "user", content: x.question || "" }, { role: "assistant", content: x.answer }]).slice(-20);
     const imgs = pics;
     setMsgs(m => [...m, { role: "user", content: q, images: imgs }]); setText(""); setPics([]); setBusy(true);
@@ -118,16 +124,16 @@ export default function HermesConsole() {
         </div>
         <div className="composer-wrap">
           <form className="composer" onSubmit={(e) => { e.preventDefault(); send(); }}>
-            <textarea rows={2} value={text} onChange={e => setText(e.target.value)} aria-label="Hermes 에게 요청"
+            <textarea rows={2} value={text} onPaste={onPaste} onChange={e => setText(e.target.value)} aria-label="Hermes 에게 요청"
               onKeyDown={e => { if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) { e.preventDefault(); send(); } }}
-              placeholder="요청 입력 (Enter 전송 · Shift+Enter 줄바꿈) — 승인·반려·재시도·정리 등은 말하면 바로 처리합니다" />
+              placeholder="요청 입력 (Enter 전송 · Shift+Enter 줄바꿈 · 캡처한 화면은 Ctrl+V) — 승인·반려·재시도·정리 등은 말하면 바로 처리합니다" />
             {!!pics.length && <div className="hermes-pics">{pics.map((id) => <span key={id} className="hermes-pic">
               <img src={`/api/admin/hermes/image/${id}`} alt="보낼 사진" /><button type="button" aria-label="사진 빼기" onClick={() => setPics((p) => p.filter((x) => x !== id))}>×</button></span>)}</div>}
             <div className="bar">
               <input ref={fileRef} type="file" accept="image/*" multiple hidden onChange={(e) => addPics(e.target.files)} />
-              <button type="button" className="btn sm" disabled={upl || pics.length >= 4} onClick={() => fileRef.current?.click()} title="사진 첨부(최대 4장)">{upl ? "올리는 중…" : "📎 사진"}</button>
+              <button type="button" className="btn sm" disabled={upl || pics.length >= 4} onClick={() => fileRef.current?.click()} title="사진 첨부(최대 4장) — 캡처한 화면은 입력칸에 Ctrl+V">{upl ? "올리는 중…" : "📎 사진"}</button>
               <span className="note">대화는 서버 보관(Owner 전용) · 개인정보 형태는 가림</span>
-              <button className="send" disabled={busy || upl || !s?.enabled || s?.killed || !text.trim()} aria-label="보내기">↑</button></div>
+              <button className="send" disabled={busy || upl || !s?.enabled || s?.killed || (!text.trim() && !pics.length)} aria-label="보내기">↑</button></div>
           </form>
         </div>
       </section>
