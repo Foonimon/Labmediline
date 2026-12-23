@@ -2,6 +2,7 @@
 // 거래처가 로그인 없이 쓰는 장비 점검 신청(Owner 2026-12-23). 회사 자료는 아무것도 보여 주지 않는다 — 보내기만 한다.
 import { useEffect, useRef, useState } from "react";
 import { api, ApiError } from "@/lib/api";
+import { RequestGuide } from "@/components/RequestGuide";
 
 type Info = { enabled: boolean; contact: string; retention_days: number; categories: Record<string, string>; states: Record<string, string>; pre_visit: Record<string, string>; max_photos: number };
 const kstDay = (add = 0) => new Date(Date.now() + 9 * 3600_000 + add * 86400_000).toISOString().slice(0, 10);
@@ -27,7 +28,7 @@ export default function RequestPage() {
   const [loadErr, setLoadErr] = useState(false);
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState("");
-  const [done, setDone] = useState<number | null>(null);
+  const [done, setDone] = useState<{ request_no: number; key: string } | null>(null);
   const [photos, setPhotos] = useState<File[]>([]);
   const key = useRef("");
   const formRef = useRef<HTMLFormElement>(null);
@@ -42,7 +43,7 @@ export default function RequestPage() {
     fd.set("consent", fd.get("consent") ? "true" : "false");
     photos.forEach((f) => fd.append("photos", f));
     setBusy(true); setErr("");
-    try { setDone((await api.form<{ request_no: number }>("/api/public/request", fd)).request_no); window.scrollTo(0, 0); }
+    try { setDone(await api.form<{ request_no: number; key: string }>("/api/public/request", fd)); window.scrollTo(0, 0); }
     catch (x) { setErr(x instanceof ApiError ? x.message : "보내지 못했습니다. 인터넷 연결을 확인하고 다시 눌러 주세요. 적은 내용은 그대로 있습니다."); }
     finally { setBusy(false); }
   };
@@ -81,9 +82,11 @@ export default function RequestPage() {
   if (!info.enabled) return <main className="rq"><h1>장비 점검 신청</h1><p>지금은 온라인 신청을 받고 있지 않습니다. 담당 직원에게 전화로 연락해 주세요.</p></main>;
   if (done !== null) return <main className="rq" aria-live="polite">
     <h1>신청이 접수 대기에 들어갔습니다</h1>
-    <p className="rq-no"><span>신청 번호</span><b>{done}</b></p>
+    <p className="rq-no"><span>신청 번호</span><b>{done.request_no}</b></p>
     <p>직원이 내용을 확인한 뒤 적어 주신 연락처로 방문 일정을 알려 드립니다. 방문 희망일은 확정된 일정이 아닙니다.</p>
     {info.contact && <p>급한 문의: <b>{info.contact}</b></p>}
+    <RequestGuide id={done.key} />
+    <p>이 화면을 닫아도 <a href={`/request/status#${done.key}`}>신청 상태 화면</a>에서 다시 볼 수 있습니다. 링크를 저장해 두세요.</p>
     <button className="btn" onClick={() => { key.current = newKey(); setPhotos([]); setFilled(""); setDone(null); }}>다른 장비 신청하기</button></main>;
   return <main className="rq">
     <h1>장비 점검 신청</h1>
@@ -119,7 +122,7 @@ export default function RequestPage() {
       <section><h2>방문 희망일</h2><Choice legend="사전 방문이 필요한가요?" name="pre_visit" options={info.pre_visit} /><Visit n={1} req /><Visit n={2} />
         <Field label="방문할 때 참고할 점" name="visit_note" maxLength={300} placeholder="예: 점심시간 제외, 주차 안내" /></section>
       <section><h2>개인정보 수집·이용 동의</h2>
-        <ul><li>항목: 신청인 이름, 연락처, 이메일(선택), 방문 주소, 첨부 사진</li><li>목적: 점검 접수와 방문 연락</li><li>보유 기간: 신청일부터 {info.retention_days}일, 이후 삭제</li><li>동의하지 않을 수 있으며, 이 경우 온라인 신청은 할 수 없습니다.</li></ul>
+        <ul><li>항목: 신청인 이름, 연락처, 이메일(선택), 방문 주소, 첨부 사진</li><li>목적: 점검 접수와 방문 연락. 증상 내용은 AI 사전 검토에 쓰이며 이름·연락처·주소·사진은 AI에 보내지 않습니다.</li><li>보유 기간: 신청일부터 {info.retention_days}일, 이후 삭제</li><li>동의하지 않을 수 있으며, 이 경우 온라인 신청은 할 수 없습니다.</li></ul>
         <label className="rq-check"><input type="checkbox" name="consent" required /><span>위 내용에 동의합니다<Req /></span></label></section>
       <div className="rq-hp" aria-hidden="true"><input name="lm_extra" tabIndex={-1} autoComplete="off" /></div>
       {err && <p className="rq-err" role="alert">{err}</p>}

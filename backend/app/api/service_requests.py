@@ -1,4 +1,5 @@
 """거래처 온라인 점검 신청 API — app/service_requests.py. 공개 경로는 /api/public/request 아래뿐(읽기는 화면 안내값·빈 엑셀 양식뿐)."""
+import uuid
 from datetime import date
 from functools import lru_cache
 from urllib.parse import quote
@@ -11,11 +12,11 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from .. import calls as cl
-from .. import request_form
+from .. import request_form, request_precheck
 from .. import service_requests as sr
 from ..config import get_settings
 from ..db import SessionLocal, get_db
-from ..models import User
+from ..models import ServiceRequest, User
 from ..security import allowed_customer_ids, current_user
 from .auth import _client_ip, _same_origin
 from .common import err
@@ -94,17 +95,28 @@ async def submit_request(request: Request):
     except ValidationError as e:
         raise err(422, "VALIDATION", _message(e))
 
-    def work() -> int:
+    def work() -> dict:
         with SessionLocal() as db:
             try:
-                return sr.submit(db, body, photos).request_no
+                r = sr.submit(db, body, photos)
             except IntegrityError:   # 같은 신청이 동시에 두 번 들어온 경우 — 먼저 저장된 것을 돌려준다
                 db.rollback()
-                return sr.submit(db, body, []).request_no
+                r = sr.submit(db, body, [])
+            return {"request_no": r.request_no, "key": str(r.request_id)}   # key = 신청자만 받는 진행·안내 조회용 주소 값
     try:
-        return {"request_no": await run_in_threadpool(work)}
+        return await run_in_threadpool(work)
     except sr.RequestError as e:
         raise err(e.status, e.code, str(e))
+
+
+@router.get("/api/public/request/status/{key}")
+def request_status(key: uuid.UUID, response: Response, db: Session = Depends(get_db)):
+    """신청자용: 진행 상태와 AI 사전 안내만. 신청할 때 받은 추측할 수 없는 값으로만 연다."""
+    r = db.get(ServiceRequest, key)
+    if r is None or r.purged_at:
+        raise err(404, "NOT_FOUND", "신청을 찾을 수 없습니다")
+    response.headers["Cache-Control"] = "no-store"
+    return request_precheck.public_view(r)
 
 
 class AcceptIn(BaseModel):
@@ -117,6 +129,14 @@ class AcceptIn(BaseModel):
 
 class AssignIn(BaseModel):
     user_id: str
+
+
+class DoneIn(BaseModel):
+    done: bool
+
+
+class GuideIn(BaseModel):
+    on: bool
 
 
 class RejectIn(BaseModel):
@@ -215,3 +235,28 @@ def release(request_id: str, user: User = Depends(current_user), db: Session = D
 @router.post("/api/service-requests/{request_id}/reject")
 def reject(request_id: str, body: RejectIn, user: User = Depends(current_user), db: Session = Depends(get_db)):
     return _change(db, user, request_id, lambda r: sr.reject(db, user, r, body.reason.strip()))
+
+
+@router.post("/api/service-requests/{request_id}/precheck")
+def precheck(request_id: str, user: User = Depends(current_user), db: Session = Depends(get_db)):
+    """AI 사전 검토 (다시) 요청."""
+    def fn(r):
+        if r.status not in ("NEW", "CLAIMED"):
+            raise sr.RequestError("ALREADY", "처리가 끝난 신청입니다", 409)
+        if request_precheck.status(r) == "WAIT":
+            raise sr.RequestError("WAIT", "이미 검토하고 있습니다", 409)
+        if not request_precheck.enqueue(db, r, user.user_id):
+            raise sr.RequestError("OFF", "지금은 AI 사전 검토를 할 수 없습니다(Hermes 꺼짐 또는 하루 한도)", 409)
+    return _change(db, user, request_id, fn)
+
+
+@router.post("/api/service-requests/{request_id}/precheck/guide")
+def precheck_guide(request_id: str, body: GuideIn, user: User = Depends(current_user), db: Session = Depends(get_db)):
+    """신청자에게 보이는 AI 안내 내리기·다시 보이기."""
+    return _change(db, user, request_id, lambda r: request_precheck.set_guide(db, user, r, body.on))
+
+
+@router.post("/api/service-requests/{request_id}/precheck/{action_id}")
+def precheck_done(request_id: str, action_id: str, body: DoneIn, user: User = Depends(current_user), db: Session = Depends(get_db)):
+    """선제 조치 처리함 표시(누가·언제)."""
+    return _change(db, user, request_id, lambda r: request_precheck.mark(db, user, r, action_id, body.done))

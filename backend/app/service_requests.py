@@ -18,7 +18,7 @@ from pathlib import Path
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 from sqlalchemy import func, select
 
-from . import calls
+from . import calls, request_precheck
 from .audit import audit
 from .config import get_settings
 from .harness.practical import KST
@@ -198,6 +198,8 @@ def submit(db, body: RequestIn, photos: list[bytes]) -> ServiceRequest:
             (_dir() / f"{i}.jpg").write_bytes(data)
         r = ServiceRequest(org_id=org_id, serial_no="", photos=ids, consent_at=datetime.now(timezone.utc), **body.model_dump(exclude={"consent"}))
         db.add(r)
+        db.flush()
+        request_precheck.enqueue(db, r)
         db.commit()
     except Exception:
         for i in ids:
@@ -266,7 +268,7 @@ def as_dict(db, user, r: ServiceRequest) -> dict:
             "pre_visit": PRE_VISIT.get(r.pre_visit),
             **{k: getattr(r, k) for k in ("hospital", "department", "requester", "phone", "email", "address", "model", "serial_no", "location",
                                           "error_code", "occurred", "symptom", "tried", "visit_note", "device_state", "reject_reason")},
-            "category_label": CATEGORIES[r.category], "device_state_label": STATES[r.device_state], "visit1": visit(r.visit1_date, r.visit1_part),
+            "note": {**(r.ai_note or {}), "status": request_precheck.status(r)}, "category_label": CATEGORIES[r.category], "device_state_label": STATES[r.device_state], "visit1": visit(r.visit1_date, r.visit1_part),
             "visit2": visit(r.visit2_date, r.visit2_part), "photos": len(r.photos or []), "call_id": str(r.call_id) if r.call_id else None,
             "handled_by": who.name if who else None, "mine": r.handled_by == user.user_id, "can_handle": r.status != "ACCEPTED" and _can_handle(user, r), "handled_at": r.handled_at.isoformat() if r.handled_at else None}
 
@@ -348,7 +350,7 @@ def _detail(r: ServiceRequest) -> str:
     """콜 내용. 신청인 이름·연락처는 넣지 않는다(신청 기록에서만 보임)."""
     v = [f"{r.visit1_date} {PARTS[r.visit1_part]}"] + ([f"{r.visit2_date} {PARTS[r.visit2_part]}"] if r.visit2_date else [])
     rows = [("신청 장비", r.model + (f" · S/N {r.serial_no}" if r.serial_no else "")), ("사전 방문", PRE_VISIT.get(r.pre_visit)), ("장비 상태", STATES[r.device_state]), ("에러 코드", r.error_code), ("발생", r.occurred),
-            ("설치 위치", r.location), ("해 본 조치", r.tried), ("방문 희망", " / ".join(v)), ("방문 시 참고", r.visit_note)]
+            ("설치 위치", r.location), ("해 본 조치", r.tried), ("방문 전 처리함", " / ".join(a["text"] for a in (r.ai_note or {}).get("actions") or [] if a.get("done_by"))), ("방문 희망", " / ".join(v)), ("방문 시 참고", r.visit_note)]
     return "\n".join([r.symptom, *[f"{k}: {x}" for k, x in rows if x]])
 
 

@@ -55,6 +55,7 @@ class Settings(BaseSettings):
     public_request_contact: str = ""      # 신청 화면에 보일 긴급 연락처(비우면 표시 안 함)
     public_request_retention_days: int = 365   # 신청 연락처·사진 보유 기간(PROPOSED) — 화면 안내 문구와 실제 삭제가 이 값을 함께 쓴다
     public_request_per_ip_hour: int = 20  # 같은 접속지 시간당 신청 시도
+    request_precheck_per_day: int = 50    # 온라인 접수 Hermes 사전 검토 하루 한도(0 = 끔). Hermes 가 켜져 있을 때만 동작
     public_request_per_day: int = 200     # 하루 전체 신청(스팸으로 저장 공간이 차는 것 방지)
     sheet_image_docs: str = ""            # Owner 2026-12-23: 시트별 이미지로 저장·공유할 엑셀 문서 번호("65,67") — worker 시작 때 1회
     hermes_autonomous_writes_enabled: bool = False  # OD-02/04 자율 정정 — OD-09 게이트(백업·복원·권한·감사·롤백 검증) 통과 + Owner 지시 전 금지

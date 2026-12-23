@@ -87,7 +87,7 @@ def enqueue(db, doc: Document, sheet: str, user_id=None) -> int:
     return len(parts)
 
 
-def parse(answer: str) -> dict | None:
+def parse(answer: str, key: str = "samples") -> dict | None:
     for m in re.finditer(r"\{", answer or ""):
         depth = 0
         for i in range(m.start(), len(answer)):
@@ -98,7 +98,7 @@ def parse(answer: str) -> dict | None:
                     d = json.loads(answer[m.start():i + 1])
                 except ValueError:
                     break
-                if isinstance(d, dict) and isinstance(d.get("samples"), list):
+                if isinstance(d, dict) and isinstance(d.get(key), list):
                     return d
                 break
     return None

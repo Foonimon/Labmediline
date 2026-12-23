@@ -201,6 +201,7 @@
 | POST | `/api/public/request` | Submit Request | service-requests |
 | POST | `/api/public/request/excel` | Read Excel | service-requests |
 | GET | `/api/public/request/form.xlsx` | Excel Form | service-requests |
+| GET | `/api/public/request/status/{key}` | Request Status | service-requests |
 | GET | `/api/qc` | Qc | records |
 | GET | `/api/qc/export.csv` | Qc Csv | records |
 | GET | `/api/quality/cases` | List Cases | quality |
@@ -239,6 +240,9 @@
 | POST | `/api/service-requests/{request_id}/assign` | Assign | service-requests |
 | POST | `/api/service-requests/{request_id}/claim` | Claim | service-requests |
 | GET | `/api/service-requests/{request_id}/photos/{n}` | Photo | service-requests |
+| POST | `/api/service-requests/{request_id}/precheck` | Precheck | service-requests |
+| POST | `/api/service-requests/{request_id}/precheck/guide` | Precheck Guide | service-requests |
+| POST | `/api/service-requests/{request_id}/precheck/{action_id}` | Precheck Done | service-requests |
 | POST | `/api/service-requests/{request_id}/reject` | Reject | service-requests |
 | POST | `/api/service-requests/{request_id}/release` | Release | service-requests |
 | GET | `/api/sessions` | List Sessions | sessions |

@@ -156,8 +156,8 @@ def build() -> bytes:
     pair(("visit2_date", "2순위 날짜"), ("visit2_part", "2순위 시간"))
     pair(("visit_note", "방문할 때\n참고할 점"), h=30)
     section("개인정보 수집·이용 동의")
-    n = height(62)
-    put(f"A{n}:D{n}", "항목: 신청인 이름, 연락처, 이메일(선택), 방문 주소, 첨부 사진\n목적: 점검 접수와 방문 연락\n"
+    n = height(74)
+    put(f"A{n}:D{n}", "항목: 신청인 이름, 연락처, 이메일(선택), 방문 주소, 첨부 사진\n목적: 점검 접수와 방문 연락. 증상 내용은 AI 사전 검토에 쓰이며 이름·연락처·주소·사진은 AI에 보내지 않습니다\n"
         f"보유 기간: 신청일부터 {get_settings().public_request_retention_days}일, 이후 삭제\n"
         "동의하지 않을 수 있으며, 이 경우 온라인 신청은 할 수 없습니다.", f=font(size=9))
     n = height(22)

@@ -364,8 +364,10 @@ def instruct(db: Session, user: User, text: str, history: list[dict] | None = No
         last = parts
     body = {"model": "hermes-agent", "messages": [{"role": "system", "content": owner_facts()}] + msgs + [{"role": "user", "content": last}]}
     headers = {"Authorization": f"Bearer {key}", "X-Hermes-Session-Key": f"labmediline-admin:{user.user_id}"}
+    from . import jobs, request_precheck
+    with jobs.heartbeat():
+        request_precheck.wait_turn(db, user.org_id)
     started = time.monotonic()
-    from . import jobs
     try:
         with jobs.heartbeat():   # 호출이 lease(60초)보다 길어도 다른 시도가 같은 지시를 다시 잡지 않게 연장(중복 실행 방지)
             r = httpx.post(base + "/v1/chat/completions", json=body, headers=headers, timeout=max(t, 280))   # 화면 대기 300초 안쪽(도구 여러 번 쓰는 지시)
@@ -388,8 +390,10 @@ def _call(db: Session, org_id, actor_id, prompt: str, session_key: str, action: 
     """Hermes 1회 호출(OpenAI 호환). 실패는 HermesUnavailable(CALL_FAILED) — 회로 차단기·감사 기록 포함."""
     _, base, key, t = _cfg()
     t = max(t, min_timeout)   # 긴 변환 작업(비교검사 판독 등)은 기본 대기 시간보다 길게
+    from . import jobs, request_precheck
+    with jobs.heartbeat():
+        request_precheck.wait_turn(db, org_id)
     started = time.monotonic()
-    from . import jobs
     try:
         with jobs.heartbeat():   # 판독·검수 같은 긴 호출 동안 lease 연장(업무 밖 호출이면 무동작)
             r = httpx.post(base + "/v1/chat/completions", json={"model": "hermes-agent", "messages": [{"role": "user", "content": prompt}]},
@@ -572,6 +576,9 @@ def mcp_call(db: Session, agent: User, name: str, args: dict) -> dict:
 def _mcp_call(db: Session, agent: User, name: str, args: dict) -> dict:
     if killed(db, agent.org_id):
         raise PermissionError("KILLED")
+    from . import request_precheck
+    if request_precheck.mcp_blocked(db, agent.org_id):   # 외부인이 쓴 신청 글을 읽는 동안에는 어떤 도구도 쓰지 못한다
+        raise ValueError("온라인 접수 사전 검토 중에는 도구를 쓸 수 없습니다. 주어진 자료만으로 답하세요")
     if name == "get_system_status":
         return system_status(db, agent.org_id)
     if name == "list_failed_jobs":

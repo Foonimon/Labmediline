@@ -68,7 +68,7 @@ def test_public_submit_accept_creates_call_and_visit(staff_a):
         customers = db.scalar(select(func.count()).select_from(Customer))
     form = _form(hospital=hospital, model=model)
     r = _send(form, [("photos", ("a.png", _png(), "image/png"))])
-    assert r.status_code == 201 and set(r.json()) == {"request_no"}, r.text   # 공개 쪽에는 번호만
+    assert r.status_code == 201 and set(r.json()) == {"request_no", "key"}, r.text   # 공개 쪽에는 번호와 조회용 값만
     no = r.json()["request_no"]
     assert _send(form).json()["request_no"] == no                              # 다시 보내도 1건
     with SessionLocal() as db:
