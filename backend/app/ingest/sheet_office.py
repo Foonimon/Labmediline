@@ -107,7 +107,7 @@ def _areas(src: Path, want: set[str], anchors: dict[str, list]) -> dict[str, str
     import openpyxl
     from openpyxl.utils import get_column_letter as L
     from openpyxl.utils import range_boundaries
-    GAP = 3
+    GAP = (12, 4)   # (행, 열) — 구역 사이 빈 줄은 넉넉히 잇고, 옆으로 떨어진 메모는 뺀다
     wb = openpyxl.load_workbook(src, data_only=True)
     out = {}
     for ws in wb.worksheets:
@@ -134,11 +134,11 @@ def _areas(src: Path, want: set[str], anchors: dict[str, list]) -> dict[str, str
         inside = [i for i in items if box and i[0] <= box[2] and i[2] >= box[0] and i[1] <= box[3] and i[3] >= box[1]]
         src_items = inside or items   # 인쇄영역 안의 실제 내용에서 시작(빈 여백은 버림). 인쇄영역이 없거나 빈 곳이면 전체
         box = (min(i[0] for i in src_items), min(i[1] for i in src_items), max(i[2] for i in src_items), max(i[3] for i in src_items))
-        rest, grew = [(i, GAP) for i in items] + [(i, 1) for i in lines], True   # 빈 테두리 칸은 바로 붙은 것만 잇는다
+        rest, grew = [(i, GAP) for i in items] + [(i, (1, 1)) for i in lines], True   # 빈 테두리 칸은 바로 붙은 것만 잇는다
         while grew:
             grew, keep = False, []
             for i, g in rest:
-                if i[0] <= box[2] + g and i[2] >= box[0] - g and i[1] <= box[3] + g and i[3] >= box[1] - g:
+                if i[0] <= box[2] + g[0] and i[2] >= box[0] - g[0] and i[1] <= box[3] + g[1] and i[3] >= box[1] - g[1]:
                     n = (min(box[0], i[0]), min(box[1], i[1]), max(box[2], i[2]), max(box[3], i[3]))
                     grew, box = grew or n != box, n
                 else:

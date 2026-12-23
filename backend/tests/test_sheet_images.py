@@ -82,12 +82,13 @@ def test_wrong_print_area_is_extended_to_connected_content(tmp_path):
     for r in range(1, 60):
         for c in range(1, 9):
             ws.cell(r, c, f"v{r}-{c}" if r < 45 and c < 8 else None).border = Border(t, t, t, t)
+    ws["B66"] = "아래쪽 구역"                                           # 빈 줄 6개 아래의 다음 구역도 같은 자료
     ws["P5"] = "멀리 떨어진 메모"
     ws.print_area = ["A1:D20", "A21:D40"]                              # 오른쪽·아래가 잘리고 두 쪽으로 나뉜 인쇄영역
     p = tmp_path / "a.xlsx"
     wb.save(p)
-    assert sheet_office._areas(p, {"GLU(II)"}, {}) == {"GLU(II)": "$A$1:$H$59"}
-    assert sheet_office._areas(p, {"GLU(II)"}, {"GLU(II)": [(58, 9, 62, 10)]}) == {"GLU(II)": "$A$1:$J$62"}   # 도형 포함
+    assert sheet_office._areas(p, {"GLU(II)"}, {}) == {"GLU(II)": "$A$1:$H$66"}
+    assert sheet_office._areas(p, {"GLU(II)"}, {"GLU(II)": [(58, 9, 62, 10)]}) == {"GLU(II)": "$A$1:$J$66"}   # 도형 포함
     if sheet_office._soffice():
         assert list(sheet_office.render(p, XLSX, ["GLU(II)"])) == ["GLU(II)"]                                     # 한 장으로
 
