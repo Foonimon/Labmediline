@@ -1656,6 +1656,7 @@ class ServiceRequest(Base):
     handled_by: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True), ForeignKey("users.user_id"))
     handled_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     reject_reason: Mapped[str | None] = mapped_column(String(300))
+    want_guide: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False, server_default="false")  # 신청자가 AI 사전 안내 받기를 고름(0025)
     ai_note: Mapped[dict | None] = mapped_column(JSONB)  # Hermes 사전 검토(0024) — app/request_precheck.py
     purged_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     __table_args__ = (UniqueConstraint("org_id", "client_key", name="uq_service_request_key"),

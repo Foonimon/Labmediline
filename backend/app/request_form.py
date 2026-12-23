@@ -34,7 +34,7 @@ _IMAGE = (b"\x89PNG\r\n", b"\xff\xd8\xff", b"GIF8")   # 확장자는 속일 수 
 _MAX_ROW, _MAX_COL = 200, 26     # 양식 칸이 있을 수 있는 범위
 FIELDS = [k for k in RequestIn.model_fields if k not in ("client_key", "consent")]
 _REQUIRED = [k for k in FIELDS if RequestIn.model_fields[k].is_required()]
-_CHOICES = {"category": CATEGORIES, "device_state": STATES, "pre_visit": PRE_VISIT, "visit1_part": PARTS, "visit2_part": PARTS}
+_CHOICES = {"category": CATEGORIES, "device_state": STATES, "pre_visit": PRE_VISIT, "want_guide": {"true": "받기", "false": "받지 않음"}, "visit1_part": PARTS, "visit2_part": PARTS}
 _DATES = ("visit1_date", "visit2_date")
 _MULTILINE = ("symptom", "tried")
 
@@ -151,7 +151,7 @@ def build() -> bytes:
     pair(("symptom", "증상·요청 내용"), h=118)
     pair(("tried", "직접 해 본 조치"), h=46)
     section("방문 희망일")
-    pair(("pre_visit", "사전 방문 필요"))
+    pair(("pre_visit", "사전 방문 필요"), ("want_guide", "AI 사전 안내"))
     pair(("visit1_date", "1순위 날짜"), ("visit1_part", "1순위 시간"))
     pair(("visit2_date", "2순위 날짜"), ("visit2_part", "2순위 시간"))
     pair(("visit_note", "방문할 때\n참고할 점"), h=30)

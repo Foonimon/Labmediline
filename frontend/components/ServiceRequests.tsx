@@ -52,10 +52,10 @@ export function RequestMemo({ r, onChange }: { r: any; onChange: () => void }) {
     {n.status === "DONE" && <>
       {!!n.ask?.length && <div><b>전화로 물을 것</b><ul className="rq-dot">{n.ask.map((x: string, i: number) => <li key={i}>{x}</li>)}</ul></div>}
       {!!n.bring?.length && <div><b>챙길 것</b><ul className="rq-dot">{n.bring.map((x: string, i: number) => <li key={i}>{x}</li>)}</ul></div>}
-      <details><summary>신청자에게 보이는 AI 안내 {n.guide_off ? "(내림)" : n.guide.length ? `${n.guide.length}건` : "없음"}</summary>
+      {!r.want_guide ? <small>신청자가 AI 안내를 고르지 않아 보내지 않습니다.</small> : <details><summary>신청자에게 보이는 AI 안내 {n.guide_off ? "(내림)" : n.guide.length ? `${n.guide.length}건` : "없음"}</summary>
         <ul className="rq-dot">{n.guide.map((x: string, i: number) => <li key={i}>{x}</li>)}</ul>
         {n.guide_held > 0 && <p>신청자에게 알맞지 않은 내용 {n.guide_held}건은 뺐습니다.</p>}
-        {!!n.guide.length && (r.can_handle || r.status === "ACCEPTED") && <button className="btn sm" disabled={busy} onClick={() => post("/guide", { on: !!n.guide_off })}>{n.guide_off ? "다시 보이기" : "안내 내리기"}</button>}</details>
+        {!!n.guide.length && (r.can_handle || r.status === "ACCEPTED") && <button className="btn sm" disabled={busy} onClick={() => post("/guide", { on: !!n.guide_off })}>{n.guide_off ? "다시 보이기" : "안내 내리기"}</button>}</details>}
     </>}
     {again}
   </aside>;

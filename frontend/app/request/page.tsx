@@ -40,6 +40,7 @@ export default function RequestPage() {
     if (busy) return;
     const fd = new FormData(e.currentTarget);
     fd.set("client_key", key.current);
+    fd.set("want_guide", fd.get("want_guide") ? "true" : "false");
     fd.set("consent", fd.get("consent") ? "true" : "false");
     photos.forEach((f) => fd.append("photos", f));
     setBusy(true); setErr("");
@@ -61,6 +62,7 @@ export default function RequestPage() {
       for (const n of names) {
         const el = formRef.current.elements.namedItem(n);
         if (el instanceof RadioNodeList) el.value = fields[n];
+        else if (el instanceof HTMLInputElement && el.type === "checkbox") el.checked = fields[n] === "true";
         else if (el instanceof HTMLInputElement && el.type === "date") {   // React 가 상태로 다루는 칸 — 입력 이벤트로 알려야 화면과 값이 맞는다
           Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(el, fields[n]);
           el.dispatchEvent(new Event("input", { bubbles: true }));
@@ -115,6 +117,7 @@ export default function RequestPage() {
         <label><span>증상·요청 내용<Req /></span><textarea className="input" name="symptom" rows={5} required minLength={5} maxLength={2000} /></label>
         <Field label="언제부터, 얼마나 자주" name="occurred" placeholder="예: 어제 오후부터 가끔" />
         <label><span>직접 해 본 조치</span><textarea className="input" name="tried" rows={2} maxLength={1000} /></label>
+        <label className="rq-check"><input type="checkbox" name="want_guide" /><span>AI 사전 안내 받기 (선택) — 직원이 연락드리기 전에 먼저 확인해 볼 내용을 신청 완료 화면에서 알려 드립니다.</span></label>
         <div className="rq-photos"><span>사진 (최대 {info.max_photos}장)</span>
           {photos.map((f, i) => <div key={i}><span>{f.name}</span><button type="button" className="btn sm" aria-label={`${f.name} 빼기`} onClick={() => setPhotos(photos.filter((_, j) => j !== i))}>빼기</button></div>)}
           {photos.length < info.max_photos && <label className="btn">사진 고르기<input type="file" accept="image/jpeg,image/png,image/webp" multiple onChange={pick} /></label>}</div>

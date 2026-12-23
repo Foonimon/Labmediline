@@ -14,7 +14,7 @@ from app.service_requests import RequestIn
 
 DAY = datetime.now(KST).date() + timedelta(days=3)
 FILLED = {"hospital": "가상시험병원", "department": "검사실", "requester": "시험신청인", "phone": "010-0000-0000", "email": "test@example.com",
-          "address": "가상시 시험로 1", "model": "TEST-100", "pre_visit": "필요", "location": "2층", "error_code": "007", "category": "고장·이상",
+          "address": "가상시 시험로 1", "model": "TEST-100", "pre_visit": "필요", "want_guide": "받기", "location": "2층", "error_code": "007", "category": "고장·이상",
           "device_state": "검사 불가(긴급)", "occurred": "어제부터 가끔", "symptom": "- 전원이 켜지지 않음\n- 소리가 남", "tried": "전원을 다시 켬",
           "visit1_date": DAY, "visit1_part": "오전", "visit2_date": DAY + timedelta(days=1), "visit2_part": "오후", "visit_note": "점심시간 제외", "consent": "동의함"}
 
@@ -61,7 +61,7 @@ def test_layout():
         if n != "consent":
             assert label.value.endswith("*") == RequestIn.model_fields[n].is_required(), n
     lists = {str(d.sqref): d.formula1 for d in ws.data_validations.dataValidation if d.type == "list"}
-    assert len(lists) == 6 and lists[_cell(wb, "visit1_part").coordinate] == '"오전,오후"'
+    assert len(lists) == 7 and lists[_cell(wb, "visit1_part").coordinate] == '"오전,오후"'
     assert _cell(wb, "phone").number_format == _cell(wb, "error_code").number_format == "@"
     text = "\n".join(str(c.value) for row in ws.iter_rows() for c in row if c.value)
     assert f"신청일부터 {get_settings().public_request_retention_days}일" in text and "환자 정보는 적지 마세요" in text and "온라인 신청 화면" in text
@@ -72,10 +72,10 @@ def test_round_trip():
     assert "consent" not in got and set(got) == set(FILLED) - {"consent"}
     assert all(isinstance(v, str) for v in got.values())
     assert (got["category"], got["device_state"], got["visit1_part"], got["visit2_part"]) == ("FAILURE", "STOPPED", "AM", "PM")
-    assert got["pre_visit"] == "YES" and got["phone"] == "010-0000-0000" and got["error_code"] == "007"
+    assert got["pre_visit"] == "YES" and got["want_guide"] == "true" and got["phone"] == "010-0000-0000" and got["error_code"] == "007"
     assert got["symptom"] == FILLED["symptom"]
     body = RequestIn.model_validate({**got, "client_key": "k" * 16, "consent": True})
-    assert body.visit1_date == DAY
+    assert body.visit1_date == DAY and body.want_guide
 
 
 def test_numbers():

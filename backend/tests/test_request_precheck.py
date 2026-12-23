@@ -49,7 +49,7 @@ def _run(monkeypatch, form, answer=ANSWER):
 
 def test_memo_and_requester_guide(monkeypatch, staff_a, staff_b):
     monkeypatch.setattr(pc, "evidence", lambda db, r: [{"id": "S1", "label": "SR-0001", "link": "/reports/x", "text": "증상: 전원 / 조치: 케이블"}])
-    form = _form(symptom="전원이 안 켜집니다 010-1111-2222", requester="합성홍길동")
+    form = _form(want_guide="true", symptom="전원이 안 켜집니다 010-1111-2222", requester="합성홍길동")
     x, rid, sent, out = _run(monkeypatch, form)
     assert out == "SUCCEEDED" and len(sent) == 1
     for secret in (form["requester"], form["phone"], form["address"], form["hospital"], "010-1111-2222"):
@@ -78,6 +78,19 @@ def test_memo_and_requester_guide(monkeypatch, staff_a, staff_b):
     jobs.claim_and_process(_job(rid).job_id)
     acts = _row(x["request_no"]).ai_note["actions"]
     assert len(acts) == 3 and acts[0]["done_by"]
+
+
+def test_guide_only_for_those_who_asked(monkeypatch, staff_a):
+    """고르지 않으면 직원 메모만 만들고, AI 가 안내를 써도 저장·표시하지 않는다."""
+    monkeypatch.setattr(pc, "evidence", lambda db, r: [])
+    x = _send(_form()).json()
+    assert not TestClient(app).get(f"/api/public/request/status/{x['key']}").json()["guide_waiting"]
+    sent = []
+    monkeypatch.setattr(hb, "_call", lambda db, org, uid, prompt, *a, **k: (sent.append(prompt), (json.dumps(ANSWER), {}))[1])
+    assert jobs.claim_and_process(_job(uuid.UUID(x["key"])).job_id) == "SUCCEEDED"
+    n = _row(x["request_no"]).ai_note
+    assert n["actions"] and n["guide"] == [] and "안내를 고르지 않음" in sent[0]
+    assert TestClient(app).get(f"/api/public/request/status/{x['key']}").json()["guide"] == []
 
 
 def test_public_text_cannot_reach_hermes_tools(monkeypatch):

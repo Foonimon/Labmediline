@@ -68,6 +68,7 @@ class RequestIn(BaseModel):
     visit2_date: date | None = None
     visit2_part: str | None = None
     visit_note: str = Field(default="", max_length=300)
+    want_guide: bool = False   # AI 사전 안내는 고른 사람에게만
     consent: bool
 
     @field_validator("*", mode="before")
@@ -111,7 +112,7 @@ class RequestIn(BaseModel):
 FIELD_LABEL = {"hospital": "기관명", "department": "부서", "requester": "신청인", "phone": "연락처", "email": "이메일", "address": "방문 주소",
                "model": "장비 모델명", "location": "설치 위치", "error_code": "에러 코드", "category": "신청 구분",
                "device_state": "장비 상태", "occurred": "발생 일시", "symptom": "증상·요청 내용", "tried": "직접 해 본 조치", "pre_visit": "사전 방문", "visit1_date": "방문 희망 1순위",
-               "visit1_part": "방문 희망 시간", "visit2_date": "방문 희망 2순위", "visit_note": "방문 시 참고", "consent": "동의"}
+               "visit1_part": "방문 희망 시간", "visit2_date": "방문 희망 2순위", "visit_note": "방문 시 참고", "want_guide": "AI 사전 안내", "consent": "동의"}
 
 
 # ---------------------------------------------------------------- 스팸 방지(접속지별: 프로세스 메모리, 하루 전체: DB)
@@ -268,7 +269,7 @@ def as_dict(db, user, r: ServiceRequest) -> dict:
             "pre_visit": PRE_VISIT.get(r.pre_visit),
             **{k: getattr(r, k) for k in ("hospital", "department", "requester", "phone", "email", "address", "model", "serial_no", "location",
                                           "error_code", "occurred", "symptom", "tried", "visit_note", "device_state", "reject_reason")},
-            "note": {**(r.ai_note or {}), "status": request_precheck.status(r)}, "category_label": CATEGORIES[r.category], "device_state_label": STATES[r.device_state], "visit1": visit(r.visit1_date, r.visit1_part),
+            "want_guide": r.want_guide, "note": {**(r.ai_note or {}), "status": request_precheck.status(r)}, "category_label": CATEGORIES[r.category], "device_state_label": STATES[r.device_state], "visit1": visit(r.visit1_date, r.visit1_part),
             "visit2": visit(r.visit2_date, r.visit2_part), "photos": len(r.photos or []), "call_id": str(r.call_id) if r.call_id else None,
             "handled_by": who.name if who else None, "mine": r.handled_by == user.user_id, "can_handle": r.status != "ACCEPTED" and _can_handle(user, r), "handled_at": r.handled_at.isoformat() if r.handled_at else None}
 
