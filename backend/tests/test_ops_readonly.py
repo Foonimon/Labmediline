@@ -42,6 +42,7 @@ def test_all_fixed_queries_return_counts_only(client):
         assert r.status_code == 200, r.text
         body = r.json()
         assert body["read_only"] is True and body["role"] is True
+    ops_readonly._calls.clear()   # 전체 조회 1바퀴 뒤 개별 확인(분당 30회 제한 자체는 별도 시험)
     rev = client.get("/api/ops/readonly/revision", headers=h).json()["result"]["alembic_version"]
     from alembic.config import Config
     from alembic.script import ScriptDirectory
