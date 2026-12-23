@@ -55,7 +55,7 @@ def _can_edit(db, user: User, t: PracticalTask) -> bool:
 def _request_contact(r: ServiceRequest) -> dict:
     """온라인 신청에서 온 콜: 연락처는 신청 기록에서 읽는다(콜에 복사하지 않음 — 보유 기간 뒤 함께 사라진다)."""
     return {"request_id": str(r.request_id), "no": r.request_no, "department": r.department, "requester": r.requester, "phone": r.phone,
-            "address": r.address, "photos": len(r.photos or [])}
+            "address": r.address, "photos": len(r.photos or []), "repair_in": bool(r.repair_in_at)}
 
 
 def as_dict(db, t: PracticalTask, user: User | None = None) -> dict:

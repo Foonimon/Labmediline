@@ -83,7 +83,7 @@ export default function ChatPage() {
       try {
         const items = await loadSessions();
         const sp = new URLSearchParams(location.search);
-        if (sp.get("new")) { if (newOnce.current) return; newOnce.current = true; const s = await api.post("/api/sessions", {}); await loadSessions(); setSid(s.session_id); return; }
+        if (sp.get("new")) { if (newOnce.current) return; newOnce.current = true; setText(sp.get("q") || ""); const s = await api.post("/api/sessions", {}); await loadSessions(); setSid(s.session_id); return; }
         const q = sp.get("s");
         const first = q || items[0]?.session_id;
         if (first) setSid(first);

@@ -22,11 +22,13 @@ from . import practical
 TRANSPORT = None
 _CACHE: dict = {}
 PROMPT = ("너는 이 직원의 개인 업무 비서다. 아래 '사실'만 보고 직원이 오늘 먼저 챙길 일을 한국어로 3~6줄 글머리표로 알려라. "
-          "급한 것(기한 지남·오늘 방문·답해야 할 질문·검수 확인 요청)부터. 사실에 없는 내용·숫자·시간은 쓰지 않는다. "
+          "급한 것(기한 지남·오늘 방문·맡은 온라인 접수(my_online_requests)의 할 일·답해야 할 질문·검수 확인 요청)부터. 사실에 없는 내용·숫자·시간은 쓰지 않는다. "
           "업무를 대신 처리했다고 말하지 않는다. 인사말 없이 바로.")
 
 
 def facts(db, user, day=None) -> dict:
+    from .. import service_requests as sr
+    from ..request_plan import plans
     from ..security import allowed_customer_ids
     day = day or practical.today()
     scope = allowed_customer_ids(db, user)
@@ -44,12 +46,17 @@ def facts(db, user, day=None) -> dict:
     others = [q.title for q in qs if not (q.follow_up or "").startswith(("review:", "assign:"))]
     tomorrow = [{"time": e.start_time or None, "customer": cname(e.customer_id) or e.title}
                 for e in practical.own_events(db, user, day + timedelta(days=1), day + timedelta(days=1)) if e.kind == "VISIT"]
-    return {"date": day.isoformat(), "today_visits": visits, "tomorrow_visits": tomorrow, "overdue_tasks": overdue[:10], "due_soon_tasks": soon[:10],
+    # 맡은 온라인 접수: 신청자가 적은 글(증상·기관명)은 넣지 않고 번호·등록 거래처명·할 일만
+    repair = [{"no": x["no"], "handler": x["handler"]} for x in sr.repair_brief(db, user, scope)]   # 전 직원이 알아야 할 입고수리 건
+    mine = [{"no": p["request"]["no"], "customer": cname(p["customer_id"]), "next": p["next"]} for p in plans(db, user, day)]
+    return {"date": day.isoformat(), "today_visits": visits, "tomorrow_visits": tomorrow, "my_online_requests": mine[:10], "repair_in_requests": repair[:10], "overdue_tasks": overdue[:10], "due_soon_tasks": soon[:10],
             "questions_to_answer": others[:10], "review_requests": reviews[:10], "assignment_recommendations": assigns[:10]}
 
 
 def _rule(f: dict) -> list[str]:
-    out = []
+    out = [f"온라인 접수 {m['no']}번{' ' + m['customer'] if m['customer'] else ''}: {m['next']}" for m in f["my_online_requests"][:5]]
+    if f["repair_in_requests"]:
+        out.append(f"입고수리 진행 중 {len(f['repair_in_requests'])}건: " + ", ".join(f"{x['no']}번" for x in f["repair_in_requests"][:5]) + " — 장비가 회사로 들어옵니다. 온라인 접수에서 확인하세요")
     if f["review_requests"]:
         out.append(f"검수 확인 요청 {len(f['review_requests'])}건 — 리포트를 확인하고 답해 주세요")
     if f["questions_to_answer"]:

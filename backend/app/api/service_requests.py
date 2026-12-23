@@ -12,11 +12,11 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from .. import calls as cl
-from .. import request_form, request_precheck
+from .. import request_form, request_plan, request_precheck
 from .. import service_requests as sr
 from ..config import get_settings
 from ..db import SessionLocal, get_db
-from ..models import ServiceRequest, User
+from ..models import PracticalTaskLink, ServiceRequest, User
 from ..security import allowed_customer_ids, current_user
 from .auth import _client_ip, _same_origin
 from .common import err
@@ -139,6 +139,10 @@ class GuideIn(BaseModel):
     on: bool
 
 
+class RepairIn(BaseModel):
+    on: bool
+
+
 class RejectIn(BaseModel):
     reason: str = Field(min_length=2, max_length=300)
 
@@ -150,6 +154,12 @@ def list_requests(status: str = "OPEN", user: User = Depends(current_user), db: 
     sr.purge(db, user.org_id)
     allowed = allowed_customer_ids(db, user)
     return {"enabled": get_settings().public_request_enabled, "staff": sr.staff(db, user.org_id), "items": [sr.as_dict(db, user, r) for r in sr.listing(db, user, allowed, status)]}
+
+
+@router.get("/api/service-requests/plans")
+def my_plans(user: User = Depends(current_user), db: Session = Depends(get_db)):
+    """'오늘' 화면: 내가 맡은 접수와 지금 할 일(읽기 전용)."""
+    return {"items": request_plan.plans(db, user)}
 
 
 @router.get("/api/service-requests/qr")
@@ -191,6 +201,7 @@ def accept(request_id: str, body: AcceptIn, user: User = Depends(current_user), 
         except Exception:
             db.rollback()
             raise
+        db.add(PracticalTaskLink(task_id=t.task_id, event_id=uuid.UUID(event["event_id"]), created_by=user.user_id))   # 날짜를 옮겨도 진행 안내가 따라간다
     db.commit()
     return {"call": cl.as_dict(db, t, user), "event": event}
 
@@ -232,6 +243,16 @@ def release(request_id: str, user: User = Depends(current_user), db: Session = D
     return _change(db, user, request_id, lambda r: sr.release(db, user, r))
 
 
+@router.post("/api/service-requests/{request_id}/repair-in")
+def repair_in(request_id: str, body: RepairIn, user: User = Depends(current_user), db: Session = Depends(get_db)):
+    """입고수리 표시·취소. 신청자의 신청 상태 화면에도 바로 안내된다."""
+    def fn(r):
+        sr.set_repair(db, user, r, body.on)
+        if body.on and r.call_id:
+            request_plan.link_visit(db, user, r)
+    return _change(db, user, request_id, fn)
+
+
 @router.post("/api/service-requests/{request_id}/reject")
 def reject(request_id: str, body: RejectIn, user: User = Depends(current_user), db: Session = Depends(get_db)):
     return _change(db, user, request_id, lambda r: sr.reject(db, user, r, body.reason.strip()))
@@ -241,7 +262,7 @@ def reject(request_id: str, body: RejectIn, user: User = Depends(current_user), 
 def precheck(request_id: str, user: User = Depends(current_user), db: Session = Depends(get_db)):
     """AI 사전 검토 (다시) 요청."""
     def fn(r):
-        if r.status not in ("NEW", "CLAIMED"):
+        if r.status == "REJECTED" or (r.status == "ACCEPTED" and not sr.can_prep(db, user, r)):
             raise sr.RequestError("ALREADY", "처리가 끝난 신청입니다", 409)
         if request_precheck.status(r) == "WAIT":
             raise sr.RequestError("WAIT", "이미 검토하고 있습니다", 409)

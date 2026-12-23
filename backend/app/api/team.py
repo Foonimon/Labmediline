@@ -121,10 +121,12 @@ def events(start: date, end: date, user: User = Depends(current_user), db: Sessi
     rows = db.execute(q.order_by(TeamEvent.start_date.nulls_first(), TeamEvent.start_time, TeamEvent.created_at)).all()
     from ..harness.practical import event_dict
     from ..harness.schedule_mutations import dashboard_changes
+    from ..request_plan import repair_event_ids
 
     changes = dashboard_changes(db, user, [e for e, _ in rows])
+    repair = repair_event_ids(db, [e.event_id for e, _ in rows])
     return {"items": [_e(e, c) | {"task_id": event_dict(db, e, user)["task_id"],
-                                 "changed_by_other": changes.get(str(e.event_id))} for e, c in rows]}
+                                 "changed_by_other": changes.get(str(e.event_id)), "repair_in": e.event_id in repair} for e, c in rows]}
 
 
 STATUS_OF = {"VISIT": "외근", "LEAVE": "휴가"}   # v2.4: 일반 팀원에게 보이는 상태는 이 둘뿐(Owner 12-15 '외근 휴가 정도만')

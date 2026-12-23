@@ -3,6 +3,8 @@
 // 가운데 대화, 오른쪽에 내 캘린더·팀장 지시사항·TO DO. 에이전트는 제안만 하고 일정·업무를 스스로 바꾸지 않는다.
 import { Markdown } from "@/components/Markdown";
 import { QuestionsCard } from "@/components/QuestionsCard";
+import { RepairStrip } from "@/components/RepairNotice";
+import { RequestPlans } from "@/components/RequestPlans";
 import SrReviewQueue from "@/components/SrReviewQueue";
 import Link from "next/link";
 import { useCallback, useEffect, useRef, useState } from "react";
@@ -39,6 +41,8 @@ export default function AgentPage() {
       <div><h1>에이전트</h1><p>개인 업무·메모·일일/주간 보고를 돕는 내부 AI 업무 채팅입니다. 거래처 응대·장비 문의는 <Link href="/chat">AI 업무 채팅</Link>에서 하세요.</p></div>
       <button className="btn" onClick={reload}>새로고침</button>
     </div>
+    <RepairStrip />
+    <RequestPlans />
     <ProactiveGuide />
     <TodoSummary />
     <QuestionsCard />

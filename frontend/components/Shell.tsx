@@ -6,6 +6,7 @@ import { createContext, useContext, useEffect, useState, type ReactNode } from "
 import { createPortal } from "react-dom";
 import { api } from "@/lib/api";
 import { Loading, ToastProvider } from "./ui";
+import { RepairAlert } from "./RepairNotice";
 import { LoginNotice } from "./LoginNotice";
 
 export type Me = { user_id: string; email: string; name: string; role: "ADMIN" | "STAFF" | "SUPERVISOR"; supervisor?: boolean; department: string; org_name: string; agent_id: string; policy_version: string; must_change_password?: boolean; is_owner?: boolean; test_ai?: { provider: string; label: string; model: string; fallback?: string }[]; ai_models?: { provider: string; family: string; model: string; available: boolean; reason: string }[] };
@@ -88,7 +89,7 @@ export function Shell({ children }: { children: ReactNode }) {
     return () => window.removeEventListener("lml:wr-updated", on);
   }, []);
   // Owner 2026-12-14: 에이전트 탭 빨간 점 — 답해야 할 질문·읽지 않은 브리핑·미처리 업무 건수(1분마다, 화면 이동 때 갱신)
-  const [badge, setBadge] = useState<{ total: number; questions: number; briefings_unread: number; tasks_open: number; requests_new?: number } | null>(null);
+  const [badge, setBadge] = useState<{ total: number; questions: number; briefings_unread: number; tasks_open: number; requests_new?: number; repair_in?: any[] } | null>(null);
   // 고객사 관리자(SUPERVISOR): 허용 화면 밖 주소로 오면 직원 활용 현황으로 보낸다.
   const sv = me?.role === "SUPERVISOR";
   useEffect(() => {
@@ -153,6 +154,7 @@ export function Shell({ children }: { children: ReactNode }) {
             </div>
           </nav>
           <main id="main" className={path.startsWith("/chat") ? "main chatmain" : "main"}>
+            <RepairAlert items={badge?.repair_in || []} userId={me.user_id} />
             {me.must_change_password && !path.startsWith("/account") && <div className="note mc-banner" style={{ margin: "8px 0" }}>임시 비밀번호로 로그인했습니다. <Link href="/account"><b>내 계정에서 비밀번호를 바꿔 주세요 →</b></Link></div>}
             {sv && <div className="note mc-banner" style={{ margin: "8px 0" }}>고객사 관리자 계정 — 관리자 화면(기록·일정·관리·데이터 품질)을 조회·등록·승인할 수 있습니다. 직원과 AI 의 대화 내용은 표시되지 않고, 관리자 권한 부여는 할 수 없습니다.</div>}
             {sv && !svAllowed(path) ? <Loading what="직원 활용 현황으로 이동 중" /> : children}</main>

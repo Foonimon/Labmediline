@@ -68,7 +68,7 @@ export default function CallsPage() {
           {d.items.map((c: any) => <tr key={c.call_id}>
             <td className="note">{String(c.received_at).slice(5, 16).replace("T", " ")}<div>{c.channel_label} · {c.category_label}</div></td>
             <td>{c.customer}<div className="note">{c.device || "장비 미지정"}</div></td>
-            <td>{c.title}{c.request ? <details className="note" style={{ maxWidth: 320 }}><summary>신청 {c.request.no}번 내용·연락처</summary><div style={{ whiteSpace: "pre-wrap" }}>{c.detail}</div>
+            <td>{c.request?.repair_in && <><Pill kind="p-bad">입고수리</Pill> </>}{c.title}{c.request ? <details className="note" style={{ maxWidth: 320 }}><summary>신청 {c.request.no}번 내용·연락처</summary><div style={{ whiteSpace: "pre-wrap" }}>{c.detail}</div>
               <div>{[c.request.department, c.request.requester].filter(Boolean).join(" ")} · {c.request.phone} · {c.request.address}</div><RequestPhotos id={c.request.request_id} n={c.request.photos} /></details>
               : c.detail && <div className="note" style={{ maxWidth: 280 }}>{c.detail.slice(0, 120)}</div>}
               {c.result && <div className="note">결과: {c.result.slice(0, 120)}</div>}

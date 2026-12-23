@@ -234,6 +234,7 @@
 | GET | `/api/schedule/visit-rules/{customer_id}` | List Rules | schedule_optimization |
 | POST | `/api/schedule/visit-rules/{rule_id}/approve` | Approve | schedule_optimization |
 | GET | `/api/service-requests` | List Requests | service-requests |
+| GET | `/api/service-requests/plans` | My Plans | service-requests |
 | GET | `/api/service-requests/qr` | Qr | service-requests |
 | GET | `/api/service-requests/{request_id}` | Get Request | service-requests |
 | POST | `/api/service-requests/{request_id}/accept` | Accept | service-requests |
@@ -245,6 +246,7 @@
 | POST | `/api/service-requests/{request_id}/precheck/{action_id}` | Precheck Done | service-requests |
 | POST | `/api/service-requests/{request_id}/reject` | Reject | service-requests |
 | POST | `/api/service-requests/{request_id}/release` | Release | service-requests |
+| POST | `/api/service-requests/{request_id}/repair-in` | Repair In | service-requests |
 | GET | `/api/sessions` | List Sessions | sessions |
 | POST | `/api/sessions` | Create Session | sessions |
 | PATCH | `/api/sessions/{session_id}` | Patch Session | sessions |

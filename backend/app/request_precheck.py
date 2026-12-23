@@ -163,7 +163,7 @@ def execute(db, j) -> None:
         db.commit()
         return
     r = db.get(ServiceRequest, j.ref_id)
-    if not r or r.purged_at or r.status not in ("NEW", "CLAIMED"):
+    if not r or r.purged_at or r.status == "REJECTED":
         if r and r.ai_note:
             r.ai_note = {**r.ai_note, "status": "SKIPPED"}
         jobs.complete_in_tx(db); db.commit(); return
@@ -203,8 +203,11 @@ def execute(db, j) -> None:
 
 # ---------------------------------------------------------------- 화면
 def mark(db, user, r: ServiceRequest, action_id: str, done: bool) -> None:
-    from .service_requests import RequestError, _guard
-    _guard(db, user, r)
+    from .service_requests import RequestError, _guard, can_prep
+    if r.status != "ACCEPTED":
+        _guard(db, user, r)
+    elif not can_prep(db, user, r):   # 일정을 등록한 뒤에도 '오늘' 화면에서 이어서 체크한다
+        raise RequestError("ALREADY", "이 건의 담당 직원만 바꿀 수 있습니다", 409)
     acts = [dict(a) for a in (r.ai_note or {}).get("actions") or []]
     a = next((a for a in acts if a["id"] == action_id), None)
     if a is None:
@@ -227,9 +230,13 @@ PUBLIC_STATUS = {"NEW": "직원 확인을 기다리고 있습니다", "CLAIMED":
                  "REJECTED": "접수되지 않았습니다. 궁금한 점은 담당 직원에게 연락해 주세요"}
 
 
+REPAIR_IN = ("이 장비는 입고수리가 필요합니다. 장비를 저희 회사로 옮겨서 수리하는 방식입니다. 옮기는 방법과 날짜는 담당 직원이 연락드려 함께 정합니다. "
+             "연락을 받기 전에는 장비를 먼저 보내지 말아 주세요.")
+
+
 def public_view(r: ServiceRequest) -> dict:
     """신청자에게 보이는 것 전부. 신청 내용·직원 이름·직원 메모는 넣지 않는다."""
     n, st = r.ai_note or {}, status(r)
     guide = n.get("guide") or [] if r.want_guide and st == "DONE" and not n.get("guide_off") and r.status != "REJECTED" else []
     return {"request_no": r.request_no, "status": PUBLIC_STATUS[r.status], "guide_waiting": r.want_guide and st == "WAIT" and not n.get("guide_off") and r.status in ("NEW", "CLAIMED"),
-            "guide": guide, "caution": CAUTION if guide else ""}
+            "guide": guide, "caution": CAUTION if guide else "", "repair_in": REPAIR_IN if r.repair_in_at and r.status != "REJECTED" else ""}

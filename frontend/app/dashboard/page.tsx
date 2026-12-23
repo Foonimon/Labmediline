@@ -10,7 +10,7 @@ import { errMsg, Modal, useToast } from "@/components/ui";
 
 type Member = { member_id: string; name: string; title: string; color: string; user_id: string | null; active: boolean };
 type Ev = { event_id: string; title: string; note: string; kind: string; start_date: string | null; end_date: string | null; start_time: string;
-  assignee_ids: string[]; status: string; customer_id?: string | null; customer_name?: string | null; task_id?: string | null; changed_by_other?: { by: string; at: string } | null; fingerprint?: string };
+  assignee_ids: string[]; status: string; customer_id?: string | null; customer_name?: string | null; task_id?: string | null; changed_by_other?: { by: string; at: string } | null; repair_in?: boolean; fingerprint?: string };
 
 type PlanningDraft = { duration: string; movable: boolean; confirmed: boolean };
 type PlanningView = { event_id: string; kind: string; customer_id: string | null; planning: { duration_minutes: number; movable: boolean; confirmed_appointment: boolean; updated_at: string } | null; task: { task_id: string; priority: string; due_date: string | null; status: string; device_id: string | null; revision: number } | null; device_model: string | null };
@@ -160,7 +160,7 @@ export default function Dashboard() {
   // 칩: 캘린더 셀에서는 한 줄(시간·제목·담당자 색 점, 말줄임), 날짜 미정 목록에서는 두 줄. 전체 내용은 title 툴팁.
   const Chip = ({ e, compact }: { e: Ev; compact?: boolean }) => {
     const who = e.assignee_ids.map((a) => mem(a)).filter(Boolean) as Member[];
-    const tip = [`${e.start_time ? e.start_time + " " : ""}[${KIND_LABEL[e.kind] || e.kind}] ${e.title}`, who.length ? "담당: " + who.map((m) => m.name).join(", ") : "", e.note,
+    const tip = [e.repair_in ? "입고수리: 장비를 회사로 옮겨 수리하는 건" : "", `${e.start_time ? e.start_time + " " : ""}[${KIND_LABEL[e.kind] || e.kind}] ${e.title}`, who.length ? "담당: " + who.map((m) => m.name).join(", ") : "", e.note,
       e.changed_by_other ? `타인이 변경함 (${e.changed_by_other.by} · ${kst(e.changed_by_other.at)})` : ""].filter(Boolean).join("\n");
     return (
     <div className={"cal-ev" + (e.status === "DONE" ? " done" : "")} draggable title={tip}
@@ -171,6 +171,7 @@ export default function Dashboard() {
       onClick={() => setEdit(e)}>
       {e.start_time && <span className="t">{e.start_time}</span>}
       {!compact && <span className="tag">{KIND_LABEL[e.kind] || e.kind}</span>}
+      {e.repair_in && <span className="rq-tag">입고수리</span>}
       <span className="ttl">{e.title}</span>
       {compact && who.length > 0 && <span className="ppl" aria-label={"담당 " + who.map((m) => m.name).join(", ")}>{who.slice(0, 3).map((m) => <i key={m.member_id} style={{ background: m.color }} />)}</span>}
       {compact && e.changed_by_other && <span className="chg" aria-label="타인이 변경함" />}

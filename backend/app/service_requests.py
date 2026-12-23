@@ -16,7 +16,7 @@ from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
-from sqlalchemy import func, select
+from sqlalchemy import func, or_, select
 
 from . import calls, request_precheck
 from .audit import audit
@@ -25,7 +25,7 @@ from .harness.practical import KST
 from .harness.websearch import SENSITIVE_RES
 from .identify import norm_key, resolve_customer
 from .mailer import valid_email
-from .models import Customer, Device, Org, ServiceRequest, TeamMember, User
+from .models import Customer, Device, Org, PracticalTask, ServiceRequest, TeamMember, User
 
 CATEGORIES = {"FAILURE": "고장·이상", "PM": "정기 점검", "QC": "QC·Cal 이상", "MOVE": "이전·재설치", "OTHER": "기타"}
 STATES = {"STOPPED": "검사 불가(긴급)", "PARTIAL": "일부 검사만 불가", "USABLE": "사용 가능"}
@@ -271,7 +271,7 @@ def as_dict(db, user, r: ServiceRequest) -> dict:
                                           "error_code", "occurred", "symptom", "tried", "visit_note", "device_state", "reject_reason")},
             "want_guide": r.want_guide, "note": {**(r.ai_note or {}), "status": request_precheck.status(r)}, "category_label": CATEGORIES[r.category], "device_state_label": STATES[r.device_state], "visit1": visit(r.visit1_date, r.visit1_part),
             "visit2": visit(r.visit2_date, r.visit2_part), "photos": len(r.photos or []), "call_id": str(r.call_id) if r.call_id else None,
-            "handled_by": who.name if who else None, "mine": r.handled_by == user.user_id, "can_handle": r.status != "ACCEPTED" and _can_handle(user, r), "handled_at": r.handled_at.isoformat() if r.handled_at else None}
+            "handled_by": who.name if who else None, "mine": r.handled_by == user.user_id, "can_handle": r.status != "ACCEPTED" and _can_handle(user, r), "can_prep": can_prep(db, user, r), "repair_in": repair_view(db, r), "handled_at": r.handled_at.isoformat() if r.handled_at else None}
 
 
 def listing(db, user, allowed, status: str = "OPEN", limit: int = 100) -> list[ServiceRequest]:
@@ -286,6 +286,52 @@ def listing(db, user, allowed, status: str = "OPEN", limit: int = 100) -> list[S
 def _can_handle(user, r: ServiceRequest) -> bool:
     """맡은 직원이 있으면 그 직원과 관리자만."""
     return r.status != "CLAIMED" or r.handled_by == user.user_id or user.role == "ADMIN"
+
+
+def can_prep(db, user, r: ServiceRequest) -> bool:
+    """선제 조치 메모를 쓸 수 있는 사람. 접수 뒤에는 콜이 끝날 때까지 담당자·접수자·관리자."""
+    if r.status != "ACCEPTED":
+        return _can_handle(user, r)
+    t = db.get(PracticalTask, r.call_id)
+    return t.status not in ("COMPLETED", "CANCELLED") and (user.role == "ADMIN" or user.user_id in (t.assignee_id, t.created_by))
+
+
+def repair_view(db, r: ServiceRequest) -> dict | None:
+    if not r.repair_in_at:
+        return None
+    who = db.get(User, r.repair_in_by) if r.repair_in_by else None
+    return {"at": r.repair_in_at.isoformat(), "by": who.name if who else None}
+
+
+def set_repair(db, user, r: ServiceRequest, on: bool) -> None:
+    """장비를 회사로 들여와 고칠 건으로 표시(취소 가능). 신청자 상태 화면·직원 화면·캘린더·콜에 함께 보인다."""
+    if r.status == "REJECTED":
+        raise RequestError("ALREADY", "이미 반려한 신청입니다", 409)
+    if not can_prep(db, user, r):
+        raise RequestError("CLAIMED", "맡은 직원과 관리자만 바꿀 수 있습니다", 409)
+    if on == bool(r.repair_in_at):
+        return
+    r.repair_in_at, r.repair_in_by = (datetime.now(timezone.utc), user.user_id) if on else (None, None)
+    audit(db, org_id=r.org_id, actor_id=user.user_id, action="service_request.repair_in", target_type="service_request", target_id=r.request_id, detail={"no": r.request_no, "on": on})
+
+
+def repair_list(db, user, allowed) -> list[ServiceRequest]:
+    """아직 끝나지 않은 입고수리 건(전 직원에게 보임. 접수 뒤에는 콜과 같은 거래처 권한 범위)."""
+    q = (select(ServiceRequest).outerjoin(PracticalTask, PracticalTask.task_id == ServiceRequest.call_id)
+         .where(ServiceRequest.org_id == user.org_id, ServiceRequest.repair_in_at.is_not(None), ServiceRequest.status != "REJECTED",
+                or_(ServiceRequest.call_id.is_(None), PracticalTask.status.not_in(("COMPLETED", "CANCELLED"))))
+         .order_by(ServiceRequest.repair_in_at.desc()).limit(100))
+    return [r for r in db.scalars(q) if _visible(db, user, allowed, r)]
+
+
+def repair_brief(db, user, allowed) -> list[dict]:
+    out = []
+    for r in repair_list(db, user, allowed):
+        t = db.get(PracticalTask, r.call_id) if r.call_id else None
+        who = db.get(User, t.assignee_id if t else r.handled_by) if (t.assignee_id if t else r.handled_by) else None
+        out.append({"request_id": str(r.request_id), "no": r.request_no, "hospital": r.hospital, "model": r.model, "handler": who.name if who else None,
+                    "state": calls.STATUS[t.status] if t else STATUS[r.status], "marked_by_me": r.repair_in_by == user.user_id} | (repair_view(db, r) or {}))
+    return out
 
 
 def _guard(db, user, r: ServiceRequest) -> None:
@@ -350,7 +396,7 @@ def member_for(db, user_id, org_id):
 def _detail(r: ServiceRequest) -> str:
     """콜 내용. 신청인 이름·연락처는 넣지 않는다(신청 기록에서만 보임)."""
     v = [f"{r.visit1_date} {PARTS[r.visit1_part]}"] + ([f"{r.visit2_date} {PARTS[r.visit2_part]}"] if r.visit2_date else [])
-    rows = [("신청 장비", r.model + (f" · S/N {r.serial_no}" if r.serial_no else "")), ("사전 방문", PRE_VISIT.get(r.pre_visit)), ("장비 상태", STATES[r.device_state]), ("에러 코드", r.error_code), ("발생", r.occurred),
+    rows = [("처리 방식", "입고수리(장비를 회사로 들여와 수리)" if r.repair_in_at else None), ("신청 장비", r.model + (f" · S/N {r.serial_no}" if r.serial_no else "")), ("사전 방문", PRE_VISIT.get(r.pre_visit)), ("장비 상태", STATES[r.device_state]), ("에러 코드", r.error_code), ("발생", r.occurred),
             ("설치 위치", r.location), ("해 본 조치", r.tried), ("방문 전 처리함", " / ".join(a["text"] for a in (r.ai_note or {}).get("actions") or [] if a.get("done_by"))), ("방문 희망", " / ".join(v)), ("방문 시 참고", r.visit_note)]
     return "\n".join([r.symptom, *[f"{k}: {x}" for k, x in rows if x]])
 

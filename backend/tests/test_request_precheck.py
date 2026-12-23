@@ -9,13 +9,15 @@ from sqlalchemy import select
 from app import hermes_bridge as hb
 from app import jobs
 from app import request_precheck as pc
+from app import request_plan
 from app import service_requests as sr
 from app.config import get_settings
 from app.db import SessionLocal
+from app.harness import proactive
 from app.models import ServiceRequest, User, WorkJob
 from fastapi.testclient import TestClient
 from app.main import app
-from tests.test_service_requests import _form, _row, _send
+from tests.test_service_requests import _day, _device, _form, _row, _send
 
 ANSWER = {"summary": "전원 계통 확인이 먼저입니다.", "actions": [{"text": "예비 전원 케이블을 준비한다", "ref": "S1"}, {"text": "차단기 상태를 전화로 확인한다", "ref": "S999"}],
           "ask": ["언제부터 안 켜졌나요?"], "bring": ["전원 케이블"],
@@ -60,7 +62,7 @@ def test_memo_and_requester_guide(monkeypatch, staff_a, staff_b):
     pub = TestClient(app).get(f"/api/public/request/status/{x['key']}")
     v = pub.json()
     assert v["guide"] == ANSWER["guide"][:1] and v["caution"] and pub.headers["cache-control"] == "no-store"
-    assert set(v) == {"request_no", "status", "guide_waiting", "guide", "caution"} and form["hospital"] not in pub.text and "케이블" not in pub.text
+    assert set(v) == {"request_no", "status", "guide_waiting", "guide", "caution", "repair_in"} and form["hospital"] not in pub.text and "케이블" not in pub.text
     # 처리함 표시 → 누가, 콜 내용에도 남음
     act = note["actions"][0]["id"]
     done = staff_a.post(f"/api/service-requests/{rid}/precheck/{act}", json={"done": True}).json()["note"]["actions"][0]
@@ -189,3 +191,131 @@ def test_wait_turn_waits_until_precheck_ends(monkeypatch):
     with SessionLocal() as db:
         pc.wait_turn(db, uuid.uuid4())
     assert left == []
+
+
+# ---------------------------------------------------------------- '오늘' 화면 진행 안내
+@pytest.fixture(autouse=True)
+def _many(monkeypatch):
+    monkeypatch.setattr(request_plan, "LIMIT", 1000)
+
+
+def _plan(client, no):
+    return next((p for p in client.get("/api/service-requests/plans").json()["items"] if p["request"]["no"] == no), None)
+
+
+def test_plan_follows_request_until_closed(monkeypatch, staff_a, staff_b):
+    """맡기 → 일정 등록 → 준비 → 처리 → 결과까지 지금 할 일이 바뀐다. 담당자에게만 보인다."""
+    monkeypatch.setattr(pc, "evidence", lambda db, r: [])
+    x, rid, _, _ = _run(monkeypatch, _form())
+    no, base = x["request_no"], f"/api/service-requests/{rid}"
+    assert _plan(staff_a, no) is None                                       # 아직 아무도 맡지 않음
+    staff_a.post(f"{base}/claim")
+    assert _plan(staff_a, no)["stage"] == "SCHEDULE" and _plan(staff_b, no) is None
+    cid, did, _, _, uid = _device()
+    day = _day(4)
+    a = staff_a.post(f"{base}/accept", json={"customer_id": cid, "device_id": did, "assignee_id": uid, "visit_date": day})
+    assert a.status_code == 200, a.text
+    p = _plan(staff_a, no)
+    assert (p["stage"], p["prep_left"], p["visit"]["date"], p["visit"]["days"]) == ("PREP", 2, day, 4) and "먼저 처리할 일 2가지" in p["next"]
+    with SessionLocal() as db:                                              # AI 비서 안내에도 번호·등록 거래처명·할 일만
+        real = request_plan.plans
+        with monkeypatch.context() as m:
+            m.setattr(request_plan, "plans", lambda *k: [q for q in real(*k) if q["request"]["no"] == no])
+            f = proactive.facts(db, db.scalar(select(User).where(User.email == "staff.a@demo.local")))
+        assert f"온라인 접수 {no}번" in proactive._rule(f)[0] and set(f["my_online_requests"][0]) == {"no", "customer", "next"}
+        assert "합성신청병원" not in str(f["my_online_requests"])
+    # 일정을 등록한 뒤에도 메모를 이어서 체크한다(담당 아닌 직원은 불가)
+    acts = [i["id"] for i in p["request"]["note"]["actions"]]
+    assert staff_b.post(f"{base}/precheck/{acts[0]}", json={"done": True}).status_code in (404, 409)   # 거래처 권한 밖이면 404
+    assert staff_b.post(f"{base}/precheck").status_code in (404, 409)
+    for i in acts:
+        assert staff_a.post(f"{base}/precheck/{i}", json={"done": True}).status_code == 200
+    assert _plan(staff_a, no)["stage"] == "WORK"
+    # 캘린더에서 날짜를 옮기고 메모를 지워도 따라간다
+    ev = a.json()["event"]
+    moved = staff_a.patch(f"/api/team/events/{ev['event_id']}", json={"kind": "VISIT", "customer_id": cid, "start_date": _day(1), "note": "", "assignee_ids": ev["assignee_ids"]})
+    assert moved.status_code == 200, moved.text
+    assert _plan(staff_a, no)["visit"]["days"] == 1
+    url = f"/api/calls/{p['call']['call_id']}"
+    assert staff_a.patch(url, json={"expected_revision": p["call"]["revision"], "status": "IN_PROGRESS"}).status_code == 200
+    p = _plan(staff_a, no)
+    assert p["stage"] == "RESULT"
+    assert staff_a.patch(url, json={"expected_revision": p["call"]["revision"], "status": "COMPLETED", "result": "합성 조치", "resolution": "RESOLVED"}).status_code == 200
+    assert _plan(staff_a, no) is None
+    assert staff_a.post(f"{base}/precheck/{acts[0]}", json={"done": False}).status_code == 409   # 끝난 건은 잠김
+
+
+def test_memo_arrives_after_quick_schedule(monkeypatch, staff_a):
+    """AI 검토가 끝나기 전에 일정을 등록해도 메모가 만들어진다."""
+    monkeypatch.setattr(pc, "evidence", lambda db, r: [])
+    monkeypatch.setattr(hb, "_call", lambda *a, **k: (json.dumps(ANSWER), {}))
+    x = _send(_form()).json()
+    rid = uuid.UUID(x["key"])
+    cid, did, _, _, uid = _device()
+    assert staff_a.post(f"/api/service-requests/{rid}/accept", json={"customer_id": cid, "device_id": did, "assignee_id": uid}).status_code == 200
+    p = _plan(staff_a, x["request_no"])
+    assert p["visit"] is None and "방문 일정이 없는 건" in p["next"] and "AI가 메모를" in p["next"]
+    assert jobs.claim_and_process(_job(rid).job_id) == "SUCCEEDED"
+    assert _plan(staff_a, x["request_no"])["prep_left"] == 2
+
+
+@pytest.mark.parametrize("status,day,visited,left,stage,word", [
+    ("ASSIGNED", 0, False, 0, "WORK", "오늘 방문"), ("ASSIGNED", 0, False, 3, "PREP", "3가지"), ("ASSIGNED", -2, False, 1, "WORK", "지났습니다"),
+    ("ASSIGNED", 1, True, 1, "RESULT", "종결"), ("WAITING", 1, False, 0, "RESULT", "부품이나 회신"), ("FOLLOW_UP", None, False, 0, "RESULT", "재방문")])
+def test_next_step_rules(status, day, visited, left, stage, word):
+    from datetime import date
+    t = date(2026, 12, 23)
+    got = request_plan._next(status, None if day is None else t + timedelta(days=day), t, visited, left, "DONE", "재방문")
+    assert got[0] == stage and word in got[1]
+
+
+# ---------------------------------------------------------------- 입고수리
+def test_repair_in_reaches_requester_and_all_staff(monkeypatch, staff_a, staff_b):
+    x = _send(_form()).json()
+    rid, no = x["key"], x["request_no"]
+    base, pub = f"/api/service-requests/{rid}", f"/api/public/request/status/{rid}"
+    anon = TestClient(app)
+    seen = lambda c: next((i for i in c.get("/api/me/badges").json()["repair_in"] if i["no"] == no), None)   # noqa: E731
+    assert anon.get(pub).json()["repair_in"] == "" and seen(staff_b) is None
+    assert anon.post(f"{base}/repair-in", json={"on": True}, headers={"X-Requested-With": "labmediline"}).status_code == 401
+    r = staff_a.post(f"{base}/repair-in", json={"on": True}).json()
+    assert r["repair_in"]["by"] and r["repair_in"]["at"]
+    assert "입고수리가 필요합니다" in anon.get(pub).json()["repair_in"] and r["repair_in"]["by"] not in anon.get(pub).text   # 직원 이름은 신청자에게 안 보임
+    assert seen(staff_a)["marked_by_me"] and not seen(staff_b)["marked_by_me"]
+    with SessionLocal() as db:
+        f = proactive.facts(db, db.scalar(select(User).where(User.email == "staff.b@demo.local")))
+        assert any("입고수리 진행 중" in i for i in proactive._rule(f))
+    # 맡은 뒤에는 그 직원·관리자만 바꾼다
+    staff_a.post(f"{base}/claim")
+    assert staff_b.post(f"{base}/repair-in", json={"on": False}).status_code == 409
+    # 접수하면 콜·캘린더·진행 안내에도 보인다
+    cid, did, _, _, uid = _device()
+    day = _day(5)
+    a = staff_a.post(f"{base}/accept", json={"customer_id": cid, "device_id": did, "assignee_id": uid, "visit_date": day}).json()
+    assert a["call"]["request"]["repair_in"] and "처리 방식: 입고수리" in a["call"]["detail"]
+    ev = lambda: next(e for e in staff_a.get(f"/api/team/events?start={day}&end={day}").json()["items"] if e["event_id"] == a["event"]["event_id"])   # noqa: E731
+    assert ev()["repair_in"] and _plan(staff_a, no)["next"].startswith("입고수리 건입니다")
+    # 취소하면 모든 곳에서 내려간다
+    assert staff_a.post(f"{base}/repair-in", json={"on": False}).json()["repair_in"] is None
+    assert anon.get(pub).json()["repair_in"] == "" and seen(staff_b) is None and not ev()["repair_in"]
+
+
+def test_repair_in_after_old_accept_and_until_closed(staff_a):
+    """연결 없이 접수된 예전 건도 캘린더에 표시되고, 종결하면 목록에서 빠진다."""
+    from app.models import PracticalTaskLink
+    x = _send(_form()).json()
+    base = f"/api/service-requests/{x['key']}"
+    cid, did, _, _, uid = _device()
+    day = _day(6)
+    a = staff_a.post(f"{base}/accept", json={"customer_id": cid, "device_id": did, "assignee_id": uid, "visit_date": day}).json()
+    with SessionLocal() as db:
+        db.delete(db.scalar(select(PracticalTaskLink).where(PracticalTaskLink.event_id == uuid.UUID(a["event"]["event_id"]))))
+        db.commit()
+    assert _plan(staff_a, x["request_no"])["visit"]["date"] == day           # 메모의 신청 번호로 찾음
+    assert staff_a.post(f"{base}/repair-in", json={"on": True}).status_code == 200
+    items = staff_a.get(f"/api/team/events?start={day}&end={day}").json()["items"]
+    assert next(e for e in items if e["event_id"] == a["event"]["event_id"])["repair_in"]
+    url, rev = f"/api/calls/{a['call']['call_id']}", a["call"]["revision"]
+    rev = staff_a.patch(url, json={"expected_revision": rev, "status": "IN_PROGRESS"}).json()["revision"]
+    assert staff_a.patch(url, json={"expected_revision": rev, "status": "COMPLETED", "result": "합성 입고 수리 끝"}).status_code == 200
+    assert all(i["no"] != x["request_no"] for i in staff_a.get("/api/me/badges").json()["repair_in"])

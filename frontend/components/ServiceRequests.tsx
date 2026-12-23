@@ -1,5 +1,6 @@
 "use client";
 // 거래처 온라인 신청(Owner 2026-12-23): 공통 표시 + 캘린더 위 '일정 등록' 칸. 거래처·장비는 후보를 채워 주고 직원이 확인해 확정한다.
+import { useRouter } from "next/navigation";
 import { useEffect, useRef, useState } from "react";
 import { api } from "@/lib/api";
 import { useMe } from "./Shell";
@@ -18,7 +19,7 @@ export function RequestPhotos({ id, n }: { id: string; n: number }) {
 export function RequestInfo({ r }: { r: any }) {
   const visits = [r.visit1, r.visit2].filter(Boolean);
   return <>
-    <div className="row" style={{ gap: 8, flexWrap: "wrap" }}><b>{r.no}번 · {r.hospital}</b><Pill kind={STATE_KIND[r.device_state]}>{r.device_state_label}</Pill><Pill kind="p-info">{r.category_label}</Pill>{r.pre_visit === "필요" && <Pill kind="p-warn">사전 방문 필요</Pill>}<span className="note">{when(r.created_at)} 신청</span></div>
+    <div className="row" style={{ gap: 8, flexWrap: "wrap" }}><b>{r.no}번 · {r.hospital}</b><Pill kind={STATE_KIND[r.device_state]}>{r.device_state_label}</Pill><Pill kind="p-info">{r.category_label}</Pill>{r.pre_visit === "필요" && <Pill kind="p-warn">사전 방문 필요</Pill>}{r.repair_in && <Pill kind="p-bad">입고수리</Pill>}<span className="note">{when(r.created_at)} 신청</span></div>
     <div>{r.model}{r.serial_no && ` · S/N ${r.serial_no}`}{r.error_code && ` · 에러 ${r.error_code}`}</div>
     <div style={{ whiteSpace: "pre-wrap" }}>{r.symptom}</div>
     {(r.occurred || r.tried) && <div className="note">{[r.occurred && `발생: ${r.occurred}`, r.tried && `해 본 조치: ${r.tried}`].filter(Boolean).join(" · ")}</div>}
@@ -28,11 +29,34 @@ export function RequestInfo({ r }: { r: any }) {
   </>;
 }
 
+/** 입고수리 체크 버튼 — 누르면 신청자 상태 화면과 모든 직원 화면에 안내된다. 다시 누르면 취소. */
+export function RepairButton({ r, onChange }: { r: any; onChange: () => void }) {
+  const [busy, setBusy] = useState(false);
+  const toast = useToast();
+  if (r.status === "REJECTED" || (!r.can_prep && !r.repair_in)) return null;
+  const on = !!r.repair_in;
+  const set = async () => {
+    if (!confirm(on ? "입고수리 표시를 취소할까요? 신청자 화면의 안내도 함께 내려갑니다." : "입고수리로 표시할까요? 신청자의 신청 상태 화면과 모든 직원 화면에 바로 안내됩니다.")) return;
+    setBusy(true);
+    try { await api.post(`/api/service-requests/${r.request_id}/repair-in`, { on: !on }); toast(on ? "입고수리 표시를 취소했습니다" : "입고수리로 표시하고 신청자·직원 화면에 안내했습니다"); window.dispatchEvent(new Event("lml:badges")); }
+    catch (e) { toast(errMsg(e), true); }
+    setBusy(false); onChange();
+  };
+  const text = () => `점검 신청 ${r.no}번 장비는 입고수리가 필요합니다. 장비를 저희 회사로 옮겨서 수리하는 방식이며, 옮기는 방법과 날짜는 담당 직원이 연락드려 함께 정합니다. 연락 전에는 장비를 먼저 보내지 말아 주세요. 신청 상태: ${location.origin}/request/status#${r.request_id}`;
+  const copy = async () => { try { await navigator.clipboard.writeText(text()); toast("신청자에게 보낼 문구를 복사했습니다"); } catch { toast("복사하지 못했습니다", true); } };
+  const phone = r.phone.replace(/[^0-9+]/g, "");
+  return <>
+    <button type="button" className={"btn rq-repair" + (on ? " on" : "")} aria-pressed={on} disabled={busy || !r.can_prep} onClick={set}><span aria-hidden="true">{on ? "☑" : "☐"}</span> 입고수리</button>
+    {on && <div className="rq-repair-n"><b>입고수리 건입니다.</b> {r.repair_in.by && `${r.repair_in.by}님이 ${when(r.repair_in.at)}에 표시했습니다. `}신청자의 신청 상태 화면에 안내 중입니다. 신청자가 화면을 닫았을 수 있으니 문자나 메신저로도 알려 주세요.
+      <span className="row" style={{ gap: 8, flexWrap: "wrap" }}><button type="button" className="btn sm" onClick={copy}>안내 문구 복사</button>{phone.length >= 8 && <button type="button" className="btn sm" onClick={() => { location.href = `sms:${phone}?&body=${encodeURIComponent(text())}`; }}>문자 앱으로 보내기</button>}</span></div>}
+  </>;
+}
+
 /** 신청 카드 오른쪽 메모지: Hermes 사전 검토 — 방문 전에 먼저 처리할 일을 체크한다. */
 export function RequestMemo({ r, onChange }: { r: any; onChange: () => void }) {
   const toast = useToast();
   const [busy, setBusy] = useState(false);
-  const n = r.note, open = r.status === "NEW" || r.status === "CLAIMED";
+  const n = r.note, open = r.status !== "REJECTED" && r.can_prep;
   const post = async (path: string, body?: any) => {
     setBusy(true);
     try { await api.post(`/api/service-requests/${r.request_id}/precheck${path}`, body); } catch (e) { toast(errMsg(e), true); }
@@ -46,7 +70,7 @@ export function RequestMemo({ r, onChange }: { r: any; onChange: () => void }) {
     {n.status === "FAILED" && <p>사전 검토를 끝내지 못했습니다.</p>}
     {!n.status && <p>아직 사전 검토를 하지 않은 신청입니다.</p>}
     {n.status === "DONE" && n.summary && <p>{n.summary}</p>}
-    <div className="rq-memo-b"><div>{!!n.actions?.length && <ul>{n.actions.map((a: any) => <li key={a.id}><label><input type="checkbox" checked={!!a.done_by} disabled={busy || !r.can_handle} onChange={(e) => post(`/${a.id}`, { done: e.target.checked })} />
+    <div className="rq-memo-b"><div>{!!n.actions?.length && <ul>{n.actions.map((a: any) => <li key={a.id}><label><input type="checkbox" checked={!!a.done_by} disabled={busy || !r.can_prep} onChange={(e) => post(`/${a.id}`, { done: e.target.checked })} />
       <span className={a.done_by ? "done" : ""}>{a.text}</span></label>
       <small>{a.done_by && `${a.done_by} 처리함 · `}{a.ref ? <a href={a.ref.link} target="_blank" rel="noreferrer">근거: {a.ref.label}</a> : "일반 점검(회사 자료 근거 없음)"}</small></li>)}</ul>}</div>
     {n.status === "DONE" && <div>
@@ -63,6 +87,7 @@ export function RequestMemo({ r, onChange }: { r: any; onChange: () => void }) {
 /** 캘린더 위 일정 등록 칸 — '/dashboard?request=…' 로 열린다. onDay: 고른 날짜로 캘린더 이동, onClose: 닫기(등록했으면 날짜). */
 export function RequestSchedule({ id, onDay, onClose }: { id: string; onDay: (d: string) => void; onClose: (saved?: string) => void }) {
   const me = useMe();
+  const router = useRouter();
   const toast = useToast();
   const { data: r, error, reload } = useApi<any>(`/api/service-requests/${id}`);
   const [cust, setCust] = useState<CustomerSel>(null);
@@ -88,8 +113,9 @@ export function RequestSchedule({ id, onDay, onClose }: { id: string; onDay: (d:
       const x = await api.post(`/api/service-requests/${id}/accept`, { customer_id: cust.customer_id, device_id: dev?.device_id || null, assignee_id: who, visit_date: visit ? day : null, visit_time: visit && time ? time : null });
       window.dispatchEvent(new Event("lml:badges"));
       if (visit && !x.event.assignee_ids.length) toast("일정을 등록했지만 담당자가 비어 있습니다. 팀원 명단에 이 직원 계정이 연결되지 않았습니다. 캘린더에서 담당자를 지정하세요", true);
-      else toast(visit ? "방문 일정을 등록하고 콜로 접수했습니다" : "방문 없이 콜로 접수했습니다");
-      onClose(visit ? day : undefined);
+      else toast(visit ? "방문 일정을 등록했습니다. 이어서 할 일을 확인하세요" : "방문 없이 콜로 접수했습니다");
+      if (who === me.user_id) router.push(`/personal-agent?request=${id}`);   // 내가 처리하는 건은 바로 진행 안내로
+      else onClose(visit ? day : undefined);
     } catch (e) { toast(errMsg(e), true); setBusy(false); }
   };
   const release = async () => {
@@ -113,6 +139,7 @@ export function RequestSchedule({ id, onDay, onClose }: { id: string; onDay: (d:
         <div className="row" style={{ gap: 8, flexWrap: "wrap" }}>
           <button className="btn pri" disabled={busy} onClick={() => send(true)}>일정 등록</button>
           <button className="btn" disabled={busy} onClick={() => send(false)}>방문 없이 접수</button>
+          <RepairButton r={r} onChange={reload} />
           {r.status === "CLAIMED" && <button className="btn" disabled={busy} onClick={release}>내려놓기</button>}
         </div></>}
     </>}
