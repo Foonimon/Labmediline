@@ -142,7 +142,7 @@ SELECT d.doc_no, d.page_count, d.checkpoint_page, d.attempts, left(regexp_replac
 FROM documents d WHERE d.data_type = 'MANUAL' AND d.status = 'FAILED' AND d.created_at > now() - interval '7 days' ORDER BY d.doc_no"""
 _SHEETS = """
 SELECT d.doc_no, d.data_type, d.status, CASE WHEN d.mime LIKE '%pdf' THEN 'pdf' WHEN d.mime LIKE '%sheet' OR d.mime LIKE '%excel' THEN 'excel' ELSE 'other' END,
-       d.page_count, count(p.page_id) FILTER (WHERE p.text_source = 'EXCEL_SHEET'), min(p.width), max(p.width), min(p.height), max(p.height), max(p.engine_version),
+       d.page_count, count(p.page_id) FILTER (WHERE p.text_source = 'EXCEL_SHEET'), count(p.page_id) FILTER (WHERE p.ocr_engine = 'sheet-office'), min(p.width), max(p.width), min(p.height), max(p.height), max(p.engine_version),
        EXISTS (SELECT 1 FROM knowledge_documents k WHERE k.source_document_id = d.document_id),
        EXISTS (SELECT 1 FROM audit_logs a WHERE a.action = 'hermes.doc_structured' AND a.target_id = d.document_id::text AND a.detail->>'result' LIKE '공용 지식%'),
        left(split_part(coalesce(d.last_error, ''), ':', 1), 40)
@@ -154,7 +154,7 @@ GROUP BY d.document_id ORDER BY d.doc_no DESC LIMIT 40"""
 def _sheet_images(c):
     from ..ingest import storage
     ids = dict(_rows(c, "SELECT doc_no, document_id::text FROM documents"))
-    cols = ("doc_no", "type", "status", "format", "pages", "sheet_images", "w_min", "w_max", "h_min", "h_max", "renderer", "registered_manual", "shared", "error")
+    cols = ("doc_no", "type", "status", "format", "pages", "sheet_images", "exact_images", "w_min", "w_max", "h_min", "h_max", "renderer", "registered_manual", "shared", "error")
     return [dict(zip(cols, r)) | {"files": len(list(storage.derived_dir(ids[r[0]]).glob("view-*.png")))} for r in _rows(c, _SHEETS)]
 
 

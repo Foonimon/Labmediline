@@ -47,6 +47,7 @@ class SheetPage:
     png: bytes
     width: int
     height: int
+    exact: bool = False     # 엑셀 서식 그대로(sheet_office)인가, 표 그리기인가
 
 
 @lru_cache(maxsize=4)
@@ -176,5 +177,5 @@ def render_workbook(path: Path, mime: str, filename: str) -> list[SheetPage]:
                 if vals:
                     lines.append(f"{row_no}행 | " + " | ".join(vals))
             out.append(SheetPage(sheet=name, sheet_index=si, sheet_count=len(sheets), part=pi, parts=len(chunks),
-                                 first_row=chunk[0][0], last_row=chunk[-1][0], text="\n".join(lines), png=png, width=w, height=h))
+                                 first_row=chunk[0][0], last_row=chunk[-1][0], text="\n".join(lines), png=png, width=w, height=h, exact=name in exact))
     return out

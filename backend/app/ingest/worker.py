@@ -129,7 +129,7 @@ def store_sheet_pages(db, doc: Document, res: list) -> None:
             db.add(p)
         p.status, p.text_source, p.ocr_text, p.words = "DONE", "EXCEL_SHEET", sp.text, None
         p.width, p.height, p.rotation, p.confidence = sp.width, sp.height, None, None
-        p.ocr_engine, p.engine_version, p.error, p.processed_at = "sheet-render", sheet_render.VERSION, None, now
+        p.ocr_engine, p.engine_version, p.error, p.processed_at = "sheet-office" if sp.exact else "sheet-render", sheet_render.VERSION, None, now
     for no, p in existing.items():
         if no > len(res):
             db.delete(p)
