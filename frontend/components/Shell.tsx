@@ -23,6 +23,7 @@ export const closeDrawer = () => document.documentElement.removeAttribute("data-
 
 const NAV: { href: string; label: string; icon: string; admin?: boolean; group?: string; oversight?: boolean }[] = [
   { href: "/personal-agent", label: "오늘 · 브리핑·확인할 것", icon: "M12 12a4 4 0 1 0 0-8 4 4 0 0 0 0 8zM5 20c0-3 3-6 7-6s7 3 7 6", group: "오늘" },
+  { href: "/requests", label: "온라인 접수(실시간)", icon: "M4 13l3-8h10l3 8v6H4zM4 13h5l1 3h4l1-3h5" },
   { href: "/practical-team", label: "업무 현황(미처리·마감)", icon: "M4 13h6V4H4zm10 7h6V4h-6zM4 20h6v-4H4z" },
   { href: "/chat", label: "AI 업무 채팅", icon: "M4 5h16v11H8l-4 4z", group: "AI 채팅" },
   { href: "/knowledge", label: "사내 지식(대화 저장)", icon: "M4 4h12l4 4v12H4zM8 10h8M8 14h8M8 18h5" },
@@ -32,7 +33,6 @@ const NAV: { href: string; label: string; icon: string; admin?: boolean; group?:
   { href: "/analytics", label: "장애 분석", icon: "M4 20V10m6 10V4m6 16v-7m4 7H3" },
   { href: "/changes", label: "정보 정정 요청", icon: "M4 20h4L19 9l-4-4L4 16zM14 6l4 4" },
   { href: "/reports", label: "서비스리포트·QC", icon: "M7 3h7l5 5v13H7zM14 3v5h5", group: "기록" },
-  { href: "/requests", label: "온라인 접수(실시간)", icon: "M4 13l3-8h10l3 8v6H4zM4 13h5l1 3h4l1-3h5" },
   { href: "/calls", label: "콜 접수·처리", icon: "M6 3h3l2 5-2 1a11 11 0 0 0 5 5l1-2 5 2v3a2 2 0 0 1-2 2A16 16 0 0 1 4 5a2 2 0 0 1 2-2z" },
   { href: "/direct-records", label: "직원 등록 업무 자료", icon: "M7 3h7l5 5v13H7zM14 3v5h5M10 13h6M10 17h4" },
   { href: "/comparisons", label: "장비 비교검사", icon: "M4 19h16M7 16V8m5 8V5m5 11v-6" },
