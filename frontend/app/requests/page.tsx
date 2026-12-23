@@ -65,7 +65,7 @@ export default function RequestsPage() {
     <section className="panel"><header><div className="row" style={{ gap: 6, flexWrap: "wrap" }}>{TABS.map(([k, v]) => <button key={k} className={"btn sm" + (tab === k ? " pri" : "")} aria-pressed={tab === k} onClick={() => { if (k !== tab) { setD(null); setTab(k); } }}>{v}</button>)}</div>
       <span className="note">{err ? "갱신이 멈췄습니다. 다시 연결하는 중" : at ? `실시간 · ${at} 갱신` : ""}</span></header>
       {!d ? <p className="note">{err || "불러오는 중…"}</p> : !d.items.length ? <p className="note">{tab === "OPEN" ? "처리할 신청이 없습니다. 새 신청이 오면 여기에 바로 나타납니다." : "해당하는 신청이 없습니다."}</p> :
-        <ul className="mv-list">{d.items.map((r: any) => <li key={r.request_id}><div className="rq-card"><div>
+        <ul className="mv-list">{d.items.map((r: any) => <li key={r.request_id}><div className="rq-cq"><div className="rq-card"><div>
           <RequestInfo r={r} />
           <div className="row" style={{ gap: 8, flexWrap: "wrap" }}>
             <Pill kind={KIND[r.status]}>{r.status === "CLAIMED" ? (r.mine ? "내가 맡음" : `${r.handled_by}님이 맡음`) : r.status_label}</Pill>
@@ -78,7 +78,7 @@ export default function RequestsPage() {
             {(r.status === "NEW" || r.status === "CLAIMED") && r.can_handle && <button className="btn" disabled={busy === r.request_id} onClick={() => reject(r)}>반려</button>}
             {r.status === "REJECTED" && <><span className="note">{r.reject_reason} ({r.handled_by})</span><button className="btn sm" disabled={busy === r.request_id} onClick={() => act(r, "release")}>되살리기</button></>}
             {r.status === "ACCEPTED" && <span className="note">{r.handled_by}님 접수 · <a href="/calls">콜 접수·처리에서 보기</a></span>}
-          </div></div><RequestMemo r={r} onChange={load} /></div></li>)}</ul>}
+          </div></div><RequestMemo r={r} onChange={load} /></div></div></li>)}</ul>}
     </section>
   </>;
 }
