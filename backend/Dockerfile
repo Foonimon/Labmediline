@@ -1,5 +1,5 @@
 FROM python:3.12-slim
-RUN apt-get update && apt-get install -y --no-install-recommends tesseract-ocr tesseract-ocr-kor tesseract-ocr-eng poppler-utils fonts-nanum \
+RUN apt-get update && apt-get install -y --no-install-recommends tesseract-ocr tesseract-ocr-kor tesseract-ocr-eng poppler-utils fonts-nanum libreoffice-calc-nogui \
     && rm -rf /var/lib/apt/lists/*
 # PostgreSQL 18 도구(pg_dump·pg_restore·임시 복원 클러스터) — 논리 백업·분리 복원 시험(P1-T7). 기본 클러스터는 만들지 않는다.
 RUN apt-get update && apt-get install -y --no-install-recommends curl ca-certificates \

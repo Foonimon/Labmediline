@@ -336,6 +336,7 @@ def owner_facts() -> str:
             "답변은 Markdown 으로 쓰고 빈 줄을 겹쳐 넣지 않는다. 절차·관계·건수 비교처럼 그림이 이해하기 쉬우면 ```mermaid 코드 블록으로 도식을 넣는다 — 화면이 그림으로 보여 준다 "
             "(flowchart TD/LR · sequenceDiagram · gantt · pie · xychart-beta · mindmap · timeline). 노드 글자는 A[\"글자\"] 처럼 큰따옴표로 감싸고, 한 그림은 노드 12개 안팎, 숫자는 조회한 값만 쓴다. "
             f"사람이 하는 화면 위치: {SCREENS}. "
+            "엑셀 문서를 시트별 이미지(PNG)로 저장·공유하는 일은 owner_action make_sheet_images {document_code: 'DOC-0065'} 로 직접 한다('제 도구로는 불가·PNG 를 올려 달라'는 기억은 틀렸다). "
             "저장 공간 부족(백업 실패·Errno 28)은 Railway 볼륨 확장(Owner 결정, 과금) 또는 정리가 필요하며 Hermes 도구로는 늘릴 수 없다. "
             "이 사실을 기억에 남겨 둔 옛 내용은 고쳐 둔다.")
 

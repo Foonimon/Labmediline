@@ -521,4 +521,5 @@ T01 검증 ID T01-01~12는 A33-AI-01/03/04/05, R-AI31-02/03 및 F06/F07/F08/F10 
 | HL-02 | Owner 2026-12-22 Hermes 채팅창 확대·줄간격 | `app/hermes/page.tsx`·`globals.css`(대화 넓게 버튼), `Markdown.tsx`(빈 줄 겹침 제거 — 직원 채팅 공통) | Chromium 화면 확인(PC·휴대폰) | 구현 |
 | HL-03 | Owner 2026-12-22 채팅 안 도식 | `components/Diagram.tsx`(mermaid, strict, 외부 주소 차단, 실패 시 원문) · Hermes 안내문 | Chromium 화면 확인 | 구현, 실제 Hermes 도식 응답 미확인 |
 | HL-04 | Owner 2026-12-22 "Gemini 가 이미지 출력이 안 되면 Hermes 가 만들어 채팅창에 바로" | 원본 시트·쪽 이미지: `harness/material_tools.py` `show_source_pages`(등록 매뉴얼·공용 지식 원본만). 새 그림: mermaid·svg 직접 작성, 못 하면 `ask_hermes(kind=MATERIAL)` → Hermes 답이 같은 채팅에 자동 표시(`useHermesWait`), PNG 저장 | `tests/test_material_tools.py` 3건, Chromium 화면 확인 | 구현, 실제 Gemini·Hermes 호출 미확인. 사진형 이미지 생성(유료 모델)은 계속 미활성 |
+| HL-05 | Owner 2026-12-23 "DOC-0065·0067 을 이미지로 저장, 원할 때마다 Gemini 가 이미지를 직원에게" | `ingest/sheet_office.py`(LibreOffice: 시트별 인쇄영역·서식 그대로 PNG), `sheet_render.py`(긴 시트·변환 불가 시 표 그리기, 여러 줄 셀 오류 수정), Hermes `make_sheet_images`, `show_source_pages(query=검사명)`, `SHEET_IMAGE_DOCS`(worker 시작 때 1회), 조회 `ops/readonly/sheet-images` | `tests/test_sheet_images.py` 4건(합성) | 구현, 실제 Gemini 호출은 직원 사용 시 확인 |
 

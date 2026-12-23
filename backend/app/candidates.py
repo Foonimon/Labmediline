@@ -573,6 +573,13 @@ def _approve_generic(db: Session, cand: RecordCandidate, user, expected_version)
 
     if cand.status == "APPROVED":
         return {"record_type": cand.record_type, "already": True}
+    if cand.record_type == "MANUAL":   # 재처리·동시 처리로 상태만 되돌아간 등록 완료 매뉴얼: 중복 등록 대신 상태만 맞춘다
+        from .models import KnowledgeDocument
+        if db.scalar(select(KnowledgeDocument.knowledge_id).where(KnowledgeDocument.candidate_id == cand.candidate_id)):
+            cand.status = "APPROVED"
+            db.flush()
+            refresh_document_status(db, cand.document_id)
+            return {"record_type": "MANUAL", "already": True}
     _gate(db, cand, user, expected_version)
     res = approve_record(db, cand, user)
     cand.status = "APPROVED"

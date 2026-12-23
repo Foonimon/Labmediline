@@ -111,6 +111,13 @@ def _excel_sheet_pages(db, doc: Document, path) -> list | None:
     if not res:
         _fail(db, doc, "NO_TEXT: 내용이 있는 시트가 없습니다", retryable=False)
         return None
+    store_sheet_pages(db, doc, res)
+    db.commit()
+    return list(db.scalars(select(Page).where(Page.document_id == doc.document_id).order_by(Page.page_no)))
+
+
+def store_sheet_pages(db, doc: Document, res: list) -> None:
+    from . import sheet_render
     ddir = storage.derived_dir(str(doc.document_id))
     existing = {p.page_no: p for p in db.scalars(select(Page).where(Page.document_id == doc.document_id))}
     now = datetime.now(timezone.utc)
@@ -128,8 +135,33 @@ def _excel_sheet_pages(db, doc: Document, path) -> list | None:
             db.delete(p)
     doc.page_count = doc.checkpoint_page = len(res)
     _log(db, doc, "SHEETS_RENDERED", f"sheets={res[-1].sheet_count} images={len(res)}")
-    db.commit()
-    return list(db.scalars(select(Page).where(Page.document_id == doc.document_id).order_by(Page.page_no)))
+    db.flush()
+
+
+def share_requested_sheets() -> None:
+    """Owner 가 지정한 엑셀 문서(SHEET_IMAGE_DOCS="65,67")를 worker 시작 때 한 번 이미지로 저장·공유한다(이미 끝난 문서는 건너뜀)."""
+    from .. import hermes_owner_actions as oa
+    from ..models import AuditLog, User
+    from . import sheet_render
+    s = get_settings()
+    nums = [int(x) for x in s.sheet_image_docs.replace(" ", "").split(",") if x.isdigit()]
+    if not nums:
+        return
+    with SessionLocal() as db:
+        owner = db.scalar(select(User).where(User.email == (s.hermes_owner_email or "").strip().lower(), User.role == "ADMIN", User.active.is_(True)))
+        for n in nums if owner else []:
+            try:
+                key = f"{sheet_render.VERSION}:{n}"
+                if db.scalar(select(AuditLog.target_id).where(AuditLog.org_id == owner.org_id, AuditLog.action == "sheet_images.requested", AuditLog.target_id == key).limit(1)):
+                    continue
+                r = oa.make_sheet_images(db, owner, {"document_code": str(n)})
+                audit(db, org_id=owner.org_id, actor_id=owner.user_id, action="sheet_images.requested", target_type="document", target_id=key,
+                      status="ERROR" if r.get("error") else "OK", detail={k: r[k] for k in ("error", "status", "images") if k in r})
+                db.commit()
+                print(f"[worker] sheet images doc={n} images={r.get('images')} status={r.get('status')} error={r.get('error')}", flush=True)
+            except Exception as e:  # noqa: BLE001 — 한 문서 실패가 worker 시작을 막지 않게
+                db.rollback()
+                print(f"[worker] sheet images doc={n} skip — {type(e).__name__}", flush=True)
 
 
 def _ocr_pages(db, doc: Document, path) -> list | None:
@@ -235,7 +267,8 @@ def process(document_id: uuid.UUID) -> None:
             detail = candidates.create_from_pages(db, doc, [(p.page_no, p.ocr_text, p.words) for p in pages])  # D-6 쪽 분할(P1-T8)
         elif doc.data_type in ("MANUAL", "CONSULTATION"):
             detail = integration.process_pdf_document(db, doc, pages)
-            for c in db.scalars(select(candidates.RecordCandidate).where(candidates.RecordCandidate.document_id == doc.document_id)):
+            for c in db.scalars(select(candidates.RecordCandidate).where(candidates.RecordCandidate.document_id == doc.document_id,
+                                                                        candidates.RecordCandidate.status.not_in(("APPROVED", "REGISTERED", "REJECTED", "SUPERSEDED")))):   # 끝난 후보를 되돌리지 않는다
                 candidates.validate(db, c)
         else:
             detail = integration.process_pdf_tables(db, doc, pages)
@@ -287,6 +320,10 @@ def run(once: bool = False):
 
     signal.signal(signal.SIGTERM, _sig)
     print(f"[worker {WORKER_ID}] started, langs={s.ocr_langs}, {ocr.tesseract_version()}", flush=True)
+    try:
+        share_requested_sheets()
+    except Exception as e:  # noqa: BLE001
+        print(f"[worker] sheet images skip — {type(e).__name__}", flush=True)
     while not _stop:
         db = SessionLocal()
         try:

@@ -140,6 +140,24 @@ FROM documents d WHERE d.data_type = 'MANUAL' AND d.created_at > now() - interva
 _MAN_FAILS = """
 SELECT d.doc_no, d.page_count, d.checkpoint_page, d.attempts, left(regexp_replace(coalesce(d.last_error, ''), '/[^ ]*', '<path>', 'g'), 160)
 FROM documents d WHERE d.data_type = 'MANUAL' AND d.status = 'FAILED' AND d.created_at > now() - interval '7 days' ORDER BY d.doc_no"""
+_SHEETS = """
+SELECT d.doc_no, d.data_type, d.status, CASE WHEN d.mime LIKE '%pdf' THEN 'pdf' WHEN d.mime LIKE '%sheet' OR d.mime LIKE '%excel' THEN 'excel' ELSE 'other' END,
+       d.page_count, count(p.page_id) FILTER (WHERE p.text_source = 'EXCEL_SHEET'), min(p.width), max(p.width), min(p.height), max(p.height), max(p.engine_version),
+       EXISTS (SELECT 1 FROM knowledge_documents k WHERE k.source_document_id = d.document_id),
+       EXISTS (SELECT 1 FROM audit_logs a WHERE a.action = 'hermes.doc_structured' AND a.target_id = d.document_id::text AND a.detail->>'result' LIKE '공용 지식%'),
+       left(split_part(coalesce(d.last_error, ''), ':', 1), 40)
+FROM documents d LEFT JOIN pages p ON p.document_id = d.document_id
+WHERE d.mime LIKE '%sheet' OR d.mime LIKE '%excel' OR d.doc_no IN (SELECT max(doc_no) - g FROM documents, generate_series(0, 3) g GROUP BY g)
+GROUP BY d.document_id ORDER BY d.doc_no DESC LIMIT 40"""
+
+
+def _sheet_images(c):
+    from ..ingest import storage
+    ids = dict(_rows(c, "SELECT doc_no, document_id::text FROM documents"))
+    cols = ("doc_no", "type", "status", "format", "pages", "sheet_images", "w_min", "w_max", "h_min", "h_max", "renderer", "registered_manual", "shared", "error")
+    return [dict(zip(cols, r)) | {"files": len(list(storage.derived_dir(ids[r[0]]).glob("view-*.png")))} for r in _rows(c, _SHEETS)]
+
+
 _MAN_CANDS = """
 SELECT c.status, count(*) FROM record_candidates c JOIN documents d ON d.document_id = c.document_id
 WHERE d.data_type = 'MANUAL' AND d.created_at > now() - interval '7 days' GROUP BY 1 ORDER BY 1"""
@@ -405,6 +423,7 @@ QUERIES = {
     "sr-anchor-survey": ("SR 원본 쪽 앵커 Backfill 조사(P1-T8 S4, 건수만)", lambda c: _rows(c, _SR_ANCHOR_SURVEY)[0][0]),
     "backup-status": ("논리 백업·복원 시험 최근 결과(구조화 요약, P1-T7)", lambda c: _backup_summary()),
     "comparison-read": ("비교검사 Hermes 판독 진행·결과 건수(원본 번호·상태·건수만, 값·이름 없음)", _cmp_status),
+    "sheet-images": ("엑셀 시트 이미지 저장 상태(문서 번호·건수·크기만, 파일명·시트명·본문 없음)", _sheet_images),
     "manual-import": ("매뉴얼 수입 최근 7일 상태 건수(형식·상태·검수 소견 코드·승인 문서, 파일명·본문 없음)", _man_status),
     "storage-usage": ("운영 저장 공간 사용량(폴더별 합계·파일 수, 파일명 없음)", _storage_usage),
     "sr-breakdown": ("서비스 리포트 원본·후보·정본 출처별 건수(문서당 후보 수 분포, 이름·내용 없음)", _sr_breakdown),

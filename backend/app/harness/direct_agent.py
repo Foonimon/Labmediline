@@ -101,7 +101,7 @@ from .material_tools import DRAW_RULE  # noqa: E402
 _FMT = ("\n- 그래프는 make_chart(서버가 DB 로 계산 — 숫자를 지어내지 않음, 데이터 없으면 없다고 답함), 파일(엑셀·워드·PPT·PDF)은 make_document "
         "(표·수치는 이번 대화에서 조회한 결과나 직원이 준 자료만, 만든 파일은 회사 DB 에 등록되지 않는다고 알린다)."
         "\n- 이미지·그림 요청(Owner 2026-12-22): '못 한다'로 끝내지 않는다. ① 원본·엑셀 시트·매뉴얼 쪽을 그대로 보고 싶어 하면 show_source_pages 로 채팅에 이미지로 띄운다"
-        "(위치는 search_manuals 또는 search_shared_knowledge 의 source_page). ② 절차·관계·비교 도식이나 안내 그림은 직접 그린다 — " + DRAW_RULE +
+        "(검사별 파라미터 시트는 query='CREA' 처럼 검사명으로 바로, 그 밖의 위치는 search_manuals 또는 search_shared_knowledge 의 source_page). 이미지만 원하면 답은 한 줄로 짧게 쓰고 표로 옮겨 적지 않는다. ② 절차·관계·비교 도식이나 안내 그림은 직접 그린다 — " + DRAW_RULE +
         " ③ 직접 만들기 어렵거나 generate_image 가 BLOCKED 이면 ask_hermes(kind=MATERIAL)로 맡기고, 완성되면 이 대화에 바로 표시된다고 알린다. 사진 같은 그림은 만들 수 없으니 도식으로 대신한다."
         "\n- 답변 형식: Markdown 으로 쓴다(제목 ##, 굵게, 목록, 표는 GFM 표, 코드·명령은 코드 블록). 화면이 Markdown 을 그대로 보여 주므로 "
         "별표·# 를 장식용으로 쓰지 않는다. 회사 DB 사실은 어느 모드에서도 도구로 조회한 것만 쓴다.")

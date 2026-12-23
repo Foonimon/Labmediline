@@ -29,6 +29,35 @@ def is_shared_source(db, doc: Document) -> bool:
                                                               AuditLog.target_id == str(doc.document_id), AuditLog.detail["result"].astext.like("공용 지식%")).limit(1)))
 
 
+def sheet_hits(db, org_id, query: str, limit: int = 5) -> list[tuple]:
+    """공유된 엑셀 시트 이미지를 시트명(검사명)·파일명·셀 글자로 찾는다 → [(Document, page_no, 시트명)]. 시트명이 정확히 맞는 것 우선."""
+    from sqlalchemy import or_
+    from ..models import Page
+    terms = [t for t in re.split(r"[\s,/]+", query) if t and t not in ("시트", "이미지", "파라미터", "원본", "보여줘", "그대로")][:6]
+    if not terms:
+        return []
+    esc = lambda t: t.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")   # noqa: E731
+    rows = db.execute(select(Page, Document).join(Document, Document.document_id == Page.document_id).where(
+        Document.org_id == org_id, Page.text_source == "EXCEL_SHEET", or_(*[Page.ocr_text.ilike(f"%{esc(t)}%") for t in terms]))
+        .order_by(Document.doc_no.desc(), Page.page_no).limit(600)).all()
+    shared: dict = {}
+    scored = []
+    for p, d in rows:
+        if d.document_id not in shared:
+            shared[d.document_id] = is_shared_source(db, d)
+        if not shared[d.document_id]:
+            continue
+        m = re.search(r"^\[엑셀 시트 \d+/\d+: (.*)\]$", p.ocr_text or "", re.M)
+        name = re.sub(r" · \d+/\d+$", "", m.group(1)) if m else ""
+        words = {w.lower() for w in re.split(r"[\s_()\-/.,]+", name) if w}
+        body = (p.ocr_text or "").lower()
+        score = sum(100 if t.lower() == name.strip().lower() else 60 if t.lower() in words else 20 if t.lower() in name.lower() else 0 for t in terms) \
+            + sum(10 if t.lower() in d.filename.lower() else 1 if t.lower() in body else 0 for t in terms)
+        scored.append((score, d, p.page_no, name))
+    best = max((x[0] for x in scored), default=0)
+    return [(d, n, name) for s, d, n, name in sorted(scored, key=lambda x: -x[0]) if s == best][:limit]
+
+
 def page_url(doc_id, page: int) -> str:
     return f"/api/sources/documents/{doc_id}/pages/{page}/image"
 
@@ -43,6 +72,7 @@ class ShowPagesIn(BaseModel):
     model_config = ConfigDict(extra="forbid")
     knowledge_id: uuid.UUID | None = Field(default=None, description="search_manuals 결과의 knowledge_id")
     document_code: str | None = Field(default=None, pattern=r"^[Dd][Oo][Cc]-?[0-9]{1,8}$", description="예: DOC-0066 (search_shared_knowledge 결과의 source_page.document_code)")
+    query: str | None = Field(default=None, min_length=1, max_length=120, description="엑셀 시트를 검사명·시트명(+장비명)으로 바로 찾기. 예: 'CREA' — 문서 번호를 몰라도 된다")
     page_no: int = Field(default=1, ge=1, le=5000, description="첫 쪽(엑셀은 시트 이미지 번호)")
     pages: int = Field(default=1, ge=1, le=5, description="이어서 보여 줄 쪽 수(최대 5)")
 
@@ -56,6 +86,11 @@ def show_source_pages(ctx, a: ShowPagesIn):
         doc = db.get(Document, k.source_document_id) if k and k.org_id == org else None
     if doc is None and a.document_code:
         doc = db.scalar(select(Document).where(Document.org_id == org, Document.doc_no == int(re.sub(r"\D", "", a.document_code))))
+    if a.query and doc is None and not a.document_code:
+        recs = [{"document_code": f"DOC-{d.doc_no:04d}", "title": d.filename, "page_no": n, "locator": f"{name} 시트", "url": page_url(d.document_id, n)}
+                for d, n, name in sheet_hits(db, org, a.query) if existing_pages(d, n, 1)]
+        return _out("OK" if recs else "EMPTY", ctx, records=recs, total=len(recs),
+                    **({} if recs else {"message": "그 이름의 시트 이미지가 없습니다 — search_manuals·search_shared_knowledge 로 원본을 찾아보세요"}))
     if doc is None:
         return _out("EMPTY", ctx, message="원본 문서를 찾지 못했습니다 — search_manuals 또는 search_shared_knowledge 로 먼저 찾으세요")
     if not is_shared_source(db, doc) and not db.scalar(select(ServiceReport.report_id).where(
@@ -87,6 +122,8 @@ def find_material_sources(db, org_id, _agent, a: MaterialSearchIn):
         out.append({"kind": kind, "title": title, "text": text[:8000], "document_code": f"DOC-{doc.doc_no:04d}" if doc is not None else None, "page": page,
                     "image_markdown": f"![{(title or '원본')[:60]} {page}쪽]({page_url(doc.document_id, page)})" if imgs else None})
 
+    for d, n, name in sheet_hits(db, org_id, a.query, a.limit):
+        add("엑셀 시트 이미지", f"{name} 시트", d.filename, d, n)
     for c, k, d in db.execute(select(KnowledgeChunk, KnowledgeDocument, Document).join(KnowledgeDocument, KnowledgeDocument.knowledge_id == KnowledgeChunk.knowledge_id)
                               .join(Document, Document.document_id == KnowledgeDocument.source_document_id)
                               .where(KnowledgeDocument.org_id == org_id, or_(*[KnowledgeChunk.text.ilike(f"%{t}%") for t in terms]))

@@ -669,7 +669,7 @@ REGISTRY = {
     "search_consultations": (ConsultationsIn, search_consultations, "승인된 상담·통화 이력 (거래처 범위)"),
     "search_manuals": (ManualsIn, search_manuals, "승인된 기술 매뉴얼·SOP·시약 파라미터 조각(발췌)"),
     "read_manual_page": (ManualPageIn, read_manual_page, "등록된 매뉴얼·SOP·시약 파라미터의 쪽(엑셀은 시트 이미지 1장) 전체 글자 — 검색 발췌로 부족할 때"),
-    "show_source_pages": (_mat.ShowPagesIn, _mat.show_source_pages, "원본 쪽·엑셀 시트를 이미지 그대로 채팅에 보여 주기(등록 매뉴얼·파라미터 시트·공용 지식 원본) — 직원이 원본·시트·이미지로 보여 달라고 할 때"),
+    "show_source_pages": (_mat.ShowPagesIn, _mat.show_source_pages, "원본 쪽·엑셀 시트를 이미지 그대로 채팅에 보여 주기(등록 매뉴얼·파라미터 시트·공용 지식 원본) — 직원이 원본·시트·이미지로 보여 달라고 할 때. 파라미터 시트는 query 에 검사명(+장비명)만 넣으면 바로 찾는다"),
     "resolve_customer": (ResolveCustomerIn, resolve_customer, "접근 가능한 병원 후보 ID·별칭·식별 상태"),
     "list_devices": (ListDevicesIn, list_devices, "권한 내 장비 ID, 모델, 일련번호"),
     "get_qc_history": (QcHistoryIn, get_qc_history, "QC 원본 행·단위·날짜·건수·다음 페이지 (승인 정본)"),

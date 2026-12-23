@@ -336,6 +336,44 @@ def retype_document(db, owner, a):
     return {"document": f"DOC-{d.doc_no:04d}", "data_type": dt, "status": out.get("status")}
 
 
+def make_sheet_images(db, owner, a):
+    """엑셀 문서의 시트마다 서식 그대로 PNG 저장 + 전 직원 AI 가 꺼내 쓰게 공유(Owner 2026-12-23) {document_id | document_code: 'DOC-0065'}
+    자료 유형·후보·원본 파일은 바꾸지 않는다. 처리에 실패했던 엑셀 매뉴얼은 정상 등록 경로로 다시 처리한다."""
+    import re
+    from .ingest import sheet_render, storage, worker
+    from .models import Document, Page
+    if a.get("document_code"):
+        d = db.scalar(select(Document).where(Document.org_id == owner.org_id, Document.doc_no == int(re.sub(r"\D", "", str(a["document_code"])) or 0)))
+        if not d:
+            raise ValueError("문서 없음")
+    else:
+        d = _doc(db, owner, a.get("document_id"))
+    code = f"DOC-{d.doc_no:04d}"
+    if d.mime not in storage.EXCEL_MIMES:
+        return {"error": "NOT_EXCEL", "message": f"{code} 는 엑셀이 아닙니다(PDF·사진은 쪽 이미지가 이미 저장되어 있음)"}
+    if d.data_type == "MANUAL" and d.status == "FAILED":
+        d.status, d.attempts, d.last_error, d.lease_until, d.locked_by = "QUEUED", 0, None, None, None
+        audit(db, org_id=owner.org_id, actor_id=owner.user_id, action="import.retry", target_type="document", target_id=d.document_id)
+        _mark(db, owner, d, "공용 지식 시트 이미지(Owner 지정, 다시 처리)")   # 등록 검수에서 보류돼도 이미지는 직원이 꺼내 볼 수 있게
+        db.commit()
+        return {"document": code, "status": "QUEUED", "note": "매뉴얼로 다시 처리합니다. 1~2분 뒤 시트 이미지와 검색 등록이 끝납니다"}
+    done = db.scalars(select(Page.engine_version).where(Page.document_id == d.document_id, Page.text_source == "EXCEL_SHEET")).all()
+    if not done or any(v != sheet_render.VERSION for v in done):
+        try:
+            res = sheet_render.render_workbook(storage.original_path(d.storage_key), d.mime, d.filename)
+        except Exception as e:  # noqa: BLE001 — 손상·암호화 통합 문서
+            return {"error": "RENDER_FAILED", "message": f"{code} 시트를 읽지 못했습니다({type(e).__name__})"}
+        if not res:
+            return {"error": "NO_SHEETS", "message": f"{code} 에 내용이 있는 시트가 없습니다"}
+        worker.store_sheet_pages(db, d, res)
+    pages = list(db.scalars(select(Page).where(Page.document_id == d.document_id).order_by(Page.page_no)))
+    _mark(db, owner, d, f"공용 지식 시트 이미지 {len(pages)}장")
+    db.commit()
+    names = [(re.search(r"^\[엑셀 시트 \d+/\d+: (.*)\]$", p.ocr_text or "", re.M) or [None, "?"])[1] for p in pages]
+    return {"document": code, "document_id": str(d.document_id), "images": len(pages), "sheets": [{"page": p.page_no, "sheet": n} for p, n in zip(pages, names)],
+            "note": "직원 AI 는 show_source_pages(query=검사명) 으로 이 이미지를 채팅에 바로 띄운다"}
+
+
 def comparison_store(db, owner, a):
     """문서(PDF·사진·손글씨 포함)에서 Hermes 가 읽은 장비 비교검사 표 저장 → 검증 후 확정(Owner 2026-12-14 'Hermes 검증 후 바로 확정').
     {document_id, hospital | customer_id, title?, ref_label(기준 장비·기관), comp_label(비교 장비), study_date? YYYY-MM-DD,
@@ -651,6 +689,7 @@ ACTIONS = {
     "recommend_assignment": (recommend_assignment, "엔지니어 배정 추천 {event_id? | all_pending: true} — 담당자 없는 방문 일정의 후보 전원을 거리·이동 시간 가까운 순으로 배정 담당 관리자 에이전트 탭에 보냄(배정은 관리자가)"),
     "questions_asked": (questions_asked, "보낸 질문과 받은 답 확인 {open_only?}"),
     "retype_document": (retype_document, "자료 유형 지정 {document_id, data_type: SERVICE_REPORT|QC_CAL|CONSULTATION|MANUAL, reason} — 서버가 그 유형 후보를 만든다"),
+    "make_sheet_images": (make_sheet_images, "엑셀 문서의 시트마다 서식 그대로 PNG 저장 + 전 직원 AI 공유 {document_id | document_code} — 엑셀을 이미지로 저장하라는 지시는 이것으로 처리(PNG 업로드·개발 제안 불필요)"),
     "comparison_store": (comparison_store, "문서에서 읽은 장비 비교검사 표 저장·확정 {document_id, hospital|customer_id, ref_label, comp_label, study_date, samples:[{results:[{analyte, ref, comp, unit}]}], approve}"),
     "save_knowledge": (save_knowledge, "자료의 학술·원리·결론을 사내 공용 지식으로 저장 {document_id, cards:[{title, content, page}]} — 원문 근거만"),
     "document_done": (document_done, "자료 판독 마무리 기록 {document_id, result}"),

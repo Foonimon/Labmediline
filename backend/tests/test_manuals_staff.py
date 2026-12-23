@@ -28,7 +28,9 @@ def _book(tag: str) -> bytes:
     return buf.getvalue()
 
 
-def test_staff_registers_excel_parameter_sheet_as_images(staff_a, staff_b):
+def test_staff_registers_excel_parameter_sheet_as_images(staff_a, staff_b, monkeypatch):
+    from app.ingest import sheet_office
+    monkeypatch.setattr(sheet_office, "_soffice", lambda: None)   # 표 그리기 경로(긴 시트·변환 불가) — 서식 그대로 경로는 test_sheet_images.py
     tag = uuid.uuid4().hex[:6]
     name = f"합성_시약_파라미터_{tag}.xlsx"
     assert staff_a.post("/api/manuals", data={"attested": "false"}, files={"files": (name, _book(tag), XLSX)}).status_code == 422
