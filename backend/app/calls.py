@@ -16,10 +16,10 @@ from datetime import date, datetime, timedelta, timezone
 from sqlalchemy import func, select
 
 from .audit import audit
-from .models import Customer, Device, PracticalTask, PracticalTaskLink, ServiceReport, User
+from .models import Customer, Device, PracticalTask, PracticalTaskLink, ServiceReport, ServiceRequest, User
 
 KIND = "CALL"
-CHANNELS = {"PHONE": "전화", "SLACK": "Slack 콜방", "EMAIL": "메일", "VISIT": "방문 중 접수", "MESSENGER": "메신저", "OTHER": "기타"}
+CHANNELS = {"PHONE": "전화", "SLACK": "Slack 콜방", "EMAIL": "메일", "VISIT": "방문 중 접수", "MESSENGER": "메신저", "ONLINE": "온라인 신청", "OTHER": "기타"}
 CATEGORIES = {"FAILURE": "장애", "QC": "QC·정도관리", "INQUIRY": "문의", "SUPPLY": "시약·소모품", "INSTALL": "설치·이전", "OTHER": "기타"}
 RESOLUTIONS = {"UNKNOWN": "미확인", "RESOLVED": "해결", "WORKAROUND": "임시 조치", "UNRESOLVED": "미해결"}
 STATUS = {"OPEN": "접수", "ASSIGNED": "배정", "IN_PROGRESS": "처리 중", "WAITING": "대기(부품·회신)", "FOLLOW_UP": "후속 필요", "COMPLETED": "종결", "CANCELLED": "취소"}
@@ -52,6 +52,12 @@ def _can_edit(db, user: User, t: PracticalTask) -> bool:
     return bool(practice.team_lead_role(db, user))
 
 
+def _request_contact(r: ServiceRequest) -> dict:
+    """온라인 신청에서 온 콜: 연락처는 신청 기록에서 읽는다(콜에 복사하지 않음 — 보유 기간 뒤 함께 사라진다)."""
+    return {"request_id": str(r.request_id), "no": r.request_no, "department": r.department, "requester": r.requester, "phone": r.phone,
+            "address": r.address, "photos": len(r.photos or [])}
+
+
 def as_dict(db, t: PracticalTask, user: User | None = None) -> dict:
     body, meta = _split(t.description)
     cust = db.get(Customer, t.customer_id) if t.customer_id else None
@@ -60,7 +66,8 @@ def as_dict(db, t: PracticalTask, user: User | None = None) -> dict:
     reps = [r for r in db.scalars(select(ServiceReport).join(PracticalTaskLink, PracticalTaskLink.report_id == ServiceReport.report_id)
                                   .where(PracticalTaskLink.task_id == t.task_id))]
     res = meta.get("resolution") or "UNKNOWN"
-    return {"call_id": str(t.task_id), "title": t.title, "detail": body, "status": t.status, "status_label": STATUS.get(t.status, t.status),
+    req = db.scalar(select(ServiceRequest).where(ServiceRequest.call_id == t.task_id)) if meta.get("channel") == "ONLINE" else None
+    return {"call_id": str(t.task_id), "request": _request_contact(req) if req else None, "title": t.title, "detail": body, "status": t.status, "status_label": STATUS.get(t.status, t.status),
             "resolution": res, "resolution_label": RESOLUTIONS.get(res, res), "channel": meta.get("channel"), "channel_label": CHANNELS.get(meta.get("channel"), meta.get("channel")),
             "category": meta.get("category"), "category_label": CATEGORIES.get(meta.get("category"), meta.get("category")),
             "caller": meta.get("caller"), "priority": t.priority, "customer_id": str(t.customer_id) if t.customer_id else None,

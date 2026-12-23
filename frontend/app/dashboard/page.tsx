@@ -5,6 +5,7 @@
 import { useCallback, useEffect, useMemo, useState, type CSSProperties } from "react";
 import { api, ApiError, kst, qs } from "@/lib/api";
 import { useMe } from "@/components/Shell";
+import { RequestSchedule } from "@/components/ServiceRequests";
 import { errMsg, Modal, useToast } from "@/components/ui";
 
 type Member = { member_id: string; name: string; title: string; color: string; user_id: string | null; active: boolean };
@@ -52,6 +53,11 @@ export default function Dashboard() {
   const [busy, setBusy] = useState<string | null>(null);  // 서버 확인 중인 날짜 미정 일정
   const [picking, setPicking] = useState<Ev | null>(null);  // 모바일·키보드용 '날짜 지정' 창
   const [lastDrop, setLastDrop] = useState<{ change_id: string; title: string; date: string } | null>(null);
+
+  const [request, setRequest] = useState("");  // 온라인 접수에서 '내가 처리'로 넘어온 신청(?request=)
+  useEffect(() => { setRequest(new URLSearchParams(location.search).get("request") || ""); }, []);
+  const showDay = (d: string) => setMonth((m) => (ymd(m) <= d && d < addDays(ymd(m), WEEKS * 7) ? m : weekStart(parse(d))));
+  const closeRequest = (saved?: string) => { setRequest(""); window.history.replaceState(null, "", "/dashboard"); if (saved) { showDay(saved); load(); } };
 
   const days = useMemo(() => {
     const first = new Date(month);
@@ -194,6 +200,7 @@ export default function Dashboard() {
   return (
     <>
       <div className="head"><div><h1>캘린더</h1><p>팀 일정·할 일 공유 · 날짜 미정 일정은 실시간 목록에서 캘린더 날짜로 끌어다 놓거나 ‘날짜 지정’으로 넣은 뒤 담당자 지정 · 담당자 이름을 일정 위로 끌어다 놓아도 배정됩니다</p></div></div>
+      {request && <RequestSchedule key={request} id={request} members={members} onDay={showDay} onClose={closeRequest} />}
       <div className="dash">
         <section className="panel">
           <header>

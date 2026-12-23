@@ -197,6 +197,10 @@
 | GET | `/api/practical/tasks/{task_id}/history` | History | practical_work |
 | POST | `/api/practical/tasks/{task_id}/links` | Link Task | practical_work |
 | GET | `/api/practical/team` | Team Preview | practical_work |
+| GET | `/api/public/request` | Public Info | service-requests |
+| POST | `/api/public/request` | Submit Request | service-requests |
+| POST | `/api/public/request/excel` | Read Excel | service-requests |
+| GET | `/api/public/request/form.xlsx` | Excel Form | service-requests |
 | GET | `/api/qc` | Qc | records |
 | GET | `/api/qc/export.csv` | Qc Csv | records |
 | GET | `/api/quality/cases` | List Cases | quality |
@@ -228,6 +232,14 @@
 | POST | `/api/schedule/visit-rules` | Draft | schedule_optimization |
 | GET | `/api/schedule/visit-rules/{customer_id}` | List Rules | schedule_optimization |
 | POST | `/api/schedule/visit-rules/{rule_id}/approve` | Approve | schedule_optimization |
+| GET | `/api/service-requests` | List Requests | service-requests |
+| GET | `/api/service-requests/qr` | Qr | service-requests |
+| GET | `/api/service-requests/{request_id}` | Get Request | service-requests |
+| POST | `/api/service-requests/{request_id}/accept` | Accept | service-requests |
+| POST | `/api/service-requests/{request_id}/claim` | Claim | service-requests |
+| GET | `/api/service-requests/{request_id}/photos/{n}` | Photo | service-requests |
+| POST | `/api/service-requests/{request_id}/reject` | Reject | service-requests |
+| POST | `/api/service-requests/{request_id}/release` | Release | service-requests |
 | GET | `/api/sessions` | List Sessions | sessions |
 | POST | `/api/sessions` | Create Session | sessions |
 | PATCH | `/api/sessions/{session_id}` | Patch Session | sessions |

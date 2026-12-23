@@ -3,6 +3,7 @@
 import { useState } from "react";
 import { api } from "@/lib/api";
 import { CustomerPicker, DevicePicker, type CustomerSel, type DeviceSel } from "@/components/Pickers";
+import { RequestPhotos } from "@/components/ServiceRequests";
 import { errMsg, Pill, useApi, useToast } from "@/components/ui";
 
 const STAT_KIND: Record<string, string> = { OPEN: "p-warn", ASSIGNED: "p-info", IN_PROGRESS: "p-info", WAITING: "p-warn", FOLLOW_UP: "p-warn", COMPLETED: "p-ok", CANCELLED: "p-gray" };
@@ -37,7 +38,7 @@ export default function CallsPage() {
   const users = (members.data?.items || []).filter((m: any) => m.user_id);
   const st = d?.stats;
   return <>
-    <div className="head"><div><h1>콜 접수·처리</h1><p>접수 → 배정 → 처리 → 결과·해결 여부 → 서비스리포트 연결 → 종결. 종결(업무 완료)과 해결 여부는 따로 기록합니다. 외부 Slack 콜방은 그대로입니다.</p></div></div>
+    <div className="head"><div><h1>콜 접수·처리</h1><p>접수 → 배정 → 처리 → 결과·해결 여부 → 서비스리포트 연결 → 종결. 종결(업무 완료)과 해결 여부는 따로 기록합니다. 외부 Slack 콜방은 그대로입니다. 거래처 온라인 신청은 <a href="/requests">온라인 접수</a>에서 맡습니다.</p></div></div>
     {st && <div className="grid g4">
       <div className="kpi"><span className="l">최근 30일 접수</span><span className="v">{st.received}</span><span className="s">취소 {st.cancelled}</span></div>
       <div className="kpi"><span className="l">처리 중(미종결)</span><span className="v">{st.open}</span><span className="s">종결 {st.completed}</span></div>
@@ -67,7 +68,9 @@ export default function CallsPage() {
           {d.items.map((c: any) => <tr key={c.call_id}>
             <td className="note">{String(c.received_at).slice(5, 16).replace("T", " ")}<div>{c.channel_label} · {c.category_label}</div></td>
             <td>{c.customer}<div className="note">{c.device || "장비 미지정"}</div></td>
-            <td>{c.title}{c.detail && <div className="note" style={{ maxWidth: 280 }}>{c.detail.slice(0, 120)}</div>}
+            <td>{c.title}{c.request ? <details className="note" style={{ maxWidth: 320 }}><summary>신청 {c.request.no}번 내용·연락처</summary><div style={{ whiteSpace: "pre-wrap" }}>{c.detail}</div>
+              <div>{[c.request.department, c.request.requester].filter(Boolean).join(" ")} · {c.request.phone} · {c.request.address}</div><RequestPhotos id={c.request.request_id} n={c.request.photos} /></details>
+              : c.detail && <div className="note" style={{ maxWidth: 280 }}>{c.detail.slice(0, 120)}</div>}
               {c.result && <div className="note">결과: {c.result.slice(0, 120)}</div>}
               {c.reports.map((r: any) => <a key={r.report_id} href={r.link} className="note"> {r.code}</a>)}</td>
             <td><Pill kind={STAT_KIND[c.status] || "p-gray"}>{c.status_label}</Pill></td>

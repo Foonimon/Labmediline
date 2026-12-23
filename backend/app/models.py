@@ -1616,3 +1616,45 @@ class ReagentParameter(Base):
     source_row: Mapped[int | None] = mapped_column(Integer)
     source_col: Mapped[str | None] = mapped_column(String(10))
     created_at: Mapped[datetime] = created()
+
+
+# ---------------------------------------------------------------- 0022 거래처 온라인 점검 신청(Owner 2026-12-23)
+class ServiceRequest(Base):
+    """로그인 없는 공개 화면에서 거래처가 낸 점검 신청. 직원이 접수하면 콜(PracticalTask kind=CALL)에 연결된다.
+    기관명·모델·S/N 은 신청자가 적은 그대로(정본 아님). 연락처·사진은 보유 기간 뒤 비운다."""
+    __tablename__ = "service_requests"
+    request_id: Mapped[uuid.UUID] = pk()
+    request_no: Mapped[int] = mapped_column(BigInteger, Identity(), unique=True, nullable=False)
+    org_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), ForeignKey("orgs.org_id"), nullable=False)
+    client_key: Mapped[str] = mapped_column(String(64), nullable=False)
+    status: Mapped[str] = mapped_column(String(10), nullable=False, default="NEW", server_default="NEW")  # NEW|CLAIMED(직원이 맡음)|ACCEPTED|REJECTED
+    hospital: Mapped[str] = mapped_column(String(200), nullable=False)
+    department: Mapped[str] = mapped_column(String(100), nullable=False, default="", server_default="")
+    requester: Mapped[str] = mapped_column(String(100), nullable=False)
+    phone: Mapped[str] = mapped_column(String(30), nullable=False)
+    email: Mapped[str] = mapped_column(String(254), nullable=False, default="", server_default="")
+    address: Mapped[str] = mapped_column(String(300), nullable=False)
+    model: Mapped[str] = mapped_column(String(100), nullable=False)
+    serial_no: Mapped[str] = mapped_column(String(100), nullable=False)
+    location: Mapped[str] = mapped_column(String(100), nullable=False, default="", server_default="")
+    error_code: Mapped[str] = mapped_column(String(100), nullable=False, default="", server_default="")
+    category: Mapped[str] = mapped_column(String(12), nullable=False)
+    device_state: Mapped[str] = mapped_column(String(12), nullable=False)
+    occurred: Mapped[str] = mapped_column(String(100), nullable=False, default="", server_default="")
+    symptom: Mapped[str] = mapped_column(Text, nullable=False)
+    tried: Mapped[str] = mapped_column(Text, nullable=False, default="", server_default="")
+    visit1_date: Mapped[date] = mapped_column(Date, nullable=False)
+    visit1_part: Mapped[str] = mapped_column(String(2), nullable=False)  # AM|PM
+    visit2_date: Mapped[date | None] = mapped_column(Date)
+    visit2_part: Mapped[str | None] = mapped_column(String(2))
+    visit_note: Mapped[str] = mapped_column(String(300), nullable=False, default="", server_default="")
+    photos: Mapped[list] = mapped_column(JSONB, nullable=False, default=list, server_default="[]")
+    consent_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    created_at: Mapped[datetime] = created()
+    call_id: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True), ForeignKey("practical_tasks.task_id"), unique=True)
+    handled_by: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True), ForeignKey("users.user_id"))
+    handled_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    reject_reason: Mapped[str | None] = mapped_column(String(300))
+    purged_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    __table_args__ = (UniqueConstraint("org_id", "client_key", name="uq_service_request_key"),
+                      Index("ix_service_request_list", "org_id", "status", "created_at"))

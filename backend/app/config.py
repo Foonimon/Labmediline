@@ -51,6 +51,11 @@ class Settings(BaseSettings):
     all_staff_all_customers: bool = False  # Owner 2026-12-07 결정 — 운영은 Railway 변수로 켬(시험은 기존 범위 규칙 유지)
     staff_data_integration: bool = False  # Owner 2026-12-21: 전 직원 데이터 통합 관리(업로드·매핑·검수·승인) — 운영은 Railway 변수로 켬
     manual_auto_register: bool = False    # Owner 2026-12-21: 자동 검수 통과 매뉴얼·SOP·파라미터 자동 등록(Gemini 매뉴얼 검색 대상) — 운영은 Railway 변수로 켬
+    public_request_enabled: bool = False  # Owner 2026-12-23: 거래처 온라인 점검 신청(로그인 없는 공개 화면) — 운영은 Railway 변수로 켬
+    public_request_contact: str = ""      # 신청 화면에 보일 긴급 연락처(비우면 표시 안 함)
+    public_request_retention_days: int = 365   # 신청 연락처·사진 보유 기간(PROPOSED) — 화면 안내 문구와 실제 삭제가 이 값을 함께 쓴다
+    public_request_per_ip_hour: int = 20  # 같은 접속지 시간당 신청 시도
+    public_request_per_day: int = 200     # 하루 전체 신청(스팸으로 저장 공간이 차는 것 방지)
     sheet_image_docs: str = ""            # Owner 2026-12-23: 시트별 이미지로 저장·공유할 엑셀 문서 번호("65,67") — worker 시작 때 1회
     hermes_autonomous_writes_enabled: bool = False  # OD-02/04 자율 정정 — OD-09 게이트(백업·복원·권한·감사·롤백 검증) 통과 + Owner 지시 전 금지
     hermes_verify_enabled: bool = False

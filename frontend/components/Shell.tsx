@@ -32,6 +32,7 @@ const NAV: { href: string; label: string; icon: string; admin?: boolean; group?:
   { href: "/analytics", label: "장애 분석", icon: "M4 20V10m6 10V4m6 16v-7m4 7H3" },
   { href: "/changes", label: "정보 정정 요청", icon: "M4 20h4L19 9l-4-4L4 16zM14 6l4 4" },
   { href: "/reports", label: "서비스리포트·QC", icon: "M7 3h7l5 5v13H7zM14 3v5h5", group: "기록" },
+  { href: "/requests", label: "온라인 접수(실시간)", icon: "M4 13l3-8h10l3 8v6H4zM4 13h5l1 3h4l1-3h5" },
   { href: "/calls", label: "콜 접수·처리", icon: "M6 3h3l2 5-2 1a11 11 0 0 0 5 5l1-2 5 2v3a2 2 0 0 1-2 2A16 16 0 0 1 4 5a2 2 0 0 1 2-2z" },
   { href: "/direct-records", label: "직원 등록 업무 자료", icon: "M7 3h7l5 5v13H7zM14 3v5h5M10 13h6M10 17h4" },
   { href: "/comparisons", label: "장비 비교검사", icon: "M4 19h16M7 16V8m5 8V5m5 11v-6" },
@@ -59,10 +60,13 @@ export const Ico = ({ d, size = 18 }: { d: string; size?: number }) => (
 );
 
 // Owner 2026-12-21: 고객사 관리자 = 관리자 화면(기록·일정·관리·데이터 품질) 조회·쓰기. Hermes·SR 전산화본·SR 거래처 후보·SR OCR 재분석·채팅은 제외.
-const SV_NAV = ["/reports", "/calls", "/direct-records", "/comparisons", "/activities", "/", "/dashboard", "/oversight",
+const SV_NAV = ["/reports", "/requests", "/calls", "/direct-records", "/comparisons", "/activities", "/", "/dashboard", "/oversight",
   "/integration", "/ops-load", "/asset-reconcile", "/sr-diagnostics", "/review", "/quality", "/monitor", "/users", "/account"];
 const SV_EXTRA = ["/records"];   // 기록 화면에서 이어지는 거래처·장비 상세(메뉴에는 없음)
 const svAllowed = (path: string) => [...SV_NAV, ...SV_EXTRA].some((p) => (p === "/" ? path === "/" : path === p || path.startsWith(p + "/")));
+
+// 로그인 없이 여는 화면: 로그인, 거래처 점검 신청(Owner 2026-12-23)
+const isPublic = (path: string) => path.startsWith("/login") || path === "/request";
 
 export function Shell({ children }: { children: ReactNode }) {
   const [me, setMe] = useState<Me | null>(null);
@@ -70,7 +74,7 @@ export function Shell({ children }: { children: ReactNode }) {
   useLayoutPrefs(me?.user_id);
   const router = useRouter();
   useEffect(() => {
-    if (path.startsWith("/login") || me) return;
+    if (isPublic(path) || me) return;
     api.get<{ authenticated: boolean; user?: Me }>("/api/auth/session").then((s) => {
       if (s.authenticated && s.user) setMe(s.user);
       else router.replace("/login?next=" + encodeURIComponent(location.pathname + location.search));
@@ -84,7 +88,7 @@ export function Shell({ children }: { children: ReactNode }) {
     return () => window.removeEventListener("lml:wr-updated", on);
   }, []);
   // Owner 2026-12-14: 에이전트 탭 빨간 점 — 답해야 할 질문·읽지 않은 브리핑·미처리 업무 건수(1분마다, 화면 이동 때 갱신)
-  const [badge, setBadge] = useState<{ total: number; questions: number; briefings_unread: number; tasks_open: number } | null>(null);
+  const [badge, setBadge] = useState<{ total: number; questions: number; briefings_unread: number; tasks_open: number; requests_new?: number } | null>(null);
   // 고객사 관리자(SUPERVISOR): 허용 화면 밖 주소로 오면 직원 활용 현황으로 보낸다.
   const sv = me?.role === "SUPERVISOR";
   useEffect(() => {
@@ -99,7 +103,7 @@ export function Shell({ children }: { children: ReactNode }) {
     window.addEventListener("lml:badges", load);
     return () => { alive = false; clearInterval(t); window.removeEventListener("lml:badges", load); };
   }, [me, path]);
-  if (path.startsWith("/login")) return <ToastProvider>{children}</ToastProvider>;
+  if (isPublic(path)) return <ToastProvider>{children}</ToastProvider>;
   if (!me) return <Loading what="로그인 확인 중" />;
   const logout = async () => {
     await api.post("/api/auth/logout");
@@ -134,7 +138,8 @@ export function Shell({ children }: { children: ReactNode }) {
                   <Link href={n.href} className={isOn(n.href) ? "on" : ""}><Ico d={n.icon} />{n.label}
                     {n.href === "/personal-agent" && badge && badge.total > 0 && <span className="nav-badge" aria-label={`확인할 것 ${badge.total}건`}
                       title={`답해야 할 질문 ${badge.questions} · 읽지 않은 브리핑 ${badge.briefings_unread} · 미처리 업무 ${badge.tasks_open}`}>{badge.total > 99 ? "99+" : badge.total}</span>}
-                    {n.href === "/chat" && badge && badge.questions > 0 && <span className="nav-badge" aria-label={`답해야 할 질문 ${badge.questions}건`} title="답해야 할 질문">{badge.questions}</span>}</Link>
+                    {n.href === "/chat" && badge && badge.questions > 0 && <span className="nav-badge" aria-label={`답해야 할 질문 ${badge.questions}건`} title="답해야 할 질문">{badge.questions}</span>}
+                    {n.href === "/requests" && badge && (badge.requests_new || 0) > 0 && <span className="nav-badge" aria-label={`맡을 직원이 없는 신청 ${badge.requests_new}건`} title="아직 아무도 맡지 않은 거래처 신청">{badge.requests_new}</span>}</Link>
                 </div>
               ))}
             </div>

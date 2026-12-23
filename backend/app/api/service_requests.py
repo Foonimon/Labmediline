@@ -1,0 +1,208 @@
+"""거래처 온라인 점검 신청 API — app/service_requests.py. 공개 경로는 /api/public/request 아래뿐(읽기는 화면 안내값·빈 엑셀 양식뿐)."""
+from datetime import date
+from functools import lru_cache
+from urllib.parse import quote
+
+from fastapi import APIRouter, Depends, Request
+from fastapi.concurrency import run_in_threadpool
+from fastapi.responses import FileResponse, Response
+from pydantic import BaseModel, Field, ValidationError
+from sqlalchemy.exc import IntegrityError
+from sqlalchemy.orm import Session
+
+from .. import calls as cl
+from .. import request_form
+from .. import service_requests as sr
+from ..config import get_settings
+from ..db import SessionLocal, get_db
+from ..models import User
+from ..security import allowed_customer_ids, current_user
+from .auth import _client_ip, _same_origin
+from .common import err
+
+router = APIRouter(tags=["service-requests"])
+MAX_BODY = sr.MAX_PHOTOS * sr.MAX_PHOTO_BYTES + 1024 * 1024
+
+
+@router.get("/api/public/request")
+def public_info():
+    """신청 화면 안내값(회사 자료 없음)."""
+    s = get_settings()
+    return {"enabled": s.public_request_enabled, "contact": s.public_request_contact if s.public_request_enabled else "",
+            "retention_days": s.public_request_retention_days, "categories": sr.CATEGORIES, "states": sr.STATES, "max_photos": sr.MAX_PHOTOS}
+
+
+def _message(e: ValidationError) -> str:
+    x = e.errors()[0]
+    label = sr.FIELD_LABEL.get(str(x["loc"][0])) if x["loc"] else None
+    return f"'{label}' 항목을 확인해 주세요" if label else str(x["msg"]).removeprefix("Value error, ")
+
+
+def _gate(request: Request, limit: int) -> None:
+    """공개 쓰기 공통: 본문을 읽기 전에 켜짐·출처·횟수·크기를 확인한다."""
+    if not get_settings().public_request_enabled:
+        raise err(404, "CLOSED", "온라인 신청을 받고 있지 않습니다")
+    if request.headers.get("x-requested-with") != "labmediline" or not _same_origin(request):
+        raise err(403, "ORIGIN", "신청 화면을 새로 고친 뒤 다시 보내 주세요")
+    if not sr.hit(request.headers.get("x-real-ip") or _client_ip(request)):
+        raise err(429, "TOO_MANY", "신청이 너무 잦습니다. 1시간 뒤 다시 보내거나 전화로 연락해 주세요")
+    size = request.headers.get("content-length") or ""
+    if not size.isdigit():
+        raise err(411, "LENGTH", "전송 형식 오류")
+    if int(size) > limit:
+        raise err(413, "TOO_LARGE", "파일 용량이 너무 큽니다")
+
+
+@lru_cache(1)
+def _blank_form() -> bytes:
+    return request_form.build()   # 공개 경로 — 요청마다 다시 만들지 않는다
+
+
+@router.get("/api/public/request/form.xlsx")
+def excel_form():
+    """빈 엑셀 신청서(회사 자료 없음)."""
+    if not get_settings().public_request_enabled:
+        raise err(404, "CLOSED", "온라인 신청을 받고 있지 않습니다")
+    return Response(_blank_form(), media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+                    headers={"Content-Disposition": "attachment; filename*=UTF-8''" + quote("장비_점검_신청서.xlsx")})
+
+
+@router.post("/api/public/request/excel")
+async def read_excel(request: Request):
+    """작성한 엑셀 → 화면 칸에 채울 값. 저장하지 않는다(보내기는 화면에서 확인·동의 후)."""
+    _gate(request, 3 * 1024 * 1024)
+    async with request.form(max_files=1, max_fields=2) as form:
+        f = form.get("file")
+        data = await f.read() if hasattr(f, "read") else b""
+    try:
+        return {"fields": await run_in_threadpool(request_form.parse, data)}
+    except request_form.FormError as e:
+        raise err(422, "EXCEL", str(e))
+
+
+@router.post("/api/public/request", status_code=201)
+async def submit_request(request: Request):
+    """로그인 없이 신청 1건."""
+    _gate(request, MAX_BODY)
+    async with request.form(max_files=sr.MAX_PHOTOS, max_fields=40) as form:
+        if form.get("lm_extra"):   # 사람에게 안 보이는 칸. 성공처럼 답하지 않는다 — 브라우저 자동 채움이면 실제 신청이 조용히 사라지므로
+            raise err(400, "SPAM", "자동 입력으로 보여 보내지 못했습니다. 화면을 새로 고친 뒤 다시 작성하거나 전화로 연락해 주세요")
+        photos = [await f.read() for f in form.getlist("photos") if hasattr(f, "read")]
+        fields = {k: v for k, v in form.items() if isinstance(v, str)}
+    try:
+        body = sr.RequestIn.model_validate(fields)
+    except ValidationError as e:
+        raise err(422, "VALIDATION", _message(e))
+
+    def work() -> int:
+        with SessionLocal() as db:
+            try:
+                return sr.submit(db, body, photos).request_no
+            except IntegrityError:   # 같은 신청이 동시에 두 번 들어온 경우 — 먼저 저장된 것을 돌려준다
+                db.rollback()
+                return sr.submit(db, body, []).request_no
+    try:
+        return {"request_no": await run_in_threadpool(work)}
+    except sr.RequestError as e:
+        raise err(e.status, e.code, str(e))
+
+
+class AcceptIn(BaseModel):
+    customer_id: str
+    device_id: str | None = None
+    assignee_id: str | None = None
+    visit_date: date | None = None
+    visit_time: str | None = Field(default=None, max_length=5)
+
+
+class RejectIn(BaseModel):
+    reason: str = Field(min_length=2, max_length=300)
+
+
+@router.get("/api/service-requests")
+def list_requests(status: str = "OPEN", user: User = Depends(current_user), db: Session = Depends(get_db)):
+    if status not in (*sr.STATUS, "OPEN", "ALL"):
+        raise err(400, "BAD_STATUS", "상태 오류")
+    sr.purge(db, user.org_id)
+    allowed = allowed_customer_ids(db, user)
+    return {"enabled": get_settings().public_request_enabled, "items": [sr.as_dict(db, user, r) for r in sr.listing(db, user, allowed, status)]}
+
+
+@router.get("/api/service-requests/qr")
+def qr(url: str, user: User = Depends(current_user)):
+    if len(url) > 200 or not url.startswith(("https://", "http://")) or not url.endswith("/request"):
+        raise err(400, "BAD_URL", "신청 화면 주소만 만들 수 있습니다")
+    return Response(sr.qr_svg(url), media_type="image/svg+xml", headers={"Cache-Control": "private, max-age=86400"})
+
+
+@router.get("/api/service-requests/{request_id}/photos/{n}")
+def photo(request_id: str, n: int, user: User = Depends(current_user), db: Session = Depends(get_db)):
+    try:
+        r = sr.get(db, user, allowed_customer_ids(db, user), request_id)
+        return FileResponse(sr.photo_path(r, n), media_type="image/jpeg", headers={"Cache-Control": "private, no-store"})
+    except sr.RequestError as e:
+        raise err(e.status, e.code, str(e))
+
+
+@router.post("/api/service-requests/{request_id}/accept")
+def accept(request_id: str, body: AcceptIn, user: User = Depends(current_user), db: Session = Depends(get_db)):
+    """거래처 확정 → 콜 생성(담당 배정) → 방문일을 적으면 팀 일정까지 한 묶음. 일정 조건에 걸리면 접수도 저장하지 않는다."""
+    from .team import EventIn, create_event
+    allowed = allowed_customer_ids(db, user)
+    try:
+        r = sr.get(db, user, allowed, request_id, lock=True)
+        t = sr.accept(db, user, allowed, r, customer_id=body.customer_id, device_id=body.device_id, assignee_id=body.assignee_id)
+    except sr.RequestError as e:
+        db.rollback()
+        raise err(e.status, e.code, str(e))
+    except (cl.CallError, ValueError) as e:
+        db.rollback()
+        raise err(422, "CALL", str(e))
+    no, event = r.request_no, None
+    if body.visit_date:
+        member = sr.member_for(db, t.assignee_id, user.org_id) if t.assignee_id else None
+        try:
+            event = create_event(EventIn(kind="VISIT", customer_id=body.customer_id, start_date=body.visit_date, start_time=body.visit_time or "",
+                                         assignee_ids=[str(member.member_id)] if member else [], note=f"온라인 신청 {no}번: {t.title}"[:4000]), user, db)
+        except Exception:
+            db.rollback()
+            raise
+    db.commit()
+    return {"call": cl.as_dict(db, t, user), "event": event}
+
+
+@router.get("/api/service-requests/{request_id}")
+def get_request(request_id: str, user: User = Depends(current_user), db: Session = Depends(get_db)):
+    """일정 등록 칸용 1건: 등록된 거래처·장비 후보를 함께 준다(목록은 5초마다 불리므로 후보를 계산하지 않는다)."""
+    allowed = allowed_customer_ids(db, user)
+    try:
+        r = sr.get(db, user, allowed, request_id)
+    except sr.RequestError as e:
+        raise err(e.status, e.code, str(e))
+    return sr.as_dict(db, user, r) | {"suggest": sr.suggest(db, user, allowed, r) if r.status != "ACCEPTED" else None}
+
+
+def _change(db: Session, user: User, request_id: str, fn) -> dict:
+    try:
+        r = sr.get(db, user, allowed_customer_ids(db, user), request_id, lock=True)
+        fn(r)
+    except sr.RequestError as e:
+        db.rollback()
+        raise err(e.status, e.code, str(e))
+    db.commit()
+    return sr.as_dict(db, user, r)
+
+
+@router.post("/api/service-requests/{request_id}/claim")
+def claim(request_id: str, user: User = Depends(current_user), db: Session = Depends(get_db)):
+    return _change(db, user, request_id, lambda r: sr.claim(db, user, r))
+
+
+@router.post("/api/service-requests/{request_id}/release")
+def release(request_id: str, user: User = Depends(current_user), db: Session = Depends(get_db)):
+    return _change(db, user, request_id, lambda r: sr.release(db, user, r))
+
+
+@router.post("/api/service-requests/{request_id}/reject")
+def reject(request_id: str, body: RejectIn, user: User = Depends(current_user), db: Session = Depends(get_db)):
+    return _change(db, user, request_id, lambda r: sr.reject(db, user, r, body.reason.strip()))

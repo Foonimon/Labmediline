@@ -1,0 +1,365 @@
+"""거래처 온라인 점검 신청(Owner 2026-12-23): 공개 신청 → 직원이 맡음(1명만) → 콜 + 방문 일정.
+
+- 공개 쪽은 '쓰기 1개'만 있다: 신청 내용을 다시 읽거나 거래처·장비를 찾아보는 공개 기능은 없다(회사 자료 비노출).
+- 신청만으로 거래처·장비를 만들지 않는다. 기관명·S/N 으로 후보를 보여 주고 직원이 고른다.
+- 연락처·사진은 보유 기간(public_request_retention_days)이 지나면 지운다. 증상·장비 내용은 업무 이력으로 남는다.
+"""
+from __future__ import annotations
+
+import io
+import re
+import threading
+import time
+import uuid
+from collections import deque
+from datetime import date, datetime, timedelta, timezone
+from pathlib import Path
+
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
+from sqlalchemy import func, select
+
+from . import calls
+from .audit import audit
+from .config import get_settings
+from .harness.practical import KST
+from .harness.websearch import SENSITIVE_RES
+from .identify import norm_key, resolve_customer
+from .mailer import valid_email
+from .models import Customer, Device, Org, ServiceRequest, TeamMember, User
+
+CATEGORIES = {"FAILURE": "고장·이상", "PM": "정기 점검", "QC": "QC·Cal 이상", "MOVE": "이전·재설치", "OTHER": "기타"}
+STATES = {"STOPPED": "검사 불가(긴급)", "PARTIAL": "일부 검사만 불가", "USABLE": "사용 가능"}
+PARTS = {"AM": "오전", "PM": "오후"}
+STATUS = {"NEW": "처리 대기", "CLAIMED": "직원이 맡음", "ACCEPTED": "접수 완료", "REJECTED": "반려"}
+_CALL_CATEGORY = {"FAILURE": "FAILURE", "QC": "QC", "MOVE": "INSTALL"}
+_PRIORITY = {"STOPPED": "URGENT", "PARTIAL": "HIGH", "USABLE": "NORMAL"}
+MAX_PHOTOS = 3
+MAX_PHOTO_BYTES = 10 * 1024 * 1024
+MAX_PIXELS = 60_000_000   # 압축 폭탄 방지(휴대폰 5천만 화소까지 허용)
+
+
+class RequestError(ValueError):
+    def __init__(self, code: str, message: str, status: int = 422):
+        super().__init__(message)
+        self.code, self.status = code, status
+
+
+class RequestIn(BaseModel):
+    model_config = ConfigDict(extra="ignore", str_strip_whitespace=True)
+    client_key: str = Field(min_length=16, max_length=64, pattern=r"^[A-Za-z0-9-]+$")
+    hospital: str = Field(min_length=2, max_length=200)
+    department: str = Field(default="", max_length=100)
+    requester: str = Field(min_length=2, max_length=100)
+    phone: str = Field(pattern=r"^\+?[0-9][0-9 ()-]{7,19}$")
+    email: str = Field(default="", max_length=254)
+    address: str = Field(min_length=4, max_length=300)
+    model: str = Field(min_length=1, max_length=100)
+    serial_no: str = Field(min_length=1, max_length=100)
+    location: str = Field(default="", max_length=100)
+    error_code: str = Field(default="", max_length=100)
+    category: str
+    device_state: str
+    occurred: str = Field(default="", max_length=100)
+    symptom: str = Field(min_length=5, max_length=2000)
+    tried: str = Field(default="", max_length=1000)
+    visit1_date: date
+    visit1_part: str
+    visit2_date: date | None = None
+    visit2_part: str | None = None
+    visit_note: str = Field(default="", max_length=300)
+    consent: bool
+
+    @field_validator("*", mode="before")
+    @classmethod
+    def _clean(cls, v):
+        return re.sub(r"[\x00-\x08\x0b-\x1f\x7f]", "", v.replace("\r\n", "\n")) if isinstance(v, str) else v
+
+    @field_validator("visit2_date", "visit2_part", mode="after")
+    @classmethod
+    def _none(cls, v):
+        return v or None
+
+    @field_validator("visit2_date", mode="before")
+    @classmethod
+    def _blank(cls, v):
+        return v or None
+
+    @model_validator(mode="after")
+    def _check(self):
+        if self.category not in CATEGORIES or self.device_state not in STATES or self.visit1_part not in PARTS:
+            raise ValueError("신청 구분·장비 상태·방문 희망 시간을 골라 주세요")
+        if self.visit2_date and self.visit2_part not in PARTS:
+            raise ValueError("방문 희망 2순위의 오전·오후를 골라 주세요")
+        if not self.visit2_date:
+            self.visit2_part = None
+        today = datetime.now(KST).date()
+        for d in (self.visit1_date, self.visit2_date):
+            if d and not today <= d <= today + timedelta(days=180):
+                raise ValueError("방문 희망일은 오늘부터 6개월 안으로 골라 주세요")
+        if self.email and not valid_email(self.email):
+            raise ValueError("이메일 형식을 확인해 주세요")
+        if not self.consent:
+            raise ValueError("개인정보 수집·이용에 동의해야 신청할 수 있습니다")
+        if any(isinstance(v, str) and SENSITIVE_RES["rrn"].search(v) for v in self.model_dump(exclude={"client_key"}).values()):
+            raise ValueError("주민등록번호로 보이는 숫자가 있습니다. 환자 정보는 지우고 다시 보내 주세요")
+        return self
+
+
+FIELD_LABEL = {"hospital": "기관명", "department": "부서", "requester": "신청인", "phone": "연락처", "email": "이메일", "address": "방문 주소",
+               "model": "장비 모델명", "serial_no": "S/N", "location": "설치 위치", "error_code": "에러 코드", "category": "신청 구분",
+               "device_state": "장비 상태", "occurred": "발생 일시", "symptom": "증상·요청 내용", "tried": "직접 해 본 조치", "visit1_date": "방문 희망 1순위",
+               "visit1_part": "방문 희망 시간", "visit2_date": "방문 희망 2순위", "visit_note": "방문 시 참고", "consent": "동의"}
+
+
+# ---------------------------------------------------------------- 스팸 방지(접속지별: 프로세스 메모리, 하루 전체: DB)
+_hits: dict[str, deque] = {}
+_lock = threading.Lock()
+
+
+def hit(ip: str) -> bool:
+    """이번 시도를 세고, 한도를 넘으면 False."""
+    now, limit = time.monotonic(), get_settings().public_request_per_ip_hour
+    with _lock:
+        if len(_hits) > 5000:
+            for k in [k for k, q in _hits.items() if not q or now - q[-1] > 3600]:
+                del _hits[k]
+        q = _hits.setdefault(ip, deque())
+        while q and now - q[0] > 3600:
+            q.popleft()
+        if len(q) >= limit:
+            return False
+        q.append(now)
+        return True
+
+
+# ---------------------------------------------------------------- 사진
+def _dir() -> Path:
+    d = Path(get_settings().storage_dir) / "service_requests"
+    d.mkdir(parents=True, exist_ok=True)
+    return d
+
+
+def photo_path(r: ServiceRequest, n: int) -> Path:
+    try:
+        p = _dir() / f"{r.photos[n]}.jpg" if n >= 0 else None
+    except IndexError:
+        p = None
+    if p is None or not p.exists():
+        raise RequestError("NOT_FOUND", "사진이 없습니다", 404)
+    return p
+
+
+def _encode(data: bytes) -> bytes:
+    """다시 그려서 저장(위치 정보 EXIF 제거, 이미지가 아닌 파일 거부)."""
+    from PIL import Image, ImageOps
+    if not data or len(data) > MAX_PHOTO_BYTES:
+        raise RequestError("PHOTO", "사진은 1장에 10MB 이하만 올릴 수 있습니다")
+    try:
+        im = Image.open(io.BytesIO(data), formats=("JPEG", "PNG", "WEBP"))
+        if im.width * im.height > MAX_PIXELS:
+            raise RequestError("PHOTO", "사진 크기가 너무 큽니다")
+        im = ImageOps.exif_transpose(im).convert("RGB")
+        im.thumbnail((2000, 2000))
+        out = io.BytesIO()
+        im.save(out, "JPEG", quality=85)
+        return out.getvalue()
+    except RequestError:
+        raise
+    except Exception:
+        raise RequestError("PHOTO", "사진 파일을 열 수 없습니다(JPG·PNG·WEBP 만 가능)")
+
+
+# ---------------------------------------------------------------- 신청
+def org_for_public(db) -> uuid.UUID:
+    """공개 신청이 들어갈 회사 = 가장 먼저 만든 조직(운영은 1곳)."""
+    return db.scalar(select(Org.org_id).order_by(Org.created_at, Org.org_id).limit(1))
+
+
+def submit(db, body: RequestIn, photos: list[bytes]) -> ServiceRequest:
+    org_id = org_for_public(db)
+    same = db.scalar(select(ServiceRequest).where(ServiceRequest.org_id == org_id, ServiceRequest.client_key == body.client_key))
+    if same:
+        return same   # 같은 화면에서 다시 보냄 = 1건
+    if len(photos) > MAX_PHOTOS:
+        raise RequestError("PHOTO", f"사진은 {MAX_PHOTOS}장까지 올릴 수 있습니다")
+    since = datetime.now(timezone.utc) - timedelta(days=1)
+    n = db.scalar(select(func.count()).select_from(ServiceRequest).where(ServiceRequest.org_id == org_id, ServiceRequest.created_at >= since))
+    if n >= get_settings().public_request_per_day:
+        raise RequestError("BUSY", "지금은 온라인 신청이 많아 받을 수 없습니다. 전화로 연락해 주세요", 429)
+    encoded = [_encode(p) for p in photos]
+    ids = []
+    try:
+        for data in encoded:
+            i = uuid.uuid4().hex
+            ids.append(i)
+            (_dir() / f"{i}.jpg").write_bytes(data)
+        r = ServiceRequest(org_id=org_id, photos=ids, consent_at=datetime.now(timezone.utc), **body.model_dump(exclude={"consent"}))
+        db.add(r)
+        db.commit()
+    except Exception:
+        for i in ids:
+            (_dir() / f"{i}.jpg").unlink(missing_ok=True)
+        raise
+    return r
+
+
+def purge(db, org_id) -> int:
+    """보유 기간이 지난 신청의 연락처·주소·사진을 비운다. 직원 화면을 열 때마다 확인한다."""
+    now = datetime.now(timezone.utc)
+    rows = list(db.scalars(select(ServiceRequest).where(ServiceRequest.org_id == org_id, ServiceRequest.purged_at.is_(None),
+                                                        ServiceRequest.created_at < now - timedelta(days=get_settings().public_request_retention_days))))
+    for r in rows:
+        for i in r.photos or []:
+            (_dir() / f"{i}.jpg").unlink(missing_ok=True)
+        r.requester = r.phone = r.address = "(보유 기간 지남)"
+        r.email, r.photos, r.purged_at = "", [], now
+    if rows:
+        db.commit()
+    return len(rows)
+
+
+# ---------------------------------------------------------------- 직원 화면
+def get(db, user: User, allowed, request_id: str, lock: bool = False) -> ServiceRequest:
+    try:
+        rid = uuid.UUID(str(request_id))
+    except ValueError:
+        rid = None
+    q = select(ServiceRequest).where(ServiceRequest.request_id == rid, ServiceRequest.org_id == user.org_id)
+    r = db.scalar(q.with_for_update() if lock else q) if rid else None
+    if r is None or not _visible(db, user, allowed, r):
+        raise RequestError("NOT_FOUND", "신청을 찾을 수 없습니다", 404)
+    return r
+
+
+def _visible(db, user, allowed, r) -> bool:
+    """접수 전에는 전 직원이 본다(누군가 접수해야 하므로). 접수 뒤에는 콜과 같은 거래처 권한 범위."""
+    if not r.call_id:
+        return True
+    t = calls.get(db, user, r.call_id)
+    return t.customer_id in allowed or user.user_id in (t.assignee_id, t.created_by)
+
+
+def suggest(db, user, allowed, r: ServiceRequest) -> dict:
+    """등록된 거래처·장비 중 후보(권한 범위 안). S/N 이 정확히 1대와 맞으면 그 장비의 거래처, 아니면 기관명으로 찾는다."""
+    def cust(c):
+        return {"customer_id": str(c.customer_id), "label": c.canonical_name + (f" ({c.region})" if c.region else "")}
+    sn = norm_key(r.serial_no)
+    devs = [d for d in db.scalars(select(Device).where(Device.org_id == r.org_id, Device.customer_id.in_(allowed), Device.serial_no.is_not(None)))
+            if norm_key(d.serial_no) == sn] if sn else []
+    if len(devs) == 1:
+        d = devs[0]
+        return {"by": "S/N 일치", "customers": [cust(db.get(Customer, d.customer_id))],
+                "device": {"device_id": str(d.device_id), "customer_id": str(d.customer_id), "label": f"{d.model or ''} · S/N {d.serial_no}"}}
+    found = resolve_customer(db, r.org_id, r.hospital, None, allowed)
+    return {"by": "기관명 일치" if (found.get("method") or "").startswith("EXACT") else "기관명 비슷함", "device": None,
+            "customers": [cust(db.get(Customer, uuid.UUID(c["customer_id"]))) for c in found["candidates"][:3]]}
+
+
+def as_dict(db, user, r: ServiceRequest) -> dict:
+    who = db.get(User, r.handled_by) if r.handled_by else None
+
+    def visit(d, p):
+        return {"date": d.isoformat(), "part": PARTS.get(p, "")} if d else None
+    return {"request_id": str(r.request_id), "no": r.request_no, "status": r.status, "status_label": STATUS[r.status], "created_at": r.created_at.isoformat(),
+            **{k: getattr(r, k) for k in ("hospital", "department", "requester", "phone", "email", "address", "model", "serial_no", "location",
+                                          "error_code", "occurred", "symptom", "tried", "visit_note", "device_state", "reject_reason")},
+            "category_label": CATEGORIES[r.category], "device_state_label": STATES[r.device_state], "visit1": visit(r.visit1_date, r.visit1_part),
+            "visit2": visit(r.visit2_date, r.visit2_part), "photos": len(r.photos or []), "call_id": str(r.call_id) if r.call_id else None,
+            "handled_by": who.name if who else None, "mine": r.handled_by == user.user_id, "can_handle": r.status != "ACCEPTED" and _can_handle(user, r), "handled_at": r.handled_at.isoformat() if r.handled_at else None}
+
+
+def listing(db, user, allowed, status: str = "OPEN", limit: int = 100) -> list[ServiceRequest]:
+    q = select(ServiceRequest).where(ServiceRequest.org_id == user.org_id)
+    if status == "OPEN":
+        q = q.where(ServiceRequest.status.in_(("NEW", "CLAIMED")))
+    elif status != "ALL":
+        q = q.where(ServiceRequest.status == status)
+    return [r for r in db.scalars(q.order_by(ServiceRequest.created_at.desc()).limit(limit)) if _visible(db, user, allowed, r)]
+
+
+def _can_handle(user, r: ServiceRequest) -> bool:
+    """맡은 직원이 있으면 그 직원과 관리자만."""
+    return r.status != "CLAIMED" or r.handled_by == user.user_id or user.role == "ADMIN"
+
+
+def _guard(db, user, r: ServiceRequest) -> None:
+    if r.status == "ACCEPTED":
+        raise RequestError("ALREADY", "이미 접수된 신청입니다", 409)
+    if not _can_handle(user, r):
+        raise RequestError("CLAIMED", f"{db.get(User, r.handled_by).name}님이 먼저 맡은 신청입니다", 409)
+
+
+def claim(db, user, r: ServiceRequest) -> None:
+    """'내가 처리': 행을 잠근 상태에서 부른다 — 동시에 눌러도 1명만 맡는다. 관리자도 남이 맡은 것을 가져오려면 먼저 내려놓게 한다."""
+    if r.status == "CLAIMED" and r.handled_by == user.user_id:
+        return
+    if r.status == "CLAIMED":
+        raise RequestError("CLAIMED", f"{db.get(User, r.handled_by).name}님이 먼저 맡은 신청입니다", 409)
+    if r.status != "NEW":
+        raise RequestError("ALREADY", "이미 처리된 신청입니다", 409)
+    r.status, r.handled_by, r.handled_at = "CLAIMED", user.user_id, datetime.now(timezone.utc)
+    audit(db, org_id=r.org_id, actor_id=user.user_id, action="service_request.claim", target_type="service_request", target_id=r.request_id, detail={"no": r.request_no})
+
+
+def release(db, user, r: ServiceRequest) -> None:
+    """맡은 것을 내려놓거나, 반려한 신청을 되살린다."""
+    _guard(db, user, r)
+    before = r.status
+    r.status, r.handled_by, r.handled_at, r.reject_reason = "NEW", None, None, None
+    audit(db, org_id=r.org_id, actor_id=user.user_id, action="service_request.release", target_type="service_request", target_id=r.request_id,
+          detail={"no": r.request_no, "from": before})
+
+
+def member_for(db, user_id, org_id):
+    """일정 담당자로 넣을 팀원: 계정이 연결된 팀원, 없으면 이름이 같은 미연결 팀원이 딱 1명일 때 그 사람(명단은 바꾸지 않음)."""
+    q = select(TeamMember).where(TeamMember.org_id == org_id, TeamMember.active.is_(True))
+    m = db.scalar(q.where(TeamMember.user_id == user_id).limit(1))
+    if m is None:
+        same = list(db.scalars(q.where(TeamMember.user_id.is_(None), TeamMember.name == db.get(User, user_id).name)))
+        m = same[0] if len(same) == 1 else None
+    return m
+
+
+def _detail(r: ServiceRequest) -> str:
+    """콜 내용. 신청인 이름·연락처는 넣지 않는다(신청 기록에서만 보임)."""
+    v = [f"{r.visit1_date} {PARTS[r.visit1_part]}"] + ([f"{r.visit2_date} {PARTS[r.visit2_part]}"] if r.visit2_date else [])
+    rows = [("신청 장비", f"{r.model} · S/N {r.serial_no}"), ("장비 상태", STATES[r.device_state]), ("에러 코드", r.error_code), ("발생", r.occurred),
+            ("설치 위치", r.location), ("해 본 조치", r.tried), ("방문 희망", " / ".join(v)), ("방문 시 참고", r.visit_note)]
+    return "\n".join([r.symptom, *[f"{k}: {x}" for k, x in rows if x]])
+
+
+def accept(db, user, allowed, r: ServiceRequest, *, customer_id, device_id=None, assignee_id=None):
+    """신청 → 콜 1건. 커밋은 부르는 쪽(방문 일정과 한 묶음)."""
+    _guard(db, user, r)
+    first = r.symptom.splitlines()[0]
+    t = calls.create(db, user, allowed, customer_id=customer_id, device_id=device_id, title=f"[{CATEGORIES[r.category]}] {r.model} {first}"[:200],
+                     detail=_detail(r), channel="ONLINE", category=_CALL_CATEGORY.get(r.category, "OTHER"), caller=r.department,
+                     priority=_PRIORITY[r.device_state], request_key=f"request:{r.request_id}")
+    if assignee_id:
+        t = calls.update(db, user, t, t.revision, assignee_id=assignee_id)
+    r.status, r.call_id, r.reject_reason = "ACCEPTED", t.task_id, None
+    r.handled_by, r.handled_at = user.user_id, datetime.now(timezone.utc)
+    audit(db, org_id=r.org_id, actor_id=user.user_id, action="service_request.accept", target_type="service_request", target_id=r.request_id,
+          detail={"no": r.request_no, "call_id": str(t.task_id)})
+    db.flush()
+    return t
+
+
+def reject(db, user, r: ServiceRequest, reason: str) -> None:
+    _guard(db, user, r)
+    if r.status == "REJECTED":
+        raise RequestError("ALREADY", "이미 반려한 신청입니다", 409)
+    r.status, r.reject_reason, r.handled_by, r.handled_at = "REJECTED", reason[:300], user.user_id, datetime.now(timezone.utc)
+    audit(db, org_id=r.org_id, actor_id=user.user_id, action="service_request.reject", target_type="service_request", target_id=r.request_id,
+          detail={"no": r.request_no})
+
+
+def qr_svg(url: str) -> str:
+    from reportlab.graphics.barcode.qrencoder import QRCode, QRErrorCorrectLevel
+    q = QRCode(None, QRErrorCorrectLevel.M)
+    q.addData(url)
+    q.make()
+    n = q.getModuleCount()
+    path = "".join(f"M{c + 4} {i + 4}h1v1h-1z" for i in range(n) for c in range(n) if q.isDark(i, c))
+    return (f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 {n + 8} {n + 8}" width="600" height="600" shape-rendering="crispEdges">'
+            f'<rect width="100%" height="100%" fill="#fff"/><path d="{path}" fill="#000"/></svg>')
