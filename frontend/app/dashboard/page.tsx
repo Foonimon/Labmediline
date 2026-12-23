@@ -200,7 +200,7 @@ export default function Dashboard() {
   return (
     <>
       <div className="head"><div><h1>캘린더</h1><p>팀 일정·할 일 공유 · 날짜 미정 일정은 실시간 목록에서 캘린더 날짜로 끌어다 놓거나 ‘날짜 지정’으로 넣은 뒤 담당자 지정 · 담당자 이름을 일정 위로 끌어다 놓아도 배정됩니다</p></div></div>
-      {request && <RequestSchedule key={request} id={request} members={members} onDay={showDay} onClose={closeRequest} />}
+      {request && <RequestSchedule key={request} id={request} onDay={showDay} onClose={closeRequest} />}
       <div className="dash">
         <section className="panel">
           <header>

@@ -21,7 +21,7 @@ from openpyxl.workbook.defined_name import DefinedName
 from openpyxl.worksheet.datavalidation import DataValidation
 
 from .config import get_settings
-from .service_requests import CATEGORIES, PARTS, STATES, RequestIn
+from .service_requests import CATEGORIES, PARTS, PRE_VISIT, STATES, RequestIn
 
 SHEET = "장비 점검 신청서"
 PREFIX = "rq_"
@@ -34,7 +34,7 @@ _IMAGE = (b"\x89PNG\r\n", b"\xff\xd8\xff", b"GIF8")   # 확장자는 속일 수 
 _MAX_ROW, _MAX_COL = 200, 26     # 양식 칸이 있을 수 있는 범위
 FIELDS = [k for k in RequestIn.model_fields if k not in ("client_key", "consent")]
 _REQUIRED = [k for k in FIELDS if RequestIn.model_fields[k].is_required()]
-_CHOICES = {"category": CATEGORIES, "device_state": STATES, "visit1_part": PARTS, "visit2_part": PARTS}
+_CHOICES = {"category": CATEGORIES, "device_state": STATES, "pre_visit": PRE_VISIT, "visit1_part": PARTS, "visit2_part": PARTS}
 _DATES = ("visit1_date", "visit2_date")
 _MULTILINE = ("symptom", "tried")
 
@@ -104,7 +104,7 @@ def build() -> bytes:
 
     def field(name: str, ref: str, *, top: bool = False):
         c = put(ref, bg="input", vertical="top" if top else "center")
-        c.number_format = "yyyy-mm-dd" if name in _DATES else "@"   # 텍스트 서식: 연락처·S/N 앞자리 0, '-' 로 시작하는 문장 보존
+        c.number_format = "yyyy-mm-dd" if name in _DATES else "@"   # 텍스트 서식: 연락처·에러 코드 앞자리 0, '-' 로 시작하는 문장 보존
         for x in (x for r in ws[ref] for x in r) if ":" in ref else (c,):
             x.protection = Protection(locked=False)
         first, _, last = re.sub(r"([A-Z]+)(\d+)", r"$\1$\2", ref).partition(":")
@@ -143,14 +143,15 @@ def build() -> bytes:
     pair(("email", "이메일"))
     pair(("address", "방문 주소"), h=30)
     section("장비")
-    pair(("model", "장비 모델명"), ("serial_no", "S/N(제조번호)"))
-    pair(("location", "설치 위치"), ("error_code", "에러 코드"))
+    pair(("model", "장비 모델명"), ("error_code", "에러 코드"))
+    pair(("location", "설치 위치"))
     section("요청 내용")
     pair(("category", "신청 구분"), ("device_state", "장비 상태"))
     pair(("occurred", "언제부터,\n얼마나 자주"), h=30)
     pair(("symptom", "증상·요청 내용"), h=118)
     pair(("tried", "직접 해 본 조치"), h=46)
     section("방문 희망일")
+    pair(("pre_visit", "사전 방문 필요"))
     pair(("visit1_date", "1순위 날짜"), ("visit1_part", "1순위 시간"))
     pair(("visit2_date", "2순위 날짜"), ("visit2_part", "2순위 시간"))
     pair(("visit_note", "방문할 때\n참고할 점"), h=30)
@@ -278,7 +279,7 @@ def parse(data: bytes) -> dict[str, str]:
         wb = load_workbook(io.BytesIO(data), read_only=True, data_only=True, keep_links=False)
         spots = {k: t for k in FIELDS if (d := wb.defined_names.get(PREFIX + k)) is not None and (t := _target(d.attr_text))}
         sheets = {s for s, _, _ in spots.values()}
-        if any(k not in spots for k in _REQUIRED) or len(sheets) != 1 or not sheets <= {w.title for w in wb.worksheets}:
+        if any(k not in spots for k in _REQUIRED if k != "pre_visit") or len(sheets) != 1 or not sheets <= {w.title for w in wb.worksheets}:
             raise FormError("장비 점검 신청서 양식이 아닙니다. 신청 화면에서 양식을 내려받아 적어 주세요")
         rows = list(wb[sheets.pop()].iter_rows(min_row=1, max_row=_MAX_ROW, max_col=_MAX_COL))
         cells = {k: rows[r - 1][c - 1] for k, (_, r, c) in spots.items() if r <= len(rows) and c <= len(rows[r - 1])}

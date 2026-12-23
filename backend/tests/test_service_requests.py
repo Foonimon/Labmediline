@@ -36,7 +36,7 @@ def _day(n=3):
 
 def _form(**kw):
     return {"client_key": uuid.uuid4().hex, "hospital": f"합성신청병원{uuid.uuid4().hex[:6]}", "department": "검사실", "requester": "합성담당", "phone": "02-0000-0000",
-            "address": "합성시 합성로 1", "model": "SYN-100", "serial_no": "S" + uuid.uuid4().hex[:8], "category": "FAILURE", "device_state": "STOPPED",
+            "address": "합성시 합성로 1", "model": "SYN-100", "pre_visit": "YES", "category": "FAILURE", "device_state": "STOPPED",
             "symptom": "전원이 켜지지 않음", "visit1_date": _day(), "visit1_part": "AM", "consent": "true", **kw}
 
 
@@ -59,14 +59,14 @@ def _device(email="staff.a@demo.local"):
     with SessionLocal() as db:
         u = db.scalar(select(User).where(User.email == email))
         d = db.scalar(select(Device).where(Device.org_id == u.org_id, Device.customer_id.in_(allowed_customer_ids(db, u))).limit(1))
-        return str(d.customer_id), str(d.device_id), d.serial_no, str(u.user_id)
+        return str(d.customer_id), str(d.device_id), db.get(Customer, d.customer_id).canonical_name, d.model, str(u.user_id)
 
 
 def test_public_submit_accept_creates_call_and_visit(staff_a):
-    cid, did, sn, uid = _device()
+    cid, did, hospital, model, uid = _device()
     with SessionLocal() as db:
         customers = db.scalar(select(func.count()).select_from(Customer))
-    form = _form(serial_no=sn.lower())
+    form = _form(hospital=hospital, model=model)
     r = _send(form, [("photos", ("a.png", _png(), "image/png"))])
     assert r.status_code == 201 and set(r.json()) == {"request_no"}, r.text   # 공개 쪽에는 번호만
     no = r.json()["request_no"]
@@ -76,7 +76,8 @@ def test_public_submit_accept_creates_call_and_visit(staff_a):
     item = next(x for x in staff_a.get("/api/service-requests").json()["items"] if x["no"] == no)
     rid = item["request_id"]
     sug = staff_a.get(f"/api/service-requests/{rid}").json()["suggest"]
-    assert sug["device"]["device_id"] == did and sug["customers"][0]["customer_id"] == cid
+    assert cid in [c["customer_id"] for c in sug["customers"]] and sug["by"] == "기관명 일치"
+    assert item["pre_visit"] == "필요" and item["serial_no"] == ""
     p = staff_a.get(f"/api/service-requests/{rid}/photos/0")
     assert p.status_code == 200 and Image.open(io.BytesIO(p.content)).format == "JPEG"
     assert staff_a.get(f"/api/service-requests/{rid}/photos/9").status_code == 404
@@ -85,6 +86,7 @@ def test_public_submit_accept_creates_call_and_visit(staff_a):
     assert a.status_code == 200, a.text
     call = a.json()["call"]
     assert call["status"] == "ASSIGNED" and call["priority"] == "URGENT" and call["channel_label"] == "온라인 신청"
+    assert "사전 방문: 필요" in call["detail"] and "S/N" not in call["detail"]
     assert call["request"]["phone"] == form["phone"] and form["phone"] not in call["detail"] and form["requester"] not in call["detail"]
     assert staff_a.get("/api/me/badges").json()["requests_new"] == before - 1
     with SessionLocal() as db:
@@ -109,7 +111,7 @@ def test_failed_visit_leaves_request_waiting(staff_a):
 
 
 @pytest.mark.parametrize("bad,word", [
-    ({"consent": "false"}, "동의"), ({"phone": "없음"}, "연락처"), ({"hospital": ""}, "기관명"), ({"category": "X"}, "신청 구분"),
+    ({"consent": "false"}, "동의"), ({"phone": "없음"}, "연락처"), ({"hospital": ""}, "기관명"), ({"category": "X"}, "신청 구분"), ({"pre_visit": ""}, "사전 방문"),
     ({"visit1_date": "2020-01-01"}, "방문 희망일"), ({"email": "a b"}, "이메일"), ({"symptom": "환자 900101-1234567 결과 이상"}, "환자 정보"),
     ({"visit2_date": _day(5)}, "2순위"), ({"symptom": "x" * 2001}, "증상")])
 def test_rejects_bad_input(bad, word):
@@ -220,3 +222,41 @@ def test_excel_form_download_and_read():
     up = anon.post("/api/public/request/excel", files={"file": ("a.xlsx", b.getvalue(), "application/octet-stream")}, headers=H)
     assert up.status_code == 200 and up.json()["fields"] == {"hospital": "합성병원"}
     assert anon.post("/api/public/request/excel", files={"file": ("a.xlsx", b"x", "application/octet-stream")}, headers=H).status_code == 422
+
+
+def test_assign_to_chosen_staff(staff_a, staff_b, admin):
+    no = _send(_form()).json()["request_no"]
+    rid = str(_row(no).request_id)
+    names = {s["user_id"]: s["name"] for s in staff_a.get("/api/service-requests").json()["staff"]}
+    with SessionLocal() as db:
+        ids = {x: str(db.scalar(select(User.user_id).where(User.email == f"{x}@demo.local"))) for x in ("staff.a", "staff.b", "admin")}
+    assert set(ids.values()) <= set(names)
+    before = staff_b.get("/api/me/badges").json()["requests_new"]
+    r = staff_a.post(f"/api/service-requests/{rid}/assign", json={"user_id": ids["staff.b"]})
+    assert r.status_code == 200 and r.json()["handled_by"] == names[ids["staff.b"]] and not r.json()["mine"]
+    assert staff_b.get("/api/me/badges").json()["requests_new"] == before                         # 배정받은 직원의 메뉴 건수에는 남는다
+    assert staff_a.post(f"/api/service-requests/{rid}/assign", json={"user_id": ids["staff.a"]}).status_code == 409   # 맡은 직원·관리자만 변경
+    assert staff_b.post(f"/api/service-requests/{rid}/assign", json={"user_id": str(uuid.uuid4())}).status_code == 422
+    assert staff_b.post(f"/api/service-requests/{rid}/assign", json={"user_id": ids["admin"]}).json()["status"] == "CLAIMED"
+    assert admin.post(f"/api/service-requests/{rid}/assign", json={"user_id": ids["staff.a"]}).json()["handled_by"] == names[ids["staff.a"]]
+
+
+def test_device_suggested_only_when_single_same_model(staff_a):
+    from app.models import CustomerAlias
+    from app.identify import norm_key
+    with SessionLocal() as db:
+        u = db.scalar(select(User).where(User.email == "admin@demo.local"))
+        c = Customer(org_id=u.org_id, canonical_name=f"합성후보{uuid.uuid4().hex[:8]}", region="합성")
+        db.add(c)
+        db.flush()
+        db.add(CustomerAlias(org_id=u.org_id, customer_id=c.customer_id, alias=c.canonical_name, normalized=norm_key(c.canonical_name)))
+        d = Device(org_id=u.org_id, customer_id=c.customer_id, model="SYN-77", serial_no="Z" + uuid.uuid4().hex[:8])
+        db.add(d)
+        db.flush()
+        allowed = {c.customer_id}
+        r = ServiceRequest(org_id=u.org_id, hospital=c.canonical_name, model="syn-77", serial_no="")
+        assert sr.suggest(db, u, allowed, r)["device"]["device_id"] == str(d.device_id)
+        db.add(Device(org_id=u.org_id, customer_id=c.customer_id, model="SYN-77", serial_no="Z" + uuid.uuid4().hex[:8]))
+        db.flush()
+        assert sr.suggest(db, u, allowed, r)["device"] is None
+        db.rollback()

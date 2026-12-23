@@ -29,7 +29,7 @@ def public_info():
     """신청 화면 안내값(회사 자료 없음)."""
     s = get_settings()
     return {"enabled": s.public_request_enabled, "contact": s.public_request_contact if s.public_request_enabled else "",
-            "retention_days": s.public_request_retention_days, "categories": sr.CATEGORIES, "states": sr.STATES, "max_photos": sr.MAX_PHOTOS}
+            "retention_days": s.public_request_retention_days, "categories": sr.CATEGORIES, "states": sr.STATES, "pre_visit": sr.PRE_VISIT, "max_photos": sr.MAX_PHOTOS}
 
 
 def _message(e: ValidationError) -> str:
@@ -115,6 +115,10 @@ class AcceptIn(BaseModel):
     visit_time: str | None = Field(default=None, max_length=5)
 
 
+class AssignIn(BaseModel):
+    user_id: str
+
+
 class RejectIn(BaseModel):
     reason: str = Field(min_length=2, max_length=300)
 
@@ -125,7 +129,7 @@ def list_requests(status: str = "OPEN", user: User = Depends(current_user), db: 
         raise err(400, "BAD_STATUS", "상태 오류")
     sr.purge(db, user.org_id)
     allowed = allowed_customer_ids(db, user)
-    return {"enabled": get_settings().public_request_enabled, "items": [sr.as_dict(db, user, r) for r in sr.listing(db, user, allowed, status)]}
+    return {"enabled": get_settings().public_request_enabled, "staff": sr.staff(db, user.org_id), "items": [sr.as_dict(db, user, r) for r in sr.listing(db, user, allowed, status)]}
 
 
 @router.get("/api/service-requests/qr")
@@ -179,7 +183,7 @@ def get_request(request_id: str, user: User = Depends(current_user), db: Session
         r = sr.get(db, user, allowed, request_id)
     except sr.RequestError as e:
         raise err(e.status, e.code, str(e))
-    return sr.as_dict(db, user, r) | {"suggest": sr.suggest(db, user, allowed, r) if r.status != "ACCEPTED" else None}
+    return sr.as_dict(db, user, r) | {"staff": sr.staff(db, user.org_id), "suggest": sr.suggest(db, user, allowed, r) if r.status != "ACCEPTED" else None}
 
 
 def _change(db: Session, user: User, request_id: str, fn) -> dict:
@@ -196,6 +200,11 @@ def _change(db: Session, user: User, request_id: str, fn) -> dict:
 @router.post("/api/service-requests/{request_id}/claim")
 def claim(request_id: str, user: User = Depends(current_user), db: Session = Depends(get_db)):
     return _change(db, user, request_id, lambda r: sr.claim(db, user, r))
+
+
+@router.post("/api/service-requests/{request_id}/assign")
+def assign(request_id: str, body: AssignIn, user: User = Depends(current_user), db: Session = Depends(get_db)):
+    return _change(db, user, request_id, lambda r: sr.assign(db, user, r, body.user_id))
 
 
 @router.post("/api/service-requests/{request_id}/release")

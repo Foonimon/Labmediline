@@ -3,7 +3,7 @@
 import { useEffect, useRef, useState } from "react";
 import { api, ApiError } from "@/lib/api";
 
-type Info = { enabled: boolean; contact: string; retention_days: number; categories: Record<string, string>; states: Record<string, string>; max_photos: number };
+type Info = { enabled: boolean; contact: string; retention_days: number; categories: Record<string, string>; states: Record<string, string>; pre_visit: Record<string, string>; max_photos: number };
 const kstDay = (add = 0) => new Date(Date.now() + 9 * 3600_000 + add * 86400_000).toISOString().slice(0, 10);
 const newKey = () => Array.from(crypto.getRandomValues(new Uint8Array(16)), (b) => b.toString(16).padStart(2, "0")).join("");
 
@@ -103,7 +103,6 @@ export default function RequestPage() {
       </div></section>
       <section><h2>장비</h2><div className="rq-grid">
         <Field label="장비 모델명" name="model" req />
-        <Field label="S/N(제조번호)" name="serial_no" req autoCapitalize="characters" />
         <Field label="설치 위치" name="location" />
         <Field label="에러 코드" name="error_code" />
       </div></section>
@@ -117,7 +116,7 @@ export default function RequestPage() {
           {photos.map((f, i) => <div key={i}><span>{f.name}</span><button type="button" className="btn sm" aria-label={`${f.name} 빼기`} onClick={() => setPhotos(photos.filter((_, j) => j !== i))}>빼기</button></div>)}
           {photos.length < info.max_photos && <label className="btn">사진 고르기<input type="file" accept="image/jpeg,image/png,image/webp" multiple onChange={pick} /></label>}</div>
       </section>
-      <section><h2>방문 희망일</h2><Visit n={1} req /><Visit n={2} />
+      <section><h2>방문 희망일</h2><Choice legend="사전 방문이 필요한가요?" name="pre_visit" options={info.pre_visit} /><Visit n={1} req /><Visit n={2} />
         <Field label="방문할 때 참고할 점" name="visit_note" maxLength={300} placeholder="예: 점심시간 제외, 주차 안내" /></section>
       <section><h2>개인정보 수집·이용 동의</h2>
         <ul><li>항목: 신청인 이름, 연락처, 이메일(선택), 방문 주소, 첨부 사진</li><li>목적: 점검 접수와 방문 연락</li><li>보유 기간: 신청일부터 {info.retention_days}일, 이후 삭제</li><li>동의하지 않을 수 있으며, 이 경우 온라인 신청은 할 수 없습니다.</li></ul>

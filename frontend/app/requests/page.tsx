@@ -44,12 +44,13 @@ export default function RequestsPage() {
     document.addEventListener("visibilitychange", tick);
     return () => { clearInterval(t); document.removeEventListener("visibilitychange", tick); };
   }, [load]);
-  const act = async (r: any, path: string, body?: any) => {
+  const act = async (r: any, path: string, body?: any, ok?: string) => {
     setBusy(r.request_id);
     try {
       await api.post(`/api/service-requests/${r.request_id}/${path}`, body);
       window.dispatchEvent(new Event("lml:badges"));
       if (path === "claim") { router.push(`/dashboard?request=${r.request_id}`); return; }
+      if (ok) toast(ok);
     } catch (e) { toast(errMsg(e), true); }
     setBusy(""); load();
   };
@@ -57,7 +58,7 @@ export default function RequestsPage() {
   const copy = async () => { try { await navigator.clipboard.writeText(url); toast("주소를 복사했습니다"); } catch { toast("복사하지 못했습니다. 주소를 길게 눌러 복사하세요", true); } };
   const qr = `/api/service-requests/qr?url=${encodeURIComponent(url)}`;
   return <>
-    <div className="head"><div><h1>온라인 접수</h1><p>거래처가 보낸 점검 신청입니다. ‘내가 처리’를 누르면 내가 맡은 것으로 표시되고 캘린더에서 바로 일정을 등록합니다.</p></div></div>
+    <div className="head"><div><h1>온라인 접수</h1><p>거래처가 보낸 점검 신청입니다. ‘내가 처리’를 누르면 캘린더에서 바로 일정을 등록하고, ‘직원 배정’에서 다른 직원을 골라 맡길 수도 있습니다.</p></div></div>
     {d && !d.enabled && <p className="note">온라인 신청 받기가 꺼져 있습니다. 거래처가 주소를 열면 ‘받고 있지 않습니다’로 보입니다.</p>}
     {d?.enabled && url && <details className="panel"><summary>거래처에 보낼 주소·QR·엑셀 양식</summary><div className="rq-link"><img src={qr} alt="신청 화면 QR 코드" width={160} height={160} />
       <div><a href="/request" target="_blank" rel="noreferrer">{url}</a><div className="row" style={{ gap: 8, flexWrap: "wrap" }}><button className="btn sm" onClick={copy}>주소 복사</button><a className="btn sm" href={qr} download="request-qr.svg">QR 저장</a><a className="btn sm" href="/api/public/request/form.xlsx">엑셀 신청서 받기</a></div></div></div></details>}
@@ -71,6 +72,9 @@ export default function RequestsPage() {
             {r.status === "NEW" && <button className="btn pri" disabled={busy === r.request_id} onClick={() => act(r, "claim")}>내가 처리</button>}
             {r.status === "CLAIMED" && r.mine && <button className="btn pri" onClick={() => router.push(`/dashboard?request=${r.request_id}`)}>일정 등록</button>}
             {r.status === "CLAIMED" && r.can_handle && <button className="btn" disabled={busy === r.request_id} onClick={() => act(r, "release")}>내려놓기</button>}
+            {(r.status === "NEW" || r.status === "CLAIMED") && r.can_handle && <select className="input" aria-label={`${r.no}번 담당 직원 배정`} value="" disabled={busy === r.request_id}
+              onChange={(e) => e.target.value && act(r, "assign", { user_id: e.target.value }, `${d.staff.find((s: any) => s.user_id === e.target.value)?.name}님에게 배정했습니다`)}>
+              <option value="">{r.status === "NEW" ? "직원 배정…" : "다른 직원으로 변경…"}</option>{d.staff.map((s: any) => <option key={s.user_id} value={s.user_id}>{s.name}{s.department ? ` (${s.department})` : ""}</option>)}</select>}
             {(r.status === "NEW" || r.status === "CLAIMED") && r.can_handle && <button className="btn" disabled={busy === r.request_id} onClick={() => reject(r)}>반려</button>}
             {r.status === "REJECTED" && <><span className="note">{r.reject_reason} ({r.handled_by})</span><button className="btn sm" disabled={busy === r.request_id} onClick={() => act(r, "release")}>되살리기</button></>}
             {r.status === "ACCEPTED" && <span className="note">{r.handled_by}님 접수 · <a href="/calls">콜 접수·처리에서 보기</a></span>}

@@ -130,7 +130,7 @@ def acknowledge_schedule_notification(notification_id: str, user: User = Depends
 @router.get("/api/me/badges")
 def badges(user:User=Depends(current_user),db:Session=Depends(get_db)):
     """에이전트 탭 빨간 점(Owner 2026-12-14): 답해야 할 질문 + 읽지 않은 브리핑 + 미처리 업무(지시) 건수. 본인 것만."""
-    from sqlalchemy import func
+    from sqlalchemy import and_,func,or_
     from .. import staff_questions as sq
     from ..models import PracticalTask,ServiceRequest
     questions=len(sq.mine(db,user))
@@ -139,4 +139,5 @@ def badges(user:User=Depends(current_user),db:Session=Depends(get_db)):
         PersonalBriefing.briefing_date>=datetime.now(practical.KST).date()-timedelta(days=7))) or 0
     tasks=sum(1 for t in practical.own_tasks(db,user) if t.kind!=sq.KIND and t.status not in practical.TERMINAL)
     return {"questions":questions,"briefings_unread":unread,"tasks_open":tasks,"total":questions+unread+tasks,
-        "requests_new":db.scalar(select(func.count()).select_from(ServiceRequest).where(ServiceRequest.org_id==user.org_id,ServiceRequest.status=="NEW")) or 0}
+        "requests_new":db.scalar(select(func.count()).select_from(ServiceRequest).where(ServiceRequest.org_id==user.org_id,
+            or_(ServiceRequest.status=="NEW",and_(ServiceRequest.status=="CLAIMED",ServiceRequest.handled_by==user.user_id)))) or 0}

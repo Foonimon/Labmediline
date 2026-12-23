@@ -236,6 +236,7 @@
 | GET | `/api/service-requests/qr` | Qr | service-requests |
 | GET | `/api/service-requests/{request_id}` | Get Request | service-requests |
 | POST | `/api/service-requests/{request_id}/accept` | Accept | service-requests |
+| POST | `/api/service-requests/{request_id}/assign` | Assign | service-requests |
 | POST | `/api/service-requests/{request_id}/claim` | Claim | service-requests |
 | GET | `/api/service-requests/{request_id}/photos/{n}` | Photo | service-requests |
 | POST | `/api/service-requests/{request_id}/reject` | Reject | service-requests |

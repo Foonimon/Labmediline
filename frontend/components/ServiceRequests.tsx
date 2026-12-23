@@ -18,8 +18,8 @@ export function RequestPhotos({ id, n }: { id: string; n: number }) {
 export function RequestInfo({ r }: { r: any }) {
   const visits = [r.visit1, r.visit2].filter(Boolean);
   return <>
-    <div className="row" style={{ gap: 8, flexWrap: "wrap" }}><b>{r.no}번 · {r.hospital}</b><Pill kind={STATE_KIND[r.device_state]}>{r.device_state_label}</Pill><Pill kind="p-info">{r.category_label}</Pill><span className="note">{when(r.created_at)} 신청</span></div>
-    <div>{r.model} · S/N {r.serial_no}{r.error_code && ` · 에러 ${r.error_code}`}</div>
+    <div className="row" style={{ gap: 8, flexWrap: "wrap" }}><b>{r.no}번 · {r.hospital}</b><Pill kind={STATE_KIND[r.device_state]}>{r.device_state_label}</Pill><Pill kind="p-info">{r.category_label}</Pill>{r.pre_visit === "필요" && <Pill kind="p-warn">사전 방문 필요</Pill>}<span className="note">{when(r.created_at)} 신청</span></div>
+    <div>{r.model}{r.serial_no && ` · S/N ${r.serial_no}`}{r.error_code && ` · 에러 ${r.error_code}`}</div>
     <div style={{ whiteSpace: "pre-wrap" }}>{r.symptom}</div>
     {(r.occurred || r.tried) && <div className="note">{[r.occurred && `발생: ${r.occurred}`, r.tried && `해 본 조치: ${r.tried}`].filter(Boolean).join(" · ")}</div>}
     <div className="note">방문 희망: {visits.map((v: any, i: number) => `${i + 1}순위 ${v.date} ${v.part}`).join(" / ")}{r.visit_note && ` · ${r.visit_note}`}</div>
@@ -29,7 +29,7 @@ export function RequestInfo({ r }: { r: any }) {
 }
 
 /** 캘린더 위 일정 등록 칸 — '/dashboard?request=…' 로 열린다. onDay: 고른 날짜로 캘린더 이동, onClose: 닫기(등록했으면 날짜). */
-export function RequestSchedule({ id, members, onDay, onClose }: { id: string; members: any[]; onDay: (d: string) => void; onClose: (saved?: string) => void }) {
+export function RequestSchedule({ id, onDay, onClose }: { id: string; onDay: (d: string) => void; onClose: (saved?: string) => void }) {
   const me = useMe();
   const toast = useToast();
   const { data: r, error, reload } = useApi<any>(`/api/service-requests/${id}`);
@@ -62,7 +62,7 @@ export function RequestSchedule({ id, members, onDay, onClose }: { id: string; m
     try { await api.post(`/api/service-requests/${id}/release`); window.dispatchEvent(new Event("lml:badges")); toast("다른 직원이 맡을 수 있게 내려놓았습니다"); onClose(); }
     catch (e) { toast(errMsg(e), true); }
   };
-  const users = members.filter((m) => m.active !== false && m.user_id && m.user_id !== me.user_id);
+  const users = (r?.staff || []).filter((m: any) => m.user_id !== me.user_id);
   const s = r?.suggest;
   return <section className="panel" aria-label="온라인 신청 일정 등록"><header><h2>온라인 신청 일정 등록</h2><button className="btn sm" onClick={() => onClose()}>닫기</button></header>
     {error ? <p className="note">{errMsg(error)} <button className="btn sm" onClick={reload}>다시 불러오기</button></p> : !r ? <p className="note">불러오는 중…</p> : <>
@@ -73,7 +73,7 @@ export function RequestSchedule({ id, members, onDay, onClose }: { id: string; m
         <div className="row" style={{ gap: 8, flexWrap: "wrap", alignItems: "flex-end" }}>
           <label>방문일<input className="input" type="date" value={day} onChange={(e) => pickDay(e.target.value)} /></label>
           <label>시간<input className="input" type="time" value={time} onChange={(e) => setTime(e.target.value)} /></label>
-          <label>담당<select className="input" value={who} onChange={(e) => setWho(e.target.value)}><option value={me.user_id}>나 ({me.name})</option>{users.map((m) => <option key={m.user_id} value={m.user_id}>{m.name}{m.title ? ` ${m.title}` : ""}</option>)}</select></label>
+          <label>담당<select className="input" value={who} onChange={(e) => setWho(e.target.value)}><option value={me.user_id}>나 ({me.name})</option>{users.map((m: any) => <option key={m.user_id} value={m.user_id}>{m.name}{m.department ? ` (${m.department})` : ""}</option>)}</select></label>
           {r.visit2 && <span className="row" style={{ gap: 6 }}>{[r.visit1, r.visit2].map((v: any, i: number) => <button key={i} type="button" className="btn sm" aria-pressed={day === v.date} onClick={() => pickDay(v.date)}>{i + 1}순위 {v.date.slice(5).replace("-", "/")} {v.part}</button>)}</span>}
         </div>
         <div className="row" style={{ gap: 8, flexWrap: "wrap" }}>

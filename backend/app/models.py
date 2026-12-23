@@ -1635,7 +1635,7 @@ class ServiceRequest(Base):
     email: Mapped[str] = mapped_column(String(254), nullable=False, default="", server_default="")
     address: Mapped[str] = mapped_column(String(300), nullable=False)
     model: Mapped[str] = mapped_column(String(100), nullable=False)
-    serial_no: Mapped[str] = mapped_column(String(100), nullable=False)
+    serial_no: Mapped[str] = mapped_column(String(100), nullable=False)  # Owner 2026-12-23: 양식에서 뺌 — 새 신청은 빈 값
     location: Mapped[str] = mapped_column(String(100), nullable=False, default="", server_default="")
     error_code: Mapped[str] = mapped_column(String(100), nullable=False, default="", server_default="")
     category: Mapped[str] = mapped_column(String(12), nullable=False)
@@ -1647,6 +1647,7 @@ class ServiceRequest(Base):
     visit1_part: Mapped[str] = mapped_column(String(2), nullable=False)  # AM|PM
     visit2_date: Mapped[date | None] = mapped_column(Date)
     visit2_part: Mapped[str | None] = mapped_column(String(2))
+    pre_visit: Mapped[str | None] = mapped_column(String(3))  # YES|NO, 0023 전 신청은 비어 있음
     visit_note: Mapped[str] = mapped_column(String(300), nullable=False, default="", server_default="")
     photos: Mapped[list] = mapped_column(JSONB, nullable=False, default=list, server_default="[]")
     consent_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)

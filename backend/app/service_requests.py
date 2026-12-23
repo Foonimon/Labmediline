@@ -1,7 +1,7 @@
 """거래처 온라인 점검 신청(Owner 2026-12-23): 공개 신청 → 직원이 맡음(1명만) → 콜 + 방문 일정.
 
 - 공개 쪽은 '쓰기 1개'만 있다: 신청 내용을 다시 읽거나 거래처·장비를 찾아보는 공개 기능은 없다(회사 자료 비노출).
-- 신청만으로 거래처·장비를 만들지 않는다. 기관명·S/N 으로 후보를 보여 주고 직원이 고른다.
+- 신청만으로 거래처·장비를 만들지 않는다. 기관명·모델로 후보를 보여 주고 직원이 고른다.
 - 연락처·사진은 보유 기간(public_request_retention_days)이 지나면 지운다. 증상·장비 내용은 업무 이력으로 남는다.
 """
 from __future__ import annotations
@@ -29,6 +29,7 @@ from .models import Customer, Device, Org, ServiceRequest, TeamMember, User
 
 CATEGORIES = {"FAILURE": "고장·이상", "PM": "정기 점검", "QC": "QC·Cal 이상", "MOVE": "이전·재설치", "OTHER": "기타"}
 STATES = {"STOPPED": "검사 불가(긴급)", "PARTIAL": "일부 검사만 불가", "USABLE": "사용 가능"}
+PRE_VISIT = {"YES": "필요", "NO": "필요 없음"}
 PARTS = {"AM": "오전", "PM": "오후"}
 STATUS = {"NEW": "처리 대기", "CLAIMED": "직원이 맡음", "ACCEPTED": "접수 완료", "REJECTED": "반려"}
 _CALL_CATEGORY = {"FAILURE": "FAILURE", "QC": "QC", "MOVE": "INSTALL"}
@@ -54,7 +55,6 @@ class RequestIn(BaseModel):
     email: str = Field(default="", max_length=254)
     address: str = Field(min_length=4, max_length=300)
     model: str = Field(min_length=1, max_length=100)
-    serial_no: str = Field(min_length=1, max_length=100)
     location: str = Field(default="", max_length=100)
     error_code: str = Field(default="", max_length=100)
     category: str
@@ -62,6 +62,7 @@ class RequestIn(BaseModel):
     occurred: str = Field(default="", max_length=100)
     symptom: str = Field(min_length=5, max_length=2000)
     tried: str = Field(default="", max_length=1000)
+    pre_visit: str
     visit1_date: date
     visit1_part: str
     visit2_date: date | None = None
@@ -88,6 +89,8 @@ class RequestIn(BaseModel):
     def _check(self):
         if self.category not in CATEGORIES or self.device_state not in STATES or self.visit1_part not in PARTS:
             raise ValueError("신청 구분·장비 상태·방문 희망 시간을 골라 주세요")
+        if self.pre_visit not in PRE_VISIT:
+            raise ValueError("사전 방문이 필요한지 골라 주세요")
         if self.visit2_date and self.visit2_part not in PARTS:
             raise ValueError("방문 희망 2순위의 오전·오후를 골라 주세요")
         if not self.visit2_date:
@@ -106,8 +109,8 @@ class RequestIn(BaseModel):
 
 
 FIELD_LABEL = {"hospital": "기관명", "department": "부서", "requester": "신청인", "phone": "연락처", "email": "이메일", "address": "방문 주소",
-               "model": "장비 모델명", "serial_no": "S/N", "location": "설치 위치", "error_code": "에러 코드", "category": "신청 구분",
-               "device_state": "장비 상태", "occurred": "발생 일시", "symptom": "증상·요청 내용", "tried": "직접 해 본 조치", "visit1_date": "방문 희망 1순위",
+               "model": "장비 모델명", "location": "설치 위치", "error_code": "에러 코드", "category": "신청 구분",
+               "device_state": "장비 상태", "occurred": "발생 일시", "symptom": "증상·요청 내용", "tried": "직접 해 본 조치", "pre_visit": "사전 방문", "visit1_date": "방문 희망 1순위",
                "visit1_part": "방문 희망 시간", "visit2_date": "방문 희망 2순위", "visit_note": "방문 시 참고", "consent": "동의"}
 
 
@@ -193,7 +196,7 @@ def submit(db, body: RequestIn, photos: list[bytes]) -> ServiceRequest:
             i = uuid.uuid4().hex
             ids.append(i)
             (_dir() / f"{i}.jpg").write_bytes(data)
-        r = ServiceRequest(org_id=org_id, photos=ids, consent_at=datetime.now(timezone.utc), **body.model_dump(exclude={"consent"}))
+        r = ServiceRequest(org_id=org_id, serial_no="", photos=ids, consent_at=datetime.now(timezone.utc), **body.model_dump(exclude={"consent"}))
         db.add(r)
         db.commit()
     except Exception:
@@ -240,19 +243,18 @@ def _visible(db, user, allowed, r) -> bool:
 
 
 def suggest(db, user, allowed, r: ServiceRequest) -> dict:
-    """등록된 거래처·장비 중 후보(권한 범위 안). S/N 이 정확히 1대와 맞으면 그 장비의 거래처, 아니면 기관명으로 찾는다."""
+    """등록된 거래처·장비 중 후보(권한 범위 안). 거래처는 기관명으로, 장비는 그 거래처에 같은 모델이 1대뿐일 때만."""
     def cust(c):
         return {"customer_id": str(c.customer_id), "label": c.canonical_name + (f" ({c.region})" if c.region else "")}
-    sn = norm_key(r.serial_no)
-    devs = [d for d in db.scalars(select(Device).where(Device.org_id == r.org_id, Device.customer_id.in_(allowed), Device.serial_no.is_not(None)))
-            if norm_key(d.serial_no) == sn] if sn else []
-    if len(devs) == 1:
-        d = devs[0]
-        return {"by": "S/N 일치", "customers": [cust(db.get(Customer, d.customer_id))],
-                "device": {"device_id": str(d.device_id), "customer_id": str(d.customer_id), "label": f"{d.model or ''} · S/N {d.serial_no}"}}
     found = resolve_customer(db, r.org_id, r.hospital, None, allowed)
-    return {"by": "기관명 일치" if (found.get("method") or "").startswith("EXACT") else "기관명 비슷함", "device": None,
-            "customers": [cust(db.get(Customer, uuid.UUID(c["customer_id"]))) for c in found["candidates"][:3]]}
+    custs = [cust(db.get(Customer, uuid.UUID(c["customer_id"]))) for c in found["candidates"][:3]]
+    device = None
+    if len(custs) == 1:
+        devs = [d for d in db.scalars(select(Device).where(Device.org_id == r.org_id, Device.customer_id == uuid.UUID(custs[0]["customer_id"]), Device.status == "ACTIVE"))
+                if norm_key(d.model or "") == norm_key(r.model)]
+        if len(devs) == 1:
+            device = {"device_id": str(devs[0].device_id), "customer_id": custs[0]["customer_id"], "label": f"{devs[0].model or ''} · S/N {devs[0].serial_no}"}
+    return {"by": "기관명 일치" if (found.get("method") or "").startswith("EXACT") else "기관명 비슷함", "customers": custs, "device": device}
 
 
 def as_dict(db, user, r: ServiceRequest) -> dict:
@@ -261,6 +263,7 @@ def as_dict(db, user, r: ServiceRequest) -> dict:
     def visit(d, p):
         return {"date": d.isoformat(), "part": PARTS.get(p, "")} if d else None
     return {"request_id": str(r.request_id), "no": r.request_no, "status": r.status, "status_label": STATUS[r.status], "created_at": r.created_at.isoformat(),
+            "pre_visit": PRE_VISIT.get(r.pre_visit),
             **{k: getattr(r, k) for k in ("hospital", "department", "requester", "phone", "email", "address", "model", "serial_no", "location",
                                           "error_code", "occurred", "symptom", "tried", "visit_note", "device_state", "reject_reason")},
             "category_label": CATEGORIES[r.category], "device_state_label": STATES[r.device_state], "visit1": visit(r.visit1_date, r.visit1_part),
@@ -301,6 +304,27 @@ def claim(db, user, r: ServiceRequest) -> None:
     audit(db, org_id=r.org_id, actor_id=user.user_id, action="service_request.claim", target_type="service_request", target_id=r.request_id, detail={"no": r.request_no})
 
 
+def staff(db, org_id) -> list[dict]:
+    """배정할 수 있는 직원(활성 직원·관리자. AI 서비스 계정·고객사 관리자 제외)."""
+    bot = (get_settings().hermes_agent_email or "").strip().lower()
+    return [{"user_id": str(u.user_id), "name": u.name, "department": u.department or ""}
+            for u in db.scalars(select(User).where(User.org_id == org_id, User.active.is_(True), User.role.in_(("STAFF", "ADMIN"))).order_by(User.name, User.email))
+            if u.email.lower() != bot]
+
+
+def assign(db, user, r: ServiceRequest, user_id: str) -> None:
+    """직원을 골라 맡긴다. 맡은 직원이 있으면 그 직원과 관리자만 다른 직원으로 바꿀 수 있다."""
+    _guard(db, user, r)
+    if r.status == "REJECTED":
+        raise RequestError("ALREADY", "이미 반려한 신청입니다", 409)
+    if user_id not in {s["user_id"] for s in staff(db, r.org_id)}:
+        raise RequestError("STAFF", "배정할 수 없는 직원입니다")
+    before = r.handled_by
+    r.status, r.handled_by, r.handled_at = "CLAIMED", uuid.UUID(user_id), datetime.now(timezone.utc)
+    audit(db, org_id=r.org_id, actor_id=user.user_id, action="service_request.assign", target_type="service_request", target_id=r.request_id,
+          detail={"no": r.request_no, "from": str(before) if before else None, "to": user_id})
+
+
 def release(db, user, r: ServiceRequest) -> None:
     """맡은 것을 내려놓거나, 반려한 신청을 되살린다."""
     _guard(db, user, r)
@@ -323,7 +347,7 @@ def member_for(db, user_id, org_id):
 def _detail(r: ServiceRequest) -> str:
     """콜 내용. 신청인 이름·연락처는 넣지 않는다(신청 기록에서만 보임)."""
     v = [f"{r.visit1_date} {PARTS[r.visit1_part]}"] + ([f"{r.visit2_date} {PARTS[r.visit2_part]}"] if r.visit2_date else [])
-    rows = [("신청 장비", f"{r.model} · S/N {r.serial_no}"), ("장비 상태", STATES[r.device_state]), ("에러 코드", r.error_code), ("발생", r.occurred),
+    rows = [("신청 장비", r.model + (f" · S/N {r.serial_no}" if r.serial_no else "")), ("사전 방문", PRE_VISIT.get(r.pre_visit)), ("장비 상태", STATES[r.device_state]), ("에러 코드", r.error_code), ("발생", r.occurred),
             ("설치 위치", r.location), ("해 본 조치", r.tried), ("방문 희망", " / ".join(v)), ("방문 시 참고", r.visit_note)]
     return "\n".join([r.symptom, *[f"{k}: {x}" for k, x in rows if x]])
 

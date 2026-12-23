@@ -139,7 +139,7 @@ export function Shell({ children }: { children: ReactNode }) {
                     {n.href === "/personal-agent" && badge && badge.total > 0 && <span className="nav-badge" aria-label={`확인할 것 ${badge.total}건`}
                       title={`답해야 할 질문 ${badge.questions} · 읽지 않은 브리핑 ${badge.briefings_unread} · 미처리 업무 ${badge.tasks_open}`}>{badge.total > 99 ? "99+" : badge.total}</span>}
                     {n.href === "/chat" && badge && badge.questions > 0 && <span className="nav-badge" aria-label={`답해야 할 질문 ${badge.questions}건`} title="답해야 할 질문">{badge.questions}</span>}
-                    {n.href === "/requests" && badge && (badge.requests_new || 0) > 0 && <span className="nav-badge" aria-label={`맡을 직원이 없는 신청 ${badge.requests_new}건`} title="아직 아무도 맡지 않은 거래처 신청">{badge.requests_new}</span>}</Link>
+                    {n.href === "/requests" && badge && (badge.requests_new || 0) > 0 && <span className="nav-badge" aria-label={`처리할 신청 ${badge.requests_new}건`} title="아직 아무도 맡지 않았거나 내가 맡은 신청">{badge.requests_new}</span>}</Link>
                 </div>
               ))}
             </div>
