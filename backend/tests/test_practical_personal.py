@@ -123,6 +123,7 @@ def test_daily_briefing_scheduler_and_own_chat(scenario,monkeypatch):
 def test_queued_account_disable(scenario,monkeypatch):
     d,staff,_=scenario
     monkeypatch.setattr(get_settings(),'personal_agent_scheduler_enabled',True)
+    monkeypatch.setattr(get_settings(),'personal_briefing_weekdays_only',False)   # 주말에 돌려도 같은 결과(평일 규칙은 따로 시험)
     uid,aid,_=users(d);day=practical.today()
     schedule(staff);jid=enqueue_for(aid,day)
     with SessionLocal() as db:
@@ -139,6 +140,7 @@ def test_worker_process_restart_preserves_daily_briefing(scenario,monkeypatch):
     from app.models import User,WorkJob
     d,staff,admin=scenario
     monkeypatch.setattr(get_settings(),"personal_agent_scheduler_enabled",True)
+    monkeypatch.setattr(get_settings(),'personal_briefing_weekdays_only',False)   # 주말에 돌려도 같은 결과(평일 규칙은 따로 시험)
     uid,aid,_=users(d);day=practical.today()
     schedule(staff)
     task=create(staff,customer_id=d["ref"])
@@ -185,6 +187,7 @@ def test_briefing_qc_cal_staff_note_provenance(scenario,monkeypatch):
     from app.models import QcResult,CalEvent,CustomerNote
     d,staff,_=scenario
     monkeypatch.setattr(get_settings(),"personal_agent_scheduler_enabled",True)
+    monkeypatch.setattr(get_settings(),'personal_briefing_weekdays_only',False)   # 주말에 돌려도 같은 결과(평일 규칙은 따로 시험)
     uid,aid,oid=users(d);day=practical.today()
     event(staff,d["ref"])
     with SessionLocal() as db:

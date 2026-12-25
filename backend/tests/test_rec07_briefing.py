@@ -103,6 +103,7 @@ def test_global_switch_off_stops_enqueue_and_execution(scenario, monkeypatch):
     uid, aid, _ = users(d)
     schedule(staff)
     day = practical.today() + timedelta(days=32)
+    monkeypatch.setattr(get_settings(), "personal_briefing_weekdays_only", False)   # 주말에 돌려도 같은 결과(평일 규칙은 따로 시험)
     monkeypatch.setattr(get_settings(), "personal_agent_scheduler_enabled", False)
     with SessionLocal() as db:
         assert personal.enqueue_due(db, personal.slot(day, "08:00")) == 0
