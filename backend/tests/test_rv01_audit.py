@@ -78,6 +78,7 @@ def test_saved_write_is_reported_when_model_fails_afterwards(staff_a, monkeypatc
         n["i"] += 1
         return real.handle_request(req) if n["i"] == 1 else httpx.Response(503, json={})
     monkeypatch.setattr(direct_agent, "GEMINI_TRANSPORT", httpx.MockTransport(handler))
+    monkeypatch.setattr(direct_agent, "BUSY_WAITS", (0, 0, 0))
     _, r, b = run(staff_a, "통화 기록해줘")
     saved = _count("4") - before
     assert saved == 1, "저장 자체는 커밋됨(재현 전제)"

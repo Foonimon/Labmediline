@@ -389,6 +389,16 @@ def _hermes_recent(c):
     return [dict(zip(keys, r)) for r in _rows(c, _HERMES_RECENT)]
 
 
+_CHAT_FAILURES = """SELECT (created_at AT TIME ZONE 'Asia/Seoul')::date::text, coalesce(error_code, 'UNKNOWN'), count(*),
+       string_agg(DISTINCT plan->'ai_first_failed'->>'calls', ' | ')
+FROM agent_runs WHERE status = 'FAILED' AND created_at >= now() - interval '30 days' GROUP BY 1, 2 ORDER BY 1 DESC, 2"""
+
+
+def _chat_failures(c):
+    """HT-602 직원 AI 답변 실패(30일): 날짜·사유 코드·건수·호출별 상태만(대화·오류 문구 없음)."""
+    return [dict(zip(("day", "code", "count", "calls"), r)) for r in _rows(c, _CHAT_FAILURES)]
+
+
 _COACH = """SELECT created_at::text, status, coalesce(last_error, '') <> '', checkpoint->'result'->>'reviewed', checkpoint->'result'->>'signals', checkpoint->'result'->>'unhappy',
        checkpoint->'result'->'changes', checkpoint->'result'->'dropped', checkpoint->'result'->>'error'
 FROM work_jobs WHERE kind = 'HERMES_COACH' ORDER BY created_at DESC LIMIT 20"""
@@ -445,6 +455,7 @@ QUERIES = {
     "sr-force-approve": ("SR Owner 강제 승인 내역(리포트 번호·원본 쪽·거래처 결정 방식, 이름·내용 없음)", _sr_force),
     "mail-status": ("메일 발송 설정 여부·최근 발송 결과(계정·비밀번호·주소 없음)", _mail_status),
     "gemini-budget": ("Gemini 하루 비용 상한 — 오늘 경로·용도별 호출 수·비용, 무료 키 설정 여부(키 값 없음)", _gemini_budget),
+    "chat-failures": ("직원 AI 답변 실패 30일(날짜·사유 코드·건수·호출별 상태만)", _chat_failures),
     "answer-coach": ("직원 대화 답변 개선 검토 최근 20건(건수·상태만, 대화·규칙 내용 없음)", _answer_coach),
     "hermes-recent": ("Hermes 지시·자동 점검 최근 20건(시각·상태·종류·오류 코드·답 길이·지문, 내용 없음)", _hermes_recent),
     "assignment-managers": ("배정 추천 받는 사람 설정 확인(건수만, 이름 없음)", _assignment_managers),

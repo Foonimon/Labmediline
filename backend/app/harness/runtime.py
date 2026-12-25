@@ -166,7 +166,9 @@ def _direct_agent(db, run, sess, user, umsg, text, task, allowed, findings, t0):
         except Exception:
             pass
         run = db.get(AgentRun, run.run_id)
-        run.plan = {**(run.plan or {}), "execution_route": "DIRECT_AGENT", "ai_first_failed": {"reason": f"DIRECT_{code}", "mode": "DIRECT_AGENT"}}
+        run.plan = {**(run.plan or {}), "execution_route": "DIRECT_AGENT", "ai_first_failed": {
+            "reason": f"DIRECT_{code}", "mode": "DIRECT_AGENT", "calls": (getattr(e, "calls", None) or [])[-20:],   # HT-602: 호출별 상태·오류 문구
+            **({"detail": e.detail} if str(code).startswith("GEMINI_HTTP") and getattr(e, "detail", None) else {})}}
         db.commit()
         return (code, trace)
     cancelled = _cancelled(db, run)   # 지시서 §17.3: 답이 끝나기 전에 중단을 눌렀으면 부분 답변으로 남기고 실행은 CANCELLED 유지
@@ -178,6 +180,8 @@ def _direct_agent(db, run, sess, user, umsg, text, task, allowed, findings, t0):
         evidence["web"] = out["web_evidence"]
     # Owner 2026-11-30: 직접 경로에 규칙 엔진 후처리(답 고쳐 쓰기)는 두지 않는다. 지시서 §6(2026-12-16): 회사 DB 주장(기록 번호·건수·
     # 완료 주장)만 실제 도구 결과와 대조해 기록·표시한다(fact_check — 근거 없는 번호는 모델에게 한 번 되돌려 확인). 권한은 도구 실행 시 서버 강제.
+    if out.get("model_error"):   # 도구를 빼고 다시 보내 답은 나갔지만 AI 서버가 요청을 거부(400)했던 이유(HT-602)
+        run.plan = {**(run.plan or {}), "model_error": out["model_error"]}
     run.model_id = out["model_id"]
     run.verification = out.get("verification") or {"status": "NOT_RUN", "mode": "DIRECT_AGENT_FACTCHECK"}
     run.retrieval = {"direct_agent": {"usage": out["usage"], "transport": out["transport"], "tools": [t["tool"] for t in tools_used]},

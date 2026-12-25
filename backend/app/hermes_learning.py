@@ -242,6 +242,20 @@ def record_regression_run(db, actor: User, results: list[dict], harness: str = "
 
 
 # ------------------------------------------------------------------ §14 도구 공백 신호
+def _model_errors(db, org_id, since) -> list[dict]:
+    """HT-602: AI 서버가 돌려준 오류(최근 10건) — 상태 코드·오류 문구·호출별 상태. 질문·답은 넣지 않는다."""
+    p = AgentRun.plan
+    rows = db.scalars(select(AgentRun).where(AgentRun.org_id == org_id, AgentRun.created_at >= since,
+                                             (p["model_error"].astext.is_not(None)) | (p["ai_first_failed"]["calls"].astext.is_not(None)))
+                      .order_by(AgentRun.created_at.desc()).limit(10))
+    out = []
+    for r in rows:
+        f = r.plan.get("ai_first_failed") or {}
+        out.append({"at": r.created_at.isoformat(), "answered": not f, "reason": f.get("reason") or "DIRECT_GEMINI_HTTP_400", "calls": f.get("calls"),
+                    "detail": f.get("detail") or r.plan.get("model_error")})
+    return out
+
+
 def tool_gap_signals(db, org_id, days: int = 14, limit: int = 2000) -> dict:
     """직원 AI 실행 기록에서 도구 부족·반복·오류 신호를 집계(대화 본문은 넣지 않음 — 도구 이름·상태·인수 요약만)."""
     since = _now() - timedelta(days=days)
@@ -251,6 +265,7 @@ def tool_gap_signals(db, org_id, days: int = 14, limit: int = 2000) -> dict:
     sigs: dict = {}
     fact = {}
     failed = {}
+    busy = 0
     repeated = 0
     runs = 0
     for m in msgs:
@@ -260,8 +275,9 @@ def tool_gap_signals(db, org_id, days: int = 14, limit: int = 2000) -> dict:
             continue
         runs += 1
         if route == "DIRECT_AGENT_FAILED":
-            r = str((b.get("ai_first_failed") or {}).get("reason") or b.get("error") or "UNKNOWN")[:60]
+            r = str(b.get("error_code") or (b.get("ai_first_failed") or {}).get("reason") or b.get("error") or "UNKNOWN")[:60]
             failed[r] = failed.get(r, 0) + 1
+        busy += bool((b.get("agent_usage") or {}).get("busy_retries"))
         repeated += int((b.get("agent_usage") or {}).get("repeated_calls") or 0)
         v = (b.get("verification") or {}).get("status")
         if v:
@@ -293,6 +309,7 @@ def tool_gap_signals(db, org_id, days: int = 14, limit: int = 2000) -> dict:
     for c in fb["repeated_causes"]:
         hints.append({"signal": "FEEDBACK_" + c["cause"], "detail": f"피드백 원인 '{c['label']}' {c['count']}회 반복"})
     return {"days": days, "answers": runs, "tools": rows[:40], "repeated_queries": rep, "fact_check": fact, "failed_runs": failed,
+            "model_errors": _model_errors(db, org_id, since), "recovered_after_busy": busy,
             "repeated_calls": repeated, "feedback": {k: fb[k] for k in ("feedback_by_kind", "by_cause", "open")}, "hints": hints,
             "next": "기존 도구·스킬·검색 개선으로 해결되는지 먼저 판단하고, 신규 도구가 필요하면 propose_task(action_type NEW_TOOL, proposal{...})"}
 

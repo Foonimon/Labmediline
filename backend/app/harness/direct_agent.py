@@ -494,6 +494,22 @@ def _retry_delay(r, cap: float = 20.0):
     return sec if sec <= cap else None
 
 
+BUSY = (500, 502, 503, 504)
+BUSY_WAITS = (2, 5, 10)   # HT-602: 모든 모델이 혼잡(5xx)이면 이만큼(초) 기다렸다 첫 모델부터 다시 — 답변 1건에 최대 3번
+
+
+def _error_text(r) -> str:
+    """AI 서버가 돌려준 오류 문구(개인정보 가림, 짧게) — 원인 확인용."""
+    from ..hermes_bridge import redact
+    try:
+        d = r.json()
+        e = (d[0] if isinstance(d, list) else d).get("error") or {}
+        t = f"{e.get('status') or ''} {e.get('message') or ''}".strip()
+    except (ValueError, AttributeError, IndexError, KeyError):
+        t = ""
+    return redact(re.sub(r"\s+", " ", t or r.text or ""))[0][:300]
+
+
 def _gemini_post(client, url, body, key, wait, on_text):
     """스트리밍 요청. SSE 면 본문 조각을 on_text 로 흘리고 도구 호출 조각을 합친다. JSON 응답(시험 transport 등)도 받는다.
     반환: (응답, assistant message, usage)."""
@@ -600,6 +616,7 @@ def _gemini(ctx, system, msgs, specs, max_rounds, trace, budget, on_text=None):
     fns = [{"type": "function", "function": {"name": s["name"], "description": s["description"], "parameters": s["schema"]}} for s in specs]
     conv = [{"role": "system", "content": system}, *msgs]
     usage = {"rounds": 0, "models": [], "calls": [], "budget_mode": lane["mode"]}
+    ctx.model_usage = usage   # 실패해도 호출 기록을 남긴다(HT-602)
     client = httpx.Client(transport=GEMINI_TRANSPORT, timeout=httpx.Timeout(45.0, connect=10.0)) if GEMINI_TRANSPORT else httpx.Client(timeout=httpx.Timeout(45.0, connect=10.0))
     model_idx = 0
     guard = RepeatGuard()
@@ -645,7 +662,7 @@ def _gemini(ctx, system, msgs, specs, max_rounds, trace, budget, on_text=None):
             _call_log(usage, models[model_idx], r.status_code, t0, ctx)
             if r.status_code != 200:
                 gemini_budget.release(lane)   # 거절된 호출은 과금 없음 → 예약 반환
-            if r.status_code in (404, 429, 500, 502, 503, 504) and model_idx + 1 < len(models):   # 404 = 모델 이름 없음 → 다음 모델
+            if r.status_code in (404, 429, *BUSY) and model_idx + 1 < len(models):   # 404 = 모델 이름 없음 → 다음 모델
                 usage["models"].append({"model": models[model_idx], "status": r.status_code})
                 model_idx += 1
                 continue
@@ -660,7 +677,19 @@ def _gemini(ctx, system, msgs, specs, max_rounds, trace, budget, on_text=None):
                     time.sleep(wait_s)
                     model_idx = 0
                     continue
+            if r.status_code in BUSY and usage.get("busy_retries", 0) < len(BUSY_WAITS):
+                # HT-602: 거절된 호출만 다시 보낸다 — 이미 실행한 도구(저장 포함)의 결과는 conv 에 있어 다시 실행되지 않는다
+                wait_s = BUSY_WAITS[usage.get("busy_retries", 0)]
+                if wait_s + 5 < budget.remaining():
+                    usage["busy_retries"] = usage.get("busy_retries", 0) + 1
+                    log.info("direct_agent busy_wait trace=%s status=%s seconds=%s", ctx.trace_id, r.status_code, wait_s)
+                    if on_text:
+                        on_text(f"(AI 서버가 혼잡해 {wait_s}초 뒤 다시 시도합니다…)")
+                    time.sleep(wait_s)
+                    model_idx = 0
+                    continue
             if r.status_code == 400:
+                ctx.model_error = _error_text(r)
                 # 2026-12-16 운영 사고: 도구 스키마 하나를 Gemini 가 거부하면 모든 채팅이 400. 원인 문구를 남기고(대화 내용 아님),
                 # 새로 추가한 도구를 빼고 한 번 다시 보내 채팅 자체는 계속 되게 한다.
                 log.warning("direct_agent gemini_400 trace=%s body=%s", ctx.trace_id, (r.text or "")[:800].replace("\n", " "))
@@ -669,7 +698,7 @@ def _gemini(ctx, system, msgs, specs, max_rounds, trace, budget, on_text=None):
                     fns = [f for f in fns if f["function"]["name"] not in NEW_TOOLS]
                     continue
             if r.status_code != 200:
-                raise AgentError(f"GEMINI_HTTP_{r.status_code}", r.text[:200])
+                raise AgentError(f"GEMINI_HTTP_{r.status_code}", _error_text(r))
             usage["rounds"] += 1
             usage["input_tokens"] = usage.get("input_tokens", 0) + int(u.get("prompt_tokens") or 0)
             usage["output_tokens"] = usage.get("output_tokens", 0) + int(u.get("completion_tokens") or 0)
@@ -837,6 +866,7 @@ def run(db, user, sess, run_obj, umsg, text, allowed, *, provider: str, allow_sc
                                                            on_text=lambda t: live.set_text(run_obj.run_id, t))
         except Exception as e:
             e.trace = trace  # FX-02
+            e.calls = [c["status"] for c in (getattr(ctx, "model_usage", None) or {}).get("calls") or []]
             raise
         finally:
             live.clear(run_obj.run_id)
@@ -851,6 +881,6 @@ def run(db, user, sess, run_obj, umsg, text, allowed, *, provider: str, allow_sc
         web_sources = web_sources + [{"url": r["url"], "title": r["title"], "is_mock": r["is_mock"]} for r in web_evidence["results"]]
     verification = fact_check.check(answer, trace, fact_check.context_text(msgs[:-1]) + "\n" + text, web_sources,   # 지시서 §6 최종 대조
                                     write_claim=unbacked_write_claim(answer, trace))
-    return {"answer_rules": [answer_coach.tag(r) for r in learned], "inbox": inbox_ids, "web": web, "web_evidence": web_evidence, "answer": answer, "model_id": model_id, "provider": provider, "transport": transport,
+    return {"model_error": getattr(ctx, "model_error", None), "answer_rules": [answer_coach.tag(r) for r in learned], "inbox": inbox_ids, "web": web, "web_evidence": web_evidence, "answer": answer, "model_id": model_id, "provider": provider, "transport": transport,
             "is_demo": transport == "MOCK_HTTP", "usage": usage, "trace": trace, "web_sources": web_sources,
             "web_available": web_on, "verification": verification}

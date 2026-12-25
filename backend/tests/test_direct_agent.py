@@ -103,6 +103,7 @@ def test_scope_is_enforced_on_tool_calls(staff_b, gemini_on):
 def test_model_failure_is_reported_without_rule_engine_answer(staff_a, gemini_on, monkeypatch):
     """Owner 2026-11-30: 직접 경로 실패 시 규칙 엔진이 정상 답변처럼 대신 응답하지 않는다."""
     direct_agent.GEMINI_TRANSPORT = httpx.MockTransport(lambda req: httpx.Response(503, json={}))
+    monkeypatch.setattr(direct_agent, "BUSY_WAITS", (0, 0, 0))
     called = []
     monkeypatch.setattr(test_ai.TestAIProvider, "generate", lambda self, req: called.append(1) or ModelResponse(status="ERROR", provider="test_gemini"))
     sid, run = run_chat(staff_a, "다온의원 장비 알려줘", provider="test_gemini")
