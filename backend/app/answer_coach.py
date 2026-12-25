@@ -31,7 +31,7 @@ KIND, RULE = "HERMES_COACH", "ANSWER_RULE"
 ROUTES = ("DIRECT_AGENT", "DIRECT_AGENT_CANCELLED", "DIRECT_AGENT_FAILED")
 MAX_SIGNAL, MAX_PLAIN, MIN_PLAIN = 12, 6, 8          # 한 번에 읽는 대화: 불만 신호 12 + 평범한 대화 6, 신호가 없으면 8건 쌓였을 때
 MAX_RULES, MAX_RULE_CHARS, MAX_WORDINGS = 20, 200, 3  # 같은 문제에 규칙 문장을 3번까지 고쳐 써 보고, 그래도 안 되면 개발 요청
-FIRST_DAYS, CALL_SECONDS = 14, 240
+FIRST_DAYS, CALL_SECONDS, RETRY_MINUTES = 14, 240, 10
 STATUS = {"ACTIVE": "적용 중", "HARM": "역효과로 중지", "RETIRED": "폐기", "ESCALATED": "규칙으로 해결 안 됨 · 개발 제안", "OWNER_OFF": "Owner 가 끔"}
 SIGNALS = {"COMPLAINT": "고쳐 달라거나 못마땅해하는 말", "REPEAT": "같은 질문을 다시 함", "STOPPED": "답변을 중단시킴", "FAILED": "답변 생성 실패", "FEEDBACK": "'문제 알리기'를 누름"}
 _COMPLAIN = re.compile(
@@ -373,7 +373,7 @@ def enqueue(db, owner: User):
 
 def maybe_run(db, by_owner: bool = False) -> str:
     """서버 주기 점검(작업 루프)과 Owner 의 '지금 검토'. 돌려주는 값은 사유."""
-    from .hermes_bridge import killed
+    from .hermes_bridge import health, killed
     s = get_settings()
     if not on():
         return "disabled"
@@ -386,13 +386,16 @@ def maybe_run(db, by_owner: bool = False) -> str:
     if len(last) >= s.hermes_coach_per_day and last[-1].created_at > _now() - timedelta(days=1):
         return "day_limit"
     if not by_owner:
-        if last and last[0].created_at > _now() - timedelta(minutes=s.hermes_coach_interval_minutes):
+        missed = last and (((last[0].checkpoint or {}).get("result") or {}).get("error") or last[0].status != "SUCCEEDED")   # Hermes 답을 받지 못했으면 곧 다시
+        if last and last[0].created_at > _now() - timedelta(minutes=RETRY_MINUTES if missed else s.hermes_coach_interval_minutes):
             return "too_soon"
         if db.scalar(select(WorkJob.job_id).where(WorkJob.org_id == owner.org_id, WorkJob.kind.like("HERMES\\_%", escape="\\"), WorkJob.status.in_(("QUEUED", "RUNNING"))).limit(1)):
             return "busy"
     got = collect(db, owner.org_id, cursor(db, owner.org_id))
     if not got["hot"] and len(got["plain"]) < (1 if by_owner else MIN_PLAIN):
         return "nothing"
+    if not health().get("reachable"):   # 배포 직후처럼 Hermes 가 아직 켜지지 않음 — 횟수를 쓰지 않고 다음 점검 때
+        return "hermes_down"
     enqueue(db, owner)
     db.commit()
     return "enqueued"

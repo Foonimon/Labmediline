@@ -28,6 +28,7 @@ def _clean(monkeypatch):
         monkeypatch.setattr(s, k, v)
     monkeypatch.setattr(hb, "killed", lambda db, org: False)
     monkeypatch.setattr(hb.BREAKER, "allow", lambda: True)
+    monkeypatch.setattr(hb, "health", lambda: {"reachable": True})
     with SessionLocal() as db:
         db.execute(delete(WorkJob).where(WorkJob.kind == ac.KIND))
         db.execute(delete(MemoryVersion).where(MemoryVersion.subject_type == ac.RULE))
@@ -260,11 +261,22 @@ def test_schedule(monkeypatch):
     monkeypatch.setattr(ac, "cursor", lambda db, org: datetime.now(timezone.utc) - timedelta(minutes=6))
     _talk("staff.a", ("user", "합성이력"), ("assistant", "긴 답"), ("user", "일정시험 제대로 줘"))
     with SessionLocal() as db:
+        with monkeypatch.context() as m:                                                 # 배포 직후 Hermes 가 아직 안 켜짐
+            m.setattr(hb, "health", lambda: {"reachable": False})
+            assert ac.maybe_run(db) == "hermes_down"
         assert ac.maybe_run(db) == "enqueued" and ac.maybe_run(db) == "running"
         j = ac._jobs(db, _user(db, "admin").org_id)[0]
         j.status = "SUCCEEDED"
         db.commit()
         assert ac.maybe_run(db) == "too_soon"
+        j.created_at = datetime.now(timezone.utc) - timedelta(minutes=11)
+        db.commit()
+        assert ac.maybe_run(db) == "too_soon"
+        j.checkpoint = {"result": {"error": "CALL_FAILED"}}                              # 답을 못 받은 검토는 10분 뒤 다시
+        db.commit()
+        assert ac.maybe_run(db) == "enqueued"
+        db.delete(ac._jobs(db, _user(db, "admin").org_id)[0])
+        db.commit()
         monkeypatch.setattr(s, "hermes_coach_per_day", 1)
         assert ac.maybe_run(db, by_owner=True) == "day_limit"
         monkeypatch.setattr(s, "hermes_chat_review_enabled", False)

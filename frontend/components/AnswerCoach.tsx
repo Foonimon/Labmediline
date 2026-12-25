@@ -6,7 +6,7 @@ import { errMsg, Pill, useToast } from "@/components/ui";
 
 const CHANGE: Record<string, string> = { add: "새 규칙", revise: "고쳐 씀", retire: "폐기", harm: "역효과로 중지", escalate: "개발 제안", evidence: "적용 범위 넓힘" };
 const RUN: Record<string, string> = { enqueued: "검토를 시작했습니다", running: "이미 검토하고 있습니다", nothing: "지난 검토 뒤 새로 읽을 대화가 없습니다",
-  day_limit: "오늘 검토 횟수를 모두 썼습니다", disabled: "Hermes 또는 대화 검토가 꺼져 있습니다" };
+  day_limit: "오늘 검토 횟수를 모두 썼습니다", hermes_down: "Hermes 서버가 응답하지 않습니다. 잠시 뒤 다시 눌러 주세요", disabled: "Hermes 또는 대화 검토가 꺼져 있습니다" };
 
 /** 규칙의 지금 상태를 한 문장으로. 재발 0건이어도 붙은 답이 적으면 효과가 있다고 말하지 않는다. */
 function effect(r: any): string {
