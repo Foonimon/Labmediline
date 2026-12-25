@@ -191,6 +191,7 @@ def _direct_agent(db, run, sess, user, umsg, text, task, allowed, findings, t0):
     blocks = {"provider": run.provider, "is_demo": out["is_demo"], "model_id": out["model_id"], "evidence": evidence,
               "verification": run.verification, "trace_id": run.trace_id, "execution_route": "DIRECT_AGENT",
               "agent_usage": out["usage"], "web_available": out["web_available"], "web_search": out.get("web"), "task": (run.plan or {}).get("task"),
+              **({"answer_rules": out["answer_rules"]} if out.get("answer_rules") else {}),   # 어떤 답변 규칙이 붙은 답인지(효과 측정)
               **({"task_status": ts} if ts else {})}
     # AI 가 만든 초안·등록 제안은 채팅 카드로 직원이 확정(원본 trace 의 전체 결과 사용)
     ok = [t for t in out["trace"] if (t.get("result") or {}).get("status") == "OK"]

@@ -20,6 +20,7 @@ from .identify import norm_key
 from .models import Customer, CustomerAlias, Device, ServiceRequest, User, WorkJob
 
 KIND = "HERMES_REQUEST"
+ISOLATED = (KIND, "HERMES_COACH")   # 돌아가는 동안 Hermes 도구를 모두 막는 작업(외부인 글·직원 대화를 읽음)
 CALL_SECONDS = 240
 STALE = timedelta(hours=2)
 CAUTION = "AI가 신청 내용만 보고 만든 참고 안내입니다. 장비 덮개를 열거나 부품을 만지지 마시고, 이상한 소리·냄새·누수가 있으면 사용을 멈추고 담당 직원에게 연락해 주세요. 검사 결과 보고 여부는 검사실 기준에 따라 판단해 주세요."
@@ -31,7 +32,7 @@ _UNSAFE = re.compile(r"분해|(덮개|커버|뚜껑|패널)\S*\s*(를|을)?\s*(�
 def _running(db, org_id, own: bool, me=None):
     return db.scalar(select(func.count()).select_from(WorkJob).where(
         WorkJob.org_id == org_id, WorkJob.status == "RUNNING", WorkJob.lease_until > func.now(), WorkJob.job_id != (me or uuid.UUID(int=0)),
-        WorkJob.kind == KIND if own else (WorkJob.kind.like("HERMES\\_%", escape="\\") & (WorkJob.kind != KIND)))) or 0
+        WorkJob.kind.in_(ISOLATED) if own else (WorkJob.kind.like("HERMES\\_%", escape="\\") & WorkJob.kind.not_in(ISOLATED)))) or 0
 
 
 def mcp_blocked(db, org_id) -> bool:
@@ -41,11 +42,20 @@ def mcp_blocked(db, org_id) -> bool:
 def wait_turn(db, org_id) -> None:
     """다른 Hermes 호출 직전: 사전 검토가 돌고 있으면 끝날 때까지 기다린다(그동안은 도구가 막혀 있으므로)."""
     from . import jobs
-    if jobs.current_job.get() and db.scalar(select(WorkJob.kind).where(WorkJob.job_id == jobs.current_job.get())) == KIND:
+    if jobs.current_job.get() and db.scalar(select(WorkJob.kind).where(WorkJob.job_id == jobs.current_job.get())) in ISOLATED:
         return
     end = time.monotonic() + CALL_SECONDS + 60
     while _running(db, org_id, own=True) and time.monotonic() < end:
         time.sleep(1)
+
+
+def busy(db, j) -> bool:
+    """다른 Hermes 작업이 돌고 있으면 이 작업을 시도 횟수를 쓰지 않고 뒤로 미룬다."""
+    if not (_running(db, j.org_id, own=False) or _running(db, j.org_id, own=True, me=j.job_id)):
+        return False
+    j.status, j.attempts, j.locked_by, j.lease_until = "QUEUED", j.attempts - 1, None, datetime.now(timezone.utc) + timedelta(seconds=20)
+    db.commit()
+    return True
 
 
 # ---------------------------------------------------------------- 작업 넣기
@@ -158,9 +168,7 @@ def safe_guide(lines: list[str], names: set[str], own: str = "") -> tuple[list[s
 def execute(db, j) -> None:
     from . import hermes_bridge, jobs
     from .comparison_hermes import parse
-    if _running(db, j.org_id, own=False):   # Owner·직원 요청이 먼저 — 시도 횟수를 쓰지 않고 뒤로
-        j.status, j.attempts, j.locked_by, j.lease_until = "QUEUED", j.attempts - 1, None, datetime.now(timezone.utc) + timedelta(seconds=20)
-        db.commit()
+    if busy(db, j):   # Owner·직원 요청이 먼저
         return
     r = db.get(ServiceRequest, j.ref_id)
     if not r or r.purged_at or r.status == "REJECTED":

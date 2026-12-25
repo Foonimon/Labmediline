@@ -251,6 +251,9 @@ def _dispatch(db: Session, j: WorkJob) -> None:
     elif j.kind == "HERMES_REQUEST":
         from .request_precheck import execute as request_precheck
         request_precheck(db, j)
+    elif j.kind == "HERMES_COACH":
+        from .answer_coach import execute as answer_coach
+        answer_coach(db, j)
     elif j.kind == "HERMES_COMPARISON":
         from .comparison_hermes import execute as comparison_read
         comparison_read(db, j)
@@ -396,6 +399,12 @@ def _maybe_hermes_auto() -> None:
             hb.maybe_auto(db)
     except Exception as e:  # noqa: BLE001 — 점검 실패가 작업 루프를 멈추지 않게
         print(f"[jobs] hermes auto skip — {type(e).__name__}: {str(e)[:120]}", flush=True)
+    try:   # Owner 2026-12-25: 직원↔Gemini 대화에서 배우는 답변 개선 검토
+        from . import answer_coach
+        with SessionLocal() as db:
+            answer_coach.maybe_run(db)
+    except Exception as e:  # noqa: BLE001
+        print(f"[jobs] answer coach skip — {type(e).__name__}: {str(e)[:120]}", flush=True)
 
 
 def _maybe_backup() -> None:

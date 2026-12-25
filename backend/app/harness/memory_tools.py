@@ -153,7 +153,7 @@ def _commit(db, user, sess, prop: dict, approval_message_id) -> dict:
     hermes_verify.enqueue_finding(db, user, sess.session_id, prop["target"], tid)   # 사내 DB 반영 전 Hermes 웹 검수(정책 유지)
     return out
 NOTE_PENDING = "Hermes 웹 검수 대기"
-_HIDDEN = ("HERMES_SKILL", "HERMES_OPS")   # Hermes 전용(스킬·운영 기억) — 직원 공용 지식 검색 제외(지시서 §12)
+_HIDDEN = ("HERMES_SKILL", "HERMES_OPS", "ANSWER_RULE")   # Hermes 전용(스킬·운영 기억)·답변 규칙(한 직원에게만 적용되는 것도 있음) — 직원 공용 지식 검색 제외(지시서 §12)
 PENDING_TYPE = "WEB_FINDING_PENDING"   # Hermes 웹 검수 전(검색 대상 아님) → 통과 시 WEB_FINDING, 불일치 시 WEB_FINDING_REJECTED
 
 

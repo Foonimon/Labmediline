@@ -1,6 +1,7 @@
 "use client";
 // 지시서 PART B(§12~§16): Hermes 학습·자율 개선 — 답변 피드백·반복 원인·회귀 사례, 개선 제안 단계·개발 명세, 업무 스킬 버전·활성·복구.
 import { useState } from "react";
+import { AnswerCoach } from "@/components/AnswerCoach";
 import { api } from "@/lib/api";
 import { errMsg, Pill, useApi, useToast } from "@/components/ui";
 
@@ -9,7 +10,7 @@ const STAGE: Record<string, string> = { DISCOVERED: "발견", ANALYZED: "분석"
 const OWNER_NEXT: Record<string, string[]> = { DISCOVERED: ["REJECTED"], ANALYZED: ["REJECTED"], PROPOSED: ["DISCUSSING", "APPROVED", "REJECTED"],
   DISCUSSING: ["APPROVED", "REJECTED"], APPROVED: ["DEVELOPING", "REJECTED"], DEVELOPING: ["TESTING"], TESTING: ["DEPLOYED", "DEVELOPING"], DEPLOYED: ["DEVELOPING"] };
 const KIND: Record<string, string> = { CORRECT: "정확함", WRONG: "잘못됨", INSUFFICIENT: "부족함", WRONG_DEVICE: "다른 장비", STALE: "지난 정보",
-  NOT_EXECUTED: "실행 안 됨", SOURCE_MISMATCH: "원본과 다름" };
+  NOT_EXECUTED: "실행 안 됨", SOURCE_MISMATCH: "원본과 다름", REACTION: "대화에서 찾은 불만" };
 const SKILL: Record<string, string> = { CANDIDATE: "후보", EVALUATED: "평가 통과", EVAL_FAILED: "평가 실패", ACTIVE: "활성" };
 
 export function HermesLearning() {
@@ -33,6 +34,8 @@ export function HermesLearning() {
   const props: any[] = (d.proposals || []).filter((p: any) => p.has_proposal || p.stage);
   return <div className="card" style={{ marginTop: 16 }}>
     <h3>학습·개선 <span className="note">(지시서 §12~§16 — 모델 재학습이 아니라 검증된 지식·스킬·평가 사례를 쌓고 고칩니다)</span></h3>
+    {d.coach && <AnswerCoach d={d.coach} reload={q.reload} />}
+    <h4 style={{ marginTop: 16 }}>답변 피드백</h4>
     <div className="row" style={{ gap: 8, flexWrap: "wrap" }}>
       <Pill kind={fb.open ? "p-warn" : "p-ok"}>분류 대기 피드백 {fb.open || 0}건</Pill>
       {Object.entries(fb.feedback_by_kind || {}).map(([k, n]: any) => <Pill key={k}>{KIND[k] || k} {n}</Pill>)}

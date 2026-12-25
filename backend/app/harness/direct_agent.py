@@ -795,6 +795,7 @@ def _claude(ctx, system, msgs, specs, max_rounds, trace, web_on, budget, on_text
 
 def run(db, user, sess, run_obj, umsg, text, allowed, *, provider: str, allow_schedule_write: bool) -> dict:
     from . import gemini_web, grounding_guard
+    from .. import answer_coach
     s = get_settings()
     ctx = tools.ToolContext(db=db, user=user, allowed=allowed, trace_id=run_obj.trace_id,
                             calendar_run_id=run_obj.run_id if allow_schedule_write else None)
@@ -810,8 +811,9 @@ def run(db, user, sess, run_obj, umsg, text, allowed, *, provider: str, allow_sc
     system = system_prompt(user, web, today) + ANSWER_MODES.get((sess.settings or {}).get("answer_mode") or "AUTO", ANSWER_MODES["AUTO"])
     if (sess.settings or {}).get("purpose") == INTERNAL_PURPOSE:
         system += INTERNAL_GUIDE
+    learned = answer_coach.for_user(db, user)   # 직원 반응에서 배운 답변 규칙(Owner 2026-12-25)
     mem_text, inbox_ids = memory_context(db, user, sess)
-    system += mem_text + confirmed_context(sess, allowed) + recent_work_context(db, user, sess, allowed)
+    system += answer_coach.prompt_part(learned) + mem_text + confirmed_context(sess, allowed) + recent_work_context(db, user, sess, allowed)
     msgs = history(db, sess, umsg, s.chat_agent_history_turns, allowed, web_ok=provider != "claude") + [{"role": "user", "content": text}]
     trace: list = []
     ctx.trace, ctx.context = trace, fact_check.context_text(msgs)
@@ -849,6 +851,6 @@ def run(db, user, sess, run_obj, umsg, text, allowed, *, provider: str, allow_sc
         web_sources = web_sources + [{"url": r["url"], "title": r["title"], "is_mock": r["is_mock"]} for r in web_evidence["results"]]
     verification = fact_check.check(answer, trace, fact_check.context_text(msgs[:-1]) + "\n" + text, web_sources,   # 지시서 §6 최종 대조
                                     write_claim=unbacked_write_claim(answer, trace))
-    return {"inbox": inbox_ids, "web": web, "web_evidence": web_evidence, "answer": answer, "model_id": model_id, "provider": provider, "transport": transport,
+    return {"answer_rules": [answer_coach.tag(r) for r in learned], "inbox": inbox_ids, "web": web, "web_evidence": web_evidence, "answer": answer, "model_id": model_id, "provider": provider, "transport": transport,
             "is_demo": transport == "MOCK_HTTP", "usage": usage, "trace": trace, "web_sources": web_sources,
             "web_available": web_on, "verification": verification}

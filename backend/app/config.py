@@ -62,6 +62,8 @@ class Settings(BaseSettings):
     hermes_verify_enabled: bool = False
     hermes_verify_db_answers: bool = False  # Owner 2026-12-07 C: 자동 검수는 웹검색 답변만. 내부 DB 답변 자동 검증은 이 값으로만 다시 켬  # Hermes 검증(내부 DB 근거 답변 사후 검증 + 웹 자료 사내 DB 반영 전 검수, Owner 2026-12-07) — 운영 Railway 변수로 켬
     hermes_staff_delegation_enabled: bool = False  # 직원 → Hermes 위임(Owner 2026-12-07 OD-01 변경) — 운영은 Railway 변수로 켬
+    hermes_coach_per_day: int = 6              # 직원↔Gemini 대화에서 배우는 답변 개선 검토 하루 횟수(Owner 2026-12-25, 0=끔). hermes_chat_review_enabled 도 켜져야 함
+    hermes_coach_interval_minutes: int = 180   # 검토 사이 최소 간격
     hermes_chat_review_enabled: bool = False  # OD-03 업무 채팅 원문 검수 — 직원 고지 확인(Owner) 후에만 켬
     backup_enabled: bool = False       # 매일 논리 덤프·주기 복원 시험(P1-T7). 운영 api 서비스에서만 켬
     pg_bin_dir: str = "/usr/lib/postgresql/18/bin"  # PostgreSQL 18 도구(서버와 같은 메이저 버전)

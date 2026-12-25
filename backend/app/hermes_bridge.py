@@ -143,7 +143,8 @@ AUTO_PROMPT = """[자동 점검 — Owner 가 사전 승인한 자율 처리(Own
 4-0) 배정 대기(담당자 없는 방문 일정)가 있으면 owner_action recommend_assignment {all_pending: true} 로 엔지니어 후보를 배정 담당 관리자에게 보낸다(배정은 하지 않음).
 4-1) 직원에게 보낸 질문에 답이 왔으면(owner_action questions_asked) 그 답대로 처리한다(예: 병원 확인 → comparison_store 로 거래처 연결·확정). 답이 애매하면 다시 묻는다(ask_staff).
 4-2) 학습·개선(지시서 §12~§16, learning 묶음): 작업 전 skills_list 의 활성 스킬 절차를 따른다. answer_feedback 의 새 피드백은 질문·답·도구 상태를
-   보고 classify_feedback(원인·조치, 교정 답이 확실하면 register_regression=true)로 분류한다. 리포트 데이터 오류면 근거 확인 후 교정, 도구 부족이
+   보고 classify_feedback(원인·조치, 교정 답이 확실하면 register_regression=true)로 분류한다. 리포트 데이터 오류면 근거 확인 후 교정.
+   'REACTION' 은 직원 대화에서 자동으로 찾은 불만이다 — 원인을 확인해 고치되, 보고·제안에 대화 내용이나 직원 이름을 쓰지 않는다. 도구 부족이
    반복되면(feedback_repeats·tool_gap_signals) propose_task(action_type NEW_TOOL, proposal{...})로 Owner 에게 제안한다(같은 제안 반복 금지).
    사후 검수를 통과한 리포트에서 다른 직원에게 도움이 될 경험은 case_knowledge(사실/직원 경험 가설 구분, 같은 모델·적용 조건)로 남기고,
    검수에서 배운 오류·품질 문제는 ops_memory_save 로 남긴다. 웹 자료는 기억·스킬·사례 지식에 넣지 않는다.
@@ -577,8 +578,8 @@ def _mcp_call(db: Session, agent: User, name: str, args: dict) -> dict:
     if killed(db, agent.org_id):
         raise PermissionError("KILLED")
     from . import request_precheck
-    if request_precheck.mcp_blocked(db, agent.org_id):   # 외부인이 쓴 신청 글을 읽는 동안에는 어떤 도구도 쓰지 못한다
-        raise ValueError("온라인 접수 사전 검토 중에는 도구를 쓸 수 없습니다. 주어진 자료만으로 답하세요")
+    if request_precheck.mcp_blocked(db, agent.org_id):   # 외부인 신청 글·직원 대화를 읽는 동안에는 어떤 도구도 쓰지 못한다
+        raise ValueError("사전 검토 중에는 도구를 쓸 수 없습니다. 주어진 자료만으로 답하세요")
     if name == "get_system_status":
         return system_status(db, agent.org_id)
     if name == "list_failed_jobs":

@@ -32,6 +32,7 @@ CAUSES = {"SEARCH_FAIL": "검색 실패", "DATA_ERROR": "데이터 자체의 오
           "INTENT": "사용자 의도 해석 실패", "PROMPT_SKILL": "프롬프트 또는 스킬 문제"}
 REMEDIES = {"DATA_FIX": "데이터 교정", "SEARCH_IMPROVE": "검색 개선", "SKILL_IMPROVE": "스킬 개선", "TOOL_PROPOSAL": "도구 제안",
             "DEV_REQUEST": "개발 요청", "NONE": "조치 없음"}
+REACTION = "직원 대화에서 찾은 불만(자동 감지)"   # code FB-REACTION — answer_coach
 FB_VERSION = "answer-feedback-1"
 SKILL_TYPE, OPS_TYPE, CASE_TYPE = "HERMES_SKILL", "HERMES_OPS", "CASE_KNOWLEDGE"
 HIDDEN_FROM_STAFF = (SKILL_TYPE, OPS_TYPE)     # 직원 공용 지식 검색에서 제외(운영·스킬은 Hermes 전용)
@@ -142,7 +143,7 @@ def feedback_items(db, org_id, reader: User | None = None, status: str = "OPEN",
     out = []
     for it, case in rows:
         kind = (it.code or "").removeprefix("FB-")
-        out.append({"item_id": str(it.item_id), "kind": kind, "label": FEEDBACK.get(kind, kind), "note": it.message, "status": it.status,
+        out.append({"item_id": str(it.item_id), "kind": kind, "label": REACTION if kind == "REACTION" else FEEDBACK.get(kind, kind), "note": it.message, "status": it.status,
                     "cause": it.target, "cause_label": CAUSES.get(it.target or ""), "corrected": it.expected, "analysis": it.actual,
                     "case_no": case.case_no, "created_at": case.created_at.isoformat() if case.created_at else None, **_qa(db, it)})
     if reader is not None and out:
@@ -175,6 +176,8 @@ def classify(db, actor: User, item_id, cause: str, remedy: str, corrected: str =
         qa = _qa(db, it)
         inp = {"question": qa["question"], "answer": qa["answer"], "web_grounded": qa["web_grounded"], "tools": qa["tools"],
                "fact_check": qa["fact_check"], "message_id": qa["message_id"], "feedback": it.code, "kind": "AGENT_ANSWER"}
+        if it.code == "FB-REACTION":   # 직원이 제출한 것이 아니라 대화에서 찾은 것 — 원문을 평가 자료에 옮기지 않는다
+            inp |= {"question": it.message, "answer": None}
         if reg is None:
             reg = RegressionCase(org_id=actor.org_id, case_id=case.case_id, input=inp, expected=it.expected,
                                  failure_codes=[it.code, cause], registered_by=actor.user_id)
@@ -644,9 +647,10 @@ def present(db, m: MemoryVersion) -> dict:
 
 def summary(db, org_id) -> dict:
     """Hermes 화면 '학습·개선' 패널."""
+    from . import answer_coach
     from .hermes_bridge import TASK_KIND, task_dict
     props = list(db.scalars(select(WorkJob).where(WorkJob.org_id == org_id, WorkJob.kind == TASK_KIND).order_by(WorkJob.created_at.desc()).limit(30)))
-    return {"feedback": repeats(db, org_id, 30), "skills": skills(db, org_id, include_history=True),
+    return {"coach": answer_coach.overview(db, org_id), "feedback": repeats(db, org_id, 30), "skills": skills(db, org_id, include_history=True),
             "proposals": [task_dict(j) | {"stage": (j.checkpoint or {}).get("stage"), "has_proposal": bool((j.checkpoint or {}).get("proposal"))} for j in props],
             "case_knowledge": db.scalar(select(func.count(func.distinct(MemoryVersion.subject_id))).where(
                 MemoryVersion.org_id == org_id, MemoryVersion.subject_type == CASE_TYPE)) or 0,

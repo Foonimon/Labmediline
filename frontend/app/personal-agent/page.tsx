@@ -159,6 +159,7 @@ function AgentChat({ initialId }: { initialId: string | null }) {
       {!items.length && !loadErr && <div className={s.hello}>
         <h3>{me?.name ? `${me.name}님, ` : ""}오늘 무엇을 정리할까요?</h3>
         <p className="note">보고서는 내 업무 활동·실무 업무·일정 기록으로만 작성합니다. 기록이 없으면 없다고 알려 드립니다. 아래 버튼을 누르면 요청 문장이 입력창에 채워집니다.</p>
+        <p className="note">더 나은 답을 위해 Hermes 가 이름·연락처를 가린 업무 대화를 검토합니다. 다른 직원에게는 보이지 않습니다. 답이 틀리면 그대로 말하거나 답변 아래 '문제 알리기'를 눌러 주세요.</p>
       </div>}
       {items.map(m => <Bubble key={m.message_id + m.seq} m={m} selected={false} sessionId={sid || ""} onSelect={() => {}}
         onOpen={() => { if (sid) location.href = `/chat?s=${sid}`; }} onChoice={(c, label) => void send(label, c)} />)}

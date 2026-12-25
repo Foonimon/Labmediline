@@ -16,6 +16,8 @@
 | POST | `/api/admin/asset-reconcile/preview` | Preview | asset-reconcile |
 | POST | `/api/admin/asset-reconcile/refresh` | Refresh | asset-reconcile |
 | GET | `/api/admin/audit` | Audit Log |  |
+| POST | `/api/admin/hermes/answer-rules/run` | Coach Run | hermes |
+| POST | `/api/admin/hermes/answer-rules/{rule_id}` | Coach Rule | hermes |
 | GET | `/api/admin/hermes/changes` | Hermes Changes | hermes |
 | POST | `/api/admin/hermes/changes/{audit_id}/undo` | Hermes Change Undo | hermes |
 | GET | `/api/admin/hermes/cleanup` | Cleanup List | hermes |

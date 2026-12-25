@@ -290,6 +290,7 @@ export default function ChatPage() {
                 <div className="hello">
                   <h2><span className="mark" aria-hidden="true" />{me.name}님, 무엇을 도와드릴까요?</h2>
                   <p className="note" style={{ margin: 0 }}>검색 명령 없이 자연스럽게 말하면 병원·장비를 식별해 승인 이력을 조회합니다. 대화 내용은 업무 기록(Staging)으로 정리됩니다.</p>
+                  <p className="note" style={{ margin: 0 }}>더 나은 답을 위해 Hermes 가 이름·연락처를 가린 업무 대화를 검토합니다. 다른 직원에게는 보이지 않습니다. 답이 틀리면 그대로 말하거나 답변 아래 '문제 알리기'를 눌러 주세요.</p>
                   <div className="sugg">{SUGG.map((t) => <button key={t} onClick={() => { setText(t); taRef.current?.focus(); }}>{t}</button>)}</div>
                 </div>
               )}

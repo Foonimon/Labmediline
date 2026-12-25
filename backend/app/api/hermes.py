@@ -140,6 +140,29 @@ def learning(admin: User = Depends(require_owner), db: Session = Depends(get_db)
     return hl.summary(db, admin.org_id)
 
 
+class RuleIn(BaseModel):
+    action: str = Field(pattern="^(off|on|share)$")
+
+
+@router.post("/api/admin/hermes/answer-rules/run")
+def coach_run(admin: User = Depends(require_owner), db: Session = Depends(get_db)):
+    """직원 대화 답변 개선 검토를 지금 시작(하루 횟수 안에서)."""
+    from .. import answer_coach
+    return {"result": answer_coach.maybe_run(db, by_owner=True)}
+
+
+@router.post("/api/admin/hermes/answer-rules/{rule_id}")
+def coach_rule(rule_id: str, body: RuleIn, admin: User = Depends(require_owner), db: Session = Depends(get_db)):
+    """직원 반응에서 배운 답변 규칙: 끄기·다시 켜기·모두에게 적용."""
+    from .. import answer_coach
+    try:
+        out = answer_coach.owner_set(db, admin, parse_uuid(rule_id), body.action)
+    except answer_coach.CoachError as e:
+        raise err(404, "NOT_FOUND", str(e))
+    db.commit()
+    return out
+
+
 @router.get("/api/admin/hermes/tasks/{task_id}/dev-spec")
 def dev_spec(task_id: str, admin: User = Depends(require_owner), db: Session = Depends(get_db)):
     """승인된 개선 제안 → Claude Code 개발세션에 줄 개발 명세(복사해 전달 — 자동 연결 없음)."""
