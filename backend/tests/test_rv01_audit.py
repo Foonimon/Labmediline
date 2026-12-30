@@ -21,7 +21,9 @@ _DAYS = {}
 
 def _day(k):
     """시험 실행마다 겹치지 않는 과거 날짜(이전 실행 기록과 중복 판정되지 않게)."""
-    return _DAYS.setdefault(k, (_d(2020, 1, 1) + _td(days=_r.randrange(0, 1800))).isoformat())
+    if k not in _DAYS:   # 같은 실행의 다른 시험과도 겹치지 않게 다시 뽑는다
+        _DAYS[k] = next(d for d in iter(lambda: (_d(2020, 1, 1) + _td(days=_r.randrange(0, 1800))).isoformat(), None) if d not in _DAYS.values())
+    return _DAYS[k]
 
 
 ACT = lambda cid, d: {"activity_type": "CALL", "occurred_on": _day(d), "customer_id": cid, "detail": "RV01 합성 통화"}  # noqa: E731
