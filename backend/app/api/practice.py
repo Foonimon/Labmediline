@@ -120,7 +120,8 @@ def activity_dict(db, a: WorkActivity) -> dict:
             "duration_min": a.duration_min, "travel_min": a.travel_min, "face_to_face": a.face_to_face, "purpose": a.purpose,
             "detail": a.detail, "action": a.action, "result": a.result, "follow_up": a.follow_up,
             "progress_status": a.progress_status, "resolution_status": a.resolution_status,
-            "confirmation_status": a.confirmation_status, "review_status": a.review_status, "version": a.version,
+            "confirmation_status": a.confirmation_status, "version": a.version,
+            "review_status": a.review_status if a.source_message_ids or a.review_status != "PENDING_AI" else "NOT_NEEDED",   # 대화 원문이 없으면 독립 검수 대상이 아님(표시만)
             "co_performers": _co(a), "incident_ref": {"type": a.incident_ref_type, "id": str(a.incident_ref_id)} if a.incident_ref_id else None,
             "links": [{"target_type": l.target_type, "target_id": str(l.target_id)} for l in db.scalars(
                 select(WorkActivityLink).where(WorkActivityLink.activity_id == a.activity_id).order_by(WorkActivityLink.target_type))]}
@@ -245,7 +246,5 @@ def confirm_activity(activity_id: str, user: User = Depends(current_user), db: S
     from .. import reviewer
     if a.source_message_ids:   # 화면·Hermes 로 만든 세팅 활동은 대조할 원문 대화가 없다
         reviewer.enqueue_activity(db, a)  # 독립 검수(켜져 있을 때만, 작업 큐가 처리). 꺼져 있으면 PENDING_AI 유지
-    else:
-        a.review_status = "NOT_NEEDED"
     db.commit()
     return activity_dict(db, a)

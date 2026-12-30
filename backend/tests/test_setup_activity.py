@@ -104,7 +104,7 @@ def test_hermes_registers_and_records_in_one_action(cfg):
         for who in (None, "없는사람" + uuid.uuid4().hex[:4]):
             _, out = _call(c, "setup_customer", args | {"performer": who})
             assert out["error"] == "NEED_PERFORMER" and _act(name) is None
-        err, out = _call(c, "setup_customer", args)
+        err, out = _call(c, "setup_customer", args | {"confirm_new": True})   # 무작위 이름끼리 비슷해질 수 있어 새 곳임을 밝힌다
         assert not err and out["customer_registered"] and out["activity"]["activity_type"] == "SETUP", out
         a = _act(name)
         assert a.performer_user_id == _uid() and a.confirmation_status == "DRAFT" and a.detail == "장비 배치 협의"

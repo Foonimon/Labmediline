@@ -119,7 +119,7 @@ def aggregate(db, user, *, start: date, end: date, group: str = "month", scope: 
              for r in rows]
     cov = db.execute(select(func.count(case((WorkActivity.confirmation_status == "CONFIRMED", 1))).label("confirmed"),
                             func.count(case((WorkActivity.confirmation_status == "DRAFT", 1))).label("draft"),
-                            func.count(case(((WorkActivity.confirmation_status == "CONFIRMED") & (WorkActivity.review_status == "PENDING_AI"), 1))).label("pending"),
+                            func.count(case(((WorkActivity.confirmation_status == "CONFIRMED") & (WorkActivity.review_status == "PENDING_AI") & (WorkActivity.source_message_ids != []), 1))).label("pending"),
                             func.count(case(((WorkActivity.confirmation_status == "CONFIRMED") & (WorkActivity.review_status == "FLAGGED"), 1))).label("flagged"))
                      .where(*base)).one()
     from . import activity_participants as ap
