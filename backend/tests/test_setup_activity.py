@@ -45,7 +45,8 @@ def test_card_registration_records_setup_and_device(staff_a):
         assert db.scalar(select(func.count()).select_from(WorkActivityLink).where(WorkActivityLink.activity_id == a.activity_id)) == 1
         assert db.scalar(select(func.count()).select_from(WorkActivityRevision).where(WorkActivityRevision.activity_id == a.activity_id)) == 2
     # 직원이 확인하면 확정. 대조할 원문 대화가 없으니 독립 검수로 보내지 않는다
-    assert staff_a.post(f"/api/activities/{a.activity_id}/confirm").json()["confirmation_status"] == "CONFIRMED"
+    c = staff_a.post(f"/api/activities/{a.activity_id}/confirm").json()
+    assert (c["confirmation_status"], c["review_status"]) == ("CONFIRMED", "NOT_NEEDED")
     with SessionLocal() as db:
         assert db.scalar(select(WorkJob).where(WorkJob.ref_id == a.activity_id)) is None
 

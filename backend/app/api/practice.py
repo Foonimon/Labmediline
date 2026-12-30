@@ -245,5 +245,7 @@ def confirm_activity(activity_id: str, user: User = Depends(current_user), db: S
     from .. import reviewer
     if a.source_message_ids:   # 화면·Hermes 로 만든 세팅 활동은 대조할 원문 대화가 없다
         reviewer.enqueue_activity(db, a)  # 독립 검수(켜져 있을 때만, 작업 큐가 처리). 꺼져 있으면 PENDING_AI 유지
+    else:
+        a.review_status = "NOT_NEEDED"
     db.commit()
     return activity_dict(db, a)

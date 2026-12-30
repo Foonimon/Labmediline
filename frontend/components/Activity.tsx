@@ -25,7 +25,7 @@ export function ActivityCard({ id, initial }: { id: string; initial?: any }) {
         {a.confirmation_status === "DRAFT"
           ? <button className="btn sm pri" onClick={(e) => { e.stopPropagation(); confirm(); }}>내용 확인(확정)</button>
           : <span className="tag">{a.confirmation_status === "CONFIRMED" ? "직원 확인됨" : a.confirmation_status}</span>}
-        <span className="note">독립 검수: {a.review_status === "PENDING_AI" ? "대기" : a.review_status}</span>
+        <span className="note">독립 검수: {a.review_status === "PENDING_AI" ? "대기" : a.review_status === "NOT_NEEDED" ? "해당 없음(대화 원문 없음)" : a.review_status}</span>
       </div>
     </div>
   );
