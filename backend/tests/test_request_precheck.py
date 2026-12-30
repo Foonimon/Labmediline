@@ -4,7 +4,7 @@ import uuid
 from datetime import datetime, timedelta, timezone
 
 import pytest
-from sqlalchemy import select
+from sqlalchemy import select, update
 
 from app import hermes_bridge as hb
 from app import jobs
@@ -353,8 +353,16 @@ def test_type_is_filled_for_requests_reviewed_before(monkeypatch, staff_a):
         r = db.get(ServiceRequest, rid)
         r.ai_note = {k: v for k, v in r.ai_note.items() if not k.startswith("type")}
         before = r.ai_note
+        db.execute(update(WorkJob).where(WorkJob.kind == pc.KIND, WorkJob.status.in_(("QUEUED", "RUNNING"))).values(status="CANCELLED"))
         db.commit()
-        assert pc.fill_types(db) >= 1
+        waiting = uuid.UUID(_send(_form()).json()["key"])                     # 새 신청이 기다리면 양보한다
+        assert pc.fill_types(db) == 0
+        db.execute(update(WorkJob).where(WorkJob.ref_id == waiting).values(status="CANCELLED"))
+        db.commit()
+        monkeypatch.setattr(get_settings(), "request_precheck_per_day", 2)    # 하루 한도의 절반을 넘기지 않는다
+        assert pc.fill_types(db) == 0
+        monkeypatch.setattr(get_settings(), "request_precheck_per_day", 100000)
+        assert pc.fill_types(db) == 1
     assert _item(staff_a, rid)["type_state"] == "WAIT"
     monkeypatch.setattr(hb, "_call", lambda *a, **k: (json.dumps(ANSWER | {"summary": "바뀌면 안 됨", "type": "AS", "type_reason": "전원 고장 문의입니다."}, ensure_ascii=False), {}))
     n = _job(rid).job_no

@@ -75,20 +75,22 @@ def enqueue(db, r: ServiceRequest, user_id=None) -> bool:
 
 
 def fill_types(db) -> int:
-    """구분 기능 전에 메모가 만들어진 신청에 설치·AS 구분만 채운다(최근 30일, 한 번에 3건, 신청당 한 번)."""
-    since = datetime.now(timezone.utc) - timedelta(days=30)
-    rows = db.scalars(select(ServiceRequest).where(ServiceRequest.created_at >= since, ServiceRequest.status != "REJECTED", ServiceRequest.purged_at.is_(None),
-                                                   ServiceRequest.ai_note["status"].astext == "DONE", ~ServiceRequest.ai_note.has_key("type"))
-                      .order_by(ServiceRequest.created_at.desc()).limit(3).with_for_update(skip_locked=True))
-    n = 0
-    for r in rows:
-        note = r.ai_note
-        if not enqueue(db, r):
-            break
-        r.ai_note = {**note, "type": None, "type_only": datetime.now(timezone.utc).isoformat()}
-        n += 1
+    """구분 기능 전에 메모가 만들어진 신청에 설치·AS 구분만 채운다(최근 30일, 신청당 한 번).
+    새 신청의 검토가 늦어지지 않게 줄이 비었을 때 한 건씩, 하루 한도의 절반까지만 쓴다."""
+    now = datetime.now(timezone.utc)
+    jobs_ = select(func.count()).select_from(WorkJob).where(WorkJob.kind == KIND)
+    r = db.scalar(select(ServiceRequest).where(ServiceRequest.created_at >= now - timedelta(days=30), ServiceRequest.status != "REJECTED", ServiceRequest.purged_at.is_(None),
+                                               ServiceRequest.ai_note["status"].astext == "DONE", ~ServiceRequest.ai_note.has_key("type"))
+                  .order_by(ServiceRequest.created_at.desc()).limit(1).with_for_update(skip_locked=True))
+    if r is None or db.scalar(jobs_.where(WorkJob.status.in_(("QUEUED", "RUNNING")))) \
+            or db.scalar(jobs_.where(WorkJob.org_id == r.org_id, WorkJob.created_at >= now - timedelta(days=1))) >= get_settings().request_precheck_per_day // 2:
+        return 0
+    note = r.ai_note
+    if not enqueue(db, r):
+        return 0
+    r.ai_note = {**note, "type": None, "type_only": now.isoformat()}
     db.commit()
-    return n
+    return 1
 
 
 def status(r: ServiceRequest) -> str | None:
