@@ -27,6 +27,13 @@ class DraftMasterChangeIn(BaseModel):
     new_model: str | None = None
     new_serial_no: str | None = None
     reason: str
+    # Owner 2026-12-30: 신규 거래처 등록과 함께 남길 세팅 업무 활동(CREATE_CUSTOMER 만). 말한 것만
+    setup_detail: str | None = None
+    setup_result: str | None = None
+    setup_date: str | None = Field(default=None, pattern=r"^\d{4}-\d{2}-\d{2}$")
+    setup_start: str | None = Field(default=None, pattern=r"^(?:[01]\d|2[0-3]):[0-5]\d$")
+    setup_end: str | None = Field(default=None, pattern=r"^(?:[01]\d|2[0-3]):[0-5]\d$")
+    record_setup: bool = True  # false = 예전부터 거래하던 곳을 뒤늦게 등록하는 경우만
 
     @model_validator(mode="after")
     def contract(self):
@@ -120,7 +127,12 @@ def draft_master_change(ctx, a: DraftMasterChangeIn):
         old.parse_notes = (old.parse_notes or []) + [{"pair_request_id": str(new.request_id)}]
         made += [old, new]
     elif a.operation == "CREATE_CUSTOMER":  # Owner 2026-12-01: 장비 없이 거래처만 신규 등록
-        made.append(make("CREATE", "CUSTOMER", None, changes, ["거래처 단독 신규 — 같은 이름이 있으면 지역으로 구분"]))
+        from ..setup_activity import SetupInfo
+        try:
+            setup = SetupInfo(record=a.record_setup, occurred_on=a.setup_date, start_time=a.setup_start, end_time=a.setup_end, detail=a.setup_detail, result=a.setup_result)
+        except ValueError:
+            return _out("ERROR", ctx, error="SETUP_TOO_LONG")
+        made.append(make("CREATE", "CUSTOMER", None, changes, ["거래처 단독 신규 — 같은 이름이 있으면 지역으로 구분", {"setup": setup.model_dump(exclude_none=True)}]))
     else:  # CREATE_DEVICE
         made.append(make("CREATE", "DEVICE", None,
                          {"customer_id": {"new": str(cust.customer_id), "new_label": cust.canonical_name},
@@ -216,8 +228,17 @@ def submit_master_change(ctx, a: SubmitMasterChangeIn):
     mc.grant_creator_scope(db, req, user)
     audit(db, org_id=user.org_id, actor_id=user.user_id, action="master_change.direct_create", target_type=req.target_type.lower(),
           target_id=req.target_id, trace_id=ctx.trace_id, detail={"code": req.request_code, "by": "AI"})
+    from .. import setup_activity
+    run, sess = _run_and_session(ctx)
+    req.session_id = req.session_id or (sess.session_id if sess else None)
+    try:
+        with db.begin_nested():
+            act = setup_activity.on_applied(db, req, message_ids=[run.user_message_id] if run else [])
+        note = {"setup_activity_id": str(act.activity_id), "setup_activity": "신규 거래처 세팅 업무 활동 초안도 함께 저장됨 — 다시 기록하지 말 것. 직원이 '업무 활동'에서 확인"} if act else {}
+    except setup_activity.SetupError as e:   # 거래처 등록은 그대로 두고 활동만 다시 묻는다
+        note = {"setup_activity": f"세팅 업무 활동은 저장하지 못함: {e}"}
     db.flush()
-    return _out("OK", ctx, records=[_summary(db, req) | {"result": "실제 등록 완료"}], total=1, source_ids=[str(req.target_id)])
+    return _out("OK", ctx, records=[_summary(db, req) | {"result": "실제 등록 완료"} | note], total=1, source_ids=[str(req.target_id)])
 
 
 class ClassifyAttachmentIn(BaseModel):
@@ -407,7 +428,7 @@ def link_record_material(ctx, a: LinkMaterialIn):
 
 
 # ------------------------------------------------------------------ C14 공통 업무 활동(A34, 0018)
-ACTIVITY_TYPES = ("VISIT", "REMOTE", "CALL", "EDUCATION", "SALES_CONTACT", "QUOTE", "DEMO", "INSTALL", "INTERNAL", "OTHER")
+ACTIVITY_TYPES = ("VISIT", "REMOTE", "CALL", "EDUCATION", "SALES_CONTACT", "QUOTE", "DEMO", "INSTALL", "SETUP", "INTERNAL", "OTHER")   # SETUP = 신규 거래처 세팅(Owner 2026-12-30)
 
 
 class RecordActivityIn(BaseModel):
@@ -484,6 +505,18 @@ def record_activity(ctx, a: RecordActivityIn):
     start, end = at(a.start_time), at(a.end_time)
     if start and end and end < start:
         return _out("ERROR", ctx, error="END_BEFORE_START")
+    from .. import setup_activity
+    draft = setup_activity.draft_of(db, a.customer_id, user.user_id) if a.activity_type == "SETUP" else None
+    if draft:   # 거래처 등록 때 만든 세팅 초안이 있으면 새로 만들지 않고 거기에 보충한다
+        from ..api.practice import activity_dict
+        try:
+            with db.begin_nested():
+                setup_activity.fill(db, draft, user, setup_activity.SetupInfo(occurred_on=a.occurred_on, start_time=a.start_time, end_time=a.end_time,
+                                    detail="\n".join(x for x in (a.detail, a.action) if x)[:2000] or None, result=a.result, follow_up=a.follow_up),
+                                    message_ids=[run.user_message_id])
+        except setup_activity.SetupError as e:
+            return _out("ERROR", ctx, error="INVALID_TIME", detail=str(e))
+        return _out("OK", ctx, records=[activity_dict(db, draft) | {"note": "거래처 등록 때 만든 세팅 초안에 보충함 — 직원이 카드에서 확인하면 확정"}], total=1)
     # FX-01: 같은 직원의 활동 저장은 직렬화(동시 실행 중복 방지) 후, 같은 날·거래처·유형·시작시각 활동이 있으면 저장하지 않고 알린다.
     from sqlalchemy import text as _sql
     db.execute(_sql("select pg_advisory_xact_lock(hashtext(:k))"), {"k": f"activity:{user.user_id}"})

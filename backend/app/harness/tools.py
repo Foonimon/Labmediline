@@ -691,7 +691,7 @@ LIVE_REGISTRY = {
     "register_asset_holding": (_wt.RegisterHoldingIn, _wt.register_asset_holding,
         "보류함 장비를 직원이 확인한 거래처(customer_id)·S/N 으로 DB 등록. 같은 S/N 장비가 있으면 연결만. 사용자가 등록을 원할 때만."),
     "record_activity": (_wt.RecordActivityIn, _wt.record_activity,
-        "직원이 한 업무(방문·원격·통화·교육·영업 접촉·견적·설치 등)를 공통 업무 활동 초안으로 기록(직원 확인 후 확정). 말한 값만 넣는다."),
+        "직원이 한 업무(방문·원격·통화·교육·영업 접촉·견적·설치·신규 거래처 세팅(SETUP) 등)를 공통 업무 활동 초안으로 기록(직원 확인 후 확정). 말한 값만 넣는다."),
     "link_record_material": (_wt.LinkMaterialIn, _wt.link_record_material,
         "QC·Cal 기록에 쓴 물질(Control·Calibrator·Reagent)의 제품명·Lot 연결. 원문에서 읽힌 값만."),
     "save_personal_memory": (_mt.SavePersonalMemoryIn, _mt.save_personal_memory,

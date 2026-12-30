@@ -237,6 +237,59 @@ def link_pending_sr(db, owner, a):
     return sr_link.run(db, owner, a, allow_new=not autonomous_job(db, owner.org_id))
 
 
+def setup_customer(db, owner, a):
+    """신규 거래처 등록 + '신규 거래처 세팅' 업무 활동을 한 번에(Owner 2026-12-30). 이미 등록된 거래처면 활동만 만든다."""
+    import uuid
+
+    from . import setup_activity as sa, sr_link
+    from .api.practice import activity_dict
+    from .models import Customer
+    if autonomous_job(db, owner.org_id):
+        return {"error": "OWNER_INSTRUCTION_ONLY", "message": "거래처 등록·업무 활동 기록은 사장님 지시 처리 중에만 합니다"}
+    who = str(a.get("performer") or "").strip()
+    if not who:
+        return {"error": "NEED_PERFORMER", "message": "누가 세팅했는지 performer(직원 이름·이메일, 사장님 본인이면 'OWNER')를 넣으세요. 모르면 추측하지 말고 Owner 에게 물으세요"}
+    from .service_requests import staff
+    people = staff(db, owner.org_id)
+    if who.upper() == "OWNER":
+        found = [owner]
+    else:
+        users = [db.get(User, uuid.UUID(p["user_id"])) for p in people]
+        found = [u for u in users if who.lower() in (u.email.lower(), str(u.user_id))] or [u for u in users if u.name.replace(" ", "") == who.replace(" ", "")] \
+            or [u for u in users if len(who) >= 2 and who.replace(" ", "") in u.name.replace(" ", "")]
+    if len(found) != 1:
+        return {"error": "NEED_PERFORMER", "message": f"'{who}' 직원을 한 명으로 정할 수 없습니다", "staff": people}
+    try:
+        info = sa.SetupInfo(**{k: a[k] for k in ("occurred_on", "start_time", "end_time", "detail", "result", "follow_up") if a.get(k)})
+    except ValueError:
+        return {"error": "BAD_SETUP", "message": "occurred_on 은 YYYY-MM-DD, start_time·end_time 은 HH:MM, 글은 2000자 이하"}
+    registered = False
+    if a.get("customer_id"):
+        c = db.get(Customer, uuid.UUID(str(a["customer_id"])))
+        if not c or c.org_id != owner.org_id:
+            return {"error": "NOT_FOUND", "message": "customer_id 거래처가 없습니다"}
+    else:
+        name = " ".join(str(a.get("name") or "").split())
+        if not name:
+            return {"error": "NEED_NAME", "message": "새 거래처 name(과 region) 또는 등록된 거래처 customer_id 가 필요합니다"}
+        near = sr_link.similar(db, owner.org_id, name)
+        if near and not a.get("confirm_new"):
+            return {"error": "CHOOSE_CUSTOMER", "message": "비슷한 거래처가 이미 있음 — 같은 곳이면 customer_id, 다른 곳이면 confirm_new:true 로 다시 호출", "similar": near}
+        c = sr_link.register_customer(db, owner, name, a.get("region"), str(a.get("reason") or "Owner 지시 — 신규 거래처 세팅"), "Hermes 등록(신규 거래처 세팅)")
+        registered = True
+    before = sa.find(db, c.customer_id)
+    if before and before.performer_user_id == found[0].user_id and before.confirmation_status == "DRAFT":
+        act, done = sa.fill(db, before, owner, info), "세팅 초안에 보충함"
+    elif before:
+        act, done = before, "이미 있는 세팅 활동이라 바꾸지 않음"
+    else:
+        act = sa.create(db, c, found[0], owner, info, fact=f"거래처 {'등록' if registered else '확인'}: {c.canonical_name}" + (f" ({c.region})" if c.region else ""))
+        done = "세팅 활동 초안을 만듦"
+    db.flush()
+    return {"customer_registered": registered, "customer_id": str(c.customer_id), "customer": c.canonical_name, "activity_result": done, "activity": activity_dict(db, act),
+            "next": f"{found[0].name} 직원이 '업무 활동' 화면에서 내용을 확인하면 확정됩니다"}
+
+
 # Owner 2026-12-14: "헤르메스가 모든 오너의 요청사항을 전부 수행할 수 있는 도구를 허용 — 막은 건 자체적으로 하려 할 때"
 # Owner 2026-12-15 D3: "헤르메스는 사실상 모든 권한을 갖고 나에게 보고만 — 웹페이지 안 모든 사항을 수정·등록·삭제" → 사이트 전체 허용.
 # 남기는 안전장치(Owner 확인): Hermes 자기 제어(비상 중지·자기 지시·MCP)와 사장님 본인 로그인·비밀번호.
@@ -701,6 +754,8 @@ ACTIONS = {
     "link_pending_sr": (link_pending_sr, "대기 서비스리포트 일괄 처리: 원문(OCR) 병원명으로 거래처 연결 → 등록되지 않은 거래처는 새로 등록 → 승인, 이미 승인된 리포트의 빈 장비도 연결 "
                         "{all_pending: true | document_id | candidate_ids, items?: [{candidate_id, customer_id? | new_customer_name?(대리점은 '대리점명(병원명)'), confirm_new?, region?, visit_date?, model?, device_id?} "
                         "| {report: 'SR-0001', device_id}], approve?: true, register_new?: true, include_approved?, reason} — need_decision 은 원본을 보고 직접 정해 items 로 다시 호출(Owner 에게 불가라고 답하지 않음)"),
+    "setup_customer": (setup_customer, "신규 거래처 등록과 '신규 거래처 세팅' 업무 활동 기록을 한 번에 {name, region?, confirm_new? | customer_id(이미 등록된 거래처면 활동만), performer(세팅한 직원 이름·이메일 | 'OWNER'), "
+                       "occurred_on?: 'YYYY-MM-DD', start_time?, end_time?: 'HH:MM', detail?, result?, follow_up?, reason?} — 들은 내용만 넣고, 수행자를 모르면 묻는다"),
     "split_report": (split_report, "한 건으로 뭉친 서비스리포트 분리 {report: 'SR-0002', parts: [건별 {symptom, suspected_cause, confirmed_cause, action, outcome, follow_up}], reason} — 첫 건은 기존 리포트 개정, 나머지는 새 리포트. 대화 원문(read_report_source)에 있는 내용만"),
     "hermes_read": (hermes_read, "업로드 자료(손글씨 포함) Hermes 판독 {document_ids? | candidate_ids? | all_pending: true, record_types?}"),
     "confirm_hermes_values": (confirm_hermes_values, "Owner 가 원본 대조 후 Hermes 판독값 확인 {candidate_ids | all: true} → 승인 가능"),

@@ -45,16 +45,24 @@ def _join(body: str, meta: dict) -> str:
     return (body or "").strip() + META + json.dumps(meta, ensure_ascii=False, default=str)
 
 
+def _co_calls(user: User):
+    """내가 공동 담당인 온라인 접수의 콜."""
+    return select(ServiceRequest.call_id).where(ServiceRequest.org_id == user.org_id, ServiceRequest.call_id.is_not(None), ServiceRequest.co_handlers.contains([str(user.user_id)]))
+
+
 def _can_edit(db, user: User, t: PracticalTask) -> bool:
     if user.role == "ADMIN" or user.user_id in (t.created_by, t.assignee_id):
+        return True
+    if db.scalar(_co_calls(user).where(ServiceRequest.call_id == t.task_id)):
         return True
     from . import practice
     return bool(practice.team_lead_role(db, user))
 
 
-def _request_contact(r: ServiceRequest) -> dict:
+def _request_contact(db, r: ServiceRequest) -> dict:
     """온라인 신청에서 온 콜: 연락처는 신청 기록에서 읽는다(콜에 복사하지 않음 — 보유 기간 뒤 함께 사라진다)."""
-    return {"request_id": str(r.request_id), "no": r.request_no, "department": r.department, "requester": r.requester, "phone": r.phone,
+    from .service_requests import TYPES, team, type_of
+    return {"request_id": str(r.request_id), "no": r.request_no, "type": type_of(r.category), "type_label": TYPES[type_of(r.category)], "team": [p["name"] for p in team(db, r)], "department": r.department, "requester": r.requester, "phone": r.phone,
             "address": r.address, "photos": len(r.photos or []), "repair_in": bool(r.repair_in_at)}
 
 
@@ -67,7 +75,7 @@ def as_dict(db, t: PracticalTask, user: User | None = None) -> dict:
                                   .where(PracticalTaskLink.task_id == t.task_id))]
     res = meta.get("resolution") or "UNKNOWN"
     req = db.scalar(select(ServiceRequest).where(ServiceRequest.call_id == t.task_id)) if meta.get("channel") == "ONLINE" else None
-    return {"call_id": str(t.task_id), "request": _request_contact(req) if req else None, "title": t.title, "detail": body, "status": t.status, "status_label": STATUS.get(t.status, t.status),
+    return {"call_id": str(t.task_id), "request": _request_contact(db, req) if req else None, "title": t.title, "detail": body, "status": t.status, "status_label": STATUS.get(t.status, t.status),
             "resolution": res, "resolution_label": RESOLUTIONS.get(res, res), "channel": meta.get("channel"), "channel_label": CHANNELS.get(meta.get("channel"), meta.get("channel")),
             "category": meta.get("category"), "category_label": CATEGORIES.get(meta.get("category"), meta.get("category")),
             "caller": meta.get("caller"), "priority": t.priority, "customer_id": str(t.customer_id) if t.customer_id else None,
@@ -191,9 +199,10 @@ def listing(db, user: User, allowed, status: str | None = None, mine: bool = Fal
     elif status:
         q = q.where(PracticalTask.status == status)
     if mine:
-        q = q.where((PracticalTask.assignee_id == user.user_id) | (PracticalTask.created_by == user.user_id))
+        q = q.where((PracticalTask.assignee_id == user.user_id) | (PracticalTask.created_by == user.user_id) | PracticalTask.task_id.in_(_co_calls(user)))
     rows = list(db.scalars(q.order_by(PracticalTask.created_at.desc()).limit(limit)))
-    return [t for t in rows if allowed is None or t.customer_id in allowed or user.user_id in (t.assignee_id, t.created_by)]   # 배정받은 콜은 보인다
+    co = set(db.scalars(_co_calls(user)))
+    return [t for t in rows if allowed is None or t.customer_id in allowed or user.user_id in (t.assignee_id, t.created_by) or t.task_id in co]   # 배정받은 콜은 보인다
 
 
 def stats(db, user: User, allowed, days: int = 30) -> dict:

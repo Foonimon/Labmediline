@@ -58,11 +58,11 @@ def similar(db: Session, org_id, name: str) -> list[dict]:
     return [_brief(db, c) for _, c in sorted(best.values(), key=lambda x: -x[0])[:5]]
 
 
-def register_customer(db: Session, owner: User, name: str, region: str | None, note: str) -> Customer:
+def register_customer(db: Session, owner: User, name: str, region: str | None, note: str, origin: str = "Hermes 등록(서비스리포트 원문 병원명)") -> Customer:
     """화면의 '새 거래처 등록'과 같은 경로(정정 요청 → 반영)로 등록해 MC 이력·감사를 남긴다."""
     req = MasterChangeRequest(org_id=owner.org_id, kind="CREATE", target_type="CUSTOMER", source="HERMES", status="PROPOSED", requested_by=owner.user_id,
                               reason=note[:500], changes={"canonical_name": {"old": None, "new": name}, "region": {"old": None, "new": region or ""},
-                                                          "attr:note": {"old": None, "new": "Hermes 등록(서비스리포트 원문 병원명)"}})
+                                                          "attr:note": {"old": None, "new": origin}})
     errs = mc.validate(db, req, set())
     if errs:
         raise svc.CandidateError("CUSTOMER_NAME", " · ".join(errs), 422)

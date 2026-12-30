@@ -6,7 +6,7 @@ import { useMe } from "@/components/Shell";
 import { ActivityCard } from "@/components/Activity";
 
 /** 0018 (A34·A33 §11·§13): 공통 업무 활동, 공용 메모 승인(실무 팀장·관리자), 실무 팀장 지정(관리자). */
-const TYPE: Record<string, string> = { VISIT: "방문", REMOTE: "원격", CALL: "통화", EDUCATION: "교육", SALES_CONTACT: "영업 접촉", QUOTE: "견적", DEMO: "시연", INSTALL: "설치", INTERNAL: "내부", OTHER: "기타" };
+const TYPE: Record<string, string> = { VISIT: "방문", REMOTE: "원격", CALL: "통화", EDUCATION: "교육", SALES_CONTACT: "영업 접촉", QUOTE: "견적", DEMO: "시연", INSTALL: "설치", SETUP: "신규 거래처 세팅", INTERNAL: "내부", OTHER: "기타" };
 const iso = (d: Date) => d.toLocaleDateString("sv-SE", { timeZone: "Asia/Seoul" });
 
 /** C17: 확정 활동 집계 — 평가 점수·순위 없음, 시간은 기록된 건만(분모 표시). */

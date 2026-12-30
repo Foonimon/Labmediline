@@ -3,7 +3,7 @@ import { useEffect, useState } from "react";
 import { api, qs } from "@/lib/api";
 import { useMe } from "@/components/Shell";
 
-const TYPE: Record<string, string> = { VISIT: "방문", REMOTE: "원격 지원", CALL: "통화", EDUCATION: "교육", SALES_CONTACT: "영업 접촉", QUOTE: "견적", DEMO: "시연", INSTALL: "설치", INTERNAL: "내부 업무", OTHER: "기타" };
+const TYPE: Record<string, string> = { VISIT: "방문", REMOTE: "원격 지원", CALL: "통화", EDUCATION: "교육", SALES_CONTACT: "영업 접촉", QUOTE: "견적", DEMO: "시연", INSTALL: "설치", SETUP: "신규 거래처 세팅", INTERNAL: "내부 업무", OTHER: "기타" };
 const hm = (s?: string | null) => (s ? new Date(s).toLocaleTimeString("ko-KR", { hour: "2-digit", minute: "2-digit", timeZone: "Asia/Seoul" }) : "");
 
 /** A34 공통 업무 활동 카드: AI 가 만든 초안을 직원이 확인(확정). 확인 ≠ 독립 검수. */

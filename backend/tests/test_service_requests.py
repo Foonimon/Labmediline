@@ -260,3 +260,80 @@ def test_device_suggested_only_when_single_same_model(staff_a):
         db.flush()
         assert sr.suggest(db, u, allowed, r)["device"] is None
         db.rollback()
+
+
+# ---------------------------------------------------------------- 설치 요청·AS 요청 구분, 공동 담당(Owner 2026-12-30)
+def _ids():
+    with SessionLocal() as db:
+        return {x: str(db.scalar(select(User.user_id).where(User.email == f"{x}@demo.local"))) for x in ("staff.a", "staff.b", "admin")}
+
+
+def test_install_request_is_told_apart_by_the_form(staff_a):
+    info = TestClient(app).get("/api/public/request").json()["types"]
+    assert info["INSTALL"]["label"] == "설치 요청" and set(info["INSTALL"]["categories"]) == {"NEW", "MOVE"} and "FAILURE" in info["AS"]["categories"]
+    r = _send(_form(category="FAILURE", device_state=""))
+    assert r.status_code == 422 and "장비 상태" in r.json()["detail"]["message"]      # AS 는 장비 상태 필수
+    f = _form(category="NEW", symptom="새 장비 설치를 요청합니다")
+    del f["device_state"]
+    no_i, no_a = _send(f).json()["request_no"], _send(_form(category="QC")).json()["request_no"]
+    items = {x["no"]: x for x in staff_a.get("/api/service-requests").json()["items"]}
+    assert (items[no_i]["type"], items[no_i]["type_label"], items[no_i]["category_label"], items[no_i]["device_state_label"]) == ("INSTALL", "설치 요청", "신규 설치", None)
+    assert (items[no_a]["type"], items[no_a]["type_label"]) == ("AS", "AS 요청")
+    cid, _, _, _, uid = _device()
+    a = staff_a.post(f"/api/service-requests/{items[no_i]['request_id']}/accept", json={"customer_id": cid, "assignee_ids": [uid], "visit_date": _day()}).json()
+    assert a["call"]["title"].startswith("[설치 요청·신규 설치]") and a["call"]["category"] == "INSTALL" and a["call"]["request"]["type_label"] == "설치 요청"
+    assert "요청 종류: 설치 요청 - 신규 설치" in a["call"]["detail"] and a["call"]["priority"] == "NORMAL"
+    ev = next(e for e in staff_a.get(f"/api/team/events?start={_day()}&end={_day()}").json()["items"] if e["event_id"] == a["event"]["event_id"])
+    assert ev["request_type"] == "INSTALL" and not ev["repair_in"]
+
+
+def _member(uid):
+    from app.models import TeamMember
+    with SessionLocal() as db:
+        u = db.get(User, uuid.UUID(uid))
+        m = db.scalar(select(TeamMember).where(TeamMember.user_id == u.user_id))
+        if m is None:
+            m = TeamMember(org_id=u.org_id, name=u.name, user_id=u.user_id)
+            db.add(m)
+            db.commit()
+        return str(m.member_id)
+
+
+def test_several_staff_share_one_request(staff_a, staff_b, admin):
+    ids = _ids()
+    A, B, C = ids["staff.a"], ids["staff.b"], ids["admin"]
+    ma, mb, mc = _member(A), _member(B), _member(C)
+    x = _send(_form()).json()
+    base = f"/api/service-requests/{x['key']}"
+    badge = lambda c: c.get("/api/me/badges").json()["requests_new"]   # noqa: E731
+    plan = lambda c: next((p for p in c.get("/api/service-requests/plans").json()["items"] if p["request"]["no"] == x["request_no"]), None)   # noqa: E731
+    before = badge(staff_b)
+    assert staff_a.post(f"{base}/assign", json={"user_ids": []}).status_code == 422
+    r = staff_a.post(f"{base}/assign", json={"user_ids": [A, B, A]}).json()
+    assert [p["user_id"] for p in r["team"]] == [A, B] and r["mine"]
+    assert badge(staff_b) == before and plan(staff_b)["stage"] == "SCHEDULE" and staff_b.get(base).json()["can_handle"]   # 공동 담당도 자기 일로 보인다
+    # 한 명이 빠져도 나머지가 이어서 맡는다
+    left = staff_a.post(f"{base}/release").json()
+    assert left["status"] == "CLAIMED" and [p["user_id"] for p in left["team"]] == [B]
+    assert staff_a.post(f"{base}/assign", json={"user_ids": [A]}).status_code == 409
+    staff_b.post(f"{base}/assign", json={"user_ids": [B, A]})
+    # 접수: 주담당 = 콜 담당자, 일정에는 모두
+    cid, *_ = _device()
+    a = staff_a.post(f"{base}/accept", json={"customer_id": cid, "assignee_ids": [B, A], "visit_date": _day()})
+    assert a.status_code == 200, a.text
+    a = a.json()
+    assert a["call"]["assignee_id"] == B and len(a["call"]["request"]["team"]) == 2 and a["event"]["assignee_ids"] == [mb, ma] and a["unlinked"] == []
+    call = a["call"]["call_id"]
+    assert plan(staff_a) and plan(staff_b)
+    # 접수 뒤 변경: 콜 담당자와 일정이 함께 바뀌고, 빠진 직원의 '오늘'에서는 사라진다
+    r = staff_b.post(f"{base}/assign", json={"user_ids": [C, B]}).json()
+    assert [p["user_id"] for p in r["team"]] == [C, B]
+    ev = next(e for e in staff_a.get(f"/api/team/events?start={_day()}&end={_day()}").json()["items"] if e["event_id"] == a["event"]["event_id"])
+    assert ev["assignee_ids"] == [mc, mb] and plan(admin) and plan(staff_b)
+    # 공동 담당 직원이 처리하고 종결할 수 있다
+    c = next(i for i in staff_b.get("/api/calls?mine=true&status=OPEN_ALL").json()["items"] if i["call_id"] == call)
+    assert c["can_edit"] and c["assignee_id"] == C
+    c = staff_b.patch(f"/api/calls/{call}", json={"expected_revision": c["revision"], "status": "IN_PROGRESS"}).json()
+    c = staff_b.patch(f"/api/calls/{call}", json={"expected_revision": c["revision"], "status": "COMPLETED", "result": "합성 처리 완료", "resolution": "RESOLVED"})
+    assert c.status_code == 200 and plan(admin) is None
+    assert staff_b.post(f"{base}/assign", json={"user_ids": [B]}).status_code == 409   # 끝난 건은 바꾸지 않음

@@ -11,7 +11,7 @@ export default function RequestStatusPage() {
     window.addEventListener("hashchange", read);
     return () => window.removeEventListener("hashchange", read);
   }, []);
-  return <main className="rq"><h1>점검 신청 상태</h1>
+  return <main className="rq"><h1>신청 상태</h1>
     {id === null ? null : id ? <RequestGuide key={id} id={id} showNo /> : <p>신청할 때 받은 주소로 열어 주세요.</p>}
     <a className="btn" href="/request">새로 신청하기</a></main>;
 }

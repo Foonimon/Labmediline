@@ -3,6 +3,7 @@ import { useEffect, useState } from "react";
 import { api, kst, qs } from "@/lib/api";
 import { errMsg, Pill, useToast } from "@/components/ui";
 import { useMe } from "@/components/Shell";
+import { ActivityCard } from "@/components/Activity";
 
 export const MC_STATUS: Record<string, [string, string]> = {
   DRAFT: ["작성 중(미제출)", "p-gray"], PROPOSED: ["관리자 승인 대기", "p-warn"], APPLIED: ["승인·정본 반영", "p-ok"],
@@ -40,8 +41,10 @@ export function MasterChangeCard({ id, onChanged }: { id: string; onChanged?: ()
   const [form, setForm] = useState<any>(null);
   const [busy, setBusy] = useState(false);
   const [note, setNote] = useState("");
+  const [setup, setSetup] = useState<any>({ record: true });   // 신규 거래처 세팅 업무 활동(등록과 함께 저장)
   const load = () => api.get(`/api/master-changes/${id}`).then((d) => {
     setR(d);
+    setSetup({ record: true, ...(d.parse_notes?.find((n: any) => n?.setup)?.setup || {}) });
     setForm({ kind: d.kind, target_type: d.target_type, target_id: d.target_id, target_label: d.target_label, reason: d.reason || "",
               rows: Object.entries(d.changes).map(([f, v]: any) => ({ f, nv: v.new ?? "", nl: v.new_label || null, cur: v.current ?? v.old ?? null, cl: v.old_label || null })) });
   }).catch((e) => toast(errMsg(e), true));
@@ -55,23 +58,25 @@ export function MasterChangeCard({ id, onChanged }: { id: string; onChanged?: ()
                    changes: Object.fromEntries(form.rows.filter((x: any) => x.f).map((x: any) => [x.f, x.nv === "" ? null : x.nv])) };
     return api.patch(`/api/master-changes/${id}`, body);
   };
+  const isNewCustomer = form.kind === "CREATE" && form.target_type === "CUSTOMER";
+  const withSetup = isNewCustomer ? { setup: Object.fromEntries(Object.entries(setup).filter(([, v]) => v !== "")) } : {};
   const act = async (what: "submit" | "cancel" | "approve" | "reject" | "save" | "apply-now") => {
     setBusy(true);
     try {
       if (what === "submit" || what === "save" || what === "apply-now") await save();
       if (what === "submit" && form.kind === "CREATE") {
         // A33 §12: 신규 거래처·장비는 검증 후 바로 등록. 동명 거래처가 있으면 같은 곳인지 직원이 판단(자동 병합 없음).
-        try { await api.post(`/api/master-changes/${id}/submit`, {}); }
+        try { await api.post(`/api/master-changes/${id}/submit`, withSetup); }
         catch (e: any) {
           if (e?.code !== "DUPLICATE_SUSPECT") throw e;
           if (!window.confirm(`${errMsg(e)}\n\n다른 거래처가 확실하면 [확인]을 누르세요(지역 입력 필요). 같은 곳이면 [취소] 후 기존 거래처를 사용하세요.`)) return;
-          await api.post(`/api/master-changes/${id}/submit`, { confirm_new: true });
+          await api.post(`/api/master-changes/${id}/submit`, { confirm_new: true, ...withSetup });
         }
-        toast("등록했습니다 — 바로 사용할 수 있습니다(등록자·시각·원본 사유는 이력에 보존)");
+        toast(isNewCustomer && setup.record ? "거래처를 등록하고 세팅 업무 활동 초안을 만들었습니다. 내용을 확인해 확정하세요" : "등록했습니다 — 바로 사용할 수 있습니다(등록자·시각·원본 사유는 이력에 보존)");
         await load(); onChanged?.();
         return;
       }
-      if (what !== "save") await api.post(`/api/master-changes/${id}/${what}`, what === "approve" || what === "reject" || what === "apply-now" ? { note } : {});
+      if (what !== "save") await api.post(`/api/master-changes/${id}/${what}`, what === "approve" || what === "reject" || what === "apply-now" ? { note, ...(what === "apply-now" ? withSetup : {}) } : {});
       toast({ submit: "정본에 반영했습니다(이전 값은 이력에 보존)", cancel: "요청을 취소했습니다", approve: "승인 — 정본에 반영했습니다", reject: "반려했습니다", save: "저장했습니다", "apply-now": "정본에 바로 반영했습니다(이전 값은 이력에 보존)" }[what]);
       await load();
       onChanged?.();
@@ -110,6 +115,17 @@ export function MasterChangeCard({ id, onChanged }: { id: string; onChanged?: ()
           </tbody></table>
           {unused.length > 0 && <button type="button" className="btn sm" onClick={() => setForm({ ...form, rows: [...form.rows, { f: unused[0], nv: "", nl: null, cur: null }] })}>+ 항목 추가</button>}
           <textarea className="input" aria-label="사유" rows={2} placeholder="사유·근거 (예: 현장 명판 확인)" value={form.reason} onChange={(e) => setForm({ ...form, reason: e.target.value })} />
+          {isNewCustomer && <div className="mc-setup">
+            <label className="row" style={{ gap: 8 }}><input type="checkbox" checked={setup.record} onChange={(e) => setSetup({ ...setup, record: e.target.checked })} /><b>신규 거래처 세팅 업무 활동도 함께 기록</b></label>
+            {setup.record ? <>
+              <div className="row" style={{ gap: 8, flexWrap: "wrap" }}>
+                <label>세팅한 날<input className="input" type="date" value={setup.occurred_on || ""} onChange={(e) => setSetup({ ...setup, occurred_on: e.target.value })} /></label>
+                <label>시작<input className="input" type="time" value={setup.start_time || ""} onChange={(e) => setSetup({ ...setup, start_time: e.target.value })} /></label>
+                <label>종료<input className="input" type="time" value={setup.end_time || ""} onChange={(e) => setSetup({ ...setup, end_time: e.target.value })} /></label></div>
+              <textarea className="input" aria-label="세팅하며 한 일" rows={2} maxLength={2000} placeholder="세팅하며 한 일(선택)" value={setup.detail || ""} onChange={(e) => setSetup({ ...setup, detail: e.target.value })} />
+              <span className="note">비워 두면 오늘 날짜와 등록 사실만 적힙니다. 등록한 뒤 내용을 확인해야 확정됩니다.</span>
+            </> : <span className="note">예전부터 거래하던 곳을 뒤늦게 등록할 때만 끄세요.</span>}
+          </div>}
           <div className="row">
             {me?.role === "ADMIN" && <button className="btn primary" disabled={busy} onClick={() => act("apply-now")}>바로 반영(관리자)</button>}
             <button className={me?.role === "ADMIN" ? "btn" : "btn primary"} disabled={busy} onClick={() => act("submit")}>{form.kind === "CREATE" ? "등록하기" : "저장(바로 반영)"}</button>
@@ -126,6 +142,7 @@ export function MasterChangeCard({ id, onChanged }: { id: string; onChanged?: ()
             ))}
           </tbody></table>
           {r.reason && <div className="note">사유: {r.reason}</div>}
+          {r.setup_activity_id && <ActivityCard id={r.setup_activity_id} />}
           {r.review_note && <div className="note">검토 의견({r.reviewed_by}): {r.review_note}</div>}
           {me?.role === "ADMIN" && r.status === "PROPOSED" && (
             <div className="row">

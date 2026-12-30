@@ -1655,6 +1655,7 @@ class ServiceRequest(Base):
     call_id: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True), ForeignKey("practical_tasks.task_id"), unique=True)
     handled_by: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True), ForeignKey("users.user_id"))
     handled_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    co_handlers: Mapped[list] = mapped_column(JSONB, nullable=False, default=list, server_default="[]")  # 공동 담당 직원 user_id 목록(0027). 주담당은 handled_by, 접수 뒤에는 콜 담당자
     reject_reason: Mapped[str | None] = mapped_column(String(300))
     want_guide: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False, server_default="false")  # 신청자가 AI 사전 안내 받기를 고름(0025)
     repair_in_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))  # 입고수리로 정한 때(0026). 비어 있으면 아님

@@ -447,6 +447,13 @@ def apply(db: Session, req: MasterChangeRequest, admin: User, note: str | None) 
     return result
 
 
+def _setup_id(db: Session, req: MasterChangeRequest) -> str | None:
+    """거래처 등록과 함께 만든 세팅 업무 활동(요청자 본인 것만)."""
+    from . import setup_activity
+    a = setup_activity.find(db, req.target_id) if req.kind == "CREATE" and req.target_type == "CUSTOMER" and req.target_id else None
+    return str(a.activity_id) if a and a.performer_user_id == req.requested_by else None
+
+
 def to_dict(db: Session, req: MasterChangeRequest) -> dict:
     obj = target_obj(db, req)
     ch = {}
@@ -466,7 +473,7 @@ def to_dict(db: Session, req: MasterChangeRequest) -> dict:
     return {"request_id": str(req.request_id), "code": f"MC-{req.request_code:06d}", "kind": req.kind, "target_type": req.target_type,
             "target_id": str(req.target_id) if req.target_id else None, "target_label": _label(db, req.target_type, obj), "changes": ch,
             "reason": req.reason, "source": req.source, "session_id": str(req.session_id) if req.session_id else None, "status": req.status,
-            "parse_notes": req.parse_notes or [], "requested_by": u.name if u else None, "requested_by_id": str(req.requested_by), "reviewed_by": r.name if r else None,
+            "parse_notes": req.parse_notes or [], "setup_activity_id": _setup_id(db, req), "requested_by": u.name if u else None, "requested_by_id": str(req.requested_by), "reviewed_by": r.name if r else None,
             "reviewed_at": jsonish(req.reviewed_at), "review_note": req.review_note, "applied": req.applied,
             "created_at": jsonish(req.created_at), "fields": FIELDS.get(req.target_type, {})}
 

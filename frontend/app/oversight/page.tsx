@@ -9,7 +9,7 @@ type Period = "day" | "week" | "month";
 const PERIOD_LABEL: Record<Period, string> = { day: "일간", week: "주간", month: "월간" };
 const TYPE_LABEL: Record<string, string> = { sr: "서비스리포트", doc_records: "문서 승인", qc_cal: "QC·Cal", activities: "업무 활동", calls: "콜",
   tasks: "업무 요청", notes: "거래처 메모", consults: "상담", schedules: "일정" };
-const ACT: Record<string, string> = { VISIT: "방문", REMOTE: "원격", CALL: "통화", EDUCATION: "교육", SALES_CONTACT: "영업 접촉", QUOTE: "견적", DEMO: "시연", INSTALL: "설치", INTERNAL: "내부", OTHER: "기타" };
+const ACT: Record<string, string> = { VISIT: "방문", REMOTE: "원격", CALL: "통화", EDUCATION: "교육", SALES_CONTACT: "영업 접촉", QUOTE: "견적", DEMO: "시연", INSTALL: "설치", SETUP: "신규 거래처 세팅", INTERNAL: "내부", OTHER: "기타" };
 const STATUS: Record<string, string> = { OPEN: "접수", ASSIGNED: "배정", IN_PROGRESS: "처리 중", COMPLETED: "완료", CANCELLED: "취소", DONE: "완료", TODO: "예정" };
 const iso = (d: Date) => d.toLocaleDateString("sv-SE", { timeZone: "Asia/Seoul" });
 

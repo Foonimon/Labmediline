@@ -2,14 +2,15 @@
 import uuid
 from datetime import datetime, timezone
 
-from fastapi import APIRouter, Depends
+from fastapi import APIRouter, Depends, Request
 from pydantic import BaseModel
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
-from .. import master_changes as mc
+from .. import master_changes as mc, setup_activity
 from ..audit import audit
 from ..db import get_db
+from ..setup_activity import SetupInfo
 from ..models import ChatSession, Customer, Device, MasterChangeRequest, User
 from ..security import allowed_customer_ids, current_user, require_admin
 from .common import Paging, err, parse_uuid
@@ -28,6 +29,18 @@ class ChangeIn(BaseModel):
 
 class ReviewIn(BaseModel):
     note: str | None = None
+    setup: SetupInfo | None = None   # 신규 거래처 세팅 업무 활동(없으면 초안에 담긴 내용)
+
+
+def _record_setup(db: Session, req: MasterChangeRequest, info: SetupInfo | None, request: Request) -> None:
+    """등록과 같은 트랜잭션에서 세팅 활동 초안. Hermes 가 사이트 API 로 등록할 때는 수행자를 알 수 없어 만들지 않는다(owner_action setup_customer 사용)."""
+    if request.headers.get("x-hermes-owner-action"):
+        return
+    try:
+        setup_activity.on_applied(db, req, info)
+    except setup_activity.SetupError as e:
+        db.rollback()
+        raise err(422, "SETUP", str(e))
 
 
 def _get(db: Session, user: User, rid: str) -> MasterChangeRequest:
@@ -134,10 +147,11 @@ def edit(rid: str, body: ChangeIn, user: User = Depends(current_user), db: Sessi
 
 class SubmitIn(BaseModel):
     confirm_new: bool = False  # 동명 거래처가 있어도 '다른 거래처'임을 직원이 확인
+    setup: SetupInfo | None = None
 
 
 @router.post("/{rid}/submit")
-def submit(rid: str, body: SubmitIn | None = None, user: User = Depends(current_user), db: Session = Depends(get_db)):
+def submit(rid: str, request: Request, body: SubmitIn | None = None, user: User = Depends(current_user), db: Session = Depends(get_db)):
     body = body or SubmitIn()
     req = _get(db, user, rid)
     if req.requested_by != user.user_id or req.status != "DRAFT":
@@ -164,6 +178,7 @@ def submit(rid: str, body: SubmitIn | None = None, user: User = Depends(current_
         mc.grant_creator_scope(db, req, user)
         audit(db, org_id=user.org_id, actor_id=user.user_id, action="master_change.direct_create", target_type=req.target_type.lower(),
               target_id=req.target_id, detail={"code": req.request_code, "duplicate_suspects": [x["customer_id"] for x in sus]})
+        _record_setup(db, req, body.setup, request)
         db.commit()
         return mc.to_dict(db, req)
     req.status = "PROPOSED"
@@ -196,7 +211,7 @@ def cancel(rid: str, user: User = Depends(current_user), db: Session = Depends(g
 
 
 @router.post("/{rid}/approve")
-def approve(rid: str, body: ReviewIn, admin: User = Depends(require_admin), db: Session = Depends(get_db)):
+def approve(rid: str, request: Request, body: ReviewIn, admin: User = Depends(require_admin), db: Session = Depends(get_db)):
     req = _get(db, admin, rid)
     if req.status != "PROPOSED":
         raise err(409, "NOT_PENDING", "승인 대기(PROPOSED) 요청만 승인할 수 있습니다")
@@ -208,6 +223,7 @@ def approve(rid: str, body: ReviewIn, admin: User = Depends(require_admin), db: 
     except mc.Stale as e:
         db.rollback()
         raise err(409, "STALE", str(e))
+    _record_setup(db, req, body.setup, request)
     db.commit()
     return mc.to_dict(db, req)
 
@@ -224,7 +240,7 @@ def reject(rid: str, body: ReviewIn, admin: User = Depends(require_admin), db: S
 
 
 @router.post("/{rid}/apply-now")
-def apply_now(rid: str, body: ReviewIn, admin: User = Depends(require_admin), db: Session = Depends(get_db)):
+def apply_now(rid: str, request: Request, body: ReviewIn, admin: User = Depends(require_admin), db: Session = Depends(get_db)):
     """관리자 직접 편집: 작성 중(DRAFT) 요청을 제출·승인 없이 바로 정본에 반영(이전 값·감사 기록은 동일하게 남음)."""
     req = _get(db, admin, rid)
     if req.status not in ("DRAFT", "PROPOSED"):
@@ -239,5 +255,6 @@ def apply_now(rid: str, body: ReviewIn, admin: User = Depends(require_admin), db
     except mc.Stale as e:
         db.rollback()
         raise err(409, "STALE", str(e))
+    _record_setup(db, req, body.setup, request)
     db.commit()
     return mc.to_dict(db, req)

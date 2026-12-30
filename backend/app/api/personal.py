@@ -143,4 +143,4 @@ def badges(user:User=Depends(current_user),db:Session=Depends(get_db)):
     return {"questions":questions,"briefings_unread":unread,"tasks_open":tasks,"total":questions+unread+tasks,
         "repair_in":sr.repair_brief(db,user,allowed_customer_ids(db,user)),
         "requests_new":db.scalar(select(func.count()).select_from(ServiceRequest).where(ServiceRequest.org_id==user.org_id,
-            or_(ServiceRequest.status=="NEW",and_(ServiceRequest.status=="CLAIMED",ServiceRequest.handled_by==user.user_id)))) or 0}
+            or_(ServiceRequest.status=="NEW",and_(ServiceRequest.status=="CLAIMED",or_(ServiceRequest.handled_by==user.user_id,ServiceRequest.co_handlers.contains([str(user.user_id)])))))) or 0}

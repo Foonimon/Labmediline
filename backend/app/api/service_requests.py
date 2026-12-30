@@ -30,7 +30,7 @@ def public_info():
     """신청 화면 안내값(회사 자료 없음)."""
     s = get_settings()
     return {"enabled": s.public_request_enabled, "contact": s.public_request_contact if s.public_request_enabled else "",
-            "retention_days": s.public_request_retention_days, "categories": sr.CATEGORIES, "states": sr.STATES, "pre_visit": sr.PRE_VISIT, "max_photos": sr.MAX_PHOTOS}
+            "retention_days": s.public_request_retention_days, "types": sr.types(), "categories": sr.CATEGORIES, "states": sr.STATES, "pre_visit": sr.PRE_VISIT, "max_photos": sr.MAX_PHOTOS}
 
 
 def _message(e: ValidationError) -> str:
@@ -65,7 +65,7 @@ def excel_form():
     if not get_settings().public_request_enabled:
         raise err(404, "CLOSED", "온라인 신청을 받고 있지 않습니다")
     return Response(_blank_form(), media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
-                    headers={"Content-Disposition": "attachment; filename*=UTF-8''" + quote("장비_점검_신청서.xlsx")})
+                    headers={"Content-Disposition": "attachment; filename*=UTF-8''" + quote("장비_설치_AS_신청서.xlsx")})
 
 
 @router.post("/api/public/request/excel")
@@ -123,12 +123,14 @@ class AcceptIn(BaseModel):
     customer_id: str
     device_id: str | None = None
     assignee_id: str | None = None
+    assignee_ids: list[str] | None = None   # 첫 번째 = 주담당
     visit_date: date | None = None
     visit_time: str | None = Field(default=None, max_length=5)
 
 
 class AssignIn(BaseModel):
-    user_id: str
+    user_id: str | None = None
+    user_ids: list[str] | None = None   # 여러 명. 첫 번째 = 주담당
 
 
 class DoneIn(BaseModel):
@@ -159,7 +161,7 @@ def list_requests(status: str = "OPEN", user: User = Depends(current_user), db: 
 @router.get("/api/service-requests/plans")
 def my_plans(user: User = Depends(current_user), db: Session = Depends(get_db)):
     """'오늘' 화면: 내가 맡은 접수와 지금 할 일(읽기 전용)."""
-    return {"items": request_plan.plans(db, user)}
+    return {"items": request_plan.plans(db, user), "staff": sr.staff(db, user.org_id)}
 
 
 @router.get("/api/service-requests/qr")
@@ -185,25 +187,26 @@ def accept(request_id: str, body: AcceptIn, user: User = Depends(current_user), 
     allowed = allowed_customer_ids(db, user)
     try:
         r = sr.get(db, user, allowed, request_id, lock=True)
-        t = sr.accept(db, user, allowed, r, customer_id=body.customer_id, device_id=body.device_id, assignee_id=body.assignee_id)
+        t = sr.accept(db, user, allowed, r, customer_id=body.customer_id, device_id=body.device_id,
+                      assignee_ids=body.assignee_ids or ([body.assignee_id] if body.assignee_id else None))
     except sr.RequestError as e:
         db.rollback()
         raise err(e.status, e.code, str(e))
     except (cl.CallError, ValueError) as e:
         db.rollback()
         raise err(422, "CALL", str(e))
-    no, event = r.request_no, None
+    no, event, unlinked = r.request_no, None, []
     if body.visit_date:
-        member = sr.member_for(db, t.assignee_id, user.org_id) if t.assignee_id else None
+        ids, unlinked = sr.members(db, user.org_id, sr.team_ids(db, r))
         try:
             event = create_event(EventIn(kind="VISIT", customer_id=body.customer_id, start_date=body.visit_date, start_time=body.visit_time or "",
-                                         assignee_ids=[str(member.member_id)] if member else [], note=f"온라인 신청 {no}번: {t.title}"[:4000]), user, db)
+                                         assignee_ids=ids, note=f"온라인 신청 {no}번: {t.title}"[:4000]), user, db)
         except Exception:
             db.rollback()
             raise
         db.add(PracticalTaskLink(task_id=t.task_id, event_id=uuid.UUID(event["event_id"]), created_by=user.user_id))   # 날짜를 옮겨도 진행 안내가 따라간다
     db.commit()
-    return {"call": cl.as_dict(db, t, user), "event": event}
+    return {"call": cl.as_dict(db, t, user), "event": event, "unlinked": unlinked}
 
 
 @router.get("/api/service-requests/{request_id}")
@@ -235,7 +238,7 @@ def claim(request_id: str, user: User = Depends(current_user), db: Session = Dep
 
 @router.post("/api/service-requests/{request_id}/assign")
 def assign(request_id: str, body: AssignIn, user: User = Depends(current_user), db: Session = Depends(get_db)):
-    return _change(db, user, request_id, lambda r: sr.assign(db, user, r, body.user_id))
+    return _change(db, user, request_id, lambda r: sr.assign(db, user, r, body.user_ids if body.user_ids is not None else [body.user_id] if body.user_id else []))
 
 
 @router.post("/api/service-requests/{request_id}/release")

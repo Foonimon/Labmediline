@@ -16,15 +16,45 @@ export function RequestPhotos({ id, n }: { id: string; n: number }) {
     <img src={`/api/service-requests/${id}/photos/${i}`} alt={`신청 사진 ${i + 1}`} loading="lazy" /></a>)}</div>;
 }
 
+/** 담당 직원 고르기(여러 명). 먼저 고른 직원이 주담당 — 이름을 다시 누르면 빠진다. */
+export function StaffPick({ staff, value, onChange }: { staff: any[]; value: string[]; onChange: (v: string[]) => void }) {
+  return <div className="rq-staff" role="group" aria-label="담당 직원 고르기(여러 명)">{staff.map((s) => { const i = value.indexOf(s.user_id); return <label key={s.user_id} className={i >= 0 ? "on" : ""}>
+    <input type="checkbox" checked={i >= 0} onChange={() => onChange(i >= 0 ? value.filter((x) => x !== s.user_id) : [...value, s.user_id])} />{s.name}{s.department ? ` (${s.department})` : ""}{i === 0 && <b>주담당</b>}</label>; })}</div>;
+}
+
+/** 담당 직원 배정·변경 버튼. 접수 뒤에 바꾸면 콜 담당자와 방문 일정도 함께 바뀐다. */
+export function AssignButton({ r, staff, onChange }: { r: any; staff: any[]; onChange: () => void }) {
+  const toast = useToast();
+  const [sel, setSel] = useState<string[] | null>(null);
+  const [busy, setBusy] = useState(false);
+  if (r.status === "REJECTED" || !r.can_prep) return null;
+  const now = r.team.map((p: any) => p.user_id);
+  const all = [...staff, ...r.team.filter((p: any) => !staff.some((s) => s.user_id === p.user_id))];
+  const save = async () => {
+    setBusy(true);
+    try {
+      await api.post(`/api/service-requests/${r.request_id}/assign`, { user_ids: sel });
+      toast(`담당 직원을 ${sel!.length}명으로 정했습니다`); setSel(null); window.dispatchEvent(new Event("lml:badges"));
+    } catch (e) { toast(errMsg(e), true); }
+    setBusy(false); onChange();
+  };
+  return <><button type="button" className="btn" aria-expanded={!!sel} onClick={() => setSel(sel ? null : now)}>{now.length ? "담당 직원 변경" : "직원 배정"}</button>
+    {sel && <div className="rq-assign"><span className="note">여러 명을 고를 수 있습니다. 먼저 고른 직원이 주담당입니다.</span><StaffPick staff={all} value={sel} onChange={setSel} />
+      <span className="row" style={{ gap: 8 }}><button type="button" className="btn pri" disabled={busy || !sel.length || sel.join() === now.join()} onClick={save}>{sel.length}명 배정</button><button type="button" className="btn" onClick={() => setSel(null)}>닫기</button></span></div>}</>;
+}
+
+export const TypePill = ({ r }: { r: any }) => <span className={"rq-type" + (r.type === "INSTALL" ? " ins" : "")}>{r.type_label}</span>;
+
 export function RequestInfo({ r }: { r: any }) {
   const visits = [r.visit1, r.visit2].filter(Boolean);
   return <>
-    <div className="row" style={{ gap: 8, flexWrap: "wrap" }}><b>{r.no}번 · {r.hospital}</b><Pill kind={STATE_KIND[r.device_state]}>{r.device_state_label}</Pill><Pill kind="p-info">{r.category_label}</Pill>{r.pre_visit === "필요" && <Pill kind="p-warn">사전 방문 필요</Pill>}{r.repair_in && <Pill kind="p-bad">입고수리</Pill>}<span className="note">{when(r.created_at)} 신청</span></div>
+    <div className="row" style={{ gap: 8, flexWrap: "wrap" }}><TypePill r={r} /><b>{r.no}번 · {r.hospital}</b>{r.device_state_label && <Pill kind={STATE_KIND[r.device_state]}>{r.device_state_label}</Pill>}<Pill kind="p-info">{r.category_label}</Pill>{r.pre_visit === "필요" && <Pill kind="p-warn">사전 방문 필요</Pill>}{r.repair_in && <Pill kind="p-bad">입고수리</Pill>}<span className="note">{when(r.created_at)} 신청</span></div>
     <div>{r.model}{r.serial_no && ` · S/N ${r.serial_no}`}{r.error_code && ` · 에러 ${r.error_code}`}</div>
     <div style={{ whiteSpace: "pre-wrap" }}>{r.symptom}</div>
     {(r.occurred || r.tried) && <div className="note">{[r.occurred && `발생: ${r.occurred}`, r.tried && `해 본 조치: ${r.tried}`].filter(Boolean).join(" · ")}</div>}
     <div className="note">방문 희망: {visits.map((v: any, i: number) => `${i + 1}순위 ${v.date} ${v.part}`).join(" / ")}{r.visit_note && ` · ${r.visit_note}`}</div>
     <div className="note">{[r.department, r.requester].filter(Boolean).join(" ")} · <a href={`tel:${r.phone.replace(/[^0-9+]/g, "")}`}>{r.phone}</a>{r.email && ` · ${r.email}`} · {r.address}{r.location && ` (${r.location})`}</div>
+    {!!r.team.length && <div>담당: <b>{r.team.map((p: any) => p.name).join(", ")}</b></div>}
     <RequestPhotos id={r.request_id} n={r.photos} />
   </>;
 }
@@ -33,7 +63,7 @@ export function RequestInfo({ r }: { r: any }) {
 export function RepairButton({ r, onChange }: { r: any; onChange: () => void }) {
   const [busy, setBusy] = useState(false);
   const toast = useToast();
-  if (r.status === "REJECTED" || (!r.can_prep && !r.repair_in)) return null;
+  if (r.status === "REJECTED" || (!r.repair_in && (!r.can_prep || r.category === "NEW"))) return null;   // 새로 설치할 장비는 입고수리 대상이 아니다
   const on = !!r.repair_in;
   const set = async () => {
     if (!confirm(on ? "입고수리 표시를 취소할까요? 신청자 화면의 안내도 함께 내려갑니다." : "입고수리로 표시할까요? 신청자의 신청 상태 화면과 모든 직원 화면에 바로 안내됩니다.")) return;
@@ -42,7 +72,7 @@ export function RepairButton({ r, onChange }: { r: any; onChange: () => void }) 
     catch (e) { toast(errMsg(e), true); }
     setBusy(false); onChange();
   };
-  const text = () => `점검 신청 ${r.no}번 장비는 입고수리가 필요합니다. 장비를 저희 회사로 옮겨서 수리하는 방식이며, 옮기는 방법과 날짜는 담당 직원이 연락드려 함께 정합니다. 연락 전에는 장비를 먼저 보내지 말아 주세요. 신청 상태: ${location.origin}/request/status#${r.request_id}`;
+  const text = () => `온라인 신청 ${r.no}번 장비는 입고수리가 필요합니다. 장비를 저희 회사로 옮겨서 수리하는 방식이며, 옮기는 방법과 날짜는 담당 직원이 연락드려 함께 정합니다. 연락 전에는 장비를 먼저 보내지 말아 주세요. 신청 상태: ${location.origin}/request/status#${r.request_id}`;
   const copy = async () => { try { await navigator.clipboard.writeText(text()); toast("신청자에게 보낼 문구를 복사했습니다"); } catch { toast("복사하지 못했습니다", true); } };
   const phone = r.phone.replace(/[^0-9+]/g, "");
   return <>
@@ -92,7 +122,7 @@ export function RequestSchedule({ id, onDay, onClose }: { id: string; onDay: (d:
   const { data: r, error, reload } = useApi<any>(`/api/service-requests/${id}`);
   const [cust, setCust] = useState<CustomerSel>(null);
   const [dev, setDev] = useState<DeviceSel>(null);
-  const [who, setWho] = useState(me.user_id);
+  const [who, setWho] = useState<string[]>([me.user_id]);   // 첫 번째 = 주담당
   const [day, setDay] = useState("");
   const [time, setTime] = useState("");
   const [busy, setBusy] = useState(false);
@@ -103,18 +133,20 @@ export function RequestSchedule({ id, onDay, onClose }: { id: string; onDay: (d:
     ready.current = true;
     if (r.suggest?.customers.length === 1) setCust(r.suggest.customers[0]);
     if (r.suggest?.device) setDev(r.suggest.device);
+    if (r.team.length) setWho(r.team.map((p: any) => p.user_id));
     pickDay(r.visit1.date);
   }, [r]); // eslint-disable-line react-hooks/exhaustive-deps
   const send = async (visit: boolean) => {
     if (!cust) { toast("거래처를 먼저 고르세요", true); return; }
+    if (!who.length) { toast("담당 직원을 1명 이상 고르세요", true); return; }
     if (visit && !day) { toast("방문일을 고르세요", true); return; }
     setBusy(true);
     try {
-      const x = await api.post(`/api/service-requests/${id}/accept`, { customer_id: cust.customer_id, device_id: dev?.device_id || null, assignee_id: who, visit_date: visit ? day : null, visit_time: visit && time ? time : null });
+      const x = await api.post(`/api/service-requests/${id}/accept`, { customer_id: cust.customer_id, device_id: dev?.device_id || null, assignee_ids: who, visit_date: visit ? day : null, visit_time: visit && time ? time : null });
       window.dispatchEvent(new Event("lml:badges"));
-      if (visit && !x.event.assignee_ids.length) toast("일정을 등록했지만 담당자가 비어 있습니다. 팀원 명단에 이 직원 계정이 연결되지 않았습니다. 캘린더에서 담당자를 지정하세요", true);
+      if (x.unlinked.length) toast(`일정을 등록했지만 ${x.unlinked.join(", ")}님은 일정 담당자에 넣지 못했습니다. 팀원 명단에 계정이 연결되지 않았습니다. 캘린더에서 담당자를 지정하세요`, true);
       else toast(visit ? "방문 일정을 등록했습니다. 이어서 할 일을 확인하세요" : "방문 없이 콜로 접수했습니다");
-      if (who === me.user_id) router.push(`/personal-agent?request=${id}`);   // 내가 처리하는 건은 바로 진행 안내로
+      if (who.includes(me.user_id)) router.push(`/personal-agent?request=${id}`);   // 내가 처리하는 건은 바로 진행 안내로
       else onClose(visit ? day : undefined);
     } catch (e) { toast(errMsg(e), true); setBusy(false); }
   };
@@ -122,7 +154,7 @@ export function RequestSchedule({ id, onDay, onClose }: { id: string; onDay: (d:
     try { await api.post(`/api/service-requests/${id}/release`); window.dispatchEvent(new Event("lml:badges")); toast("다른 직원이 맡을 수 있게 내려놓았습니다"); onClose(); }
     catch (e) { toast(errMsg(e), true); }
   };
-  const users = (r?.staff || []).filter((m: any) => m.user_id !== me.user_id);
+  const users = [...(r?.staff || [])].sort((a: any, b: any) => Number(b.user_id === me.user_id) - Number(a.user_id === me.user_id));   // 나를 맨 앞에
   const s = r?.suggest;
   return <section className="panel" aria-label="온라인 신청 일정 등록"><header><h2>온라인 신청 일정 등록</h2><button className="btn sm" onClick={() => onClose()}>닫기</button></header>
     {error ? <p className="note">{errMsg(error)} <button className="btn sm" onClick={reload}>다시 불러오기</button></p> : !r ? <p className="note">불러오는 중…</p> : <>
@@ -130,10 +162,10 @@ export function RequestSchedule({ id, onDay, onClose }: { id: string; onDay: (d:
       {!r.can_handle ? <p className="note">{r.status === "ACCEPTED" ? `${r.handled_by}님이 이미 접수했습니다.` : `${r.handled_by}님이 맡은 신청입니다.`}</p> : <>
         <div className="grid g2"><CustomerPicker value={cust} onChange={setCust} /><DevicePicker value={dev} onChange={setDev} customerId={cust?.customer_id} /></div>
         <div className="note">{s?.customers.length ? <>등록 자료에서 찾은 후보({s.by}): {s.customers.map((c: any) => <button key={c.customer_id} type="button" className="btn sm" onClick={() => { setCust(c); setDev(null); }}>{c.label}</button>)} 신청 내용과 맞는지 확인하세요.</> : "등록된 거래처에서 비슷한 이름을 찾지 못했습니다. 직접 검색해 고르세요."}</div>
+        <div><span className="note">담당 직원 — 여러 명을 고를 수 있습니다. 먼저 고른 직원이 주담당입니다.</span><StaffPick staff={users} value={who} onChange={setWho} /></div>
         <div className="row" style={{ gap: 8, flexWrap: "wrap", alignItems: "flex-end" }}>
           <label>방문일<input className="input" type="date" value={day} onChange={(e) => pickDay(e.target.value)} /></label>
           <label>시간<input className="input" type="time" value={time} onChange={(e) => setTime(e.target.value)} /></label>
-          <label>담당<select className="input" value={who} onChange={(e) => setWho(e.target.value)}><option value={me.user_id}>나 ({me.name})</option>{users.map((m: any) => <option key={m.user_id} value={m.user_id}>{m.name}{m.department ? ` (${m.department})` : ""}</option>)}</select></label>
           {r.visit2 && <span className="row" style={{ gap: 6 }}>{[r.visit1, r.visit2].map((v: any, i: number) => <button key={i} type="button" className="btn sm" aria-pressed={day === v.date} onClick={() => pickDay(v.date)}>{i + 1}순위 {v.date.slice(5).replace("-", "/")} {v.part}</button>)}</span>}
         </div>
         <div className="row" style={{ gap: 8, flexWrap: "wrap" }}>

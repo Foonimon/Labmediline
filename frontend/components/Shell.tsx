@@ -66,7 +66,7 @@ const SV_NAV = ["/reports", "/requests", "/calls", "/direct-records", "/comparis
 const SV_EXTRA = ["/records"];   // 기록 화면에서 이어지는 거래처·장비 상세(메뉴에는 없음)
 const svAllowed = (path: string) => [...SV_NAV, ...SV_EXTRA].some((p) => (p === "/" ? path === "/" : path === p || path.startsWith(p + "/")));
 
-// 로그인 없이 여는 화면: 로그인, 거래처 점검 신청(Owner 2026-12-23)
+// 로그인 없이 여는 화면: 로그인, 거래처 설치·AS 신청(Owner 2026-12-23)
 const isPublic = (path: string) => path.startsWith("/login") || path === "/request" || path === "/request/status";
 
 export function Shell({ children }: { children: ReactNode }) {
