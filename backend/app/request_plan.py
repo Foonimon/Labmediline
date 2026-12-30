@@ -31,19 +31,18 @@ def link_visit(db, user, r: ServiceRequest) -> None:
         db.add(PracticalTaskLink(task_id=r.call_id, event_id=e.event_id, created_by=user.user_id))
 
 
-def event_tags(db, event_ids: list) -> dict:
-    """온라인 접수에서 온 방문 일정의 표시(캘린더용): 설치 요청·AS 요청, 입고수리."""
+def repair_event_ids(db, event_ids: list) -> set:
+    """입고수리 건의 방문 일정(캘린더 표시용)."""
     if not event_ids:
-        return {}
-    rows = db.execute(select(PracticalTaskLink.event_id, ServiceRequest.category, ServiceRequest.repair_in_at).join(ServiceRequest, ServiceRequest.call_id == PracticalTaskLink.task_id)
-                      .where(PracticalTaskLink.event_id.in_(event_ids)))
-    return {e: {"request_type": sr.type_of(c), "request_type_label": sr.TYPES[sr.type_of(c)], "repair_in": at is not None} for e, c, at in rows}
+        return set()
+    return set(db.scalars(select(PracticalTaskLink.event_id).join(ServiceRequest, ServiceRequest.call_id == PracticalTaskLink.task_id)
+                          .where(PracticalTaskLink.event_id.in_(event_ids), ServiceRequest.repair_in_at.is_not(None))))
 
 
 REPAIR = "입고수리 건입니다. 장비를 회사로 옮길 방법과 날짜를 신청자와 정하세요. "
 
 
-def _next(status: str, day: date | None, today: date, visited: bool, left: int, memo: str | None, follow_up: str, ask: str = "증상") -> tuple[str, str]:
+def _next(status: str, day: date | None, today: date, visited: bool, left: int, memo: str | None, follow_up: str) -> tuple[str, str]:
     """(지금 단계, 지금 할 일)."""
     if status == "FOLLOW_UP":
         return "RESULT", "후속 업무가 남았습니다" + (f": {follow_up[:120]}" if follow_up else "") + ". 끝나면 결과를 적고 종결하세요."
@@ -51,7 +50,7 @@ def _next(status: str, day: date | None, today: date, visited: bool, left: int, 
         return "RESULT", "부품이나 회신을 기다리는 건입니다. 도착했는지 확인하고, 끝났으면 결과를 적고 종결하세요."
     if status == "IN_PROGRESS" or visited:
         return "RESULT", "처리가 끝나면 한 일과 해결 여부를 적고 종결하세요."
-    prep = f"먼저 처리할 일 {left}가지를 확인하세요." if left else f"AI가 메모를 만들고 있습니다. 신청자에게 전화해 {ask}부터 확인하세요." if memo == "WAIT" else ""
+    prep = f"먼저 처리할 일 {left}가지를 확인하세요." if left else "AI가 메모를 만들고 있습니다. 신청자에게 전화해 증상부터 확인하세요." if memo == "WAIT" else ""
     if day is None:
         return "PREP" if left else "WORK", " ".join(x for x in ("방문 일정이 없는 건입니다. 전화로 확인하고, 방문이 필요하면 캘린더에서 날짜를 정하세요.", prep) if x)
     n = (day - today).days
@@ -78,7 +77,7 @@ def plans(db, user, today: date | None = None) -> list[dict]:
         day = e.start_date if e else None
         acts = (r.ai_note or {}).get("actions") or []
         left = sum(not a.get("done_by") for a in acts)
-        stage, text = _next(t.status, day, today, bool(e and e.status == "DONE"), left, request_precheck.status(r), t.follow_up or "", "설치할 자리와 날짜" if sr.type_of(r.category) == "INSTALL" else "증상")
+        stage, text = _next(t.status, day, today, bool(e and e.status == "DONE"), left, request_precheck.status(r), t.follow_up or "")
         if r.repair_in_at:
             text = ("입고수리 건입니다. " if stage == "RESULT" else REPAIR) + text
         cust = db.get(Customer, t.customer_id) if t.customer_id else None

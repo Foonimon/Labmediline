@@ -43,12 +43,10 @@ function Plan({ p, first, jump, staff, reload }: { p: any; first: boolean; jump:
     catch (e) { toast(errMsg(e), true); }
     setBusy(false); reload();
   };
-  const ask = c && `/chat?new=1&q=${encodeURIComponent(r.type === "INSTALL"
-    ? `${p.customer || r.hospital}의 "${c.title}" 건을 준비하려고 합니다. ${r.model} 매뉴얼과 과거 기록에서 설치 조건(놓을 자리·전원·급배수)과 설치 순서, 확인할 항목을 근거 번호와 함께 알려줘.`
-    : `${p.customer || r.hospital}의 "${c.title}" 건을 처리하려고 합니다. ${r.model} 과거 서비스리포트와 매뉴얼에서 비슷한 사례를 찾아, 확인할 순서와 조치 방법을 근거 번호와 함께 알려줘.`)}`;
+  const ask = c && `/chat?new=1&q=${encodeURIComponent(`${p.customer || r.hospital}의 "${c.title}" 건을 처리하려고 합니다. ${r.model} 과거 서비스리포트와 매뉴얼에서 비슷한 사례를 찾아, 확인할 순서와 조치 방법을 근거 번호와 함께 알려줘.`)}`;
   return <li className="rq-plan" ref={el}>
     <button type="button" className="rq-plan-h" aria-expanded={open} onClick={() => setOpen(!open)}>
-      <span className="row" style={{ gap: 8, flexWrap: "wrap" }}><span className={"rq-type" + (r.type === "INSTALL" ? " ins" : "")}>{r.type_label}</span><b>{r.no}번 · {p.customer || r.hospital}</b>{p.visit && <Pill kind={p.visit.days <= 0 ? "p-bad" : p.visit.days === 1 ? "p-warn" : "p-info"}>{dday(p.visit)}</Pill>}{r.repair_in && <Pill kind="p-bad">입고수리</Pill>}<span className="note">{open ? "접기" : "펼치기"}</span></span>
+      <span className="row" style={{ gap: 8, flexWrap: "wrap" }}><b>{r.no}번 · {p.customer || r.hospital}</b>{p.visit && <Pill kind={p.visit.days <= 0 ? "p-bad" : p.visit.days === 1 ? "p-warn" : "p-info"}>{dday(p.visit)}</Pill>}{r.repair_in && <Pill kind="p-bad">입고수리</Pill>}<span className="note">{open ? "접기" : "펼치기"}</span></span>
       <span className="rq-next"><b>지금 할 일</b> {p.next}</span>
     </button>
     <ol className="rq-steps">{STEPS.map(([k, v], i) => <li key={k} className={i < at ? "done" : i === at ? "now" : ""} aria-current={i === at ? "step" : undefined}>{v}{k === "PREP" && p.prep_left > 0 && ` (${p.prep_left}개 남음)`}</li>)}</ol>

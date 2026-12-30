@@ -62,7 +62,7 @@ export default function RequestsPage() {
   const shown = d?.items.filter((r: any) => !type || r.type === type) || [];
   const qr = `/api/service-requests/qr?url=${encodeURIComponent(url)}`;
   return <>
-    <div className="head"><div><h1>온라인 접수</h1><p>거래처가 보낸 설치·AS 신청입니다. ‘내가 처리’를 누르면 캘린더에서 바로 일정을 등록하고, ‘직원 배정’에서 여러 직원에게 함께 맡길 수도 있습니다. 설치 요청인지 AS 요청인지는 신청서에 적힌 대로 나타납니다.</p></div></div>
+    <div className="head"><div><h1>온라인 접수</h1><p>거래처가 보낸 신청입니다. ‘내가 처리’를 누르면 캘린더에서 바로 일정을 등록하고, ‘직원 배정’에서 여러 직원에게 함께 맡길 수도 있습니다. 설치 요청인지 AS 요청인지는 AI가 신청 내용을 읽고 구분합니다.</p></div></div>
     {d && !d.enabled && <p className="note">온라인 신청 받기가 꺼져 있습니다. 거래처가 주소를 열면 ‘받고 있지 않습니다’로 보입니다.</p>}
     {d?.enabled && url && <details className="panel"><summary>거래처에 보낼 주소·QR·엑셀 양식</summary><div className="rq-link"><img src={qr} alt="신청 화면 QR 코드" width={160} height={160} />
       <div><a href="/request" target="_blank" rel="noreferrer">{url}</a><div className="row" style={{ gap: 8, flexWrap: "wrap" }}><button className="btn sm" onClick={copy}>주소 복사</button><a className="btn sm" href={qr} download="request-qr.svg">QR 저장</a><a className="btn sm" href="/api/public/request/form.xlsx">엑셀 신청서 받기</a></div></div></div></details>}
@@ -72,7 +72,7 @@ export default function RequestsPage() {
       {!!d?.items.length && <div className="row" role="group" aria-label="요청 종류" style={{ gap: 6, flexWrap: "wrap", marginBottom: 10 }}>{[["", `모든 요청 ${d.items.length}`], ["INSTALL", `설치 요청 ${count("INSTALL")}`], ["AS", `AS 요청 ${count("AS")}`]].map(([k, v]) => <button key={k} className={"btn sm" + (type === k ? " pri" : "")} aria-pressed={type === k} onClick={() => setType(k)}>{v}</button>)}</div>}
       {!d ? <p className="note">{err || "불러오는 중…"}</p> : !shown.length ? <p className="note">{type && d.items.length ? "이 종류의 신청이 없습니다." : tab === "OPEN" ? "처리할 신청이 없습니다. 새 신청이 오면 여기에 바로 나타납니다." : "해당하는 신청이 없습니다."}</p> :
         <ul className="mv-list">{shown.map((r: any) => <li key={r.request_id}><div className="rq-cq"><div className="rq-card"><div>
-          <RequestInfo r={r} />
+          <RequestInfo r={r} showType />
           <div className="row" style={{ gap: 8, flexWrap: "wrap" }}>
             <Pill kind={KIND[r.status]}>{r.status === "CLAIMED" ? `${r.mine ? "내가 맡음" : `${r.team[0]?.name}님이 맡음`}${r.team.length > 1 ? ` · ${r.team.length}명` : ""}` : r.status_label}</Pill>
             {r.status === "NEW" && <button className="btn pri" disabled={busy === r.request_id} onClick={() => act(r, "claim")}>내가 처리</button>}
@@ -83,7 +83,7 @@ export default function RequestsPage() {
             <RepairButton r={r} onChange={load} />
             {r.status === "REJECTED" && <><span className="note">{r.reject_reason} ({r.handled_by})</span><button className="btn sm" disabled={busy === r.request_id} onClick={() => act(r, "release")}>되살리기</button></>}
             {r.status === "ACCEPTED" && <span className="note">{r.handled_by}님 접수 · <a href="/calls">콜 접수·처리에서 보기</a></span>}
-          </div></div><RequestMemo r={r} onChange={load} /></div></div></li>)}</ul>}
+          </div></div><RequestMemo r={r} onChange={load} showType /></div></div></li>)}</ul>}
     </section>
   </>;
 }

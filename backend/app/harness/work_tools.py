@@ -226,6 +226,8 @@ def submit_master_change(ctx, a: SubmitMasterChangeIn):
         req.status = "DRAFT"
         return _out("ERROR", ctx, error="DUPLICATE", detail=str(e)[:200])
     mc.grant_creator_scope(db, req, user)
+    if req.target_type == "CUSTOMER" and ctx.allowed is not None:
+        ctx.allowed.add(uuid.UUID(str(req.target_id)))   # 방금 등록한 거래처도 이 답변 안에서 바로 쓸 수 있게(Owner 2026-12-30: 이어진 활동 저장이 거절됨)
     audit(db, org_id=user.org_id, actor_id=user.user_id, action="master_change.direct_create", target_type=req.target_type.lower(),
           target_id=req.target_id, trace_id=ctx.trace_id, detail={"code": req.request_code, "by": "AI"})
     from .. import setup_activity
@@ -506,7 +508,10 @@ def record_activity(ctx, a: RecordActivityIn):
     if start and end and end < start:
         return _out("ERROR", ctx, error="END_BEFORE_START")
     from .. import setup_activity
-    draft = setup_activity.draft_of(db, a.customer_id, user.user_id) if a.activity_type == "SETUP" else None
+    draft = setup_activity.draft_of(db, a.customer_id, user.user_id)
+    if draft and a.activity_type != "SETUP" and not (   # 같은 말에서 등록과 세팅을 함께 말하면 유형을 설치·방문으로 불러도 같은 일이다. 두 번 만들지 않는다
+            a.activity_type in ("INSTALL", "VISIT") and str(run.user_message_id) in (draft.source_message_ids or []) and draft.start_at in (None, start)):
+        draft = None
     if draft:   # 거래처 등록 때 만든 세팅 초안이 있으면 새로 만들지 않고 거기에 보충한다
         from ..api.practice import activity_dict
         try:

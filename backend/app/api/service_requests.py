@@ -30,7 +30,7 @@ def public_info():
     """신청 화면 안내값(회사 자료 없음)."""
     s = get_settings()
     return {"enabled": s.public_request_enabled, "contact": s.public_request_contact if s.public_request_enabled else "",
-            "retention_days": s.public_request_retention_days, "types": sr.types(), "categories": sr.CATEGORIES, "states": sr.STATES, "pre_visit": sr.PRE_VISIT, "max_photos": sr.MAX_PHOTOS}
+            "retention_days": s.public_request_retention_days, "categories": sr.CATEGORIES, "states": sr.STATES, "pre_visit": sr.PRE_VISIT, "max_photos": sr.MAX_PHOTOS}
 
 
 def _message(e: ValidationError) -> str:
@@ -65,7 +65,7 @@ def excel_form():
     if not get_settings().public_request_enabled:
         raise err(404, "CLOSED", "온라인 신청을 받고 있지 않습니다")
     return Response(_blank_form(), media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
-                    headers={"Content-Disposition": "attachment; filename*=UTF-8''" + quote("장비_설치_AS_신청서.xlsx")})
+                    headers={"Content-Disposition": "attachment; filename*=UTF-8''" + quote("장비_점검_신청서.xlsx")})
 
 
 @router.post("/api/public/request/excel")

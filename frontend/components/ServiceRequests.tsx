@@ -43,12 +43,14 @@ export function AssignButton({ r, staff, onChange }: { r: any; staff: any[]; onC
       <span className="row" style={{ gap: 8 }}><button type="button" className="btn pri" disabled={busy || !sel.length || sel.join() === now.join()} onClick={save}>{sel.length}명 배정</button><button type="button" className="btn" onClick={() => setSel(null)}>닫기</button></span></div>}</>;
 }
 
-export const TypePill = ({ r }: { r: any }) => <span className={"rq-type" + (r.type === "INSTALL" ? " ins" : "")}>{r.type_label}</span>;
+/** 설치·AS 구분 — AI 사전 검토가 신청 내용을 읽고 정한 값. 온라인 접수 화면에서만 쓴다. */
+const TypePill = ({ r }: { r: any }) => r.type ? <span className={"rq-type" + (r.type === "INSTALL" ? " ins" : "")}>{r.type_label}</span>
+  : <Pill kind={r.type_state === "WAIT" ? "p-info" : "p-warn"}>{r.type_state === "WAIT" ? "AI 구분 중" : "설치·AS 확인 필요"}</Pill>;
 
-export function RequestInfo({ r }: { r: any }) {
+export function RequestInfo({ r, showType }: { r: any; showType?: boolean }) {
   const visits = [r.visit1, r.visit2].filter(Boolean);
   return <>
-    <div className="row" style={{ gap: 8, flexWrap: "wrap" }}><TypePill r={r} /><b>{r.no}번 · {r.hospital}</b>{r.device_state_label && <Pill kind={STATE_KIND[r.device_state]}>{r.device_state_label}</Pill>}<Pill kind="p-info">{r.category_label}</Pill>{r.pre_visit === "필요" && <Pill kind="p-warn">사전 방문 필요</Pill>}{r.repair_in && <Pill kind="p-bad">입고수리</Pill>}<span className="note">{when(r.created_at)} 신청</span></div>
+    <div className="row" style={{ gap: 8, flexWrap: "wrap" }}>{showType && <TypePill r={r} />}<b>{r.no}번 · {r.hospital}</b>{r.device_state_label && <Pill kind={STATE_KIND[r.device_state]}>{r.device_state_label}</Pill>}<Pill kind="p-info">{r.category_label}</Pill>{r.pre_visit === "필요" && <Pill kind="p-warn">사전 방문 필요</Pill>}{r.repair_in && <Pill kind="p-bad">입고수리</Pill>}<span className="note">{when(r.created_at)} 신청</span></div>
     <div>{r.model}{r.serial_no && ` · S/N ${r.serial_no}`}{r.error_code && ` · 에러 ${r.error_code}`}</div>
     <div style={{ whiteSpace: "pre-wrap" }}>{r.symptom}</div>
     {(r.occurred || r.tried) && <div className="note">{[r.occurred && `발생: ${r.occurred}`, r.tried && `해 본 조치: ${r.tried}`].filter(Boolean).join(" · ")}</div>}
@@ -63,7 +65,7 @@ export function RequestInfo({ r }: { r: any }) {
 export function RepairButton({ r, onChange }: { r: any; onChange: () => void }) {
   const [busy, setBusy] = useState(false);
   const toast = useToast();
-  if (r.status === "REJECTED" || (!r.repair_in && (!r.can_prep || r.category === "NEW"))) return null;   // 새로 설치할 장비는 입고수리 대상이 아니다
+  if (r.status === "REJECTED" || (!r.repair_in && !r.can_prep)) return null;
   const on = !!r.repair_in;
   const set = async () => {
     if (!confirm(on ? "입고수리 표시를 취소할까요? 신청자 화면의 안내도 함께 내려갑니다." : "입고수리로 표시할까요? 신청자의 신청 상태 화면과 모든 직원 화면에 바로 안내됩니다.")) return;
@@ -83,7 +85,7 @@ export function RepairButton({ r, onChange }: { r: any; onChange: () => void }) 
 }
 
 /** 신청 카드 오른쪽 메모지: Hermes 사전 검토 — 방문 전에 먼저 처리할 일을 체크한다. */
-export function RequestMemo({ r, onChange }: { r: any; onChange: () => void }) {
+export function RequestMemo({ r, onChange, showType }: { r: any; onChange: () => void; showType?: boolean }) {
   const toast = useToast();
   const [busy, setBusy] = useState(false);
   const n = r.note, open = r.status !== "REJECTED" && r.can_prep;
@@ -96,6 +98,7 @@ export function RequestMemo({ r, onChange }: { r: any; onChange: () => void }) {
   if (!n.status && !open) return null;
   return <aside className="rq-memo" aria-label={`${r.no}번 선제 조치 메모`}>
     <div className="rq-memo-h"><b>선제 조치 메모</b><span>{n.status === "DONE" && "AI 사전 검토"}{again}</span></div>
+    {showType && r.type && <p><b>{r.type_label}</b>{n.type_reason && `: ${n.type_reason}`}</p>}
     {n.status === "WAIT" && <p>Hermes가 과거 기록과 매뉴얼을 확인하고 있습니다. 끝나면 여기에 나타납니다.</p>}
     {n.status === "FAILED" && <p>사전 검토를 끝내지 못했습니다.</p>}
     {!n.status && <p>아직 사전 검토를 하지 않은 신청입니다.</p>}

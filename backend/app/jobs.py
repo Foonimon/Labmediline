@@ -407,6 +407,14 @@ def _maybe_hermes_auto() -> None:
         print(f"[jobs] answer coach skip — {type(e).__name__}: {str(e)[:120]}", flush=True)
 
 
+    try:   # Owner 2026-12-30: 이미 들어온 온라인 접수에도 설치·AS 구분을 채운다
+        from . import request_precheck
+        with SessionLocal() as db:
+            request_precheck.fill_types(db)
+    except Exception as e:  # noqa: BLE001
+        print(f"[jobs] request type skip — {type(e).__name__}: {str(e)[:120]}", flush=True)
+
+
 def _maybe_backup() -> None:
     """매일 KST 03시 이후 1회 논리 백업(필요 시 복원 시험). 별도 스레드 — 채팅·업무 처리를 막지 않는다."""
     if not get_settings().backup_enabled:

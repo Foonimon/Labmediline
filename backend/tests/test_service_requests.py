@@ -262,29 +262,16 @@ def test_device_suggested_only_when_single_same_model(staff_a):
         db.rollback()
 
 
-# ---------------------------------------------------------------- 설치 요청·AS 요청 구분, 공동 담당(Owner 2026-12-30)
+# ---------------------------------------------------------------- 공동 담당(Owner 2026-12-30)
 def _ids():
     with SessionLocal() as db:
         return {x: str(db.scalar(select(User.user_id).where(User.email == f"{x}@demo.local"))) for x in ("staff.a", "staff.b", "admin")}
 
 
-def test_install_request_is_told_apart_by_the_form(staff_a):
-    info = TestClient(app).get("/api/public/request").json()["types"]
-    assert info["INSTALL"]["label"] == "설치 요청" and set(info["INSTALL"]["categories"]) == {"NEW", "MOVE"} and "FAILURE" in info["AS"]["categories"]
-    r = _send(_form(category="FAILURE", device_state=""))
-    assert r.status_code == 422 and "장비 상태" in r.json()["detail"]["message"]      # AS 는 장비 상태 필수
-    f = _form(category="NEW", symptom="새 장비 설치를 요청합니다")
-    del f["device_state"]
-    no_i, no_a = _send(f).json()["request_no"], _send(_form(category="QC")).json()["request_no"]
-    items = {x["no"]: x for x in staff_a.get("/api/service-requests").json()["items"]}
-    assert (items[no_i]["type"], items[no_i]["type_label"], items[no_i]["category_label"], items[no_i]["device_state_label"]) == ("INSTALL", "설치 요청", "신규 설치", None)
-    assert (items[no_a]["type"], items[no_a]["type_label"]) == ("AS", "AS 요청")
-    cid, _, _, _, uid = _device()
-    a = staff_a.post(f"/api/service-requests/{items[no_i]['request_id']}/accept", json={"customer_id": cid, "assignee_ids": [uid], "visit_date": _day()}).json()
-    assert a["call"]["title"].startswith("[설치 요청·신규 설치]") and a["call"]["category"] == "INSTALL" and a["call"]["request"]["type_label"] == "설치 요청"
-    assert "요청 종류: 설치 요청 - 신규 설치" in a["call"]["detail"] and a["call"]["priority"] == "NORMAL"
-    ev = next(e for e in staff_a.get(f"/api/team/events?start={_day()}&end={_day()}").json()["items"] if e["event_id"] == a["event"]["event_id"])
-    assert ev["request_type"] == "INSTALL" and not ev["repair_in"]
+def test_form_stays_as_it_was():
+    info = TestClient(app).get("/api/public/request").json()
+    assert "types" not in info and set(info["categories"]) == {"FAILURE", "PM", "QC", "MOVE", "OTHER"}   # 설치·AS 는 신청자에게 묻지 않는다
+    assert _send(_form(device_state="")).status_code == 422 and _send(_form(category="NEW")).status_code == 422
 
 
 def _member(uid):

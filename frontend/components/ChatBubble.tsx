@@ -79,6 +79,7 @@ export function Bubble({ m, selected, onSelect, onOpen, onChoice, sessionId }: {
       {(b.evidence?.direct_tools || []).some((t: any) => t.tool === "generate_image" && (t.status === "BLOCKED" || t.result?.status === "BLOCKED")) &&
         <div className="row" style={{ marginTop: 6 }}><Pill kind="p-warn" title="유료 이미지 모델은 Owner 승인 후 켜집니다">이미지 생성: 운영 미활성(Owner 승인 대기)</Pill></div>}
       {Array.isArray(b.master_change_ids) && b.master_change_ids.map((id: string) => <MasterChangeCard key={id} id={id} />)}
+      {Array.isArray(b.save_failures) && b.save_failures.length > 0 && <div className="save-fail" role="alert"><b>저장되지 않은 것이 있습니다</b><ul>{b.save_failures.map((x: any, i: number) => <li key={i}>{x.label}: {x.reason}</li>)}</ul></div>}
       {Array.isArray(b.activity_ids) && b.activity_ids.map((id: string) => <ActivityCard key={id} id={id} />)}
       {b.kind === "master_change" && (b.request_ids || (b.request_id ? [b.request_id] : [])).map((id: string) => <MasterChangeCard key={id} id={id} />)}
       {Array.isArray(b.registration_proposals) && [...new Set(b.registration_proposals.map((x: any) => x.document_id || ""))].map((doc: any) =>

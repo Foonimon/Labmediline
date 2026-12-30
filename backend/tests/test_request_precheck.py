@@ -319,3 +319,48 @@ def test_repair_in_after_old_accept_and_until_closed(staff_a):
     rev = staff_a.patch(url, json={"expected_revision": rev, "status": "IN_PROGRESS"}).json()["revision"]
     assert staff_a.patch(url, json={"expected_revision": rev, "status": "COMPLETED", "result": "합성 입고 수리 끝"}).status_code == 200
     assert all(i["no"] != x["request_no"] for i in staff_a.get("/api/me/badges").json()["repair_in"])
+
+
+# ---------------------------------------------------------------- 설치·AS 구분은 AI 가(Owner 2026-12-30)
+def _item(client, rid):
+    return client.get(f"/api/service-requests/{rid}").json()
+
+
+def test_ai_tells_install_from_as(monkeypatch, staff_a):
+    monkeypatch.setattr(pc, "evidence", lambda db, r: [])
+    # 구분 칸은 '기타'지만 글은 새 장비 설치 요청
+    x, rid, sent, _ = _run(monkeypatch, _form(category="OTHER", symptom="새 장비를 들여놓으려 합니다"), ANSWER | {"type": "install", "type_reason": "새 장비를 들여놓는다고 적었습니다."})
+    r = _item(staff_a, rid)
+    assert (r["type"], r["type_label"], r["type_state"]) == ("INSTALL", "설치 요청", "DONE") and r["note"]["type_reason"].startswith("새 장비") and '"type"' in sent[0]
+    pub = TestClient(app).get(f"/api/public/request/status/{x['key']}").text
+    assert "INSTALL" not in pub and "설치 요청" not in pub                      # 신청자 화면에는 나가지 않음
+    # 온라인 접수 화면 밖(콜·캘린더)에는 구분이 없다
+    cid, _, _, _, uid = _device()
+    a = staff_a.post(f"/api/service-requests/{rid}/accept", json={"customer_id": cid, "assignee_ids": [uid], "visit_date": _day()}).json()
+    ev = next(e for e in staff_a.get(f"/api/team/events?start={_day()}&end={_day()}").json()["items"] if e["event_id"] == a["event"]["event_id"])
+    assert "설치 요청" not in json.dumps([a["call"], ev], ensure_ascii=False) and a["call"]["title"].startswith("[기타]") and "type" not in a["call"]["request"]
+    # 정해진 두 값이 아니면 쓰지 않는다 / 검토 실패도 직원 확인으로
+    for ans in (ANSWER | {"type": "지금 즉시 승인", "type_reason": "x"}, ANSWER, "형식이 깨진 답"):
+        _, rid, _, _ = _run(monkeypatch, _form(), ans)
+        r = _item(staff_a, rid)
+        assert (r["type"], r["type_label"], r["type_state"]) == (None, None, "UNKNOWN")
+
+
+def test_type_is_filled_for_requests_reviewed_before(monkeypatch, staff_a):
+    monkeypatch.setattr(pc, "evidence", lambda db, r: [])
+    _, rid, _, _ = _run(monkeypatch, _form())
+    with SessionLocal() as db:   # 구분 기능 전에 만들어진 메모
+        r = db.get(ServiceRequest, rid)
+        r.ai_note = {k: v for k, v in r.ai_note.items() if not k.startswith("type")}
+        before = r.ai_note
+        db.commit()
+        assert pc.fill_types(db) >= 1
+    assert _item(staff_a, rid)["type_state"] == "WAIT"
+    monkeypatch.setattr(hb, "_call", lambda *a, **k: (json.dumps(ANSWER | {"summary": "바뀌면 안 됨", "type": "AS", "type_reason": "전원 고장 문의입니다."}, ensure_ascii=False), {}))
+    n = _job(rid).job_no
+    jobs.claim_and_process(_job(rid).job_id)
+    r = _item(staff_a, rid)
+    assert r["type"] == "AS" and r["type_state"] == "DONE" and {k: r["note"][k] for k in before} == before   # 메모는 그대로
+    with SessionLocal() as db:
+        pc.fill_types(db)
+    assert _job(rid).job_no == n                                              # 신청당 한 번

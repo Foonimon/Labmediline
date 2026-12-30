@@ -1,4 +1,4 @@
-"""장비 설치·AS 신청서(엑셀): 양식 만들기 build() · 작성본 읽기 parse().
+"""장비 점검 신청서(엑셀): 양식 만들기 build() · 작성본 읽기 parse().
 
 - 칸 위치가 아니라 이름(rq_<RequestIn 항목>)으로 읽는다. 양식 배치를 바꿔도 예전 작성본이 읽힌다.
 - parse 는 로그인 없는 공개 화면에서 올라온 파일을 다룬다: 압축 크기를 먼저 확인하고, 값만 읽고, 칸 채우기에만 쓴다.
@@ -21,9 +21,9 @@ from openpyxl.workbook.defined_name import DefinedName
 from openpyxl.worksheet.datavalidation import DataValidation
 
 from .config import get_settings
-from .service_requests import CATEGORIES, PARTS, PRE_VISIT, STATES, TYPES, RequestIn, type_of
+from .service_requests import CATEGORIES, PARTS, PRE_VISIT, STATES, RequestIn
 
-SHEET = "장비 설치·AS 신청서"
+SHEET = "장비 점검 신청서"
 PREFIX = "rq_"
 AGREE = "동의함"
 MAX_BYTES = 2 * 1024 * 1024
@@ -34,7 +34,7 @@ _IMAGE = (b"\x89PNG\r\n", b"\xff\xd8\xff", b"GIF8")   # 확장자는 속일 수 
 _MAX_ROW, _MAX_COL = 200, 26     # 양식 칸이 있을 수 있는 범위
 FIELDS = [k for k in RequestIn.model_fields if k not in ("client_key", "consent")]
 _REQUIRED = [k for k in FIELDS if RequestIn.model_fields[k].is_required()]
-_CHOICES = {"category": {k: f"{TYPES[type_of(k)]} - {v}" for k, v in CATEGORIES.items()}, "device_state": STATES, "pre_visit": PRE_VISIT, "want_guide": {"true": "받기", "false": "받지 않음"}, "visit1_part": PARTS, "visit2_part": PARTS}
+_CHOICES = {"category": CATEGORIES, "device_state": STATES, "pre_visit": PRE_VISIT, "want_guide": {"true": "받기", "false": "받지 않음"}, "visit1_part": PARTS, "visit2_part": PARTS}
 _DATES = ("visit1_date", "visit2_date")
 _MULTILINE = ("symptom", "tried")
 
@@ -137,20 +137,19 @@ def build() -> bytes:
     text("작성한 파일을 온라인 신청 화면에 올리면 신청 칸이 채워집니다. 내용을 확인하고 보내야 접수됩니다.\n사진은 신청 화면에서 따로 올려 주세요.", 30)
     text("환자 이름·등록번호 등 환자 정보는 적지 마세요. 사진에 보이면 가려 주세요.", 17, font(bold=True, color="B42318"))
 
-    section("무엇을 요청하시나요? (설치 요청 / AS 요청)")
-    pair(("category", "신청 구분"))
     section("신청하는 곳")
     pair(("hospital", "기관명(병원명)"), ("department", "부서(검사실)"))
     pair(("requester", "신청인"), ("phone", "연락처"))
     pair(("email", "이메일"))
     pair(("address", "방문 주소"), h=30)
     section("장비")
-    pair(("model", "장비 모델명"), ("location", "설치 위치"))
+    pair(("model", "장비 모델명"), ("error_code", "에러 코드"))
+    pair(("location", "설치 위치"))
     section("요청 내용")
-    pair(("device_state", "장비 상태\n(AS 요청만)"), ("error_code", "에러 코드\n(AS 요청만)"), h=30)
-    pair(("occurred", "언제부터, 얼마나\n자주(AS 요청만)"), h=30)
-    pair(("symptom", "증상 또는\n설치 요청 내용"), h=118)
-    pair(("tried", "직접 해 본 조치\n(AS 요청만)"), h=46)
+    pair(("category", "신청 구분"), ("device_state", "장비 상태"))
+    pair(("occurred", "언제부터,\n얼마나 자주"), h=30)
+    pair(("symptom", "증상·요청 내용"), h=118)
+    pair(("tried", "직접 해 본 조치"), h=46)
     section("방문 희망일")
     pair(("pre_visit", "사전 방문 필요"), ("want_guide", "AI 사전 안내"))
     pair(("visit1_date", "1순위 날짜"), ("visit1_part", "1순위 시간"))
@@ -158,7 +157,7 @@ def build() -> bytes:
     pair(("visit_note", "방문할 때\n참고할 점"), h=30)
     section("개인정보 수집·이용 동의")
     n = height(74)
-    put(f"A{n}:D{n}", "항목: 신청인 이름, 연락처, 이메일(선택), 방문 주소, 첨부 사진\n목적: 신청 접수와 방문 연락. 증상 내용은 AI 사전 검토에 쓰이며 이름·연락처·주소·사진은 AI에 보내지 않습니다\n"
+    put(f"A{n}:D{n}", "항목: 신청인 이름, 연락처, 이메일(선택), 방문 주소, 첨부 사진\n목적: 점검 접수와 방문 연락. 증상 내용은 AI 사전 검토에 쓰이며 이름·연락처·주소·사진은 AI에 보내지 않습니다\n"
         f"보유 기간: 신청일부터 {get_settings().public_request_retention_days}일, 이후 삭제\n"
         "동의하지 않을 수 있으며, 이 경우 온라인 신청은 할 수 없습니다.", f=font(size=9))
     n = height(22)
@@ -281,7 +280,7 @@ def parse(data: bytes) -> dict[str, str]:
         spots = {k: t for k in FIELDS if (d := wb.defined_names.get(PREFIX + k)) is not None and (t := _target(d.attr_text))}
         sheets = {s for s, _, _ in spots.values()}
         if any(k not in spots for k in _REQUIRED if k != "pre_visit") or len(sheets) != 1 or not sheets <= {w.title for w in wb.worksheets}:
-            raise FormError("장비 설치·AS 신청서 양식이 아닙니다. 신청 화면에서 양식을 내려받아 적어 주세요")
+            raise FormError("장비 점검 신청서 양식이 아닙니다. 신청 화면에서 양식을 내려받아 적어 주세요")
         rows = list(wb[sheets.pop()].iter_rows(min_row=1, max_row=_MAX_ROW, max_col=_MAX_COL))
         cells = {k: rows[r - 1][c - 1] for k, (_, r, c) in spots.items() if r <= len(rows) and c <= len(rows[r - 1])}
         raw = {k: c.value for k, c in cells.items() if c.value is not None and c.data_type != "e"}
@@ -294,8 +293,8 @@ def parse(data: bytes) -> dict[str, str]:
         if k in _DATES:
             s = _date(v)
         elif k in _CHOICES:
-            label = re.sub(r"\s+", "", str(v))
-            s = next((code for names in (_CHOICES[k], CATEGORIES if k == "category" else {}) for code, name in names.items() if re.sub(r"\s+", "", name) == label), None)   # 예전 양식의 '고장·이상'도 읽는다
+            label = re.sub(r"^(설치|AS)요청-", "", re.sub(r"\s+", "", str(v)))   # 2026-12-30 하루 동안 나간 양식은 앞에 종류가 붙어 있다
+            s = next((code for code, name in _CHOICES[k].items() if re.sub(r"\s+", "", name) == label), None)
         else:
             s = _text(k, v)
         if s:

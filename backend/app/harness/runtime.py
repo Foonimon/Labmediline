@@ -206,6 +206,9 @@ def _direct_agent(db, run, sess, user, umsg, text, task, allowed, findings, t0):
     acts = [x["activity_id"] for t in ok if t["tool"] == "record_activity" for x in t["result"].get("records") or []]
     if acts:
         blocks["activity_ids"] = acts
+    failed = direct_agent.save_failures(out["trace"])
+    if failed:   # AI 가 뭐라고 답했든 저장되지 않은 것은 화면에 사실대로 보인다(Owner 2026-12-30)
+        blocks["save_failures"] = failed
     rg = [x for t in ok if t["tool"] == "propose_record_registration" for x in t["result"].get("records") or []]
     if rg:
         blocks["registration_proposals"] = [{k: x.get(k) for k in ("candidate_id", "record_type", "status", "eligible", "reason", "document_id")} for x in rg]

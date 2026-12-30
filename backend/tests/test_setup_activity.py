@@ -122,3 +122,83 @@ def test_hermes_registers_and_records_in_one_action(cfg):
         with SessionLocal() as db:
             db.get(WorkJob, job).status = "SUCCEEDED"
             db.commit()
+
+
+def test_three_jobs_in_one_message_including_a_new_customer(staff_a, monkeypatch):
+    """Owner 2026-12-30 실제 사례(합성 재현): 거래처를 새로 등록한 같은 답변에서 그 거래처의 활동 저장이 거절됐는데 3건 모두 저장했다고 답함."""
+    name, st = _name(), {}
+
+    def step(n, last):
+        if n == 1:
+            return dm.call("draft_master_change", {"operation": "CREATE_CUSTOMER", "changes": {"canonical_name": name, "region": "합성시"}, "reason": "신규 거래처"})
+        if n == 2:
+            return dm.call("submit_master_change", {"request_id": last["records"][0]["request_id"]})
+        if n == 3:
+            st["cid"] = str(_act_customer(name))
+            return dm.call("record_activity", {"activity_type": "INSTALL", "occurred_on": "2026-12-04", "customer_id": st["cid"], "start_time": "10:00", "end_time": "14:00", "detail": "장비 세팅"})
+        if n == 4:
+            st["first"] = last
+            return dm.call("record_activity", {"activity_type": "VISIT", "occurred_on": "2026-12-04", "customer_id": st["cid"], "start_time": "15:00", "end_time": "16:00", "detail": "추가 방문"})
+        st["second"] = last
+        return dm.text("업무 활동 초안을 저장했습니다.")
+    dm.install(monkeypatch, "staff.a@demo.local", step)
+    _, run, blocks = dm.run(staff_a, f"오늘 10~14시 {name} 세팅했고 15~16시에 다시 방문했어. 새 거래처야")
+    assert run["status"] == "COMPLETED" and st["first"]["status"] == "OK" and st["second"]["status"] == "OK", st
+    with SessionLocal() as db:
+        rows = list(db.scalars(select(WorkActivity).where(WorkActivity.customer_id == uuid.UUID(st["cid"])).order_by(WorkActivity.start_at)))
+        assert [(a.activity_type, a.duration_min, a.detail) for a in rows] == [("SETUP", 240, "장비 세팅"), ("VISIT", 60, "추가 방문")]   # 같은 일을 두 번 만들지 않음
+    assert "save_failures" not in blocks
+
+
+def _act_customer(name):
+    with SessionLocal() as db:
+        return db.scalar(select(Customer.customer_id).where(Customer.canonical_name == name))
+
+
+def test_failed_save_is_reported_not_claimed(staff_a, monkeypatch):
+    sent = []
+
+    def step(n, last):
+        if n == 1:
+            return dm.call("record_activity", {"activity_type": "VISIT", "occurred_on": "2026-12-05", "start_time": "09:00", "detail": "합성 방문 " + uuid.uuid4().hex, "allow_duplicate": True})
+        if n == 2:
+            return dm.call("record_activity", {"activity_type": "VISIT", "occurred_on": "2026-12-05", "customer_id": str(uuid.uuid4()), "start_time": "13:00"})
+        sent.append(n)
+        return dm.text("2건 모두 업무 활동 초안을 만들었습니다.")   # 되돌려도 고집하는 경우까지 화면에는 사실이 나온다
+    seen = dm.install(monkeypatch, "staff.a@demo.local", step)
+    _, run, blocks = dm.run(staff_a, "9시, 13시 방문했어 업무 활동 저장해줘")
+    assert run["status"] == "COMPLETED" and len(sent) == 2 and "저장되지 않은" in seen[-1]["messages"][-1]["content"]   # 한 번만 되돌림
+    f = blocks["save_failures"]
+    assert len(f) == 1 and f[0]["label"] == "업무 활동(2026-12-05 13:00)" and "거래처" in f[0]["reason"] and len(blocks["activity_ids"]) == 1
+
+
+def test_hermes_records_missing_activity(cfg):
+    c = cfg
+    with SessionLocal() as db:
+        cid = str(db.scalar(select(Customer.customer_id).where(Customer.canonical_name == "다온의원")))
+    args = {"performer": "staff.a@demo.local", "activity_type": "VISIT", "occurred_on": "2026-11-0" + str(uuid.uuid4().int % 9 + 1), "customer_id": cid,
+            "start_time": f"{uuid.uuid4().int % 24:02d}:{uuid.uuid4().int % 60:02d}", "detail": "합성 누락분", "reason": "Owner 지시"}
+    assert _call(c, "record_activity", args)[0]
+    job = _running_instruct()
+    try:
+        assert _call(c, "record_activity", args | {"performer": ""})[1]["error"] == "NEED_PERFORMER"
+        assert _call(c, "record_activity", args | {"activity_type": "SETUP"})[1]["error"] == "USE_SETUP_CUSTOMER"
+        assert _call(c, "record_activity", args | {"customer_id": str(uuid.uuid4())})[1]["error"] == "NOT_FOUND"
+        err, out = _call(c, "record_activity", args)
+        assert not err and out["activity"]["confirmation_status"] == "DRAFT" and out["activity"]["performer_user_id"] == str(_uid()), out
+        assert _call(c, "record_activity", args)[1]["error"] == "DUPLICATE_SUSPECT"
+    finally:
+        with SessionLocal() as db:
+            db.get(WorkJob, job).status = "SUCCEEDED"
+            db.commit()
+
+
+def test_corrected_save_is_not_reported_as_failure():
+    from app.harness.direct_agent import save_failures, write_check
+    t = lambda tool, st, err=None, **a: {"tool": tool, "status": st, "args": a, "result": {"status": st, "error": err}}   # noqa: E731
+    act = lambda st, **a: t("record_activity", st, "CUSTOMER_SCOPE_DENIED" if st != "OK" else None, occurred_on="2026-12-05", **a)   # noqa: E731
+    assert save_failures([act("ERROR", customer_id="c1", start_time="10시"), act("OK", customer_id="c1", start_time="10:00")]) == []
+    assert save_failures([t("submit_master_change", "ERROR", request_id="a"), t("submit_master_change", "OK", request_id="b")]) == []
+    two = [act("DENIED", customer_id="c1", start_time="10:00"), act("OK", customer_id="c2", start_time="15:00")]
+    assert len(save_failures(two)) == 1 and "저장되지 않은" in write_check("모두 저장했습니다", two)
+    assert write_check("1건은 저장하지 못했습니다", two) is None

@@ -1,4 +1,4 @@
-"""장비 설치·AS 신청서(엑셀) 만들기·읽기. 합성 자료만 쓴다."""
+"""장비 점검 신청서(엑셀) 만들기·읽기. 합성 자료만 쓴다."""
 import io
 import zipfile
 from datetime import date, datetime, timedelta
@@ -48,7 +48,7 @@ def _rezip(data: bytes, change) -> bytes:
 def test_layout():
     wb = load_workbook(io.BytesIO(rf.build()))
     ws = wb.active
-    assert wb.sheetnames == ["장비 설치·AS 신청서"] and str(ws.page_setup.paperSize) == "9" and ws.page_setup.orientation == "portrait"
+    assert wb.sheetnames == ["장비 점검 신청서"] and str(ws.page_setup.paperSize) == "9" and ws.page_setup.orientation == "portrait"
     assert ws.sheet_properties.pageSetUpPr.fitToPage and ws.page_setup.fitToHeight == 1 and ws.print_area
     assert ws.protection.sheet and not ws.protection.password
     names = {n.removeprefix("rq_") for n in wb.defined_names}
@@ -140,7 +140,7 @@ def test_foreign_files():
         rf.parse(out.getvalue())
 
 
-@pytest.mark.parametrize("ref", ["'[1]장비 설치·AS 신청서'!$B$7", "'장비 설치·AS 신청서'!$A$1:$D$40", "'장비 설치·AS 신청서'!$B$1048576", "'없는 시트'!$B$7", "#REF!", "1+1"])
+@pytest.mark.parametrize("ref", ["'[1]장비 점검 신청서'!$B$7", "'장비 점검 신청서'!$A$1:$D$40", "'장비 점검 신청서'!$B$1048576", "'없는 시트'!$B$7", "#REF!", "1+1"])
 def test_bad_name_targets(ref):
     wb = load_workbook(io.BytesIO(rf.build()))
     wb.defined_names["rq_hospital"] = DefinedName("rq_hospital", attr_text=ref)
@@ -153,7 +153,7 @@ def test_renamed_sheet_and_merged_name():
     row = _cell(wb, "address").row
     wb.active.title = "it's 작성본"
     for d in wb.defined_names.values():   # 엑셀은 시트 이름을 바꾸면 이름 정의도 고친다
-        d.attr_text = d.attr_text.replace("장비 설치·AS 신청서", "it''s 작성본")
+        d.attr_text = d.attr_text.replace("장비 점검 신청서", "it''s 작성본")
     wb.defined_names["rq_address"].attr_text = f"'it''s 작성본'!$B${row}:$D${row}"
     assert rf.parse(_save(wb)) == {"hospital": "가상시험병원", "address": "가상시 시험로 1"}
 
@@ -215,12 +215,10 @@ def test_first_form_without_pre_visit_still_reads():
     assert rf.parse(b.getvalue()) == {"hospital": "가상병원"}
 
 
-def test_type_is_decided_by_form_alone():
-    from app.service_requests import type_of
-    for label, code, kind in (("설치 요청 - 신규 설치", "NEW", "INSTALL"), ("설치 요청 - 이전·재설치", "MOVE", "INSTALL"), ("AS 요청 - 고장·이상", "FAILURE", "AS"),
-                              ("AS 요청 - 정기 점검", "PM", "AS"), ("이전·재설치", "MOVE", "INSTALL")):   # 마지막은 예전 양식
-        got = rf.parse(_fill({"category": label}))["category"]
-        assert got == code and type_of(got) == kind
+def test_form_does_not_ask_for_type_and_reads_the_withdrawn_one():
+    """Owner 2026-12-30: 신청 구분 칸은 원래대로(설치·AS 를 묻지 않음). 하루 동안 나간 양식의 라벨도 읽는다."""
     wb = load_workbook(io.BytesIO(rf.build()))
     f = next(d.formula1 for d in wb.active.data_validations.dataValidation if str(d.sqref) == _cell(wb, "category").coordinate)
-    assert "설치 요청 - 신규 설치" in f and "AS 요청 - 고장·이상" in f and len(f) <= 257   # 엑셀 목록 한도 255자 + 따옴표
+    assert "이전·재설치" in f and "요청 - " not in f and "신규 설치" not in f
+    for label, code in (("이전·재설치", "MOVE"), ("고장·이상", "FAILURE"), ("AS 요청 - 고장·이상", "FAILURE"), ("설치 요청 - 이전·재설치", "MOVE")):
+        assert rf.parse(_fill({"category": label}))["category"] == code

@@ -141,7 +141,7 @@ def system_prompt(user, web_available, today: str) -> str:
 - '기억해: …'처럼 거래처 특이사항을 남기라고 하면 save_customer_note 로 저장한다(거래처 먼저 확인). 팀장 승인 후 공유된다고 알려 준다. 거래처와 무관한 본인 메모·선호는 save_personal_memory 로 저장한다. 사용자가 대화 중 특정 내용(업무 지식·절차·결정 사항 등)을 '사내 DB에 저장해·DB화해'라고 하면 그 내용을 정리해 save_chat_knowledge 를 호출한다 — 서버는 바로 저장하지 않고 '저장 제안'(NEEDS_CONFIRMATION)을 만든다. 정리한 내용을 그대로 보여 주고 "사내 DB로 저장할까요?"라고 묻는다. 사용자가 화면의 [저장] 버튼을 누르거나 '응, 저장해'처럼 명확히 승인하면 다음 차례에 같은 도구를 다시 호출해 저장한다(질문·보류·'저장하지 마'는 승인이 아님).
 - 아래에 주어지는 '개인 기억'·'승인된 공용 업무 기억'과 앞선 대화를 최대한 이어서 활용한다. 회사 공용 지식(직원이 저장한 웹 자료 등)이 필요하면 search_shared_knowledge 로 찾는다. 그래도 필요한 이전 맥락·기억을 찾지 못하면 ask_hermes 로 Hermes 에 대신 찾아 달라고 요청하고, 답은 잠시 후 이 대화에 붙는다고 알려 준다.
 - 웹검색 결과 중 사내에 남길 만한 내용이 있으면 답하는 같은 차례에 save_web_finding(거래처 관련=CUSTOMER_NOTE, 장비·일반 지식=SHARED_KNOWLEDGE, 출처 URL 포함)을 호출해 '저장 제안'을 만들고, 답변 맨 끝에 "사내 DB로 저장할까요?" 라고 묻는다(화면에 내용 카드와 [저장] 버튼이 뜬다). 사용자가 버튼을 누르거나 다음 메시지에서 명확히 승인하면 저장된다 — 그때 save_web_finding 을 다시 호출한다. 승인 없이 웹 내용을 save_customer_note·update_work_record·record_activity 등 다른 저장 도구에 넣지 않는다.
-- 직원이 한 일(방문·원격 지원·통화·교육·영업 접촉 등)을 말하면 record_activity 로 업무 활동 초안을 남기고 카드에서 확인하라고 안내한다. 시간·결과는 말한 것만 넣는다. 결과가 DUPLICATE_SUSPECT 면 이미 있는 기록을 알려 주고, 사용자가 별개 활동이라고 할 때만 allow_duplicate=true 로 다시 기록한다.
+- 직원이 한 일(방문·원격 지원·통화·교육·영업 접촉 등)을 말하면 record_activity 로 업무 활동 초안을 남기고 카드에서 확인하라고 안내한다. 여러 건을 말하면 건마다 따로 저장하고, 저장된 건과 저장되지 않은 건을 나눠 말한다. 시간·결과는 말한 것만 넣는다: 방문했다·확인했다는 말만으로 "해결"·"완료"를 결과에 쓰지 말고, 결과를 말하지 않았으면 비워 두고 한 번 묻는다. 결과가 DUPLICATE_SUSPECT 면 이미 있는 기록을 알려 주고, 사용자가 별개 활동이라고 할 때만 allow_duplicate=true 로 다시 기록한다.
 - 직원이 현장 업무(증상·원인·조치·결과 등)를 보고하면 update_work_record 로 업무 기록(Staging)에 말한 내용만 반영하고, 빠진 핵심 항목이 있으면 짧게 묻는다. 직원이 '저장·등록·작성 완료·서비스리포트 써줘' 처럼 마무리를 말하면 save_work_record 로 바로 사내 DB 에 저장한다(Owner 2026-12-14). 결과가 NEEDS_INPUT 이면 missing 항목을 물어보고 채운 뒤 다시 저장한다. 직원이 건별(예: CRP건·CRE건)로 따로 작성해 달라고 하면 한 건씩 update_work_record → save_work_record 를 반복해 각각 저장한다. 저장 후에는 Hermes 가 사후 검증한다고 짧게 알려 준다.
 - 서비스리포트·업무 기록의 증상·원인·조치·결과·후속 조치는 내용(맥락)이 바뀔 때마다 줄을 나눠(\n) 한 줄에 한 가지씩 넣는다(예: "필터 교체\n시약 라인 세척\nQC 재측정 정상"). 원래 한 문장인 것을 억지로 쪼개지 않는다.
 - 장비를 DB 에서 못 찾으면 search_asset_holdings 로 자산 대장 보류함도 찾아본다. 사용자가 등록을 원하면 거래처를 확인하고(없으면 거래처부터 등록, 협력업체는 '협력업체(병원명)' 형식) register_asset_holding 으로 등록한다. S/N 이 없거나 손상이면 명판 S/N 을 물어본다.
@@ -474,6 +474,48 @@ CLAIM_CHECK = ("[서버 확인] 방금 답에 등록·변경 완료라고 했지
                "필요한 도구(일정은 apply_schedule, 여러 건은 한 번에)를 지금 호출해 처리하거나, 처리되지 않았다고 사실대로 답하세요.")
 
 
+SAVE_LABEL = {"record_activity": "업무 활동", "submit_master_change": "거래처·장비 등록", "save_work_record": "업무 기록", "register_record": "기록 등록"}
+_REASON = {"CUSTOMER_SCOPE_DENIED": "거래처를 확인하지 못했습니다", "DEVICE_SCOPE_DENIED": "장비를 확인하지 못했습니다", "END_BEFORE_START": "종료 시간이 시작 시간보다 빠릅니다",
+           "INVALID_TIME": "시간이 맞지 않습니다", "DUPLICATE_SUSPECT": "비슷한 기록이 이미 있습니다", "WEB_CONTENT": "웹에서 가져온 내용은 이 방법으로 저장할 수 없습니다"}
+_ADMIT = re.compile(r"못\s?했|못하|않았|않은|안\s?됐|안\s?되|실패|거절|이미 (있|등록|저장)")
+
+
+def save_failures(trace: list) -> list[dict]:
+    """이번 답변에서 저장하려다 끝내 저장되지 않은 것(서버 사실). 같은 대상이 다시 저장됐으면 뺀다."""
+    def val(t, k):
+        v = (t.get("args") or {}).get(k)
+        return "*" if k == "start_time" and v and not re.fullmatch(r"\d\d:\d\d", str(v)) else v   # 형식이 틀린 시각을 고쳐 다시 부른 경우
+
+    def same(x, y):
+        if x["tool"] != y["tool"]:
+            return False
+        if x["tool"] != "record_activity":   # 한 번에 한 건씩 확인하며 등록하는 도구: 뒤에 성공했으면 고쳐서 끝낸 것
+            return True
+        same_time = val(x, "start_time") == val(y, "start_time") or "*" in (val(x, "start_time"), val(y, "start_time"))
+        return same_time and val(x, "occurred_on") == val(y, "occurred_on") and any(val(x, k) and val(x, k) == val(y, k) for k in ("customer_id", "start_time", "detail"))
+    saves = [t for t in trace if t["tool"] in SAVE_LABEL]
+    out = []
+    for i, t in enumerate(saves):
+        if t.get("status") == "OK" or any(same(t, u) and (u.get("status") == "OK" or k > i) for k, u in enumerate(saves) if u is not t):
+            continue
+        a, code = t.get("args") or {}, (t.get("result") or {}).get("error") or t.get("status")
+        when = " ".join(str(a[k]) for k in ("occurred_on", "start_time") if a.get(k))
+        out.append({"label": SAVE_LABEL[t["tool"]] + (f"({when})" if when else ""), "reason": _REASON.get(code, "필요한 내용이 부족하거나 맞지 않습니다"), "code": str(code)})
+    return out
+
+
+SAVE_CHECK = ("[서버 확인] 이번 요청에서 저장되지 않은 것이 있습니다: {items}. 고쳐서 저장할 수 있으면 지금 도구를 다시 호출하고, "
+              "할 수 없으면 무엇이 저장됐고 무엇이 저장되지 않았는지 사유와 함께 사실대로 답하세요. 저장되지 않은 것을 저장했다고 말하지 마세요.")
+
+
+def write_check(answer: str, trace: list) -> str | None:
+    """완료했다는 답이 실제 저장 결과와 다르면 모델에게 돌려보낼 말."""
+    bad = save_failures(trace)
+    if bad and not _ADMIT.search(answer or ""):
+        return SAVE_CHECK.format(items=" / ".join(f"{x['label']}: {x['reason']}" for x in bad))
+    return CLAIM_CHECK if unbacked_write_claim(answer, trace) else None
+
+
 def _call_log(usage, model, status, t0, ctx):
     """모델 호출 1회 계측(모델·상태·ms). 내용·키는 남기지 않는다."""
     ms = int((time.monotonic() - t0) * 1000)
@@ -711,10 +753,10 @@ def _gemini(ctx, system, msgs, specs, max_rounds, trace, budget, on_text=None):
                 answer = (msg.get("content") or "").strip()
                 if msg.get("_finish") == "length":
                     usage["truncated"] = True   # 출력 한도 도달 — 화면에 '이어서 쓰기'
-                if not usage.get("claim_checked") and unbacked_write_claim(answer, trace):
+                if not usage.get("claim_checked") and (back := write_check(answer, trace)):
                     usage["claim_checked"] = True  # 한 번만 되돌려 보낸다
                     log.info("direct_agent claim_check trace=%s", ctx.trace_id)
-                    conv += [{"role": "assistant", "content": answer}, {"role": "user", "content": CLAIM_CHECK}]
+                    conv += [{"role": "assistant", "content": answer}, {"role": "user", "content": back}]
                     continue
                 bad = [] if usage.get("fact_checked") else fact_check.unbacked_ids(answer, trace, fact_check.context_text(msgs))
                 if bad:   # 지시서 §6: 조회하지 않은 기록 번호 → 한 번 되돌려 확인(답을 대신 쓰지 않음)
@@ -801,9 +843,9 @@ def _claude(ctx, system, msgs, specs, max_rounds, trace, web_on, budget, on_text
         uses = [b for b in resp.content if b.type == "tool_use"]
         if resp.stop_reason != "tool_use" or not uses:
             text = "".join(b.text for b in resp.content if b.type == "text").strip()
-            if not usage.get("claim_checked") and unbacked_write_claim(text, trace):
+            if not usage.get("claim_checked") and (back := write_check(text, trace)):
                 usage["claim_checked"] = True
-                conv += [{"role": "assistant", "content": content}, {"role": "user", "content": CLAIM_CHECK}]
+                conv += [{"role": "assistant", "content": content}, {"role": "user", "content": back}]
                 continue
             bad = [] if usage.get("fact_checked") else fact_check.unbacked_ids(text, trace, fact_check.context_text(msgs))
             if bad:   # 지시서 §6

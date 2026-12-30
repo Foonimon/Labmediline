@@ -237,18 +237,12 @@ def link_pending_sr(db, owner, a):
     return sr_link.run(db, owner, a, allow_new=not autonomous_job(db, owner.org_id))
 
 
-def setup_customer(db, owner, a):
-    """신규 거래처 등록 + '신규 거래처 세팅' 업무 활동을 한 번에(Owner 2026-12-30). 이미 등록된 거래처면 활동만 만든다."""
+def _performer(db, owner, a):
+    """(업무를 한 직원, 정할 수 없을 때 돌려줄 답). 추측하지 않는다."""
     import uuid
-
-    from . import setup_activity as sa, sr_link
-    from .api.practice import activity_dict
-    from .models import Customer
-    if autonomous_job(db, owner.org_id):
-        return {"error": "OWNER_INSTRUCTION_ONLY", "message": "거래처 등록·업무 활동 기록은 사장님 지시 처리 중에만 합니다"}
     who = str(a.get("performer") or "").strip()
     if not who:
-        return {"error": "NEED_PERFORMER", "message": "누가 세팅했는지 performer(직원 이름·이메일, 사장님 본인이면 'OWNER')를 넣으세요. 모르면 추측하지 말고 Owner 에게 물으세요"}
+        return None, {"error": "NEED_PERFORMER", "message": "누가 한 일인지 performer(직원 이름·이메일, 사장님 본인이면 'OWNER')를 넣으세요. 모르면 추측하지 말고 Owner 에게 물으세요"}
     from .service_requests import staff
     people = staff(db, owner.org_id)
     if who.upper() == "OWNER":
@@ -258,7 +252,67 @@ def setup_customer(db, owner, a):
         found = [u for u in users if who.lower() in (u.email.lower(), str(u.user_id))] or [u for u in users if u.name.replace(" ", "") == who.replace(" ", "")] \
             or [u for u in users if len(who) >= 2 and who.replace(" ", "") in u.name.replace(" ", "")]
     if len(found) != 1:
-        return {"error": "NEED_PERFORMER", "message": f"'{who}' 직원을 한 명으로 정할 수 없습니다", "staff": people}
+        return None, {"error": "NEED_PERFORMER", "message": f"'{who}' 직원을 한 명으로 정할 수 없습니다", "staff": people}
+    return found[0], None
+
+
+def record_activity(db, owner, a):
+    """빠진 업무 활동을 직원 이름으로 기록(초안). 직원이 확인해야 확정된다. 신규 거래처 세팅은 setup_customer."""
+    import uuid
+    from datetime import date
+
+    from . import setup_activity as sa
+    from .api.practice import activity_dict
+    from .harness.work_tools import ACTIVITY_TYPES
+    from .models import Customer, WorkActivity
+    if autonomous_job(db, owner.org_id):
+        return {"error": "OWNER_INSTRUCTION_ONLY", "message": "업무 활동 기록은 사장님 지시 처리 중에만 합니다"}
+    kind = str(a.get("activity_type") or "")
+    if kind == "SETUP":
+        return {"error": "USE_SETUP_CUSTOMER", "message": "신규 거래처 세팅은 setup_customer 를 쓰세요(customer_id 로 기존 거래처도 가능)"}
+    if kind not in ACTIVITY_TYPES:
+        return {"error": "BAD_TYPE", "message": "activity_type: " + ", ".join(ACTIVITY_TYPES)}
+    performer, need = _performer(db, owner, a)
+    if need:
+        return need
+    try:
+        info = sa.SetupInfo(**{k: a[k] for k in ("occurred_on", "start_time", "end_time", "detail", "result", "follow_up") if a.get(k)})
+        day = date.fromisoformat(info.occurred_on or "")
+        cid = uuid.UUID(str(a["customer_id"])) if a.get("customer_id") else None
+    except ValueError:
+        return {"error": "BAD_INPUT", "message": "occurred_on(필수) 은 YYYY-MM-DD, start_time·end_time 은 HH:MM, customer_id 는 거래처 ID, 글은 2000자 이하"}
+    c = db.get(Customer, cid) if cid else None
+    if cid and (not c or c.org_id != owner.org_id):
+        return {"error": "NOT_FOUND", "message": "customer_id 거래처가 없습니다"}
+    act = WorkActivity(org_id=owner.org_id, request_key=f"owner:{uuid.uuid4().hex}", performer_user_id=performer.user_id, performer_department=performer.department, occurred_on=day,
+                       customer_id=cid, activity_type=kind, purpose=str(a.get("purpose") or "")[:500] or None, action=str(a.get("action") or "")[:2000] or None,
+                       source_message_ids=[], detail=info.detail, result=info.result, follow_up=info.follow_up)
+    try:
+        sa._times(act, info)
+    except sa.SetupError as e:
+        return {"error": "BAD_TIME", "message": str(e)}
+    same = [x for x in db.scalars(select(WorkActivity).where(WorkActivity.org_id == owner.org_id, WorkActivity.performer_user_id == performer.user_id, WorkActivity.occurred_on == day,
+                                                           WorkActivity.customer_id == cid if cid else WorkActivity.customer_id.is_(None), WorkActivity.confirmation_status != "CANCELLED"))
+            if x.start_at == act.start_at or x.start_at is None or act.start_at is None]
+    if same and not a.get("allow_duplicate"):
+        return {"error": "DUPLICATE_SUSPECT", "message": "같은 날 같은 거래처의 활동이 이미 있습니다. 별개 활동이면 allow_duplicate:true", "existing": [activity_dict(db, x) for x in same[:5]]}
+    db.add(act)
+    sa._revise(db, act, owner, None, "Owner 지시로 Hermes 가 기록한 초안")
+    return {"activity": activity_dict(db, act), "next": f"{performer.name} 직원이 '업무 활동' 화면에서 내용을 확인하면 확정됩니다"}
+
+
+def setup_customer(db, owner, a):
+    """신규 거래처 등록 + '신규 거래처 세팅' 업무 활동을 한 번에(Owner 2026-12-30). 이미 등록된 거래처면 활동만 만든다."""
+    import uuid
+
+    from . import setup_activity as sa, sr_link
+    from .api.practice import activity_dict
+    from .models import Customer
+    if autonomous_job(db, owner.org_id):
+        return {"error": "OWNER_INSTRUCTION_ONLY", "message": "거래처 등록·업무 활동 기록은 사장님 지시 처리 중에만 합니다"}
+    performer, need = _performer(db, owner, a)
+    if need:
+        return need
     try:
         info = sa.SetupInfo(**{k: a[k] for k in ("occurred_on", "start_time", "end_time", "detail", "result", "follow_up") if a.get(k)})
     except ValueError:
@@ -278,16 +332,16 @@ def setup_customer(db, owner, a):
         c = sr_link.register_customer(db, owner, name, a.get("region"), str(a.get("reason") or "Owner 지시 — 신규 거래처 세팅"), "Hermes 등록(신규 거래처 세팅)")
         registered = True
     before = sa.find(db, c.customer_id)
-    if before and before.performer_user_id == found[0].user_id and before.confirmation_status == "DRAFT":
+    if before and before.performer_user_id == performer.user_id and before.confirmation_status == "DRAFT":
         act, done = sa.fill(db, before, owner, info), "세팅 초안에 보충함"
     elif before:
         act, done = before, "이미 있는 세팅 활동이라 바꾸지 않음"
     else:
-        act = sa.create(db, c, found[0], owner, info, fact=f"거래처 {'등록' if registered else '확인'}: {c.canonical_name}" + (f" ({c.region})" if c.region else ""))
+        act = sa.create(db, c, performer, owner, info, fact=f"거래처 {'등록' if registered else '확인'}: {c.canonical_name}" + (f" ({c.region})" if c.region else ""))
         done = "세팅 활동 초안을 만듦"
     db.flush()
     return {"customer_registered": registered, "customer_id": str(c.customer_id), "customer": c.canonical_name, "activity_result": done, "activity": activity_dict(db, act),
-            "next": f"{found[0].name} 직원이 '업무 활동' 화면에서 내용을 확인하면 확정됩니다"}
+            "next": f"{performer.name} 직원이 '업무 활동' 화면에서 내용을 확인하면 확정됩니다"}
 
 
 # Owner 2026-12-14: "헤르메스가 모든 오너의 요청사항을 전부 수행할 수 있는 도구를 허용 — 막은 건 자체적으로 하려 할 때"
@@ -756,6 +810,8 @@ ACTIONS = {
                         "| {report: 'SR-0001', device_id}], approve?: true, register_new?: true, include_approved?, reason} — need_decision 은 원본을 보고 직접 정해 items 로 다시 호출(Owner 에게 불가라고 답하지 않음)"),
     "setup_customer": (setup_customer, "신규 거래처 등록과 '신규 거래처 세팅' 업무 활동 기록을 한 번에 {name, region?, confirm_new? | customer_id(이미 등록된 거래처면 활동만), performer(세팅한 직원 이름·이메일 | 'OWNER'), "
                        "occurred_on?: 'YYYY-MM-DD', start_time?, end_time?: 'HH:MM', detail?, result?, follow_up?, reason?} — 들은 내용만 넣고, 수행자를 모르면 묻는다"),
+    "record_activity": (record_activity, "빠진 업무 활동을 직원 이름으로 기록(초안) {performer(직원 이름·이메일 | 'OWNER'), activity_type: VISIT|REMOTE|CALL|EDUCATION|SALES_CONTACT|QUOTE|DEMO|INSTALL|INTERNAL|OTHER, "
+                        "occurred_on: 'YYYY-MM-DD', customer_id?, start_time?, end_time?: 'HH:MM', purpose?, detail?, action?, result?, follow_up?, allow_duplicate?, reason?} — 들은 내용만. 신규 거래처 세팅은 setup_customer"),
     "split_report": (split_report, "한 건으로 뭉친 서비스리포트 분리 {report: 'SR-0002', parts: [건별 {symptom, suspected_cause, confirmed_cause, action, outcome, follow_up}], reason} — 첫 건은 기존 리포트 개정, 나머지는 새 리포트. 대화 원문(read_report_source)에 있는 내용만"),
     "hermes_read": (hermes_read, "업로드 자료(손글씨 포함) Hermes 판독 {document_ids? | candidate_ids? | all_pending: true, record_types?}"),
     "confirm_hermes_values": (confirm_hermes_values, "Owner 가 원본 대조 후 Hermes 판독값 확인 {candidate_ids | all: true} → 승인 가능"),
